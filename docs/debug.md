@@ -86,6 +86,9 @@ python tools/omkdebug.py shoot start "look:1, stock"   the test scenario: it wai
 python tools/omkdebug.py shoot status
 python tools/omkdebug.py dsp safe              the image engine: one request with the safe program (write = on)
 python tools/omkdebug.py dsp image HALT.DSP    ... with a program image of this computer (put to OMKIT\DSP first)
+python tools/omkdebug.py dsp image LOAD.DSP --par 0,0x800 --reloc 3 --buf 4096 --seed 41 --expect-pattern
+                                               ... with parameters, a data buffer of 4 KB filled with the pattern
+                                               (both parameter words get its address added) and the buffer read back
 python tools/omkdebug.py session --help        a whole test session (section 6)
 ```
 
@@ -108,14 +111,25 @@ for its state (`STATUS`) and then for its result.
 
 | Operation | Sub-commands (`p1`) |
 |---|---|
-| `0x9E00` (no data) | 1 `HELLO` (p1 `OMKD`, p2 protocol 1, p3 core version, p4 flags: 64 `RESTART` works, 128 `SHOOT`, 256 `INFO`; p5 power-on), 2 `STATUS` (p1 job, state, number; p2 result; p3 bytes; p4 CRC-32; p5 extra), 3 `LEVEL`, 4 `MARK`, 5 `SNAP`, 0x10 `READ` (offset, length), 0x11 `LIST` (from), 0x20 `WBEGIN` (size, CRC-32), 0x22 `WCOMMIT`, 0x23 `WABORT`, 0x30 `RESTART` (p2 `RBT!`; the job ends, the request follows 500 ms later: p5 of `STATUS`), 0x31 `SHOOT` (p2 0 state - at once: p1 state and waiting << 8, p2 pictures planned, p3 made, p4 not seen made, p5 step and steps << 16; 1 start, 2 stop - jobs), 0x32 `DSP` (a debug build with the image engine service, `hello` flag 1024 `dsp`; writes on: p1 mode - 0 our setter of the engine's job put in place and taken back, 1 the safe program, 2 the image at `PATH` - and the probe's number << 8, p2 slot and our wait in ms << 16; a job, its data by `XFER`: the service's code, the outcome, the firmware's result, the setter's verdict, the request's number, us to the setter, to the callback and to the wait's end, the number of result words, then the words); 0x40-0x4F kept free for camera control |
+| `0x9E00` (no data) | 1 `HELLO` (p1 `OMKD`, p2 protocol 1, p3 core version, p4 flags: 64 `RESTART` works, 128 `SHOOT`, 256 `INFO`; p5 power-on), 2 `STATUS` (p1 job, state, number; p2 result; p3 bytes; p4 CRC-32; p5 extra), 3 `LEVEL`, 4 `MARK`, 5 `SNAP`, 0x10 `READ` (offset, length), 0x11 `LIST` (from), 0x20 `WBEGIN` (size, CRC-32), 0x22 `WCOMMIT`, 0x23 `WABORT`, 0x30 `RESTART` (p2 `RBT!`; the job ends, the request follows 500 ms later: p5 of `STATUS`), 0x31 `SHOOT` (p2 0 state - at once: p1 state and waiting << 8, p2 pictures planned, p3 made, p4 not seen made, p5 step and steps << 16; 1 start, 2 stop - jobs), 0x32 `DSP` (a debug build with the image engine service, `hello` flag 1024 `dsp`; writes on: p1 mode - 0 our setter of the engine's job put in place and taken back, 1 the safe program, 2 the image at `PATH` - and the probe's number << 8, p2 slot and our wait in ms << 16, p3 the data buffer - its bytes (0 none, else a multiple of 64 up to 256 KB), its fill << 20 (0 a byte, 1 the pattern), the byte or the pattern's seed << 24 - and p4 the parameter words (bit i - word i) the buffer's address is added to; a job, its data by `XFER`: the service's code, the outcome, the firmware's result, the setter's verdict, the request's number, us to the setter, to the callback and to the wait's end, the number of result words, the buffer's address and bytes, the parameters' bytes, then the result words - see "The DSP bench" below); 0x40-0x4F kept free for camera control |
 | `0x9E01` (to the computer) | 1 `BANKS` (both RAM bank headers), 2 `BANK` (bank, position, length: raw records), 3 `MEM` (address, length up to 16 KB), 4 `HIST`, 5 `XFER` (offset, length: a job's result), 6 `INFO` (text, `key=value` lines: `core`, `build`, `run`, `power-on`, `restart`, `shoot`...) |
-| `0x9E02` (from the computer) | 1 `PATH` (the card path of the next job), 2 `TEXT` (the steps of the next `SHOOT` start, up to 255 printable characters), 0x21 `WDATA` (offset: a piece of the file being written) |
+| `0x9E02` (from the computer) | 1 `PATH` (the card path of the next job), 2 `TEXT` (the steps of the next `SHOOT` start, up to 255 printable characters), 3 `DSP_PAR` (the next `DSP` probe's parameters: whole words, up to 0x1700 bytes; empty clears them), 0x21 `WDATA` (offset: a piece of the file being written) |
 
 Responses: `0x2001` OK, `0x2002` failed, `0x2005` no such sub-command, `0x200F` the write key is off, `0x2019` a job is
 running, `0x201D` a parameter out of range. Job results (`STATUS` p2): 0 ok, 1 bad path, 2 cannot open, 3 card i/o, 4 size
 differs, 5 CRC differs, 6 rename failed, 7 wrong state (a file open, a power-off or a restart under way), 8 timeout, 9
 card, 10 restart not available (core 1.40-1.42), 11 a step not understood, 12 busy (a scenario runs or shoots).
+
+**The DSP bench** (a debug build). A `DSP` probe of an image takes the parameters of the last `DSP_PAR`, which must
+be exactly the image's parameter bytes; every `DSP` probe uses them up. With `p3` it also gets a data buffer in the
+arena, 64-byte aligned at both ends and uncached, filled before the post with a byte or with the pattern, byte i =
+`(i & 0xff) ^ ((i >> 8) * 0x9d & 0xff) ^ (seed * 0x5b & 0xff)`. The buffer's address is added to the parameter words
+`p4` names, so the computer gives offsets in the buffer (a relocation), and the program finds it wherever the arena put
+it. After the answer, the `XFER` record gives the buffer's address and size; `GET MEM` reads it (16 KB at a time) until
+the next probe, which frees the image, the parameters and the buffer. While a request has no answer (a probe given up
+by our wait) they all stay, and every new probe is refused with -7: the engine may still read or write them. Codes of a
+refused probe: -8 the parameters (not the image's size, or a relocated word past them), -9 the buffer (its size, fill
+or seed; a relocation without a buffer; parameters or a buffer for the safe program), -10 no memory.
 
 The formats of the RAM banks, records and snapshots are described in `src/core/include/omk_dring.h` and `omk_debug.h`;
 `tools/omkdebug.py` reads them all. Since ring version 2 every record carries a CRC-32: a reader skips a damaged place

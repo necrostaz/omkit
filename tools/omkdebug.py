@@ -50,13 +50,16 @@ HELLO, STATUS, LEVEL, MARK, SNAP, READ, LIST, WBEGIN, WCOMMIT, WABORT, RESTART, 
 SHOOT_STATUS, SHOOT_START, SHOOT_STOP = 0, 1, 2
 DSP = 0x32                                  # an image engine probe (omk_debug.h DBG_DSP)
 DSP_MODES = {"table": 0, "safe": 1, "image": 2}
-DSP_HEAD = 9
+DSP_HEAD = 12                               # the XFER record's head words (9 before the buffer's words, core of card179)
+DSP_FILLS = {"byte": 0, "pattern": 1}
+DSP_BUF_MAX = 0x40000
+DSP_PAR_MAX = 0x1700
 DSP_OUTCOMES = ["ok: the program ran to its end", "the setter refused the record: the safe program ran",
                 "the engine's deadline passed: the firmware recovered the slot",
                 "the firmware refused the post", "no answer within the wait: the request is PENDING"]
 DSP_REJECTS = ["accepted", "the setter did not run", "magic", "program", "parameters", "request number", "constants"]
 BANKS, BANK, MEM, HIST, XFER, INFO = 1, 2, 3, 4, 5, 6
-PATH, TEXT, WDATA = 1, 2, 0x21
+PATH, TEXT, DSP_PAR, WDATA = 1, 2, 3, 0x21
 F_RESTART, F_SHOOT, F_INFO, F_HANDS_FREE, F_DSP = 64, 128, 256, 512, 1024
 SHOOT_STATES = ["idle", "running", "done", "failed", "stopped"]
 MAGIC = 0x444B4D4F
@@ -560,6 +563,18 @@ def main(argv=None) -> int:
     dp.add_argument("--slot", type=int, choices=(0, 1), default=0)
     dp.add_argument("--wait", type=int, default=1000, metavar="MS", help="core's wait for the answer, at most 10000")
     dp.add_argument("--probe", type=int, default=0, help="the probe's number for the log (the crumb before the post)")
+    dp.add_argument("--par", metavar="W0,W1,...", help="image: the parameters as 32-bit words (as in C: 0x... or "
+                    "decimal); exactly the image's parameter bytes")
+    dp.add_argument("--par-file", metavar="FILE", help="image: the parameters as the bytes of a file")
+    dp.add_argument("--buf", type=lambda v: int(v, 0), default=0, metavar="BYTES",
+                    help="image: a data buffer in the arena, a multiple of 64 up to 256 KB")
+    dp.add_argument("--fill", choices=list(DSP_FILLS), default="pattern", help="the buffer's fill (default: pattern)")
+    dp.add_argument("--seed", type=lambda v: int(v, 0), default=0, help="the pattern's seed or the fill byte, 0..255")
+    dp.add_argument("--reloc", type=lambda v: int(v, 0), default=0, metavar="MASK",
+                    help="parameter words (bit i - word i) the buffer's address is added to")
+    dp.add_argument("--dump", metavar="FILE", help="the buffer after the answer into this file (GET MEM)")
+    dp.add_argument("--expect", metavar="FILE", help="compare the buffer after the answer with this file's bytes")
+    dp.add_argument("--expect-pattern", action="store_true", help="compare the buffer with its fill: nothing written")
     rs = sub.add_parser("restart")
     rs.add_argument("--wait", type=float, default=180.0)
     rs.add_argument("--ptp", action="store_true", help="the firmware's own operation 0x970A, without core's checks")
@@ -833,11 +848,41 @@ def run(cam, a) -> int:
     return 2
 
 
+def dsp_pattern(n: int, seed: int) -> bytes:
+    """The bench's pattern (core's dsp_pattern): byte i = (i & 0xff) ^ ((i >> 8) * 0x9d & 0xff) ^ (seed * 0x5b & 0xff)"""
+    s = seed * 0x5B & 0xFF
+    return bytes((i & 0xFF) ^ ((i >> 8) * 0x9D & 0xFF) ^ s for i in range(n))
+
+
+def dsp_params(a) -> bytes:
+    if a.par and a.par_file:
+        raise Refused("dsp: --par or --par-file, not both")
+    if a.par:
+        return b"".join(struct.pack("<I", int(x, 0) & 0xFFFFFFFF) for x in a.par.split(",") if x.strip())
+    return Path(a.par_file).read_bytes() if a.par_file else b""
+
+
+def compare(got: bytes, want: bytes) -> str:
+    if len(want) > len(got):
+        return f"DIFFERS: {len(want)} bytes expected, the buffer has {len(got)}"
+    bad = [i for i in range(len(want)) if got[i] != want[i]]
+    if not bad:
+        return f"ok ({len(want)} bytes equal)"
+    i = bad[0]
+    return f"DIFFERS: {len(bad)} of {len(want)} bytes, the first at {i:#x} (got {got[i]:02x}, want {want[i]:02x})"
+
+
 def dsp_probe(cam, p: list[int], a) -> int:
-    """One probe of the image engine: the job DSP, then its record from XFER"""
+    """One probe of the image engine: the parameters (PUT DSP_PAR), the job DSP, its record from XFER, the buffer"""
     if not p[3] & F_DSP:
         raise Refused("this core has no DSP service (a release build, [core] dsp_service = off, or it did not start)")
     mode = DSP_MODES[a.mode]
+    par = dsp_params(a)
+    if a.buf % 64 or not 0 <= a.buf <= DSP_BUF_MAX or not 0 <= a.seed <= 255 or len(par) % 4 or len(par) > DSP_PAR_MAX:
+        raise Refused("dsp: the buffer is a multiple of 64 up to 256 KB, the seed 0..255, the parameters whole words "
+                      f"up to {DSP_PAR_MAX:#x} bytes")
+    if mode != DSP_MODES["image"] and (par or a.buf):
+        raise Refused("dsp: parameters and a buffer go with an image only")
     if mode == DSP_MODES["image"]:
         if not a.image:
             raise Refused("dsp image: which .DSP?")
@@ -849,10 +894,15 @@ def dsp_probe(cam, p: list[int], a) -> int:
         else:
             target = a.image.replace("/", "\\").strip("\\").upper()
         set_path(cam, target)
-    st = job(cam, DSP, mode | (a.probe & 0xFFFFFF) << 8, a.slot | min(max(a.wait, 0), 10000) << 16,
-             timeout=a.wait / 1000 + 10)
+        if par:
+            code, _ = cam.put(par, DSP_PAR)
+            ok(code, "DSP_PAR")
+    buf = a.buf | DSP_FILLS[a.fill] << 20 | a.seed << 24
+    st = job(cam, DSP, mode | (a.probe & 0xFFFFFF) << 8, a.slot | min(max(a.wait, 0), 10000) << 16, buf,
+             a.reloc & 0xFFFFFFFF, timeout=a.wait / 1000 + 10)
     rec = fetch(cam, st[2])
     w = struct.unpack(f"<{len(rec) // 4}I", rec)
+    head = 9 if len(w) >= 9 and len(w) == 9 + w[8] else DSP_HEAD     # a core without the buffer's words
     code = w[0] - (1 << 32) if w[0] & 0x80000000 else w[0]
     if mode == DSP_MODES["table"]:
         print(f"table word on CPU 1 and back: {'ok' if code == 0 else f'FAILED ({code})'}")
@@ -865,8 +915,28 @@ def dsp_probe(cam, p: list[int], a) -> int:
     print(f"  firmware result {w[2]:#x}, setter: {DSP_REJECTS[w[3]] if w[3] < len(DSP_REJECTS) else w[3]}")
     print(f"  since the post: setter {w[5]} us, callback {w[6]} us, wait ended {w[7]} us")
     if w[8]:
-        print("  result: " + " ".join(f"{x:08x}" for x in w[DSP_HEAD:DSP_HEAD + w[8]]))
+        print("  result: " + " ".join(f"{x:08x}" for x in w[head:head + w[8]]))
     good = out == 0 or (mode == DSP_MODES["safe"] and out == 1 and w[3] == 3)
+    if head == DSP_HEAD and w[9]:
+        print(f"  buffer {w[9]:#010x}, {w[10]} bytes; parameters {w[11]} bytes")
+        if a.dump or a.expect or a.expect_pattern:
+            if out == 4:
+                print("  buffer: not read - the request is pending, the engine may still write it")
+                return 1
+            data = read_mem(cam, w[9], w[10])
+            if a.dump:
+                Path(a.dump).write_bytes(data)
+                print(f"  buffer: {len(data)} bytes into {a.dump}")
+            for what, want in (("file", Path(a.expect).read_bytes() if a.expect else None),
+                               ("fill", (dsp_pattern(a.buf, a.seed) if a.fill == "pattern" else bytes([a.seed]) * a.buf)
+                                if a.expect_pattern else None)):
+                if want is not None:
+                    c = compare(data, want)
+                    print(f"  compare with the {what}: {c}")
+                    good = good and c.startswith("ok")
+    elif a.buf:
+        print("  no buffer in the answer (a core without the bench's buffer?)")
+        good = False
     return 0 if good else 1
 
 
