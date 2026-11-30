@@ -561,7 +561,8 @@ int drv_ok_key(int down);                   /* the OK key, by the keys' own path
  * it too); drv_dsp_restore - the stock setter back, before a sleep or the power off; drv_dsp_run - post one request and
  * wait for it. Every address is the arena's, uncached; prog at a 64-byte boundary */
 typedef struct {
-    u32 prog;                               /* the program's rows (an image's block + its head) */
+    u32 prog;                               /* the program's rows (an image's block + its head); 0 - the safe program
+                                               (job 13's stock one, it only stops): the setter is meant to refuse */
     u32 par, par_bytes, par_local;          /* parameters into the window at par_local (bytes; 0 bytes - none) */
     u32 cst, cst_bytes, cst_local;          /* the program's constants, the same way */
     u32 res_local, res_words;               /* words of the window the callback copies back (<= 64) */
@@ -569,16 +570,25 @@ typedef struct {
     u32 wait_ms;                            /* our deadline: the engine's 100 ms and the slot's queue */
 } drv_dsp_req;
 typedef struct {
-    u32 outcome;                            /* dspwork.h: DSP_OK, DSP_REJECTED, DSP_ENGINE_LATE, DSP_FW_REFUSED, DSP_GIVEN_UP */
+    u32 outcome;                            /* DRV_DSP_* */
     u32 result;                             /* the firmware's result */
     u32 rejected;                           /* the setter's reason (DSP_REJ_*) */
     u32 seq;
     u32 start_us, done_us, waited_us;       /* since the post: the setter, the callback, the end of the wait */
+    u32 res_n;                              /* words of the window copied back (the request's res_words, if answered) */
+    u32 res[64];
 } drv_dsp_res;
+/* drv_dsp_res.outcome: the program ran to its end; the setter refused the record and the safe program ran; the engine's
+ * deadline passed (the firmware recovered the slot); the firmware refused the post on the way; no answer within our
+ * wait (the request stays pending) */
+enum { DRV_DSP_OK, DRV_DSP_REJECTED, DRV_DSP_ENGINE_LATE, DRV_DSP_FW_REFUSED, DRV_DSP_GIVEN_UP };
 int drv_dsp_init(void);
 int drv_dsp_install(void);
 int drv_dsp_restore(void);
 int drv_dsp_run(const drv_dsp_req *q, drv_dsp_res *o);
+#ifdef OMK_EMU
+int drv_dsp_emu_set(void);                   /* an emulator build alone: the table word from CPU 0, no check on CPU 1 */
+#endif
 #endif
 
 #endif

@@ -16,6 +16,7 @@
  * share changes under drv_lock. */
 #include "omk_core.h"
 #include "omk_debug.h"
+#include "omk_dsp.h"
 #include "omk_dring.h"
 #include "omk_handsfree.h"
 #include "omk_log.h"
@@ -40,7 +41,7 @@
 #define RESTART_TAKEN_MS 5000               /* no power-off this long after the request: the firmware did not take it */
 
 enum { T_CARD_BEGIN = 1, T_CARD_END, T_WINDOW, T_CAM_BUSY, T_CAM_IDLE, T_STUCK, T_MARK, T_BOOT, T_JOB, T_EVENT };
-enum { J_NONE, J_SNAP, J_READ, J_LIST, J_WBEGIN, J_WDATA, J_WCOMMIT, J_WABORT, J_RESTART, J_SHOOT };
+enum { J_NONE, J_SNAP, J_READ, J_LIST, J_WBEGIN, J_WDATA, J_WCOMMIT, J_WABORT, J_RESTART, J_SHOOT, J_DSP };
 
 typedef struct {
     char name[DRV_TASK_NAME];
@@ -717,6 +718,72 @@ static void job_shoot(void)
     job_end(rc == -2 ? DBG_E_BUSY : rc ? DBG_E_STEPS : DBG_E_OK);
 }
 
+/* A probe of the image engine (DBG_DSP), in the core task on CPU 0 as the service wants it. One at a time by the job
+ * itself; the service refuses a post while a request given up has no answer. The log line before the post is the probe's
+ * crumb: the RAM ring outlives the reset a hung engine leaves no other way out of. The image's block stays when its
+ * request is pending: the engine may still read it */
+static void job_dsp(void)
+{
+    u32 mode = job.arg[0] & 0xff, probe = job.arg[0] >> 8, wait = job.arg[1] >> 16, i;
+    drv_dsp_req q;
+    drv_dsp_res o;
+    dsp_image im;
+    void *blk = 0;
+    int rc;
+
+    mem_set(&q, 0, sizeof(q));
+    mem_set(&o, 0, sizeof(o));
+    q.slot = job.arg[1] & 1;
+    q.wait_ms = !wait ? 1000 : wait > 10000 ? 10000 : wait;
+    if (mode == DBG_DSP_TABLE) {
+        log_printf(OMK_LOG_INFO, "dsp: probe %u: the table word on CPU 1 and back", probe);
+        rc = drv_dsp_install();
+        if (!rc)
+            rc = drv_dsp_restore();
+    } else if (mode == DBG_DSP_SAFE || mode == DBG_DSP_IMAGE) {
+        rc = 0;
+        if (mode == DBG_DSP_IMAGE) {
+            rc = dsp_image_load(path, &im, &blk);
+            if (!rc) {
+                q.prog = (u32)(uptr)im.rows;
+                q.cst = (u32)(uptr)im.consts;
+                q.cst_bytes = im.h.const_bytes;
+                q.cst_local = im.h.const_local;
+                q.res_local = im.h.result_local;
+                q.res_words = im.h.result_bytes >> 2;
+            }
+        }
+        if (!rc) {
+            log_printf(OMK_LOG_INFO, "dsp: probe %u: posting %s on slot %u, waiting %u ms", probe,
+                       mode == DBG_DSP_SAFE ? "the safe program" : path, q.slot, q.wait_ms);
+            rc = drv_dsp_run(&q, &o);
+            log_printf(rc || o.outcome != DRV_DSP_OK ? OMK_LOG_WARN : OMK_LOG_INFO, "dsp: probe %u: code %d, outcome %u, "
+                       "result %x, setter %u, request %u, setter at %u us, callback at %u us, waited %u us", probe, rc,
+                       o.outcome, o.result, o.rejected, o.seq, o.start_us, o.done_us, o.waited_us);
+        }
+        if (blk && !(rc == 0 && o.outcome == DRV_DSP_GIVEN_UP))
+            mem_free(blk);
+    } else {
+        job_end(DBG_E_STATE);
+        return;
+    }
+    st32(xfer, (u32)rc);
+    st32(xfer + 4, o.outcome);
+    st32(xfer + 8, o.result);
+    st32(xfer + 12, o.rejected);
+    st32(xfer + 16, o.seq);
+    st32(xfer + 20, o.start_us);
+    st32(xfer + 24, o.done_us);
+    st32(xfer + 28, o.waited_us);
+    st32(xfer + 32, o.res_n);
+    for (i = 0; i < o.res_n; i++)
+        st32(xfer + 4 * (DBG_DSP_HEAD + i), o.res[i]);
+    job.bytes = 4 * (DBG_DSP_HEAD + o.res_n);
+    job.crc = crc32_update(0, xfer, job.bytes);
+    job.extra = (u32)rc;
+    job_end(DBG_E_OK);
+}
+
 /* The restart: refused while a file is being written, a scenario presses keys, or a power-off or sleep is under way; else
  * the job ends at once and the firmware's reboot request follows RESTART_GRACE_MS later (dbg_service). The power-off it
  * leads to is an ordinary one, in the application's task: the power hooks, the card-off gate and the last save as for the
@@ -763,7 +830,7 @@ static void job_run(u32 now)
     if ((kind == J_WBEGIN || kind == J_WDATA || kind == J_WCOMMIT || kind == J_WABORT || kind == J_RESTART) &&
         drv_card_busy())
         return;                             /* the camera writes a picture: as every write of core, later */
-    if (kind != J_SNAP)
+    if (kind != J_SNAP && kind != J_DSP)
         log_close();                        /* a file job may read or replace the log file: not while it is open */
     job.state = DBG_J_RUNNING;
     switch (kind) {
@@ -794,6 +861,9 @@ static void job_run(u32 now)
         break;
     case J_RESTART:
         job_restart(now);
+        break;
+    case J_DSP:
+        job_dsp();
         break;
     default:
         job_end(DBG_E_STATE);
@@ -849,7 +919,8 @@ static u32 flags(void)
 {
     return (cur ? DBG_F_RING : 0) | (prev_valid ? DBG_F_PREV : 0) | (write_on ? DBG_F_WRITE : 0) |
            (card_on ? 0 : DBG_F_NO_CARD) | (ptp_on ? DBG_F_PTP : 0) | (stage && xfer ? DBG_F_BUFFERS : 0) | DBG_F_SHOOT |
-           DBG_F_INFO | (write_on ? DBG_F_RESTART : 0) | (hf_supported() ? DBG_F_HANDS_FREE : 0);
+           DBG_F_INFO | (write_on ? DBG_F_RESTART : 0) | (hf_supported() ? DBG_F_HANDS_FREE : 0) |
+           (dsp_ready() ? DBG_F_DSP : 0);
 }
 
 /* GET INFO: key=value lines, plain text */
@@ -965,6 +1036,13 @@ static void h_cmd(const drv_ptp_msg *q, drv_ptp_msg *r)
             return;
         }
         kind = J_SHOOT, need_write = 1;
+        break;
+    case DBG_DSP:                           /* an engine probe changes the firmware's table: writes on, as the restart */
+        if (!dsp_ready() || (q->p[1] & 0xff) > DBG_DSP_IMAGE) {
+            reply(r, 0x201d, 0, 0, 0, 0);
+            return;
+        }
+        kind = J_DSP, need_write = 1, need_path = (q->p[1] & 0xff) == DBG_DSP_IMAGE;
         break;
     default:                                /* camera control (0x40..0x4f) and anything else: not done */
         reply(r, 0x2005, 0, 0, 0, 0);

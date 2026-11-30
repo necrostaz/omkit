@@ -54,7 +54,7 @@ typedef struct {
 
 enum {
     DSP_IMG_OK = 0,
-    DSP_IMG_SHORT,                          /* shorter than the head, or than the head says */
+    DSP_IMG_SHORT,                          /* shorter than the head, or not the size the head says */
     DSP_IMG_MAGIC_BAD,                      /* not an image, or another format */
     DSP_IMG_SHAPE,                          /* head, row or word sizes, or the number of words */
     DSP_IMG_CRC,
@@ -72,9 +72,11 @@ const char *dsp_image_error(int e);
  * mem_free when no request of it is pending), or <0 (the reason in the log). Core task only */
 int dsp_image_load(const char *path, dsp_image *im, void **block);
 void dsp_start(void);                       /* core task, at start: the driver's mailbox, event and safe program */
+int dsp_ready(void);                        /* 1 - started */
 void dsp_power(u32 state);                  /* core task, at a sleep or the power-off: the stock setter back */
 #else
 #define dsp_start() ((void)0)
+#define dsp_ready() 0
 #define dsp_power(s) ((void)(s))
 #endif
 

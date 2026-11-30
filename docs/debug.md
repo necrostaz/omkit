@@ -84,6 +84,8 @@ python tools/omkdebug.py info                  the build that runs (branch@commi
 python tools/omkdebug.py restart               the camera restarts (write = on) and the tool waits for its new run
 python tools/omkdebug.py shoot start "look:1, stock"   the test scenario: it waits until the cable is out
 python tools/omkdebug.py shoot status
+python tools/omkdebug.py dsp safe              the image engine: one request with the safe program (write = on)
+python tools/omkdebug.py dsp image HALT.DSP    ... with a program image of this computer (put to OMKIT\DSP first)
 python tools/omkdebug.py session --help        a whole test session (section 6)
 ```
 
@@ -106,7 +108,7 @@ for its state (`STATUS`) and then for its result.
 
 | Operation | Sub-commands (`p1`) |
 |---|---|
-| `0x9E00` (no data) | 1 `HELLO` (p1 `OMKD`, p2 protocol 1, p3 core version, p4 flags: 64 `RESTART` works, 128 `SHOOT`, 256 `INFO`; p5 power-on), 2 `STATUS` (p1 job, state, number; p2 result; p3 bytes; p4 CRC-32; p5 extra), 3 `LEVEL`, 4 `MARK`, 5 `SNAP`, 0x10 `READ` (offset, length), 0x11 `LIST` (from), 0x20 `WBEGIN` (size, CRC-32), 0x22 `WCOMMIT`, 0x23 `WABORT`, 0x30 `RESTART` (p2 `RBT!`; the job ends, the request follows 500 ms later: p5 of `STATUS`), 0x31 `SHOOT` (p2 0 state - at once: p1 state and waiting << 8, p2 pictures planned, p3 made, p4 not seen made, p5 step and steps << 16; 1 start, 2 stop - jobs); 0x40-0x4F kept free for camera control |
+| `0x9E00` (no data) | 1 `HELLO` (p1 `OMKD`, p2 protocol 1, p3 core version, p4 flags: 64 `RESTART` works, 128 `SHOOT`, 256 `INFO`; p5 power-on), 2 `STATUS` (p1 job, state, number; p2 result; p3 bytes; p4 CRC-32; p5 extra), 3 `LEVEL`, 4 `MARK`, 5 `SNAP`, 0x10 `READ` (offset, length), 0x11 `LIST` (from), 0x20 `WBEGIN` (size, CRC-32), 0x22 `WCOMMIT`, 0x23 `WABORT`, 0x30 `RESTART` (p2 `RBT!`; the job ends, the request follows 500 ms later: p5 of `STATUS`), 0x31 `SHOOT` (p2 0 state - at once: p1 state and waiting << 8, p2 pictures planned, p3 made, p4 not seen made, p5 step and steps << 16; 1 start, 2 stop - jobs), 0x32 `DSP` (a debug build with the image engine service, `hello` flag 1024 `dsp`; writes on: p1 mode - 0 our setter of the engine's job put in place and taken back, 1 the safe program, 2 the image at `PATH` - and the probe's number << 8, p2 slot and our wait in ms << 16; a job, its data by `XFER`: the service's code, the outcome, the firmware's result, the setter's verdict, the request's number, us to the setter, to the callback and to the wait's end, the number of result words, then the words); 0x40-0x4F kept free for camera control |
 | `0x9E01` (to the computer) | 1 `BANKS` (both RAM bank headers), 2 `BANK` (bank, position, length: raw records), 3 `MEM` (address, length up to 16 KB), 4 `HIST`, 5 `XFER` (offset, length: a job's result), 6 `INFO` (text, `key=value` lines: `core`, `build`, `run`, `power-on`, `restart`, `shoot`...) |
 | `0x9E02` (from the computer) | 1 `PATH` (the card path of the next job), 2 `TEXT` (the steps of the next `SHOOT` start, up to 255 printable characters), 0x21 `WDATA` (offset: a piece of the file being written) |
 

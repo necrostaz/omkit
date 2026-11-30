@@ -67,6 +67,9 @@ typedef struct {
 
 typedef char dsp_shared_fits[sizeof(dsp_shared_t) <= IB_AT - MBOX ? 1 : -1];
 typedef char dsp_inst_fits[sizeof(dsp_inst_t) <= SAFE - IB_AT ? 1 : -1];
+typedef char dsp_outcomes_are_the_api[(int)DSP_OK == (int)DRV_DSP_OK && (int)DSP_REJECTED == (int)DRV_DSP_REJECTED &&
+    (int)DSP_ENGINE_LATE == (int)DRV_DSP_ENGINE_LATE && (int)DSP_FW_REFUSED == (int)DRV_DSP_FW_REFUSED &&
+    (int)DSP_GIVEN_UP == (int)DRV_DSP_GIVEN_UP ? 1 : -1];
 
 /* thunks.s */
 void drv_tramp_dsp_setter(void);
@@ -331,8 +334,10 @@ int drv_dsp_run(const drv_dsp_req *q, drv_dsp_res *o)
     r[DSP_R_SLOT] = q->slot;
     s->win_at = q->res_local;
     s->win_n = q->res_words;
-    /* the setter's own check, here first: a record it would refuse is not posted at all */
-    if (dsp_rec_check(&r[DSP_R_MAGIC], seq, ARENA_LO, MBOX) != DSP_REJ_NONE) {
+    /* the setter's own check, here first: a record it would refuse is not posted at all - but for prog 0, which asks
+     * for the safe program by the setter's refusal (the bench's first step: the harness alone, no program of ours) */
+    rc = dsp_rec_check(&r[DSP_R_MAGIC], seq, ARENA_LO, MBOX);
+    if (q->prog ? rc != DSP_REJ_NONE : rc != DSP_REJ_PROG) {
         dsp_post_failed(s, 0);
         return -4;
     }
@@ -354,7 +359,28 @@ int drv_dsp_run(const drv_dsp_req *q, drv_dsp_res *o)
     o->start_us = s->started == seq ? (s->t_start - c.t_post) & DRV_TICKS_MASK : 0;
     o->done_us = (s->t_done - c.t_post) & DRV_TICKS_MASK;
     o->waited_us = run_since(&c);
+    o->res_n = 0;
+    if (!code)
+        for (; o->res_n < q->res_words; o->res_n++)
+            o->res[o->res_n] = s->win[o->res_n];
     return 0;
 }
+
+#ifdef OMK_EMU
+/* An emulator build alone, never a camera: the emulator runs CPU 0 alone, so the word's change on CPU 1 never runs. Our
+ * setter goes into job 13's word past the cache from CPU 0 and is taken as set, so that a post runs up to the firmware's
+ * ring (the engine is not modelled: no answer, the request is given up) */
+int drv_dsp_emu_set(void)
+{
+    u32 ours = (u32)(uptr)drv_tramp_dsp_setter;
+
+    if (drv_cpu() || state != ST_READY || table_word() != STUB13)
+        return -1;
+    *(volatile u32 *)(uptr)(TABLE13 + DRV_UNCACHED) = ours;
+    state = ST_SET;
+    log_printf(OMK_LOG_INFO, "dsp: emu: job 13's setter %08x set from CPU 0, not checked on CPU 1", ours);
+    return 0;
+}
+#endif
 
 #endif

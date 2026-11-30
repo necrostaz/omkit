@@ -48,16 +48,23 @@ OP_FW_REBOOT = 0x970A                       # the firmware's own reboot request 
 HELLO, STATUS, LEVEL, MARK, SNAP, READ, LIST, WBEGIN, WCOMMIT, WABORT, RESTART, SHOOT = (1, 2, 3, 4, 5, 0x10, 0x11, 0x20,
                                                                                    0x22, 0x23, 0x30, 0x31)
 SHOOT_STATUS, SHOOT_START, SHOOT_STOP = 0, 1, 2
+DSP = 0x32                                  # an image engine probe (omk_debug.h DBG_DSP)
+DSP_MODES = {"table": 0, "safe": 1, "image": 2}
+DSP_HEAD = 9
+DSP_OUTCOMES = ["ok: the program ran to its end", "the setter refused the record: the safe program ran",
+                "the engine's deadline passed: the firmware recovered the slot",
+                "the firmware refused the post", "no answer within the wait: the request is PENDING"]
+DSP_REJECTS = ["accepted", "the setter did not run", "magic", "program", "parameters", "request number", "constants"]
 BANKS, BANK, MEM, HIST, XFER, INFO = 1, 2, 3, 4, 5, 6
 PATH, TEXT, WDATA = 1, 2, 0x21
-F_RESTART, F_SHOOT, F_INFO, F_HANDS_FREE = 64, 128, 256, 512
+F_RESTART, F_SHOOT, F_INFO, F_HANDS_FREE, F_DSP = 64, 128, 256, 512, 1024
 SHOOT_STATES = ["idle", "running", "done", "failed", "stopped"]
 MAGIC = 0x444B4D4F
 RESTART_KEY = 0x21544252
 STAGE, XFER_SIZE = 16384, 65536
 J_DONE, J_FAILED = 3, 4
 FLAGS = {1: "ring", 2: "run-before", 4: "write", 8: "no-card-writes", 16: "usb-ops", 32: "buffers", 64: "restart",
-         128: "shoot", 256: "info", 512: "hands-free"}
+         128: "shoot", 256: "info", 512: "hands-free", 1024: "dsp"}
 RESULTS = ["ok", "bad path", "cannot open", "card i/o", "size differs", "CRC differs", "rename failed", "wrong state",
            "timeout", "card", "restart not available", "a step not understood", "a scenario runs already"]
 RESPONSES = {0x2001: "OK", 0x2002: "GeneralError", 0x2005: "OperationNotSupported", 0x200F: "AccessDenied (no write key)",
@@ -545,6 +552,14 @@ def main(argv=None) -> int:
     sh = sub.add_parser("shoot")
     sh.add_argument("action", choices=["status", "start", "stop"])
     sh.add_argument("steps", nargs="?", default="", help="the steps (as [shoot] steps =); none: those of OMKIT.INI")
+    dp = sub.add_parser("dsp", help="a probe of the image engine (debug build, writes on): one request, its outcome")
+    dp.add_argument("mode", choices=list(DSP_MODES), help="table: our setter in place and back, nothing posted; safe: the "
+                    "safe program (the firmware's harness alone); image: a .DSP program")
+    dp.add_argument("image", nargs="?", help="image: a .DSP file of this computer (put to OMKIT/DSP/NAME first) or a "
+                    "card path OMKIT/...")
+    dp.add_argument("--slot", type=int, choices=(0, 1), default=0)
+    dp.add_argument("--wait", type=int, default=1000, metavar="MS", help="core's wait for the answer, at most 10000")
+    dp.add_argument("--probe", type=int, default=0, help="the probe's number for the log (the crumb before the post)")
     rs = sub.add_parser("restart")
     rs.add_argument("--wait", type=float, default=180.0)
     rs.add_argument("--ptp", action="store_true", help="the firmware's own operation 0x970A, without core's checks")
@@ -806,6 +821,8 @@ def run(cam, a) -> int:
             job(cam, SHOOT, SHOOT_STOP)
         print(shoot_text(shoot_status(cam)))
         return 0
+    if a.cmd == "dsp":
+        return dsp_probe(cam, p, a)
     if a.cmd == "restart":
         ses = Session(Camera, print)
         ses.cam = cam
@@ -814,6 +831,43 @@ def run(cam, a) -> int:
         ses.drop()
         return 0 if done else 1
     return 2
+
+
+def dsp_probe(cam, p: list[int], a) -> int:
+    """One probe of the image engine: the job DSP, then its record from XFER"""
+    if not p[3] & F_DSP:
+        raise Refused("this core has no DSP service (a release build, [core] dsp_service = off, or it did not start)")
+    mode = DSP_MODES[a.mode]
+    if mode == DSP_MODES["image"]:
+        if not a.image:
+            raise Refused("dsp image: which .DSP?")
+        src = Path(a.image)
+        if src.is_file():
+            target = "OMKIT\\DSP\\" + src.name.upper()
+            st = put_file(cam, src.read_bytes(), target)
+            print(f"{target}: {st[2]} bytes written and checked")
+        else:
+            target = a.image.replace("/", "\\").strip("\\").upper()
+        set_path(cam, target)
+    st = job(cam, DSP, mode | (a.probe & 0xFFFFFF) << 8, a.slot | min(max(a.wait, 0), 10000) << 16,
+             timeout=a.wait / 1000 + 10)
+    rec = fetch(cam, st[2])
+    w = struct.unpack(f"<{len(rec) // 4}I", rec)
+    code = w[0] - (1 << 32) if w[0] & 0x80000000 else w[0]
+    if mode == DSP_MODES["table"]:
+        print(f"table word on CPU 1 and back: {'ok' if code == 0 else f'FAILED ({code})'}")
+        return 0 if code == 0 else 1
+    if code:
+        print(f"not posted: the service's code {code}")
+        return 1
+    out = w[1]
+    print(f"request {w[4]} on slot {a.slot}: {DSP_OUTCOMES[out] if out < len(DSP_OUTCOMES) else out}")
+    print(f"  firmware result {w[2]:#x}, setter: {DSP_REJECTS[w[3]] if w[3] < len(DSP_REJECTS) else w[3]}")
+    print(f"  since the post: setter {w[5]} us, callback {w[6]} us, wait ended {w[7]} us")
+    if w[8]:
+        print("  result: " + " ".join(f"{x:08x}" for x in w[DSP_HEAD:DSP_HEAD + w[8]]))
+    good = out == 0 or (mode == DSP_MODES["safe"] and out == 1 and w[3] == 3)
+    return 0 if good else 1
 
 
 DCF_SUFFIXES = ("OMSYS", "OLYMP")          # the DCF folder names of OM SYSTEM and Olympus cameras: NNNOMSYS, NNNOLYMP
