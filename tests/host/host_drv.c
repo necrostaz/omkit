@@ -1208,3 +1208,32 @@ void drv_reset(u32 cause)
     host_resets++;
     host_reset_cause = cause;
 }
+
+#ifdef OMK_DEBUG
+/* The DSP service's driver: the host has no image engine. Counts for the tests; init answers host_dsp_init */
+int host_dsp_init, host_dsp_inits, host_dsp_restores;
+
+int drv_dsp_init(void)
+{
+    host_dsp_inits++;
+    return host_dsp_init;
+}
+
+int drv_dsp_install(void)
+{
+    return -2;
+}
+
+int drv_dsp_restore(void)
+{
+    host_dsp_restores++;
+    return 0;
+}
+
+int drv_dsp_run(const drv_dsp_req *q, drv_dsp_res *o)
+{
+    (void)q;
+    (void)o;
+    return -2;
+}
+#endif

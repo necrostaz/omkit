@@ -89,7 +89,7 @@ run `chkdsk X: /f` (or `fsck.exfat` / `fsck.vfat`) on it.
 
 | Section | Keys |
 |---|---|
-| `[core]` | `log` (on/off), `log_level` (error, warn, info; debug - debug build only), `fw_heap`, `fw_heap_limit`; debug build only: `core_events`, `fw_cache_inv`, `power_rescue`, `taskdump`, `taskdump_every`, `taskdump_base`, `taskdump_stuck`. Unknown keys are reported in the log |
+| `[core]` | `log` (on/off), `log_level` (error, warn, info; debug - debug build only), `fw_heap`, `fw_heap_limit`; debug build only: `core_events`, `fw_cache_inv`, `power_rescue`, `dsp_service`, `taskdump`, `taskdump_every`, `taskdump_base`, `taskdump_stuck`. Unknown keys are reported in the log |
 | `[modules]` | `enabled` (off: load nothing), then `NAME = on/off` per module; line order is load order |
 | `[grain]` | the grain of the film look's stills: `mask`, `chroma`; test keys in a debug build only |
 | `[optics]` | Bloom and Halation on the film look's stills: `layer` (on by default) and the settings of the two effects; test keys in a debug build only |

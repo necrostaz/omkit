@@ -1,0 +1,167 @@
+/* The DSP service of core: images of our programs for the image engine (.DSP), the service's start and its power steps
+ * (omk_dsp.h). The post and the wait are the driver's (drv_dsp_*). A debug build alone until an effect needs it; the
+ * image's check (dsp_image_parse) is plain C, run by the host test as it is. */
+#include "omk_types.h"
+#include "omk_dsp.h"
+#include "omk_drv.h"
+#include "omk_core.h"
+#include "omk_log.h"
+#include "omk_mem.h"
+
+static u32 rd16(const u8 *p)
+{
+    return p[0] | (u32)p[1] << 8;
+}
+
+static u32 rd32(const u8 *p)
+{
+    return rd16(p) | rd16(p + 2) << 16;
+}
+
+/* One area of the local memory: in words, inside its limit */
+static int area_ok(u32 at, u32 n, u32 limit)
+{
+    return !((at | n) & 3) && at <= limit && n <= limit - at;
+}
+
+int dsp_image_parse(const u8 *b, u32 len, dsp_image *im)
+{
+    dsp_img_head *h = &im->h;
+    u32 i, k, crc, need, rows;
+    static const u8 zero[4];
+
+    if (len < DSP_IMG_HEAD)
+        return DSP_IMG_SHORT;
+    /* the head field by field: the file's bytes are little-endian whatever the CPU */
+    h->magic = rd32(b);
+    h->format = rd16(b + 0x04);
+    h->head = rd16(b + 0x06);
+    h->words = rd32(b + 0x08);
+    h->row = rd16(b + 0x0c);
+    h->word = rd16(b + 0x0e);
+    h->param_bytes = rd16(b + 0x10);
+    h->param_local = rd16(b + 0x12);
+    h->const_bytes = rd16(b + 0x14);
+    h->const_local = rd16(b + 0x16);
+    h->result_bytes = rd16(b + 0x18);
+    h->result_local = rd16(b + 0x1a);
+    h->est_us = rd32(b + 0x1c);
+    h->flags = rd32(b + 0x20);
+    h->crc = rd32(b + 0x24);
+    for (i = 0; i < sizeof(h->name); i++)
+        h->name[i] = (char)b[0x28 + i];
+    h->lint = rd16(b + 0x38);
+    h->deadline_ms = rd16(b + 0x3a);
+    h->reserved = rd32(b + 0x3c);
+    if (h->magic != DSP_IMG_MAGIC || h->format != DSP_IMG_FORMAT)
+        return DSP_IMG_MAGIC_BAD;
+    if (h->head != DSP_IMG_HEAD || h->row != DSP_IMG_ROW || h->word != DSP_IMG_WORD || !h->words ||
+        h->words > DSP_IMG_WORDS_MAX)
+        return DSP_IMG_SHAPE;
+    rows = h->words * DSP_IMG_ROW;
+    need = DSP_IMG_HEAD + rows + ((h->const_bytes + DSP_IMG_ROW - 1) & ~(DSP_IMG_ROW - 1));
+    if (len < need)
+        return DSP_IMG_SHORT;
+    crc = crc32_update(0, b, 0x24);
+    crc = crc32_update(crc, zero, 4);
+    crc = crc32_update(crc, b + 0x28, need - 0x28);
+    if (crc != h->crc)
+        return DSP_IMG_CRC;
+    for (i = 0; i < h->words; i++)
+        for (k = DSP_IMG_WORD; k < DSP_IMG_ROW; k++)
+            if (b[DSP_IMG_HEAD + i * DSP_IMG_ROW + k])
+                return DSP_IMG_ROW_TAIL;
+    if (!area_ok(h->param_local, h->param_bytes, DSP_IMG_WIN_WRITE) ||
+        !area_ok(h->const_local, h->const_bytes, DSP_IMG_WIN_WRITE) ||
+        !area_ok(h->result_local, h->result_bytes, DSP_IMG_WIN_READ) || h->result_bytes > DSP_IMG_RESULT_MAX)
+        return DSP_IMG_LAYOUT;
+    /* parameters and constants must not overlap: the setter copies both and no order between them is promised */
+    if (h->param_bytes && h->const_bytes && h->param_local < h->const_local + h->const_bytes &&
+        h->const_local < h->param_local + h->param_bytes)
+        return DSP_IMG_LAYOUT;
+    im->rows = b + DSP_IMG_HEAD;
+    im->consts = h->const_bytes ? b + DSP_IMG_HEAD + rows : 0;
+    im->size = need;
+    return DSP_IMG_OK;
+}
+
+const char *dsp_image_error(int e)
+{
+    switch (e) {
+    case DSP_IMG_OK: return "ok";
+    case DSP_IMG_SHORT: return "too short";
+    case DSP_IMG_MAGIC_BAD: return "not a DSP image of format 1";
+    case DSP_IMG_SHAPE: return "head, row or word sizes, or the words, out of range";
+    case DSP_IMG_CRC: return "CRC";
+    case DSP_IMG_ROW_TAIL: return "a row's tail not zero";
+    case DSP_IMG_LAYOUT: return "parameters, constants or result out of the local memory";
+    }
+    return "?";
+}
+
+#ifdef OMK_DEBUG
+
+static int started;                         /* drv_dsp_init answered 0 */
+static int owner = -1;                      /* the arena's owner of the images: one, made at start */
+
+int dsp_image_load(const char *path, dsp_image *im, void **block)
+{
+    void *fp;
+    u8 *b;
+    u32 size, got;
+    int e;
+
+    *block = 0;
+    fp = drv_fopen(path, "r");
+    if (!fp) {
+        log_printf(OMK_LOG_WARN, "dsp: %s: not on the card", path);
+        return -1;
+    }
+    /* the size by a seek to the end would be a second request; read up to the limit and see what came */
+    if (owner < 0)
+        owner = mem_owner("dsp", 0);
+    b = owner < 0 ? 0 : mem_alloc_for(owner, DSP_IMG_LOAD_MAX, MEM_LINES);
+    if (!b) {
+        drv_fclose(fp);
+        log_printf(OMK_LOG_WARN, "dsp: %s: no memory", path);
+        return -2;
+    }
+    size = 0;
+    while (size < DSP_IMG_LOAD_MAX && (got = drv_fread(b + size, 1, DSP_IMG_LOAD_MAX - size, fp)) != 0)
+        size += got;
+    drv_fclose(fp);
+    e = dsp_image_parse(b, size, im);
+    if (e) {
+        mem_free(b);
+        log_printf(OMK_LOG_WARN, "dsp: %s: %s (%u bytes read)", path, dsp_image_error(e), size);
+        return -3;
+    }
+    *block = b;
+    log_printf(OMK_LOG_INFO, "dsp: %s: '%.16s', %u words, parameters %u at %x, constants %u at %x, result %u at %x, "
+               "estimate %u us, flags %x", path, im->h.name, im->h.words, im->h.param_bytes, im->h.param_local,
+               im->h.const_bytes, im->h.const_local, im->h.result_bytes, im->h.result_local, im->h.est_us, im->h.flags);
+    return 0;
+}
+
+void dsp_start(void)
+{
+    int rc;
+
+    if (!cfg_bool("core", "dsp_service", 1)) {
+        log_printf(OMK_LOG_INFO, "dsp: the service off ([core] dsp_service)");
+        return;
+    }
+    rc = drv_dsp_init();
+    started = !rc;
+    if (rc)
+        log_printf(OMK_LOG_WARN, "dsp: the service did not start (%d)", rc);
+}
+
+void dsp_power(u32 state)
+{
+    (void)state;
+    if (started)
+        drv_dsp_restore();                  /* the stock setter back unless a request is pending; again at the next post */
+}
+
+#endif

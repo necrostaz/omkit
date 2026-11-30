@@ -13,6 +13,7 @@
 #include "omk_debug.h"
 #include "omk_shoot.h"
 #include "omk_handsfree.h"
+#include "omk_dsp.h"
 
 #define SERVICE_MS 250
 #define CORE_STORE_SIZE 256
@@ -78,7 +79,7 @@ static const char *const level_names[] = {"off", "error", "warn", "info", "debug
 static const char *const core_keys[] = {"log", "log_level", "run_logs", "fw_heap", "fw_heap_limit",
 #ifdef OMK_DEBUG
                                          "core_events", "fw_cache_inv", "taskdump", "taskdump_every", "taskdump_base",
-                                         "taskdump_stuck", "power_rescue",
+                                         "taskdump_stuck", "power_rescue", "dsp_service",
 #endif
 };
 static char run_id[9];
@@ -342,6 +343,7 @@ void core_main(void)
     taskdump_setup(omk_ms());               /* before the modules: its buffer is taken from the arena first */
     optics_setup();                         /* [optics] probe: the step's block from the arena, before the modules too */
     dbg_start();                            /* its buffers too; the run before; the USB operations */
+    dsp_start();                            /* debug build: the DSP service's mailbox, event and safe program */
 #ifdef OMK_EMU
     {
         /* OMK_EMU: a build for running core in an emulator, never for a camera - a check of the thunks to the
