@@ -103,7 +103,15 @@ const char *dsp_image_error(int e)
 #ifdef OMK_DEBUG
 
 static int started;                         /* drv_dsp_init answered 0 */
-static int owner = -1;                      /* the arena's owner of the images: one, made at start */
+static int owner = -1;                      /* the arena's owner of the images and the bench's blocks: one, made at start */
+
+/* A block of the arena for the engine: 64-aligned at both ends (MEM_LINES), uncached */
+static void *engine_block(u32 size)
+{
+    if (owner < 0)
+        owner = mem_owner("dsp", 0);
+    return owner < 0 ? 0 : mem_alloc_for(owner, size, MEM_LINES);
+}
 
 int dsp_image_load(const char *path, dsp_image *im, void **block)
 {
@@ -120,9 +128,7 @@ int dsp_image_load(const char *path, dsp_image *im, void **block)
         return -1;
     }
     /* the size by a seek to the end would be a second request; read up to the limit and see what came */
-    if (owner < 0)
-        owner = mem_owner("dsp", 0);
-    b = owner < 0 ? 0 : mem_alloc_for(owner, DSP_IMG_LOAD_MAX, MEM_LINES);
+    b = engine_block(DSP_IMG_LOAD_MAX);
     if (!b) {
         drv_fclose(fp);
         log_printf(OMK_LOG_WARN, "dsp: %s: no memory", path);
@@ -155,6 +161,162 @@ int dsp_image_load(const char *path, dsp_image *im, void **block)
     log_printf(OMK_LOG_INFO, "dsp: %s: '%s', %u words, parameters %u at %x, constants %u at %x, result %u at %x, "
                "estimate %u us, flags %x", path, name, im->h.words, im->h.param_bytes, im->h.param_local,
                im->h.const_bytes, im->h.const_local, im->h.result_bytes, im->h.result_local, im->h.est_us, im->h.flags);
+    return 0;
+}
+
+/* ---- the debug bench ---- */
+
+static void *held_img, *held_par, *held_buf;    /* the last posted probe's blocks: the engine's, then the computer's */
+
+u8 dsp_pattern(u32 i, u32 seed)
+{
+    return (u8)((i & 0xff) ^ ((i >> 8) * 0x9d & 0xff) ^ (seed * 0x5b & 0xff));
+}
+
+static void wr32(u8 *p, u32 v)
+{
+    p[0] = (u8)v;
+    p[1] = (u8)(v >> 8);
+    p[2] = (u8)(v >> 16);
+    p[3] = (u8)(v >> 24);
+}
+
+int dsp_relocate(u8 *par, u32 len, u32 reloc, u32 base)
+{
+    u32 i;
+
+    if (len & 3)
+        return -1;
+    for (i = 0; i < 32; i++)                /* all words checked first: a refusal changes nothing */
+        if (reloc >> i & 1 && 4 * i >= len)
+            return -1;
+    for (i = 0; i < 32; i++)
+        if (reloc >> i & 1)
+            wr32(par + 4 * i, rd32(par + 4 * i) + base);
+    return 0;
+}
+
+/* Byte by byte: the pattern is defined by the byte's place, whatever the CPU's order of bytes in a word. The arena is
+ * uncached: the bytes are in RAM, where the engine reads them, before the post */
+static void bench_fill(u8 *p, u32 n, u32 fill, u32 seed)
+{
+    volatile u8 *v = p;
+    u32 i;
+
+    for (i = 0; i < n; i++)
+        v[i] = fill == DSP_FILL_PATTERN ? dsp_pattern(i, seed) : (u8)seed;
+}
+
+/* The last probe's blocks freed, unless its request still has no answer: the engine may still read or write them */
+static int bench_release(void)
+{
+    if (!held_img && !held_par && !held_buf)
+        return 0;
+    if (drv_dsp_pending())
+        return -1;
+    mem_free(held_img);
+    mem_free(held_par);
+    mem_free(held_buf);
+    held_img = held_par = held_buf = 0;
+    return 0;
+}
+
+static int bench_refuse(const dsp_bench_req *b, int code, const char *why)
+{
+    log_printf(OMK_LOG_WARN, "dsp: probe %u: %s: nothing posted", b->probe, why);
+    return code;
+}
+
+int dsp_bench(const dsp_bench_req *b, drv_dsp_res *o, dsp_bench_out *x)
+{
+    drv_dsp_req q;
+    dsp_image im;
+    void *img = 0;
+    u8 *par = 0, *buf = 0;
+    int rc;
+
+    mem_set(o, 0, sizeof(*o));
+    mem_set(x, 0, sizeof(*x));
+    if (bench_release())
+        return bench_refuse(b, -7, "the last request has no answer yet (its blocks stay)");
+    if (b->buf_bytes > DSP_BUF_MAX || b->buf_bytes % DSP_BUF_ALIGN || b->fill > DSP_FILL_PATTERN || b->seed > 255 ||
+        (b->reloc && !b->buf_bytes) || (!b->path && b->buf_bytes))
+        return bench_refuse(b, -9, "the buffer asked for is not one the bench gives");
+    if (b->par_len > DSP_PAR_MAX || (b->par_len && !b->par) || (!b->path && b->par_len))
+        return bench_refuse(b, -8, "parameters the bench does not take");
+    mem_set(&q, 0, sizeof(q));
+    q.slot = b->slot;
+    q.wait_ms = b->wait_ms;
+    if (b->path) {
+        rc = dsp_image_load(b->path, &im, &img);
+        if (rc)
+            return rc;
+        if (im.h.param_bytes != b->par_len) {
+            mem_free(img);
+            log_printf(OMK_LOG_WARN, "dsp: probe %u: %u bytes of parameters given, the image takes %u: nothing posted",
+                       b->probe, b->par_len, im.h.param_bytes);
+            return -8;
+        }
+        if (b->buf_bytes) {
+            buf = engine_block(b->buf_bytes);
+            if (!buf) {
+                mem_free(img);
+                return bench_refuse(b, -10, "no memory for the buffer");
+            }
+            bench_fill(buf, b->buf_bytes, b->fill, b->seed);
+        }
+        if (b->par_len) {
+            par = engine_block(b->par_len);
+            if (par) {
+                mem_copy(par, b->par, b->par_len);
+                if (dsp_relocate(par, b->par_len, b->reloc, (u32)(uptr)buf)) {
+                    mem_free(img);
+                    mem_free(par);
+                    mem_free(buf);
+                    return bench_refuse(b, -8, "a relocated word past the parameters");
+                }
+            } else {
+                mem_free(img);
+                mem_free(buf);
+                return bench_refuse(b, -10, "no memory for the parameters");
+            }
+        }
+        q.prog = (u32)(uptr)im.rows;
+        q.par = (u32)(uptr)par;
+        q.par_bytes = b->par_len;
+        q.par_local = im.h.param_local;
+        q.cst = (u32)(uptr)im.consts;
+        q.cst_bytes = im.h.const_bytes;
+        q.cst_local = im.h.const_local;
+        q.res_local = im.h.result_local;
+        q.res_words = im.h.result_bytes >> 2;
+    }
+    if (buf || par)
+        log_printf(OMK_LOG_INFO, "dsp: probe %u: buffer %08x, %u bytes, %s %u; parameters %u bytes at %08x, the first "
+                   "words %08x %08x", b->probe, (u32)(uptr)buf, b->buf_bytes, b->fill == DSP_FILL_PATTERN ? "pattern" :
+                   "byte", b->seed, b->par_len, (u32)(uptr)par, b->par_len >= 4 ? rd32(par) : 0,
+                   b->par_len >= 8 ? rd32(par + 4) : 0);
+    log_printf(OMK_LOG_INFO, "dsp: probe %u: posting %s on slot %u, waiting %u ms", b->probe,
+               b->path ? b->path : "the safe program", q.slot, q.wait_ms);
+    rc = drv_dsp_run(&q, o);
+    /* the safe program is asked for by the setter's refusal of the program: that outcome is its success */
+    log_printf(rc || (o->outcome != DRV_DSP_OK && !(!b->path && o->outcome == DRV_DSP_REJECTED)) ? OMK_LOG_WARN :
+               OMK_LOG_INFO, "dsp: probe %u: code %d, outcome %u, result %x, setter %u, request %u, setter at %u us, "
+               "callback at %u us, waited %u us", b->probe, rc, o->outcome, o->result, o->rejected, o->seq, o->start_us,
+               o->done_us, o->waited_us);
+    if (rc) {                               /* not posted: nothing of it can be in use */
+        mem_free(img);
+        mem_free(par);
+        mem_free(buf);
+        return rc;
+    }
+    held_img = img;
+    held_par = par;
+    held_buf = buf;
+    x->buf = buf;
+    x->buf_bytes = buf ? b->buf_bytes : 0;
+    x->par = par;
+    x->par_bytes = par ? b->par_len : 0;
     return 0;
 }
 
@@ -207,6 +369,55 @@ static void emu_probe(void)
     }
     mem_free(blk);
 }
+
+/* EMUBUF.DSP: the debug bench as the computer drives it - parameters of 8 bytes (offsets 0 and 0x800, both relocated),
+ * a buffer of 4 KB filled with the pattern; the table word from CPU 0, so the post reaches the firmware's ring and is
+ * given up. Then: the parameters' block holds the buffer's address and +0x800, the buffer is readable as GET MEM reads it
+ * and still holds the pattern, and a second probe is refused while its blocks stay */
+static int emu_bench(void)
+{
+    static const u8 par[8] = {0, 0, 0, 0, 0, 8, 0, 0};
+    char path[OMK_PATH_MAX];
+    dsp_bench_req b;
+    dsp_bench_out x;
+    drv_dsp_res o;
+    const volatile u8 *m;
+    u32 i, bad = 0, w0 = 0, w1 = 0;
+    void *fp;
+    int rc;
+
+    if (omk_path(path, "DSP", "EMUBUF.DSP") || !(fp = drv_fopen(path, "r")))
+        return 0;
+    drv_fclose(fp);
+    mem_set(&b, 0, sizeof(b));
+    b.path = path;
+    b.par = par;
+    b.par_len = sizeof(par);
+    b.buf_bytes = 0x1000;
+    b.fill = DSP_FILL_PATTERN;
+    b.seed = 0x29;
+    b.reloc = 3;
+    b.wait_ms = 20;                         /* as emu_probe: the log must be on the card before the session ends */
+    b.probe = 1;
+    rc = drv_dsp_emu_set();
+    log_printf(OMK_LOG_INFO, "dsp: emu: the table word from CPU 0: %d", rc);
+    rc = dsp_bench(&b, &o, &x);
+    m = x.buf ? drv_mem_readable((u32)(uptr)x.buf, x.buf_bytes) : 0;
+    for (i = 0; m && i < x.buf_bytes; i++)
+        bad += m[i] != dsp_pattern(i, b.seed);
+    if (x.par) {
+        w0 = rd32(x.par);
+        w1 = rd32(x.par + 4);
+    }
+    log_printf(OMK_LOG_INFO, "dsp: emu: bench: code %d, outcome %u, buffer %08x (%u bytes, %s), parameters %08x: %08x %08x "
+               "(%s)", rc, o.outcome, (u32)(uptr)x.buf, x.buf_bytes, !m ? "NOT readable" : bad ? "pattern BAD" : "pattern ok",
+               (u32)(uptr)x.par, w0, w1, x.buf && w0 == (u32)(uptr)x.buf && w1 == (u32)(uptr)x.buf + 0x800 ? "relocated" :
+               "NOT relocated");
+    rc = dsp_bench(&b, &o, &x);
+    log_printf(OMK_LOG_INFO, "dsp: emu: a second probe: code %d; the first one's buffer %s", rc,
+               m && m[0] == dsp_pattern(0, b.seed) && m[0xfff] == dsp_pattern(0xfff, b.seed) ? "kept" : "LOST");
+    return 1;
+}
 #endif
 
 void dsp_start(void)
@@ -222,7 +433,7 @@ void dsp_start(void)
     if (rc)
         log_printf(OMK_LOG_WARN, "dsp: the service did not start (%d)", rc);
 #ifdef OMK_EMU
-    else
+    else if (!emu_bench())
         emu_probe();
 #endif
 }

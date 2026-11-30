@@ -67,10 +67,12 @@ static u32 stuck_mem[STUCK_MEM_MAX][2], n_stuck_mem;   /* [debug] stuck_mem: add
 /* The job: started by a handler (state QUEUED), done by the core task */
 static struct {
     volatile u32 state;
-    u32 kind, seq, arg[3], result, bytes, crc, extra;
+    u32 kind, seq, arg[4], result, bytes, crc, extra;
 } job;
 static char path[DBG_PATH_MAX + 1];         /* from PUT PATH */
 static char text_arg[DBG_TEXT_MAX + 1];     /* from PUT TEXT: the steps of the next SHOOT START */
+static u8 *dsp_par;                         /* from PUT DSP_PAR: the next DSP probe's parameters (arena, ALIGN_PTP) */
+static u32 dsp_par_len;                     /* their bytes; every DSP probe takes them (0 after it) */
 static char run_name[9];
 static char wtarget[OMK_PATH_MAX + 8], wtmp[OMK_PATH_MAX + 8];
 static void *wfp;
@@ -719,54 +721,43 @@ static void job_shoot(void)
 }
 
 /* A probe of the image engine (DBG_DSP), in the core task on CPU 0 as the service wants it. One at a time by the job
- * itself; the service refuses a post while a request given up has no answer. The log line before the post is the probe's
- * crumb: the RAM ring outlives the reset a hung engine leaves no other way out of. The image's block stays when its
- * request is pending: the engine may still read it */
+ * itself; the bench (dsp_bench) refuses a post while a request given up has no answer, and keeps the probe's image,
+ * parameters and buffer until the next probe - the buffer for GET MEM. The log line before the post is the probe's
+ * crumb: the RAM ring outlives the reset a hung engine leaves no other way out of. The parameters of PUT DSP_PAR are for
+ * this probe only */
 static void job_dsp(void)
 {
     u32 mode = job.arg[0] & 0xff, probe = job.arg[0] >> 8, wait = job.arg[1] >> 16, i;
-    drv_dsp_req q;
+    dsp_bench_req b;
+    dsp_bench_out x;
     drv_dsp_res o;
-    dsp_image im;
-    void *blk = 0;
     char full[OMK_PATH_MAX + 8];
     int rc;
 
-    mem_set(&q, 0, sizeof(q));
+    mem_set(&b, 0, sizeof(b));
+    mem_set(&x, 0, sizeof(x));
     mem_set(&o, 0, sizeof(o));
-    q.slot = job.arg[1] & 1;
-    q.wait_ms = !wait ? 1000 : wait > 10000 ? 10000 : wait;
+    b.slot = job.arg[1] & 1;
+    b.wait_ms = !wait ? 1000 : wait > 10000 ? 10000 : wait;
+    b.probe = probe;
+    b.buf_bytes = job.arg[2] & DBG_DSP_BUF_BYTES;
+    b.fill = job.arg[2] >> DBG_DSP_BUF_FILL_SHIFT & 0xf;
+    b.seed = job.arg[2] >> DBG_DSP_BUF_SEED_SHIFT;
+    b.reloc = job.arg[3];
+    b.par = dsp_par;
+    b.par_len = dsp_par_len;
+    dsp_par_len = 0;                        /* this probe's, taken or refused */
     if (mode == DBG_DSP_TABLE) {
         log_printf(OMK_LOG_INFO, "dsp: probe %u: the table word on CPU 1 and back", probe);
         rc = drv_dsp_install();
         if (!rc)
             rc = drv_dsp_restore();
     } else if (mode == DBG_DSP_SAFE || mode == DBG_DSP_IMAGE) {
-        rc = 0;
         if (mode == DBG_DSP_IMAGE) {
             card_path(full, path);          /* PATH is the card's path without its root, as for READ */
-            rc = dsp_image_load(full, &im, &blk);
-            if (!rc) {
-                q.prog = (u32)(uptr)im.rows;
-                q.cst = (u32)(uptr)im.consts;
-                q.cst_bytes = im.h.const_bytes;
-                q.cst_local = im.h.const_local;
-                q.res_local = im.h.result_local;
-                q.res_words = im.h.result_bytes >> 2;
-            }
+            b.path = full;
         }
-        if (!rc) {
-            log_printf(OMK_LOG_INFO, "dsp: probe %u: posting %s on slot %u, waiting %u ms", probe,
-                       mode == DBG_DSP_SAFE ? "the safe program" : path, q.slot, q.wait_ms);
-            rc = drv_dsp_run(&q, &o);
-            /* the safe program is asked for by the setter's refusal of the program: that outcome is its success */
-            log_printf(rc || (o.outcome != DRV_DSP_OK && !(mode == DBG_DSP_SAFE && o.outcome == DRV_DSP_REJECTED)) ?
-                       OMK_LOG_WARN : OMK_LOG_INFO, "dsp: probe %u: code %d, outcome %u, "
-                       "result %x, setter %u, request %u, setter at %u us, callback at %u us, waited %u us", probe, rc,
-                       o.outcome, o.result, o.rejected, o.seq, o.start_us, o.done_us, o.waited_us);
-        }
-        if (blk && !(rc == 0 && o.outcome == DRV_DSP_GIVEN_UP))
-            mem_free(blk);
+        rc = dsp_bench(&b, &o, &x);
     } else {
         job_end(DBG_E_STATE);
         return;
@@ -780,6 +771,9 @@ static void job_dsp(void)
     st32(xfer + 24, o.done_us);
     st32(xfer + 28, o.waited_us);
     st32(xfer + 32, o.res_n);
+    st32(xfer + 36, (u32)(uptr)x.buf);
+    st32(xfer + 40, x.buf_bytes);
+    st32(xfer + 44, x.par_bytes);
     for (i = 0; i < o.res_n; i++)
         st32(xfer + 4 * (DBG_DSP_HEAD + i), o.res[i]);
     job.bytes = 4 * (DBG_DSP_HEAD + o.res_n);
@@ -885,7 +879,7 @@ static void reply(drv_ptp_msg *r, u32 code, u32 n, u32 p0, u32 p1, u32 p2)
     r->p[2] = p2;
 }
 
-static int start_job(u32 kind, u32 a0, u32 a1)
+static int start_job(u32 kind, u32 a0, u32 a1, u32 a2, u32 a3)
 {
     u32 st = drv_lock();
     int ok = job.state != DBG_J_QUEUED && job.state != DBG_J_RUNNING;
@@ -894,6 +888,8 @@ static int start_job(u32 kind, u32 a0, u32 a1)
         job.kind = kind;
         job.arg[0] = a0;
         job.arg[1] = a1;
+        job.arg[2] = a2;
+        job.arg[3] = a3;
         job.result = job.bytes = job.crc = job.extra = 0;
         job.seq++;
         job.state = DBG_J_QUEUED;
@@ -1060,7 +1056,7 @@ static void h_cmd(const drv_ptp_msg *q, drv_ptp_msg *r)
         reply(r, 0x201d, 0, 0, 0, 0);
         return;
     }
-    if (!start_job(kind, q->p[1], q->p[2]))
+    if (!start_job(kind, q->p[1], q->p[2], q->p[3], q->p[4]))
         reply(r, 0x2019, 0, 0, 0, 0);
     else
         reply(r, 0x2001, 1, job.seq, 0, 0);
@@ -1185,6 +1181,15 @@ static void h_put(const drv_ptp_msg *q, drv_ptp_msg *r)
         reply(r, 0x2001, 0, 0, 0, 0);
         return;
     }
+    if (sub == DBG_DSP_PAR) {               /* words, up to the window's part the setter writes; empty clears them */
+        len = drv_ptp_recv_len();
+        dsp_par_len = 0;
+        if (!dsp_par || len > DSP_PAR_MAX || (len & 3) || (len && !drv_ptp_recv(dsp_par, len)))
+            return;
+        dsp_par_len = len;
+        reply(r, 0x2001, 0, 0, 0, 0);
+        return;
+    }
     if (sub != DBG_WDATA) {
         r->code = 0x2005;
         return;
@@ -1196,7 +1201,7 @@ static void h_put(const drv_ptp_msg *q, drv_ptp_msg *r)
     len = drv_ptp_recv_len();
     if (!wfp || q->p[1] != wdone || !len || len > DBG_XFER_SIZE || len > wsize - wdone || !drv_ptp_recv(xfer, len))
         return;
-    if (start_job(J_WDATA, q->p[1], len))
+    if (start_job(J_WDATA, q->p[1], len, 0, 0))
         reply(r, 0x2001, 1, job.seq, 0, 0);
 }
 
@@ -1352,6 +1357,7 @@ void dbg_start(void)
     core_id = drv_task_current(0);
     stage = alloc_aligned(DBG_STAGE);
     xfer = alloc_aligned(DBG_XFER_SIZE);
+    dsp_par = alloc_aligned(DSP_PAR_MAX);   /* the DSP bench's parameters: no probe takes any without it */
     if (!cur) {
         log_printf(OMK_LOG_WARN, "debug: no RAM log on this platform");
     } else {
@@ -1415,7 +1421,7 @@ void dbg_service(u32 now)
     }
     ui_check(now);
 #ifdef OMK_EMU
-    if (emu_restart_ms && (s32)(now - emu_restart_ms) >= 0 && start_job(J_RESTART, DBG_RESTART_KEY, 0))
+    if (emu_restart_ms && (s32)(now - emu_restart_ms) >= 0 && start_job(J_RESTART, DBG_RESTART_KEY, 0, 0, 0))
         emu_restart_ms = 0;
 #endif
     if (job.state == DBG_J_QUEUED)

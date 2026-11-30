@@ -22,15 +22,23 @@ enum {                                      /* DBG_OP_CMD: p1 */
 };
 enum { DBG_SHOOT_STATUS, DBG_SHOOT_START, DBG_SHOOT_STOP };   /* DBG_SHOOT: p2 */
 /* DBG_DSP: a probe of the image engine (the DSP service), with writes on. p1 = mode | probe number << 8, p2 = slot (bit 0) |
- * our wait in ms << 16 (0 - 1000, at most 10000). Modes: our setter of job 13 put in place and taken back, nothing
- * posted; the safe program posted (job 13's stock program: the firmware's harness alone); the image at PUT PATH posted.
+ * our wait in ms << 16 (0 - 1000, at most 10000), p3 = the data buffer: its bytes (DBG_DSP_BUF_BYTES: 0 - none, else a
+ * multiple of 64 up to 256 KB) | fill << 20 (0 a byte, 1 the pattern) | the byte or the pattern's seed << 24, p4 = the
+ * parameter words (bit i - word i) the buffer's address is added to. Modes: our setter of job 13 put in place and taken
+ * back, nothing posted; the safe program posted (job 13's stock program: the firmware's harness alone); the image at PUT
+ * PATH posted, with the parameters of PUT DSP_PAR (exactly the image's param_bytes; for this probe only).
  * The job's data (GET XFER): DBG_DSP_HEAD words - the service's code (0 or <0), the outcome, the firmware's result, the
  * setter's reason, the request's number, us since the post to the setter, to the callback and to the wait's end, the
- * result's words n - then n words of the engine's local memory (the image's result area) */
+ * result's words n, the buffer's address and bytes (0 - none; it stays for GET MEM until the next probe), the parameters'
+ * bytes - then n words of the engine's local memory (the image's result area). The pattern: byte i =
+ * (i & 0xff) ^ ((i >> 8) * 0x9d & 0xff) ^ (seed * 0x5b & 0xff) */
 enum { DBG_DSP_TABLE, DBG_DSP_SAFE, DBG_DSP_IMAGE };
-#define DBG_DSP_HEAD 9
+#define DBG_DSP_HEAD 12
+#define DBG_DSP_BUF_BYTES 0xfffffu
+#define DBG_DSP_BUF_FILL_SHIFT 20
+#define DBG_DSP_BUF_SEED_SHIFT 24
 enum { DBG_BANKS = 1, DBG_BANK = 2, DBG_MEM = 3, DBG_HIST = 4, DBG_XFER = 5, DBG_INFO = 6 };   /* DBG_OP_GET: p1 */
-enum { DBG_PATH = 1, DBG_TEXT = 2, DBG_WDATA = 0x21 };    /* DBG_OP_PUT: p1 */
+enum { DBG_PATH = 1, DBG_TEXT = 2, DBG_DSP_PAR = 3, DBG_WDATA = 0x21 };    /* DBG_OP_PUT: p1 */
 enum { DBG_J_IDLE, DBG_J_QUEUED, DBG_J_RUNNING, DBG_J_DONE, DBG_J_FAILED };   /* job states (STATUS p1 bits 8..15) */
 enum {                                      /* job results (STATUS p2) */
     DBG_E_OK, DBG_E_PATH, DBG_E_OPEN, DBG_E_IO, DBG_E_SIZE, DBG_E_CRC, DBG_E_RENAME, DBG_E_STATE, DBG_E_TIMEOUT,

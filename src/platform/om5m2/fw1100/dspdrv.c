@@ -373,6 +373,12 @@ int drv_dsp_run(const drv_dsp_req *q, drv_dsp_res *o)
     return 0;
 }
 
+/* The mailbox is cleared by drv_dsp_init: before it, or with the service off, nothing was posted */
+int drv_dsp_pending(void)
+{
+    return state != ST_OFF && dsp_busy(MB);
+}
+
 #ifdef OMK_EMU
 /* An emulator build alone, never a camera: the emulator runs CPU 0 alone, so the word's change on CPU 1 never runs. Our
  * setter goes into job 13's word past the cache from CPU 0 and is taken as set, so that a post runs up to the firmware's

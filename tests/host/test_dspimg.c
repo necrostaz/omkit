@@ -361,6 +361,124 @@ static void test_load(void)
     mem_free(blk);
 }
 
+/* The debug bench (dsp_bench): the pattern, the relocation, its refusals, the buffer and parameters it hands the driver,
+ * its blocks kept while a request is pending and freed after */
+extern int host_dsp_run_rc, host_dsp_runs, host_dsp_pending;
+extern u32 host_dsp_outcome;
+extern drv_dsp_req host_dsp_last;
+
+static u32 rd32le(const u8 *p)
+{
+    return p[0] | (u32)p[1] << 8 | (u32)p[2] << 16 | (u32)p[3] << 24;
+}
+
+static void test_bench(void)
+{
+    static const shape K3 = {15, 8, 0x1600, 0, 0, 4, 0x1f00};
+    u8 par[12] = {0, 0, 0, 0, 0, 8, 0, 0, 7, 0, 0, 0}, keep[12];
+    dsp_bench_req b;
+    dsp_bench_out x;
+    drv_dsp_res o;
+    const u8 *buf, *pb;
+    u32 size, i, bad;
+    int k;
+
+    CHECK(dsp_pattern(0, 0) == 0 && dsp_pattern(0x100, 0) == 0x9d && dsp_pattern(1, 1) == (1 ^ 0x5b) &&
+          dsp_pattern(0x3ff05, 0x29) == ((0x05 ^ (0x3ff * 0x9d & 0xff) ^ (0x29 * 0x5b & 0xff)) & 0xff));
+    memcpy(keep, par, sizeof(par));
+    CHECK(dsp_relocate(par, 12, 1u << 3, 0x1000) == -1 && !memcmp(par, keep, 12));   /* word 3 past 12 bytes */
+    CHECK(dsp_relocate(par, 10, 1, 0x1000) == -1 && !memcmp(par, keep, 12));
+    CHECK(dsp_relocate(par, 12, 3, 0xa3500000u) == 0 && rd32le(par) == 0xa3500000u && rd32le(par + 4) == 0xa3500800u &&
+          rd32le(par + 8) == 7);
+    CHECK(dsp_relocate(par, 12, 0, 0x1000) == 0 && rd32le(par) == 0xa3500000u);
+    memcpy(par, keep, sizeof(par));
+
+    size = build(img, &K3);
+    CHECK(put_file("K3.DSP", img, size) == 0);
+    memset(&b, 0, sizeof(b));
+    b.path = "K3.DSP";
+    b.par = par;
+    b.par_len = 8;
+    b.buf_bytes = 0x1000;
+    b.fill = DSP_FILL_PATTERN;
+    b.seed = 0x29;
+    b.reloc = 3;
+    b.wait_ms = 100;
+    /* refusals: nothing reaches the driver */
+    host_dsp_runs = 0;
+    b.buf_bytes = 100;
+    CHECK(dsp_bench(&b, &o, &x) == -9);
+    b.buf_bytes = DSP_BUF_MAX + 64;
+    CHECK(dsp_bench(&b, &o, &x) == -9);
+    b.buf_bytes = 0x1000;
+    b.fill = 2;
+    CHECK(dsp_bench(&b, &o, &x) == -9);
+    b.fill = DSP_FILL_PATTERN;
+    b.seed = 256;
+    CHECK(dsp_bench(&b, &o, &x) == -9);
+    b.seed = 0x29;
+    b.buf_bytes = 0;
+    CHECK(dsp_bench(&b, &o, &x) == -9);     /* a relocation without a buffer */
+    b.buf_bytes = 0x1000;
+    b.par_len = 4;
+    CHECK(dsp_bench(&b, &o, &x) == -8);     /* not the image's 8 bytes */
+    b.par_len = 12;
+    CHECK(dsp_bench(&b, &o, &x) == -8);
+    b.par_len = 8;
+    b.reloc = 1u << 2;
+    CHECK(dsp_bench(&b, &o, &x) == -8);     /* word 2 past the 8 bytes */
+    b.reloc = 3;
+    b.path = 0;
+    CHECK(dsp_bench(&b, &o, &x) == -9);     /* the safe program takes no buffer */
+    b.buf_bytes = 0;
+    b.reloc = 0;
+    CHECK(dsp_bench(&b, &o, &x) == -8);     /* ... nor parameters */
+    CHECK(host_dsp_runs == 0);
+
+    /* posted: the request the driver gets, the buffer's fill, the parameters relocated */
+    b.path = "K3.DSP";
+    b.buf_bytes = 0x1000;
+    b.reloc = 3;
+    host_dsp_run_rc = 0;
+    host_dsp_outcome = DRV_DSP_OK;
+    host_dsp_pending = 0;
+    CHECK(dsp_bench(&b, &o, &x) == 0 && host_dsp_runs == 1);
+    buf = x.buf;
+    pb = x.par;
+    CHECK(buf && !((uptr)buf & 63) && x.buf_bytes == 0x1000 && pb && !((uptr)pb & 63) && x.par_bytes == 8);
+    for (i = bad = 0; buf && i < 0x1000; i++)
+        bad += buf[i] != dsp_pattern(i, 0x29);
+    CHECK(bad == 0);
+    CHECK(pb && rd32le(pb) == (u32)(uptr)buf && rd32le(pb + 4) == (u32)(uptr)buf + 0x800);
+    CHECK(!memcmp(par, keep, 8));           /* the computer's bytes are not changed: the block is a copy */
+    CHECK(host_dsp_last.par == (u32)(uptr)pb && host_dsp_last.par_bytes == 8 && host_dsp_last.par_local == 0x1600 &&
+          host_dsp_last.res_local == 0x1f00 && host_dsp_last.res_words == 1 && !(host_dsp_last.prog & 63) &&
+          host_dsp_last.wait_ms == 100);
+    /* a byte fill */
+    b.fill = DSP_FILL_BYTE;
+    b.seed = 0xee;
+    CHECK(dsp_bench(&b, &o, &x) == 0);
+    buf = x.buf;
+    CHECK(buf && buf[0] == 0xee && buf[0xfff] == 0xee);
+    /* a request pending: the next probe is refused, the blocks stay as they are */
+    host_dsp_pending = 1;
+    k = host_dsp_runs;
+    CHECK(dsp_bench(&b, &o, &x) == -7 && host_dsp_runs == k && !x.buf);
+    CHECK(buf[0] == 0xee && buf[0x800] == 0xee);
+    host_dsp_pending = 0;
+    /* the driver refuses (not posted): the blocks go at once; answered: they go at the next probe. 40 of the largest
+     * buffer in a row would not fit if one were kept */
+    b.buf_bytes = DSP_BUF_MAX;
+    b.fill = DSP_FILL_PATTERN;
+    host_dsp_run_rc = -4;
+    for (k = 0; k < 40; k++)
+        CHECK(dsp_bench(&b, &o, &x) == -4 && !x.buf);
+    host_dsp_run_rc = 0;
+    for (k = 0; k < 40; k++)
+        CHECK(dsp_bench(&b, &o, &x) == 0 && x.buf);
+    host_dsp_run_rc = -2;
+}
+
 /* The start and the power steps: the driver's init once a start; the stock setter given back only by a started service */
 static void test_start(void)
 {
@@ -414,6 +532,7 @@ int main(int argc, char **argv)
     mem_init();
     log_setup(0, OMK_LOG_DEBUG);
     test_load();
+    test_bench();
     test_off();                             /* before the start: dsp_start runs once a boot, its state stays */
     test_start();
 #endif

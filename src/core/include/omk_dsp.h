@@ -74,6 +74,45 @@ int dsp_image_load(const char *path, dsp_image *im, void **block);
 void dsp_start(void);                       /* core task, at start: the driver's mailbox, event and safe program */
 int dsp_ready(void);                        /* 1 - started */
 void dsp_power(u32 state);                  /* core task, at a sleep or the power-off: the stock setter back */
+
+/* The debug bench (DBG_DSP over USB, and an emulator build's probe): one request of an image with parameters from the
+ * computer and a data buffer in the arena, as a driver's test bench of a DMA engine does it.
+ * - The parameters are the image's param_bytes exactly; the setter copies them into the window at param_local.
+ * - The buffer (64-aligned at both ends, uncached, as every block of the arena) is filled before the post: with a byte,
+ *   or with the pattern dsp_pattern(i, seed), which the computer computes too. Its address is added to the parameter
+ *   words named by reloc (bit i - word i): a relocation, so the computer gives offsets in the buffer and the program
+ *   finds the buffer whatever block the arena gives; an offset may also change the address's form (+0x80000000 turns
+ *   0xa... into 0x2...), which is how the bench asks which form the engine takes.
+ * - The image, the parameters and the buffer stay after the answer, the buffer for the computer to read (GET MEM), until
+ *   the next probe; while a request has no answer (one given up) they stay, and no new probe is posted.
+ * Codes: 0 posted (o has the outcome; x where the blocks are), -7 a request pending, -8 the parameters (not the image's
+ * size, given to the safe program, a relocated word past them), -9 the buffer (its size, fill or seed, a relocation
+ * without one, one for the safe program), -10 no memory; the image's load's (dsp_image_load) and the driver's
+ * (drv_dsp_run) codes as they are. Core task only */
+struct drv_dsp_res_s;                       /* drv_dsp_res (omk_drv.h) */
+#define DSP_BUF_MAX 0x40000u                /* the buffer: at most 256 KB */
+#define DSP_BUF_ALIGN 64                    /* its size: whole lines of 64 bytes (MEM_LINES) */
+#define DSP_PAR_MAX DSP_IMG_WIN_WRITE       /* the parameters: at most what the setter writes into the window */
+enum { DSP_FILL_BYTE, DSP_FILL_PATTERN };
+typedef struct {
+    const char *path;                       /* the image's full path on the card; 0 - the safe program */
+    const u8 *par;                          /* the parameters, par_len bytes (0 - none) */
+    u32 par_len;
+    u32 buf_bytes;                          /* the buffer: 0 - none */
+    u32 fill, seed;                         /* DSP_FILL_*; the byte or the pattern's seed, 0..255 */
+    u32 reloc;                              /* the parameter words the buffer's address is added to */
+    u32 slot, wait_ms;                      /* as drv_dsp_req */
+    u32 probe;                              /* the probe's number in the log (the crumb before the post) */
+} dsp_bench_req;
+typedef struct {
+    u8 *buf;                                /* the buffer kept (0 - none) */
+    u32 buf_bytes;
+    u8 *par;                                /* the parameters' block, relocated (0 - none) */
+    u32 par_bytes;
+} dsp_bench_out;
+u8 dsp_pattern(u32 i, u32 seed);            /* byte i of the pattern: (i & 0xff) ^ ((i >> 8) * 0x9d & 0xff) ^ (seed * 0x5b & 0xff) */
+int dsp_relocate(u8 *par, u32 len, u32 reloc, u32 base);   /* 0, or -1 (a word past len, len not in words): nothing changed */
+int dsp_bench(const dsp_bench_req *b, struct drv_dsp_res_s *o, dsp_bench_out *x);
 #else
 #define dsp_start() ((void)0)
 #define dsp_ready() 0

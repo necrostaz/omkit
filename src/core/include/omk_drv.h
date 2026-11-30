@@ -569,7 +569,7 @@ typedef struct {
     u32 slot;                               /* the engine's slot, 0 or 1 */
     u32 wait_ms;                            /* our deadline: the engine's 100 ms and the slot's queue */
 } drv_dsp_req;
-typedef struct {
+typedef struct drv_dsp_res_s {              /* tagged: omk_dsp.h names it without this header */
     u32 outcome;                            /* DRV_DSP_* */
     u32 result;                             /* the firmware's result */
     u32 rejected;                           /* the setter's reason (DSP_REJ_*) */
@@ -586,6 +586,7 @@ int drv_dsp_init(void);
 int drv_dsp_install(void);
 int drv_dsp_restore(void);
 int drv_dsp_run(const drv_dsp_req *q, drv_dsp_res *o);
+int drv_dsp_pending(void);                  /* 1 - a posted request has no answer yet (one given up too): its blocks stay */
 #ifdef OMK_EMU
 int drv_dsp_emu_set(void);                   /* an emulator build alone: the table word from CPU 0, no check on CPU 1 */
 #endif
