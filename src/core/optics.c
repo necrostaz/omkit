@@ -136,6 +136,7 @@
  * RAM log (dbg_event): a mark, the watched tasks' states and the window of snapshots after it. */
 #include "omk_core.h"
 #include "omk_debug.h"
+#include "omk_dsp.h"
 #include "omk_isp.h"
 #include "omk_log.h"
 #include "omk_look.h"
@@ -152,6 +153,17 @@
 #define SCHED_MAX 24                        /* entries of [optics] schedule */
 #define LOOP_MAX 100000000u                 /* iterations of a schedule's loop: ~2 s at ~10 ns an instruction */
 #define SLEEP_MAX 2000                      /* ms of a schedule's sleep (the step gives up on the worker after 10 s) */
+#ifdef OMK_DEBUG
+/* The probe of the image engine ([optics] dsp_probe; opticsdrv.c's dspprobe.h has the program's side) */
+#define DSP_PROBE_FILE "K4F.DSP"            /* OMKIT\DSP: the program that adds a band of the picture's rows up */
+#define DSP_ROWS 16                         /* rows of the band by default: ~0.3 ms of the engine, ~15 ms of the CPU's sums
+                                               past the cache */
+#define DSP_ROWS_MAX 256                    /* the program's limit */
+#define DSP_COPY_ROWS_MAX 64                /* copy: the arena's block, 64 x 10368 bytes = 648 KiB */
+#define DSP_ROW_BYTES 10368                 /* a row of the still: 5184 pixels, 2 bytes each */
+#define DSP_WAIT_MS 200                     /* the wait for the engine's answer: one job of 100 ms (job 13's deadline) and
+                                               the slot's queue; the step waits for the worker anyway */
+#endif
 /* The layer's defaults: the field set (the cards 172-173, the halation's calibration K1 and its variant A) - what a
  * user without an [optics] section gets, and what the sample OMKIT.INI spells out (cfg.c) */
 #define OPT_EMISSION 16                     /* a blown pixel stands for 16 whites (the key `emission`, when given) */
@@ -234,6 +246,10 @@ static struct {
     u32 cached, same;                       /* the driver's counts already in b */
     u32 retry_ms;
     u32 listed, ended;                      /* the driver's counts already told to the debug service */
+    u32 dsp_mode, dsp_rows, dsp_y;          /* [optics] dsp_probe, dsp_rows, dsp_y: the probe of the image engine */
+#ifdef OMK_EMU
+    u32 dsp_emu;                            /* an emulator build: the probes on a picture of its own still to make */
+#endif
 #endif
     int on;                                 /* the driver's step is installed */
     int worker;                             /* 1 - the worker runs; -1 - it could not be made (not tried again) */
@@ -830,11 +846,30 @@ static void layer_sets(const drv_optics_layer_cfg *base)
 #endif
 
 #ifdef OMK_DEBUG
+/* [optics] dsp_probe = 0 | copy | frame, dsp_rows (1..256, copy 1..64; 16), dsp_y (the band's first row, or middle - the
+ * default): the step's probe of the image engine (opticsdrv.c, docs: config.md). The kind (DRV_OPTICS_DSP_*), 0 - none */
+static u32 dsp_keys(void)
+{
+    const char *t = cfg_str("optics", "dsp_probe", "0");
+    u32 m = str_ieq(t, "copy") ? DRV_OPTICS_DSP_COPY : str_ieq(t, "frame") ? DRV_OPTICS_DSP_FRAME : 0;
+
+    if (!m) {
+        if (!str_ieq(t, "0") && !str_ieq(t, "off"))
+            log_printf(OMK_LOG_WARN, "optics: dsp_probe = %s unknown (0, copy, frame): no probe", t);
+        return 0;
+    }
+    op.dsp_rows = (u32)opt_int("dsp_rows", DSP_ROWS, 1, m == DRV_OPTICS_DSP_COPY ? DSP_COPY_ROWS_MAX : DSP_ROWS_MAX);
+    t = cfg_str("optics", "dsp_y", "middle");
+    op.dsp_y = str_ieq(t, "middle") ? DRV_OPTICS_DSP_MIDDLE : (u32)opt_int("dsp_y", 0, 0, 65535);
+    op.dsp_mode = m;
+    return m;
+}
+
 /* Boot, after the store and before the modules: the level, the bisection and the store of level 2, the driver's step */
 void optics_setup(void)
 {
     int lv = cfg_int("optics", "probe", 0), rc, run = cfg_int("optics", "bisect", 0), layer;
-    u32 sub = DRV_OPTICS_FULL;
+    u32 sub = DRV_OPTICS_FULL, dsp;
     drv_optics_layer_cfg lc;
 
     if (lv < 0 || lv > LEVEL_MAX) {
@@ -842,10 +877,12 @@ void optics_setup(void)
         lv = 0;
     }
     layer = layer_cfg(&lc, cfg_str("optics", "schedule", ""));
-    if (!lv && !layer)
+    dsp = dsp_keys();
+    if (!lv && !layer && !dsp)
         return;
     if (!lv)
-        sub = DRV_OPTICS_L4;
+        sub = layer ? DRV_OPTICS_L4 : DRV_OPTICS_A;    /* the probe of the engine alone: substage A, the step waits for
+                                                          the development's pass and hands the band to the worker */
     op.level = (u32)lv;
     op.worker_test = (u32)cfg_int("optics", "worker_test", 0);
     crumbs();
@@ -880,8 +917,10 @@ void optics_setup(void)
         if (rc) {
             log_printf(OMK_LOG_ERROR, "optics: the layer not set up, code %d%s: no Bloom and Halation", rc, rc >= 30 &&
                        rc < 158 ? " (a CPU kernel of the layer does not give what plain C gives)" : "");
-            if (!lv)
+            if (!lv && !dsp)
                 return;
+            if (!lv)
+                sub = DRV_OPTICS_A;
         } else {
             layer_sets(&lc);
             op.layer = 1;
@@ -898,6 +937,61 @@ void optics_setup(void)
     log_printf(OMK_LOG_INFO, "optics: probe level %u: a step in the look's stills on the mask route%s; the stills get %s",
                op.level, lv <= 1 ? "" : lv == 2 ? (op.can_arm ? ", cached read one job an arming" : ", cached read off") :
                ", stripes in the picture", drv_optics_sub_name(sub));
+    if (dsp)
+        log_printf(OMK_LOG_INFO, "optics: dsp probe %s: %u rows from row %d (-1: the middle) of the stills' picture, one "
+                   "request a still (the image %s after the DSP service starts)", dsp == DRV_OPTICS_DSP_COPY ? "copy" :
+                   "frame", op.dsp_rows, (int)op.dsp_y, DSP_PROBE_FILE);
+}
+
+/* Boot, after the DSP service's start (core task): the probe's image and blocks, kept for good, to the driver; the
+ * setter of job 13 put in place now, not at the first still. On any failure the probe is off - and the step too when
+ * nothing else wanted it */
+void optics_dsp_setup(void)
+{
+    dsp_probe_blocks b;
+    drv_optics_dsp_cfg c;
+    int rc;
+
+    if (!op.dsp_mode || !op.on)
+        return;
+    rc = dsp_probe_load(DSP_PROBE_FILE, 12, 16, op.dsp_mode == DRV_OPTICS_DSP_COPY ? op.dsp_rows * DSP_ROW_BYTES : 0, &b);
+    if (!rc) {
+        mem_set(&c, 0, sizeof(c));
+        c.mode = op.dsp_mode;
+        c.rows = op.dsp_rows;
+        c.y = op.dsp_y;
+        c.prog = b.prog;
+        c.cst = b.cst;
+        c.cst_bytes = b.cst_bytes;
+        c.cst_local = b.cst_local;
+        c.par = b.par;
+        c.par_local = b.par_local;
+        c.res_local = b.res_local;
+        c.copy = b.copy;
+        c.copy_bytes = b.copy ? op.dsp_rows * DSP_ROW_BYTES : 0;
+        c.wait_ms = DSP_WAIT_MS;
+        rc = drv_optics_dsp(&c);
+        if (rc)
+            log_printf(OMK_LOG_ERROR, "optics: dsp probe: the driver refused its settings, code %d", rc);
+    }
+    if (rc) {
+        op.dsp_mode = 0;
+        log_printf(OMK_LOG_WARN, "optics: dsp probe off (code %d)%s", rc, !op.level && !op.layer ?
+                   ": the stills get no step of ours" : "");
+        if (!op.level && !op.layer) {
+            drv_optics_sub(DRV_OPTICS_N);
+            op.on = 0;
+        }
+        return;                             /* the blocks of a load that went well stay: nothing posted, a few KB */
+    }
+#ifdef OMK_EMU
+    rc = drv_dsp_emu_set();                 /* the emulator runs CPU 0 alone: the word from CPU 0 (dspdrv.c) */
+    op.dsp_emu = 2;                         /* the first given up (no engine), the second skipped while it is pending */
+#else
+    rc = drv_dsp_install();
+#endif
+    log_printf(rc ? OMK_LOG_WARN : OMK_LOG_INFO, "optics: dsp probe on: job 13's setter %s (%d); the engine's answer "
+               "waited for %u ms", rc ? "NOT in place" : "in place", rc, DSP_WAIT_MS);
 }
 #else
 /* The keys of [optics] a release build reads; any other one there is a debug build's (or a slip of the pen): one
@@ -1274,6 +1368,15 @@ void optics_service(u32 now)
     }
     if (!op.worker && !busy && (!bis.b.run || bis.b.index == BIS_DONE))
         opt_worker();                       /* without a bisection the stills get the level's work: it needs the worker */
+#ifdef OMK_EMU
+    if (op.dsp_emu && op.worker > 0 && !busy) {
+        op.dsp_emu--;
+        log_printf(OMK_LOG_INFO, "optics: dsp probe: emu: a picture of the arena handed as a still's (%d)",
+                   drv_optics_dsp_emu());
+        drv_optics_service(&st);            /* its report now: the emulator may end the session soon after a post */
+        log_flush();
+    }
+#endif
     if (op.can_arm && (!bis.b.run || bis.b.index == BIS_DONE))
         opt_arm(&st, now, busy);
 }

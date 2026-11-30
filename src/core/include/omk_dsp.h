@@ -75,6 +75,18 @@ void dsp_start(void);                       /* core task, at start: the driver's
 int dsp_ready(void);                        /* 1 - started */
 void dsp_power(u32 state);                  /* core task, at a sleep or the power-off: the stock setter back */
 
+/* The optics step's probe of the image engine ([optics] dsp_probe; opticsdrv.c's drv_optics_dsp): the image
+ * OMKIT\DSP\<name>, which must take par_bytes of parameters and give at least res_bytes of result, and the blocks of its
+ * parameters and (copy_bytes > 0) of the band's copy - loaded at start and kept for good: a request given up may still
+ * read them. 0 and *p, or <0 (the reason in the log): -2 the service not started, -8 the image's parameters or result
+ * not the probe's, -10 no memory; the image's load's codes as they are. Core task only */
+typedef struct {
+    u32 prog, cst, cst_bytes, cst_local;    /* the program's rows and constants */
+    u32 par, par_local, res_local;          /* the parameters' block (64-aligned) and their place in the window; the result's */
+    u32 copy;                               /* the copy's block, 0 - none */
+} dsp_probe_blocks;
+int dsp_probe_load(const char *name, u32 par_bytes, u32 res_bytes, u32 copy_bytes, dsp_probe_blocks *p);
+
 /* The debug bench (DBG_DSP over USB, and an emulator build's probe): one request of an image with parameters from the
  * computer and a data buffer in the arena, as a driver's test bench of a DMA engine does it.
  * - The parameters are the image's param_bytes exactly; the setter copies them into the window at param_local.

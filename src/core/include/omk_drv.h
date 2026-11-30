@@ -384,6 +384,33 @@ int drv_optics_worker(u32 *tid);
 int drv_optics_worker_test(u32 *us, u32 *work, u32 *state);
 const char *drv_optics_sub_name(u32 sub);
 const char *drv_optics_phase(u32 phase);
+#ifdef OMK_DEBUG
+/* The step's probe of the image engine on the still's picture (a debug build's; opticsdrv.c, dspprobe.h): in every job
+ * of ours the step hands a band of rows of the picture 0x1000 to the worker task before the layer; the worker adds the
+ * band's bytes up on the CPU, posts the program (the DSP service, drv_dsp_run) - which reads a copy of the band in the
+ * arena (COPY) or the picture by its bus address (FRAME) - and the job's record in the ring gets both sums and the
+ * verdict. drv_optics_dsp - core task, after drv_optics_install, before the jobs get it: the settings and the blocks
+ * (the arena's, uncached, kept for good: a request given up may still read them). 0, or -1 no step installed, -2 a bad
+ * setting */
+#define DRV_OPTICS_DSP_COPY 1
+#define DRV_OPTICS_DSP_FRAME 2
+#define DRV_OPTICS_DSP_MIDDLE 0xffffffffu  /* y: the picture's middle */
+typedef struct {
+    u32 mode;                               /* DRV_OPTICS_DSP_* */
+    u32 rows, y;                            /* the band: 1..256 rows (COPY: 1..64) from row y */
+    u32 prog, cst, cst_bytes, cst_local;    /* the program's rows and constants (the image's, dsp_image) */
+    u32 par, par_local;                     /* the parameters' block (12 bytes, 64-aligned) and their place in the window */
+    u32 res_local;                          /* the result's place in the window (4 words) */
+    u32 copy, copy_bytes;                   /* COPY: the block the band is copied into, rows x 10368 bytes */
+    u32 wait_ms;                            /* the wait for the engine's answer */
+} drv_optics_dsp_cfg;
+int drv_optics_dsp(const drv_optics_dsp_cfg *c);
+#ifdef OMK_EMU
+/* An emulator build alone (the emulator runs no still's development, so no step of ours): the step's hand-over and the
+ * worker's probe on a picture of `rows` + 8 rows made in the arena, its record into the ring as a job's. 0, or -1 */
+int drv_optics_dsp_emu(void);
+#endif
+#endif
 /* The image memory allocator in its large layout (mode 1, as for the ART filters) or not: the allocator setup hook
  * (platform pictprof.c) installed if needed; a change asks the GUI task for a picture mode rebuild (at the next UI read of
  * 111 or write). 0, or a code. drv_alloc_mode: the mode now (any task, any CPU) */
@@ -556,7 +583,7 @@ int drv_ok_key(int down);                   /* the OK key, by the keys' own path
 /* The DSP service (platform dspdrv.c; a debug build alone until an effect needs it): our programs on the image engine as
  * job 13 of the firmware's engine harness. All calls from a task of CPU 0; negative codes: -1 not CPU 0, -2 not ready,
  * -3 the table word's change failed, -4 a bad request, -5 the service broken at start, -6 job 13's setter not the stock
- * stub, -7 the last request has no answer yet.
+ * stub, -7 the last request has no answer yet, or another task of CPU 0 is inside the service (one caller at a time).
  * drv_dsp_init - once: the mailbox, the event, the safe program; drv_dsp_install - our setter in place (drv_dsp_run does
  * it too); drv_dsp_restore - the stock setter back, before a sleep or the power off; drv_dsp_run - post one request and
  * wait for it. Every address is the arena's, uncached; prog at a 64-byte boundary */

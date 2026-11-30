@@ -164,6 +164,55 @@ int dsp_image_load(const char *path, dsp_image *im, void **block)
     return 0;
 }
 
+/* ---- the optics step's probe (K4F.DSP; opticsdrv.c) ---- */
+
+int dsp_probe_load(const char *name, u32 par_bytes, u32 res_bytes, u32 copy_bytes, dsp_probe_blocks *p)
+{
+    char path[OMK_PATH_MAX];
+    dsp_image im;
+    void *img;
+    u8 *par, *cp = 0;
+    int rc;
+
+    mem_set(p, 0, sizeof(*p));
+    if (!started) {
+        log_printf(OMK_LOG_WARN, "dsp: %s: the service not started: no probe", name);
+        return -2;
+    }
+    if (omk_path(path, "DSP", name))
+        return -1;
+    rc = dsp_image_load(path, &im, &img);
+    if (rc)
+        return rc;
+    if (im.h.param_bytes != par_bytes || im.h.result_bytes < res_bytes) {
+        mem_free(img);
+        log_printf(OMK_LOG_WARN, "dsp: %s: parameters %u bytes and result %u, the probe wants %u and %u: no probe", name,
+                   im.h.param_bytes, im.h.result_bytes, par_bytes, res_bytes);
+        return -8;
+    }
+    par = engine_block(par_bytes);
+    if (copy_bytes)
+        cp = engine_block(copy_bytes);
+    if (!par || (copy_bytes && !cp)) {
+        mem_free(img);
+        mem_free(par);
+        mem_free(cp);
+        log_printf(OMK_LOG_WARN, "dsp: %s: no memory for the parameters and a copy of %u bytes: no probe", name, copy_bytes);
+        return -10;
+    }
+    p->prog = (u32)(uptr)im.rows;
+    p->cst = (u32)(uptr)im.consts;
+    p->cst_bytes = im.h.const_bytes;
+    p->cst_local = im.h.const_local;
+    p->par = (u32)(uptr)par;
+    p->par_local = im.h.param_local;
+    p->res_local = im.h.result_local;
+    p->copy = (u32)(uptr)cp;
+    log_printf(OMK_LOG_INFO, "dsp: %s kept for the optics probe: program %08x, parameters %08x, copy %08x (%u bytes)",
+               name, p->prog, p->par, p->copy, copy_bytes);
+    return 0;
+}
+
 /* ---- the debug bench ---- */
 
 static void *held_img, *held_par, *held_buf;    /* the last posted probe's blocks: the engine's, then the computer's */

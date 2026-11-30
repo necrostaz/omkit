@@ -344,6 +344,7 @@ void core_main(void)
     optics_setup();                         /* [optics] probe: the step's block from the arena, before the modules too */
     dbg_start();                            /* its buffers too; the run before; the USB operations */
     dsp_start();                            /* debug build: the DSP service's mailbox, event and safe program */
+    optics_dsp_setup();                     /* debug build: [optics] dsp_probe - its image and blocks, after the service */
 #ifdef OMK_EMU
     {
         /* OMK_EMU: a build for running core in an emulator, never for a camera - a check of the thunks to the

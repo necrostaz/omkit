@@ -144,6 +144,9 @@
 #include "optprobe.h"
 #include "optwork.h"
 #include "optlayer.h"
+#ifdef OMK_DEBUG
+#include "dspprobe.h"
+#endif
 
 #define CPUS 3
 #define H_REQ 8                             /* P+4: the record's request C (0x6041e8dc) */
@@ -345,7 +348,28 @@ typedef struct {
     u32 lanes[1 + 4 * OL_LANES];            /* L1: ol_lanes_t */
     u32 blend_set;                          /* the blend hook made the blend additive (any CPU; after the report: the
                                                blend's pass comes after the step - the service's count is the one logged) */
+#ifdef OMK_DEBUG
+    /* The probe of the image engine (dspprobe.h): the step fills the band, the worker the rest */
+    u32 dp_state;                           /* DPR_*: no probe in this job, handed to the worker, done */
+    u32 dp_mode, dp_y, dp_rows;             /* DP_COPY / DP_FRAME; the band */
+    u32 dp_bus, dp_step, dp_span;           /* the band's first row (bus), the picture's row step, bytes to its end */
+    u32 dp_skip, dp_detail;                 /* DPS_*: why not posted, a value with it */
+    u32 dp_src;                             /* the address the engine was given (the copy or the picture) */
+    u32 dp_cpu[3];                          /* the CPU's sums: A, B, vectors */
+    u32 dp_res[DP_RES_WORDS];               /* the engine's result: the mark, A, B, vectors */
+    u32 dp_out, dp_result, dp_rejected, dp_seq, dp_verdict;     /* the driver's outcome, result, setter; DPV_* */
+    u32 dp_cpu_us, dp_start_us, dp_done_us, dp_waited_us, dp_us;    /* the sums (and the copy); since the post: the
+                                               setter, the callback, the end of the wait; the worker's whole probe */
+    u32 dp_wait, dp_wstate;                 /* the step's wait for the worker, us; its OW_* */
+#endif
 } op_rec_t;
+#ifdef OMK_DEBUG
+enum { DPR_NONE, DPR_HANDED, DPR_DONE };
+typedef char op_dsp_kinds_are_the_api[DP_COPY == DRV_OPTICS_DSP_COPY && DP_FRAME == DRV_OPTICS_DSP_FRAME &&
+    DP_Y_MIDDLE == DRV_OPTICS_DSP_MIDDLE && (int)DP_RUN_OK == (int)DRV_DSP_OK &&
+    (int)DP_RUN_REJECTED == (int)DRV_DSP_REJECTED && (int)DP_RUN_LATE == (int)DRV_DSP_ENGINE_LATE &&
+    (int)DP_RUN_REFUSED == (int)DRV_DSP_FW_REFUSED && (int)DP_RUN_GIVEN_UP == (int)DRV_DSP_GIVEN_UP ? 1 : -1];
+#endif
 
 typedef struct {
     u32 level;                              /* 1..3, set before the first list */
@@ -391,6 +415,10 @@ typedef struct {
     u32 wbuf, wsize;                        /* the worker's buffer: its cached address, bytes */
     u32 fallbacks, blends[CPUS][2];         /* jobs whose chain was left out; blends made additive by the hook, by case */
     op_rec_t ring[RING];
+#ifdef OMK_DEBUG
+    drv_optics_dsp_cfg dsp;                 /* the probe of the image engine (core: drv_optics_dsp; mode 0 - none) */
+    dp_state_t dps;                         /* ... its state: the worker's alone */
+#endif
 } op_t;
 
 typedef struct {
@@ -512,6 +540,11 @@ static void op_layer_step(volatile op_t *o, volatile op_rec_t *r, u8 *h, u32 wai
 static void op_fallback(volatile op_t *o, volatile op_rec_t *r, u8 *h, u32 k);
 static void op_layer_work(volatile op_t *o, volatile op_rec_t *r, pace_t *p);
 static const volatile drv_optics_layer_cfg *op_cfg(volatile op_t *o, u32 set);
+static int op_second(const u8 *h);
+#ifdef OMK_DEBUG
+static void op_dsp_step(volatile op_t *o, volatile op_rec_t *r, u8 *h, u32 wait_rc);
+static void op_dsp_work(volatile op_t *o, volatile op_rec_t *r);
+#endif
 
 #ifdef OMK_DEBUG
 /* The empty loop: n iterations of 2 instructions */
@@ -812,6 +845,11 @@ void drv_optics_worker_main(void)
         }
         row = 0;
         op_wphase(WP_WORKING);
+#ifdef OMK_DEBUG                            /* the probe of the image engine, handed before the layer's work */
+        if (!o->ch.abandon && ((volatile op_rec_t *)o->w_rec)->dp_state == DPR_HANDED)
+            op_dsp_work(o, (volatile op_rec_t *)o->w_rec);
+        else
+#endif
         if (!o->ch.abandon)
             op_work(o, (volatile op_rec_t *)o->w_rec);
         ow_answer((ow_chan_t *)&o->ch, seq);    /* after its last access to the picture */
@@ -1224,6 +1262,164 @@ static void op_unmap(volatile op_rec_t *r, u32 win)
     if (win && !drv_fw_win_unmap(win))
         r->unmaps_bad++;
 }
+
+#ifdef OMK_DEBUG
+/* ---- The probe of the image engine (dspprobe.h; a debug build's) ------------------------------------------------ */
+
+/* The band of the picture in slot s checked and put into r; 1 - hand it to the worker, 0 - skipped (r->dp_skip) */
+static int op_dsp_prep(volatile op_t *o, volatile op_rec_t *r, const u8 *s)
+{
+    dp_pic_t p;
+    u32 y0, bus, span, e;
+
+    p.fmt = *(const u16 *)(s + SL_FORMAT);
+    p.pitch = *(const u16 *)(s + SL_PITCH);
+    p.w = *(const u16 *)(s + SL_W);
+    p.h = *(const u16 *)(s + SL_H);
+    p.bus = *(const u32 *)(s + SL_BUS);
+    p.alloc = *(const u32 *)(s + SL_ALLOC);
+    p.len = *(const u32 *)(s + SL_LEN);
+    e = dp_band(&p, o->dsp.y, o->dsp.rows, &y0, &bus, &span);
+    if (e) {
+        r->dp_skip = e;
+        r->dp_detail = e == DPS_FORMAT ? p.fmt : e == DPS_WIDTH ? p.w | p.pitch << 16 : e == DPS_ROWS ? p.h : p.bus;
+        return 0;
+    }
+    r->dp_y = y0;
+    r->dp_bus = bus;
+    r->dp_step = 2 * p.pitch;
+    r->dp_span = span;
+    r->dp_state = DPR_HANDED;
+    return 1;
+}
+
+/* The step's side (the job task, after the wait for the development's pass): the band to the worker, whose answer the
+ * step waits for as for the layer (op_delegate: the job's cancel, late, abandon). Whatever the delegation leaves in the
+ * job's own words (err, the worker's state and wait) is the probe's, so it moves into the probe's words */
+static void op_dsp_step(volatile op_t *o, volatile op_rec_t *r, u8 *h, u32 wait_rc)
+{
+    u32 i;
+
+    r->dp_mode = o->dsp.mode;
+    r->dp_rows = o->dsp.rows;
+    r->dp_y = o->dsp.y;
+    r->dp_state = DPR_DONE;
+    if (wait_rc) {
+        r->dp_skip = DPS_WAIT;
+        r->dp_detail = wait_rc;
+        return;
+    }
+    if (r->task != TASK_REC_IMAGE || drv_cpu()) {
+        r->dp_skip = DPS_TASK;
+        r->dp_detail = r->task | drv_cpu() << 16;
+        return;
+    }
+    if (op_second(h)) {
+        r->dp_skip = DPS_SECOND;
+        return;
+    }
+    i = drv_fw_job_buf(h, BUF_FRAME) & 0xffff;
+    if (i >= SLOTS) {
+        r->dp_skip = DPS_NOBUF;
+        r->dp_detail = i;
+        return;
+    }
+    if (!op_dsp_prep(o, r, h + H_SLOTS + SLOT_SIZE * i))
+        return;
+    op_low(r);
+    op_delegate(o, r, h);
+    if (r->err) {                           /* no worker, or busy with a job given up: not handed */
+        r->dp_skip = DPS_WORKER;
+        r->dp_detail = r->err;
+    } else if (r->dp_state == DPR_HANDED) { /* given up by the step (10 s): the worker never began */
+        r->dp_skip = DPS_JOB;
+        r->dp_detail = r->w_state;
+    }
+    r->dp_state = DPR_DONE;
+    r->dp_wait = r->w_wait;
+    r->dp_wstate = r->w_state;
+    r->err = r->detail = 0;
+    r->w_state = r->w_wait = 0;
+}
+
+/* The worker's side (CPU 0, priority 56): the CPU's sums of the band through the window (and the copy into the arena),
+ * the window released, the parameters, the request with its wait, the verdict into the record. The stop words are
+ * looked at between the rows: after the job's stop the band is not touched again and nothing is posted */
+static void op_dsp_work(volatile op_t *o, volatile op_rec_t *r)
+{
+    volatile drv_optics_dsp_cfg *c = &o->dsp;
+    dp_sums_t cs = {0, 0, 0};
+    drv_dsp_req q;
+    drv_dsp_res res;
+    pace_t p;
+    volatile u32 *cp = 0;
+    u32 base, win, i, rows = r->dp_rows, t0 = drv_ticks(), res_w[DP_RES_WORDS];
+    int rc;
+
+    r->dp_state = DPR_DONE;
+    r->dp_skip = dp_gate((dp_state_t *)&o->dps, drv_dsp_pending());
+    if (r->dp_skip)
+        goto out;
+    p.t0 = p.ty = t0;
+    p.slept = p.yields = 0;
+    p.budget = PACE_NONE;                   /* bounded by the band (<= 256 rows); the stop words end it */
+    p.stop = &o->ch.stop;
+    base = op_map(r, r->dp_bus, r->dp_span, &win);
+    if (!base) {
+        r->dp_skip = DPS_MAP;
+        r->dp_detail = r->err << 24 | (r->detail & 0xffffff);
+        r->err = r->detail = 0;
+        goto out;
+    }
+    if (c->mode == DP_COPY)
+        cp = (volatile u32 *)c->copy;
+    for (i = 0; i < rows && !op_pace(&p); i++)
+        dp_row(&cs, (const volatile u32 *)(base + i * r->dp_step), cp ? cp + i * (DP_ROW / 4) : 0);
+    op_unmap(r, win);
+    r->dp_cpu_us = drv_ticks_since(t0) - p.slept;
+    r->dp_cpu[0] = cs.a;
+    r->dp_cpu[1] = cs.b;
+    r->dp_cpu[2] = cs.n;
+    if (i < rows) {
+        r->dp_skip = DPS_JOB;
+        r->dp_detail = i;
+        goto out;
+    }
+    r->dp_src = cp ? c->copy : r->dp_bus;
+    dp_par((volatile u32 *)c->par, r->dp_src, cp ? DP_ROW : r->dp_step, rows);
+    mem_set(&q, 0, sizeof(q));
+    q.prog = c->prog;
+    q.par = c->par;
+    q.par_bytes = DP_PAR_BYTES;
+    q.par_local = c->par_local;
+    q.cst = c->cst;
+    q.cst_bytes = c->cst_bytes;
+    q.cst_local = c->cst_local;
+    q.res_local = c->res_local;
+    q.res_words = DP_RES_WORDS;
+    q.slot = 0;
+    q.wait_ms = c->wait_ms;
+    mem_set(&res, 0, sizeof(res));
+    rc = drv_dsp_run(&q, &res);
+    if (rc) {                               /* not posted: -7 a request pending (the USB bench's), others the service's */
+        r->dp_skip = rc == -7 ? DPS_PENDING : DPS_DRIVER;
+        r->dp_detail = (u32)rc;
+        goto out;
+    }
+    r->dp_out = res.outcome;
+    r->dp_result = res.result;
+    r->dp_rejected = res.rejected;
+    r->dp_seq = res.seq;
+    r->dp_start_us = res.start_us;
+    r->dp_done_us = res.done_us;
+    r->dp_waited_us = res.waited_us;
+    for (i = 0; i < DP_RES_WORDS; i++)
+        res_w[i] = r->dp_res[i] = i < res.res_n ? res.res[i] : 0;
+    r->dp_verdict = dp_judge((dp_state_t *)&o->dps, res.outcome, res_w, res.res_n, &cs);
+out:
+    r->dp_us = drv_ticks_since(t0);
+}
+#endif
 
 /* The planes and tables in the work buffer (cached, CPU 0 only; ol_layout); 0 - the layer does not fit it */
 static int op_planes(volatile op_t *o, ol_t *L, u32 lw, u32 lh)
@@ -1922,6 +2118,10 @@ u32 drv_optics_step(u8 *h)
         r->step = k | n << 8;
         r->t_wait = t;
         r->wait_rc = rc;
+#ifdef OMK_DEBUG
+        if (o->dsp.mode && sub >= DRV_OPTICS_A)
+            op_dsp_step(o, r, h, rc);       /* before the layer: the picture not touched by our code yet */
+#endif
         op_probe(o, r, h, rc);
         if (norow && o->layer_on && op_chain(h, k, o->cfg.route)) {
             /* no row (W gave the job one; it was taken by another job since - a leak of rows): the step does nothing
@@ -2527,6 +2727,115 @@ int drv_optics_worker_test(u32 *us, u32 *work, u32 *state)
 #endif
 
 #ifdef OMK_DEBUG
+/* Core task, before the jobs get it: the probe's settings; mode last (the step looks at it) */
+int drv_optics_dsp(const drv_optics_dsp_cfg *c)
+{
+    volatile op_t *o = op();
+    u32 copy = c->mode == DRV_OPTICS_DSP_COPY;
+
+    if (!o)
+        return -1;
+    if ((!copy && c->mode != DRV_OPTICS_DSP_FRAME) || !c->rows || c->rows > (copy ? DP_COPY_ROWS_MAX : DP_ROWS_MAX) ||
+        !c->prog || (c->prog & 63) || !c->par || (c->par & 63) || (c->par_local & 3) || (c->res_local & 3) ||
+        !c->wait_ms || (copy && (!c->copy || (c->copy & 63) || c->copy_bytes < c->rows * DP_ROW)))
+        return -2;
+    o->dsp.rows = c->rows;
+    o->dsp.y = c->y;
+    o->dsp.prog = c->prog;
+    o->dsp.cst = c->cst;
+    o->dsp.cst_bytes = c->cst_bytes;
+    o->dsp.cst_local = c->cst_local;
+    o->dsp.par = c->par;
+    o->dsp.par_local = c->par_local;
+    o->dsp.res_local = c->res_local;
+    o->dsp.copy = copy ? c->copy : 0;
+    o->dsp.copy_bytes = copy ? c->copy_bytes : 0;
+    o->dsp.wait_ms = c->wait_ms;
+    o->dsp.mode = c->mode;
+    return 0;
+}
+#endif
+
+#ifdef OMK_EMU
+/* An emulator build alone, core task: a picture of rows + 8 rows made in the arena once (kept: a request given up may
+ * still read it), a slot of the job's form for it, the step's checks (op_dsp_prep) and its hand-over to the worker with
+ * the core's wait (no job to cancel); the record into the ring, reported as a job's. Then the blocks looked at: a COPY's
+ * block holds the band's bytes (the same band every time: after a probe skipped too), the parameters the copy's address,
+ * the step and rows - 1 */
+int drv_optics_dsp_emu(void)
+{
+    static u8 *pic;
+    volatile op_t *o = op();
+    volatile op_rec_t *r;
+    u32 slot[SLOT_SIZE / 4], hh, bytes, i, seq, st, bad = 0;
+    const volatile u32 *a, *b;
+    volatile u32 *par;
+    op_tctx_t x;
+    ow_env_t e;
+
+    if (!o || !o->dsp.mode || !o->w_tid || ow_busy((ow_chan_t *)&o->ch))
+        return -1;
+    hh = o->dsp.rows + 8;
+    bytes = hh * DP_ROW;
+    if (!pic) {
+        pic = mem_alloc_for(MEM_OWNER_CORE, bytes, MEM_LINES);
+        if (!pic)
+            return -1;
+        for (i = 0; i < bytes; i++)
+            ((volatile u8 *)pic)[i] = (u8)(i * 7 + (i >> 9));
+    }
+    mem_set(slot, 0, sizeof(slot));
+    slot[SL_BUS / 4] = (u32)pic;
+    slot[SL_FORMAT / 4] = DP_FMT | (u32)DP_WIDTH << 16;     /* +8 format, +10 pitch (u16 each, little-endian) */
+    slot[SL_W / 4] = DP_WIDTH | hh << 16;                   /* +12 width, +14 height */
+    slot[SL_ALLOC / 4] = (u32)pic;
+    slot[SL_LEN / 4] = bytes;
+    slot[SL_TYPE / 4] = BUF_FRAME;
+    st = drv_lock();
+    seq = o->jobs++;
+    drv_unlock(st);
+    r = &o->ring[seq % RING];
+    r->seq = 0;
+    for (i = 1; i < sizeof(op_rec_t) / 4; i++)
+        ((volatile u32 *)r)[i] = 0;
+    r->task = TASK_REC_IMAGE;
+    r->dp_mode = o->dsp.mode;
+    r->dp_rows = o->dsp.rows;
+    r->dp_y = o->dsp.y;
+    r->dp_state = DPR_DONE;
+    if (op_dsp_prep(o, r, (const u8 *)slot)) {
+        o->w_rec = (u32)r;
+        i = ow_post((ow_chan_t *)&o->ch);
+        x.o = o;
+        x.t0 = drv_ticks();
+        e.wait_done = op_t_wait;
+        e.cancelled = op_t_cancelled;
+        e.since = op_t_since;
+        e.note = 0;
+        e.ctx = &x;
+        drv_ev_set(o->w_flag_req);
+        r->dp_wstate = ow_wait((ow_chan_t *)&o->ch, i, &e, WORKER_WAIT_MS, WORKER_LATE_US, WORKER_GIVE_UP_US);
+        r->dp_wait = drv_ticks_since(x.t0);
+        if (r->dp_state == DPR_HANDED)
+            r->dp_skip = DPS_JOB;
+        r->dp_state = DPR_DONE;
+    }
+    r->seq = seq + 1;
+    par = (volatile u32 *)o->dsp.par;
+    if (o->dsp.mode == DP_COPY && r->dp_bus) {    /* the same band every time: the copy of the first one kept */
+        a = (const volatile u32 *)o->dsp.copy;
+        b = (const volatile u32 *)r->dp_bus;
+        for (i = 0; i < r->dp_rows * DP_ROW / 4; i++)
+            bad += a[i] != b[i];
+    }
+    log_printf(OMK_LOG_INFO, "optics: dsp probe: emu: job %u, the band from %08x, the engine given %08x: the copy %s; "
+               "parameters %08x %08x %08x", seq + 1, r->dp_bus, r->dp_src, o->dsp.mode != DP_COPY || !r->dp_bus ?
+               "none" : bad ? "BAD" : "kept", par[0], par[1], par[2]);
+    return 0;
+}
+#endif
+
+#ifdef OMK_DEBUG
 void drv_optics_arm(void)
 {
     volatile op_t *o = op();
@@ -2709,6 +3018,50 @@ static void op_auto_order(volatile op_t *o, volatile op_rec_t *r)
                "for the jobs from now on", py, pcb, pcr);
 }
 
+/* Core task: the probe of the image engine's line of a job (dspprobe.h) */
+static const char *op_dsp_skip(u32 e)
+{
+    static const char *const name[DPS_N] = {"", "the pass before failed", "not the task REC_IMAGE on CPU 0",
+                                            "the second job of a RAW+JPEG press", "no picture buffer 0x1000",
+                                            "the picture not of format 0x302", "the picture not 5184 pixels wide",
+                                            "the band not inside the picture's rows", "the band not inside the buffer",
+                                            "the band across a bank of the window", "no worker task, or it is busy",
+                                            "a request of the DSP service pending (no answer yet)",
+                                            "stopped after the engine's deadline (until a restart)", "no window",
+                                            "the job's stop during the sums", "the DSP service's code"};
+
+    return e < DPS_N ? name[e] : "?";
+}
+
+static void op_report_dsp(volatile op_rec_t *r, u32 n)
+{
+    const char *k = r->dp_mode == DP_COPY ? "copy" : "frame";
+    u32 v = r->dp_verdict, lv = v == DPV_MATCH ? OMK_LOG_INFO : OMK_LOG_WARN;
+    u32 eng = r->dp_start_us ? r->dp_done_us - r->dp_start_us : r->dp_done_us;
+
+    /* (a line of the log is cut at 192 bytes: the long ones in two) */
+    if (r->dp_state == DPR_NONE)
+        return;
+    if (r->dp_skip) {
+        log_printf(OMK_LOG_WARN, "optics: dsp probe: %s (job %u): skipped: %s, value %08x%s", k, n,
+                   op_dsp_skip(r->dp_skip), r->dp_detail, r->dp_wstate ? "; the step's wait ran out" : "");
+        return;
+    }
+    if (v == DPV_MATCH || v == DPV_MISMATCH)
+        log_printf(lv, "optics: dsp probe: %s y=%u rows=%u (job %u): cpu %08x %08x %u, dsp %08x %08x %u: %s; engine %u us, "
+                   "cpu %u us", k, r->dp_y, r->dp_rows, n, r->dp_cpu[0], r->dp_cpu[1], r->dp_cpu[2], r->dp_res[1],
+                   r->dp_res[2], r->dp_res[3], v == DPV_MATCH ? "match" : "MISMATCH", eng, r->dp_cpu_us);
+    else
+        log_printf(lv, "optics: dsp probe: %s y=%u rows=%u (job %u): cpu %08x %08x %u: %s %x%s", k, r->dp_y, r->dp_rows, n,
+                   r->dp_cpu[0], r->dp_cpu[1], r->dp_cpu[2], v == DPV_GIVEN_UP ? "GIVEN UP, pending; result" :
+                   v == DPV_LATE ? "ENGINE LATE, result" : v == DPV_REJECTED ? "REJECTED by the setter, reason" :
+                   "REFUSED by the firmware, code", v == DPV_REJECTED ? r->dp_rejected : r->dp_result, v == DPV_GIVEN_UP ?
+                   " (its blocks stay, no probe before its answer)" : v == DPV_LATE ? " (no probe until a restart)" : "");
+    log_printf(lv, "optics: dsp probe (job %u): mark %08x, from %08x step %u, request %u: set up %u, answered %u, waited %u "
+               "us; probe %u, step %u us", n, r->dp_res[0], r->dp_src, r->dp_mode == DP_COPY ? DP_ROW : r->dp_step,
+               r->dp_seq, r->dp_start_us, r->dp_done_us, r->dp_waited_us, r->dp_us, r->dp_wait);
+}
+
 /* Core task: a job's block in the log */
 static void op_report(volatile op_rec_t *r, u32 n)
 {
@@ -2720,6 +3073,7 @@ static void op_report(volatile op_rec_t *r, u32 n)
                r->type, r->mode & 0xffff, r->mode >> 16 & 0xff, r->mode >> 24, drv_optics_sub_name(r->sub), r->cpu,
                (r->step & 0xff) + 1, r->step >> 8, r->t_wait, r->wait_rc, r->t_total, r->yields, r->err ? "; stopped: " : "",
                op_err(r->err));
+    op_report_dsp(r, n);
     if (r->sub >= DRV_OPTICS_A)
         log_printf(OMK_LOG_INFO, "optics: job %u: %s", n, !(r->mode >> 16 & 0xff) ? "a single picture (RawJpeg 0)" :
                    (r->mode >> 24) == 1 ? "RAW+JPEG, the first job of the press (FileType 1)" :
