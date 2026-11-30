@@ -60,7 +60,8 @@ int dsp_image_parse(const u8 *b, u32 len, dsp_image *im)
         return DSP_IMG_SHAPE;
     rows = h->words * DSP_IMG_ROW;
     need = DSP_IMG_HEAD + rows + ((h->const_bytes + DSP_IMG_ROW - 1) & ~(DSP_IMG_ROW - 1));
-    if (len < need)
+    if (len != need)                        /* the whole file is the image, as the PC tools' parse wants: bytes past it
+                                               would be under no CRC */
         return DSP_IMG_SHORT;
     crc = crc32_update(0, b, 0x24);
     crc = crc32_update(crc, zero, 4);
@@ -89,7 +90,7 @@ const char *dsp_image_error(int e)
 {
     switch (e) {
     case DSP_IMG_OK: return "ok";
-    case DSP_IMG_SHORT: return "too short";
+    case DSP_IMG_SHORT: return "not the size its head says";
     case DSP_IMG_MAGIC_BAD: return "not a DSP image of format 1";
     case DSP_IMG_SHAPE: return "head, row or word sizes, or the words, out of range";
     case DSP_IMG_CRC: return "CRC";
@@ -129,6 +130,16 @@ int dsp_image_load(const char *path, dsp_image *im, void **block)
     size = 0;
     while (size < DSP_IMG_LOAD_MAX && (got = drv_fread(b + size, 1, DSP_IMG_LOAD_MAX - size, fp)) != 0)
         size += got;
+    if (size == DSP_IMG_LOAD_MAX) {         /* the buffer full: one byte more means a file longer than any image we load */
+        u8 more;
+
+        if (drv_fread(&more, 1, 1, fp)) {
+            drv_fclose(fp);
+            mem_free(b);
+            log_printf(OMK_LOG_WARN, "dsp: %s: longer than %u bytes", path, DSP_IMG_LOAD_MAX);
+            return -3;
+        }
+    }
     drv_fclose(fp);
     e = dsp_image_parse(b, size, im);
     if (e) {
@@ -155,6 +166,11 @@ void dsp_start(void)
     started = !rc;
     if (rc)
         log_printf(OMK_LOG_WARN, "dsp: the service did not start (%d)", rc);
+}
+
+int dsp_ready(void)
+{
+    return started;
 }
 
 void dsp_power(u32 state)
