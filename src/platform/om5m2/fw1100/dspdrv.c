@@ -87,6 +87,18 @@ int drv_ev_clear(int id);
 
 static u32 state;                           /* CPU 0 only */
 static u32 attempts;
+static volatile u32 claimed;                /* a caller inside install, restore or run (dsp_claim, under drv_lock): the
+                                               callers are tasks of CPU 0 - core's bench over USB and the optics worker */
+
+/* The service taken for one caller: 1, or 0 - another task of CPU 0 is inside it */
+static int claim(void)
+{
+    u32 st = drv_lock();
+    int ok = dsp_claim(&claimed);
+
+    drv_unlock(st);
+    return ok;
+}
 
 /* ---- CPU 1 and the interrupt: constants and the mailbox only ---- */
 
@@ -245,13 +257,12 @@ int drv_dsp_init(void)
     return 0;
 }
 
-/* Our setter in job 13's table word, seen on CPU 1. Read again before every post: a sleep may have taken it back */
-int drv_dsp_install(void)
+/* Our setter in job 13's table word, seen on CPU 1. Read again before every post: a sleep may have taken it back. The
+ * caller holds the claim */
+static int install(void)
 {
     u32 ours = (u32)(uptr)drv_tramp_dsp_setter, v;
 
-    if (drv_cpu())
-        return -1;
     if (state == ST_SET) {
         if (table_word() == ours)
             return 0;
@@ -273,11 +284,22 @@ int drv_dsp_install(void)
     return 0;
 }
 
-/* The stub back (before a sleep or the power off): only with no request pending - its setter may still be called */
-int drv_dsp_restore(void)
+int drv_dsp_install(void)
 {
+    int rc;
+
     if (drv_cpu())
         return -1;
+    if (!claim())
+        return -7;
+    rc = install();
+    dsp_release(&claimed);
+    return rc;
+}
+
+/* The stub back (before a sleep or the power off): only with no request pending - its setter may still be called */
+static int restore(void)
+{
     if (state != ST_SET)
         return 0;
     if (dsp_busy(MB)) {
@@ -290,6 +312,19 @@ int drv_dsp_restore(void)
     }
     state = ST_READY;
     return 0;
+}
+
+int drv_dsp_restore(void)
+{
+    int rc;
+
+    if (drv_cpu())
+        return -1;
+    if (!claim())
+        return -7;
+    rc = restore();
+    dsp_release(&claimed);
+    return rc;
 }
 
 typedef struct {
@@ -308,26 +343,28 @@ static u32 run_since(void *x)
     return drv_ticks_since(((run_ctx *)x)->t_post);
 }
 
-int drv_dsp_run(const drv_dsp_req *q, drv_dsp_res *o)
+/* The caller holds the claim. The check that no request is pending and the post are one step under drv_lock as well
+ * (the end callback, an interrupt of CPU 0, only ever frees the service) */
+static int run(const drv_dsp_req *q, drv_dsp_res *o)
 {
     dsp_shared_t *s = MB;
     volatile u32 *r = s->rec;
     run_ctx c;
     dsp_env_t e = {run_wait, run_since, &c};
-    u32 seq, code;
+    u32 seq, code, st;
     int rc;
 
-    if (drv_cpu())
-        return -1;
-    rc = drv_dsp_install();
+    rc = install();
     if (rc)
         return rc;
     if (q->slot > 1 || q->res_words > DSP_WIN_COPY || (q->res_local & 3) || q->res_local > 0x2000 - 4 * q->res_words)
         return -4;
-    if (dsp_busy(s))
-        return -7;
     c.t_post = drv_ticks();
-    seq = dsp_post(s, c.t_post);
+    st = drv_lock();
+    seq = dsp_post(s, c.t_post);            /* 0: the last request has no answer yet - nothing changed */
+    drv_unlock(st);
+    if (!seq)
+        return -7;
     r[DSP_R_CALLBACK] = (u32)(uptr)drv_tramp_dsp_done;
     r[DSP_R_CONTEXT] = MBOX;
     r[DSP_R_MAGIC] = DSP_MAGIC;
@@ -371,6 +408,19 @@ int drv_dsp_run(const drv_dsp_req *q, drv_dsp_res *o)
         for (; o->res_n < q->res_words; o->res_n++)
             o->res[o->res_n] = s->win[o->res_n];
     return 0;
+}
+
+int drv_dsp_run(const drv_dsp_req *q, drv_dsp_res *o)
+{
+    int rc;
+
+    if (drv_cpu())
+        return -1;
+    if (!claim())
+        return -7;                          /* another task of CPU 0 is posting or changing the setter's word */
+    rc = run(q, o);
+    dsp_release(&claimed);
+    return rc;
 }
 
 /* The mailbox is cleared by drv_dsp_init: before it, or with the service off, nothing was posted */

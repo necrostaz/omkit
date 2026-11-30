@@ -191,6 +191,30 @@ int main(void)
     check(dsp_rec_check(r, s.posted, LO, HI) == DSP_REJ_CONST, "check: constants out of the arena");
     dsp_answer(&s, DSP_FW_DONE, 0);
 
+    /* one caller at a time (the driver claims under drv_lock): a second claim is refused and changes nothing; given
+     * back, the service can be claimed again */
+    {
+        volatile u32 claimed = 0;
+
+        check(dsp_claim(&claimed) && claimed == 1, "a claim: taken");
+        check(!dsp_claim(&claimed) && claimed == 1, "a second claim: refused, the first one's kept");
+        dsp_release(&claimed);
+        check(!claimed && dsp_claim(&claimed), "given back: taken again");
+        /* a request given up under the claim: the next caller (another task) claims the service, but its post is
+         * refused and the request, its number and its record stay as they were - busy until the late answer */
+        dsp_release(&claimed);
+        m = (sim_t){0};
+        w = run(&m, &s, &seq);
+        t = s.posted;
+        check(w == 0 && dsp_busy(&s), "a request given up");
+        check(dsp_claim(&claimed), "given up: the service can be claimed");
+        check(dsp_post(&s, 0) == 0 && dsp_busy(&s) && s.posted == t && s.done != t && s.rec[DSP_R_SEQ] == t,
+              "given up: the next post refused, still busy, the number and the record kept");
+        dsp_release(&claimed);
+        dsp_answer(&s, DSP_FW_DONE, 0);
+        check(!dsp_busy(&s), "its late answer: free");
+    }
+
     if (!failed)
         printf("ok\n");
     return failed;
