@@ -1768,3 +1768,80 @@ _drv_rename:
 	add	4,sp
 	rets
 	.endif
+
+# ---------------------------------------------------------------------------------------------------------------
+	.ifdef	OMK_DEBUG				# the DSP service: a debug build alone until an effect needs it
+# The DSP service (dspdrv.c). The firmware calls the setter, the end callback and the function of a call on another CPU
+# with calls, and keeps d2, d3, a2, a3 (the setter's caller also its own (4,sp), the start flag): each entry saves them
+# and gives the C function a frame of its own (the slot call writes its return address to and the spill slots of d0, d1).
+	.global	_drv_tramp_dsp_setter, _drv_tramp_dsp_done, _drv_tramp_dsp_cpu1
+	.global	_drv_fw_dsp_submit, _drv_fw_cpu_call, _drv_fw_flash_read, _drv_ev_iset
+
+# The setter of job 13 (0x6032dd54 calls it before it starts the engine): a0 the record from its word 2 -> C d0
+_drv_tramp_dsp_setter:
+	movm	[d2,d3,a2,a3],(sp)
+	add	-16,sp
+	mov	a0,d0
+	call	_drv_dsp_setter,[],0
+	add	16,sp
+	ret	[d2,d3,a2,a3],16
+
+# The end callback (an interrupt handler on the CPU that posted): a0 the context (the mailbox), d0 the result -> C d0
+_drv_tramp_dsp_done:
+	movm	[d2,d3,a2,a3],(sp)
+	add	-16,sp
+	call	_drv_dsp_done,[],0
+	add	16,sp
+	ret	[d2,d3,a2,a3],16
+
+# The function 0x60056757 runs in the task CPUCALL_CPU1: a0 its argument (unused: the mailbox is a constant)
+_drv_tramp_dsp_cpu1:
+	movm	[d2,d3,a2,a3],(sp)
+	add	-16,sp
+	call	_drv_dsp_cpu1,[],0
+	add	16,sp
+	ret	[d2,d3,a2,a3],16
+
+# submit 0x6032cd5c, job 13 only: d0 slot, d1 the record -> d0 (u16) 0, or the firmware's refusal (0xa100)
+_drv_fw_dsp_submit:
+	mov	d1,a0
+	mov	d0,a1
+	mov	13,d0
+	clr	d1
+	add	-4,sp
+	call	f_dsp_submit,[d2,d3,a2,a3],40
+	add	4,sp
+	exthu	d0
+	rets
+
+# 0x60056757: d0 the CPU, d1 the function (an entry for calls), argument 0 -> d0 0 posted, -1 not. It does not wait for the
+# function, and a full ring or queue of the target loses the call with 0 (the firmware's code)
+_drv_fw_cpu_call:
+	mov	d1,a0
+	mov	0,a1
+	add	-4,sp
+	call	f_cpu_call,[d2,d3,a2,a3],56
+	add	4,sp
+	rets
+
+# 0x60179b28: d0 length, d1 flash address, (12,sp) dst -> d0 dst (rounded up to 16) or 0. Synchronous, a task only (it
+# takes the flash's semaphore); the CPU copies, so dst is an uncached address
+_drv_fw_flash_read:
+	mov	d1,a0
+	mov	(12,sp),a1
+	mov	1,d1
+	add	-4,sp
+	call	f_flash_read,[d2,d3,a2,a3],24
+	add	4,sp
+	mov	a0,d0
+	rets
+
+# iOlyEvSt 0x600510e8 in an interrupt handler: d0 flag, bit 0 set
+_drv_ev_iset:
+	exth	d0
+	mov	1,d1
+	add	-4,sp
+	call	f_ev_iset,[d2,d3,a2],28
+	add	4,sp
+	rets
+	.endif

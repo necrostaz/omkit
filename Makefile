@@ -34,7 +34,7 @@ CFLAGS := -Os -ffreestanding -fno-builtin -fno-tree-loop-distribute-patterns -fn
 # The parts of a debug build alone: the task dump, the debug service with its RAM ring, the test scenario and its run
 # without hands. The other files keep their debug parts under #ifdef OMK_DEBUG
 DEBUG_OBJS := taskdump.o dring.o debug.o shoot.o handsfree.o
-OBJS := $(addprefix $(OUT)/,main.o clock.o mem.o cfg.o log.o store.o util.o module.o event.o api.o power.o prof.o look.o isp.o grain.o optics.o $(if $(filter debug,$(BUILD)),$(DEBUG_OBJS)) drv.o pictprof.o editor.o import.o ptp.o ispdrv.o graindrv.o opticsdrv.o kernel.o thunks.o)
+OBJS := $(addprefix $(OUT)/,main.o clock.o mem.o cfg.o log.o store.o util.o module.o event.o api.o power.o prof.o look.o isp.o grain.o optics.o $(if $(filter debug,$(BUILD)),$(DEBUG_OBJS)) drv.o pictprof.o editor.o import.o ptp.o ispdrv.o graindrv.o opticsdrv.o $(if $(filter debug,$(BUILD)),dspdrv.o) kernel.o thunks.o)
 LD_SCRIPTS := src/core/core.ld src/platform/$(PLATFORM)/fw.ld
 
 all: $(OUT)/CORE.BIN
@@ -90,6 +90,11 @@ $(OUT)/editor.o: src/platform/$(PLATFORM)/editor.c src/platform/$(PLATFORM)/edtr
 	$(TC)gcc $(CFLAGS) -c $< -o $@
 
 $(OUT)/import.o: src/platform/$(PLATFORM)/import.c src/core/include/*.h src/sdk/include/*.h
+	@mkdir -p $(OUT)
+	$(TC)gcc $(CFLAGS) -c $< -o $@
+
+# dspwork.h: the plain C part of the DSP service that the host test runs as it is (tests/host/test_dspwork.c)
+$(OUT)/dspdrv.o: src/platform/$(PLATFORM)/dspdrv.c src/platform/$(PLATFORM)/dspwork.h src/core/include/*.h src/sdk/include/*.h
 	@mkdir -p $(OUT)
 	$(TC)gcc $(CFLAGS) -c $< -o $@
 
@@ -206,6 +211,10 @@ $(TEST)/test_optwork: src/platform/$(PLATFORM)/optwork.h tests/host/test_optwork
 	@mkdir -p $(TEST)
 	$(HOST_CC) $(HOST_CFLAGS) -Isrc/sdk/include -Isrc/platform/$(PLATFORM) tests/host/test_optwork.c -o $@
 
+$(TEST)/test_dspwork: src/platform/$(PLATFORM)/dspwork.h tests/host/test_dspwork.c src/sdk/include/omk_types.h
+	@mkdir -p $(TEST)
+	$(HOST_CC) $(HOST_CFLAGS) -Isrc/sdk/include -Isrc/platform/$(PLATFORM) tests/host/test_dspwork.c -o $@
+
 $(TEST)/test_optlayer: src/platform/$(PLATFORM)/optlayer.h tests/host/test_optlayer.c tests/host/optlayer_ref.h src/sdk/include/omk_types.h
 	@mkdir -p $(TEST)
 	$(HOST_CC) $(HOST_CFLAGS) -Isrc/sdk/include -Isrc/platform/$(PLATFORM) tests/host/test_optlayer.c -o $@
@@ -227,7 +236,7 @@ test-hello:
 	$(if $(HAVE_TC),@$(MAKE) -s -C src/modules MOD=hello BUILD=$(BUILD) OUT=$(abspath $(TEST))/modules >/dev/null)
 
 HOST_TESTS := $(TEST)/test_core $(TEST)/test_mod $(TEST)/test_ispb $(TEST)/test_ispfile $(TEST)/test_filmlook \
-              $(TEST)/test_texfill $(TEST)/test_edtrig $(TEST)/test_optprobe $(TEST)/test_optwork \
+              $(TEST)/test_texfill $(TEST)/test_edtrig $(TEST)/test_optprobe $(TEST)/test_optwork $(TEST)/test_dspwork \
               $(TEST)/test_optlayer $(TEST)/test_rowsw $(if $(filter debug,$(BUILD)),$(TEST)/test_shoot $(TEST)/test_debug)
 
 # One kind's host tests (BUILD)

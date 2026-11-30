@@ -552,4 +552,33 @@ u32 drv_usb_hold_hits(void);                /* choices the hook changed since th
 void drv_usb_probe(drv_usb_info *u);
 int drv_ok_key(int down);                   /* the OK key, by the keys' own path (as the shutter button): 0 - taken */
 
+#ifdef OMK_DEBUG
+/* The DSP service (platform dspdrv.c; a debug build alone until an effect needs it): our programs on the image engine as
+ * job 13 of the firmware's engine harness. All calls from a task of CPU 0; negative codes: -1 not CPU 0, -2 not ready,
+ * -3 the table word's change failed, -4 a bad request, -5 the service broken at start, -6 job 13's setter not the stock
+ * stub, -7 the last request has no answer yet.
+ * drv_dsp_init - once: the mailbox, the event, the safe program; drv_dsp_install - our setter in place (drv_dsp_run does
+ * it too); drv_dsp_restore - the stock setter back, before a sleep or the power off; drv_dsp_run - post one request and
+ * wait for it. Every address is the arena's, uncached; prog at a 64-byte boundary */
+typedef struct {
+    u32 prog;                               /* the program's rows (an image's block + its head) */
+    u32 par, par_bytes, par_local;          /* parameters into the window at par_local (bytes; 0 bytes - none) */
+    u32 cst, cst_bytes, cst_local;          /* the program's constants, the same way */
+    u32 res_local, res_words;               /* words of the window the callback copies back (<= 64) */
+    u32 slot;                               /* the engine's slot, 0 or 1 */
+    u32 wait_ms;                            /* our deadline: the engine's 100 ms and the slot's queue */
+} drv_dsp_req;
+typedef struct {
+    u32 outcome;                            /* dspwork.h: DSP_OK, DSP_REJECTED, DSP_ENGINE_LATE, DSP_FW_REFUSED, DSP_GIVEN_UP */
+    u32 result;                             /* the firmware's result */
+    u32 rejected;                           /* the setter's reason (DSP_REJ_*) */
+    u32 seq;
+    u32 start_us, done_us, waited_us;       /* since the post: the setter, the callback, the end of the wait */
+} drv_dsp_res;
+int drv_dsp_init(void);
+int drv_dsp_install(void);
+int drv_dsp_restore(void);
+int drv_dsp_run(const drv_dsp_req *q, drv_dsp_res *o);
+#endif
+
 #endif

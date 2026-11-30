@@ -146,3 +146,9 @@ str_back = 0x60d52ee3;                  /* the string getter past mov 0x61e53d30
 orig_ui_count = 0x608ef279;             /* UI object +24: d0 id -> d0 the number of values */
 orig_ui_byidx = 0x608ef4a1;             /* +28: d0 id, d1 index, a1 where (or 0) -> d0 the value, -1 past the end */
 orig_ui_selectable = 0x608eee71;        /* +36: d0 id, d1 value -> d0 1 selectable */
+
+/* the DSP service (dspdrv.c) */
+f_dsp_submit = 0x6032cd5c;              /* the image engine's post: d0 job, d1 batch (0), a0 record (19 words), a1 slot -> d0 (u16) */
+f_cpu_call = 0x60056757;                /* a call in a task of another CPU: d0 CPU, a0 function (calls), a1 argument -> d0 0, -1 */
+f_flash_read = 0x60179b28;              /* flash to RAM by the CPU: d0 length, d1 1, a0 flash address, a1 dst -> a0 dst or 0 */
+f_ev_iset = 0x600510e8;                 /* iOlyEvSt: d0 flag, d1 bits; in an interrupt handler */

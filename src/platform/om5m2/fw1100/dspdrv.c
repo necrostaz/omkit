@@ -1,0 +1,360 @@
+/* The DSP service: our own programs on the image engine, as job 13 of the firmware's engine harness (a debug build alone
+ * until an effect needs it).
+ *
+ * The harness (firmware 1.100, read from its code): submit 0x6032cd5c(job, 0, record of 19 words, slot) passes a packet
+ * to the engine task of the slot (DSP0/DSP1, CPU 1); the task calls the job's setter from the table 0x61e3aeac (job 13:
+ * 0x61e3aee0, a stub 0x6032d7b2 that nobody posts) with the record from its word 2, then starts the engine at the
+ * program's address in the window's word +0x200010. The engine's end interrupt calls the record's word 0 with word 1
+ * and the result (0) on the CPU that posted; the job's deadline (100 ms for job 13) ends in the firmware's recovery and
+ * the result 0xa111. Job 13's number is free: one data word, the setter, is all that changes in the firmware.
+ *
+ * The parts:
+ * - drv_dsp_init, drv_dsp_install, drv_dsp_restore, drv_dsp_run - a task of CPU 0;
+ * - the setter (drv_dsp_setter) - the engine task on CPU 1, inside the firmware's start of the job;
+ * - the end callback (drv_dsp_done) - an interrupt handler on CPU 0;
+ * - the table word's change (drv_dsp_cpu1) - the task CPUCALL_CPU1 on CPU 1, through 0x60056757.
+ * The three on CPU 1 or in an interrupt read no cached variable of core, call no service of core and write no log: they
+ * take everything from the mailbox at a fixed address, uncached (drv.c's ARENA_TAIL keeps it out of the arena).
+ *
+ * The table word is read by CPU 1 through its data cache, so a write past the cache alone may not be seen there: the
+ * change runs on CPU 1, writes the word past the cache, drops the line from CPU 1's cache (0x608442e6: it never holds a
+ * dirty line, nobody writes these tables) and reads the word back through the cache. A setter CPU 1 did not see would
+ * be the stub: it writes no program's address, and the engine would start the slot's last program with our parameters.
+ *
+ * One request at a time, waited for by an event with a deadline of our own; a request given up stays pending until its
+ * answer (dspwork.h). A record the setter does not trust starts the safe program: job 13's own program from the flash
+ * (it only stops), read into the mailbox at start and checked by its CRC. */
+#include "omk_types.h"
+#include "omk_drv.h"
+#include "omk_core.h"
+#include "omk_log.h"
+#include "dspwork.h"
+
+#ifdef OMK_DEBUG
+
+#define MBOX 0xa375f700u                    /* drv.c: ARENA_TAIL, 0xa375f700..0xa375ff00 */
+#define MB ((dsp_shared_t *)MBOX)
+#define IB_AT (MBOX + 0x1c0)                /* the table word's change */
+#define SAFE (MBOX + 0x200)                 /* the safe program, 64-aligned */
+#define ARENA_LO 0xa3470000u                /* drv.c: the arena never starts below; it ends at the mailbox */
+
+#define TABLE13 0x61e3aee0u                 /* the setter of job 13 in the firmware's table 0x61e3aeac (.data, out of
+                                               the range DbgSup guards) */
+#define STUB13 0x6032d7b2u                  /* its stock value: retf */
+#define WINDOW 0x9d000000u                  /* the engine's window of slot 0; slot 1 at +0x1000000 */
+#define WIN_PROG 0x200010u                  /* the window's word with the program's address */
+
+#define SAFE_FLASH 0x44464400u              /* job 13's program: element 13 of the resource group 0x8007, area 6 */
+#define SAFE_LEN 0x600u
+#define SAFE_CRC 0x6276987cu                /* CRC-32 of those 0x600 bytes of firmware 1.100 */
+
+#define CPU1_WAIT_MS 50                     /* the table word's change on CPU 1: the firmware's call does not wait */
+
+enum { ST_OFF, ST_READY, ST_SET, ST_BROKEN };
+enum { IB_NONE, IB_OK, IB_OTHER, IB_UNSEEN };
+
+typedef struct {
+    volatile u32 attempt;                   /* CPU 0: the change asked, written last */
+    volatile u32 cancel;                    /* CPU 0: the attempt given up - CPU 1 must not start it any more */
+    volatile u32 want, expect;              /* the new word, the word it replaces */
+    volatile u32 seen;                      /* CPU 1: the word read back through its cache (or the other value found) */
+    volatile u32 state;                     /* CPU 1: IB_* */
+    volatile u32 cpu;                       /* CPU 1: the CPU it ran on */
+    volatile u32 done;                      /* CPU 1: the attempt done, written last */
+} dsp_inst_t;
+
+#define IB ((dsp_inst_t *)IB_AT)
+
+typedef char dsp_shared_fits[sizeof(dsp_shared_t) <= IB_AT - MBOX ? 1 : -1];
+typedef char dsp_inst_fits[sizeof(dsp_inst_t) <= SAFE - IB_AT ? 1 : -1];
+
+/* thunks.s */
+void drv_tramp_dsp_setter(void);
+void drv_tramp_dsp_done(void);
+void drv_tramp_dsp_cpu1(void);
+u32 drv_fw_dsp_submit(u32 slot, volatile u32 *rec);
+int drv_fw_cpu_call(u32 cpu, void (*fn)(void));
+u32 drv_fw_flash_read(u32 len, u32 flash, u32 dst);
+int drv_ev_iset(int id);
+int drv_dcache_inv_fw(u32 addr, u32 len);
+/* drv.c */
+int drv_ev_create(const char *name);
+int drv_ev_wait(int id, u32 ms);
+int drv_ev_clear(int id);
+
+static u32 state;                           /* CPU 0 only */
+static u32 attempts;
+
+/* ---- CPU 1 and the interrupt: constants and the mailbox only ---- */
+
+static void win_copy(volatile u32 *w, u32 off, u32 src, u32 n)
+{
+    const volatile u32 *p = (const volatile u32 *)(uptr)src;
+    u32 i;
+
+    w += off >> 2;
+    for (i = 0; i < n >> 2; i++)            /* n <= DSP_WIN_MAX: at most 0x5c0 words */
+        w[i] = p[i];
+}
+
+/* The setter: r - the record from word 2 (the packet, uncached); its byte 71 holds the post's flags, the slot in the low
+ * four bits (firmware: rec+68..+71 - job, CPU, batch, flags) */
+void drv_dsp_setter(const volatile u32 *r)
+{
+    dsp_shared_t *s = MB;
+    u32 slot = ((const volatile u8 *)r)[71] & 15;
+    volatile u32 *w = (volatile u32 *)(uptr)(WINDOW + (slot << 24));
+    u32 why = dsp_rec_check(r, s->posted, ARENA_LO, MBOX);
+    u32 prog = SAFE;
+
+    if (why == DSP_REJ_NONE) {
+        win_copy(w, r[DSP_R_CONST_LOCAL - DSP_R_MAGIC], r[DSP_R_CONST - DSP_R_MAGIC], r[DSP_R_CONST_BYTES - DSP_R_MAGIC]);
+        win_copy(w, r[DSP_R_PAR_LOCAL - DSP_R_MAGIC], r[DSP_R_PAR - DSP_R_MAGIC], r[DSP_R_PAR_BYTES - DSP_R_MAGIC]);
+        prog = r[DSP_R_PROG - DSP_R_MAGIC];
+    }
+    w[WIN_PROG >> 2] = prog;
+    s->t_start = drv_ticks();
+    s->rejected = why;
+    s->started = r[DSP_R_SEQ - DSP_R_MAGIC];    /* last */
+}
+
+/* The end callback: result - 0 at the engine's end, 0xa102/0xa103/0xa111 from the harness (a u16) */
+void drv_dsp_done(u32 result)
+{
+    dsp_shared_t *s = MB;
+    u32 n = s->win_n, i;
+
+    if (n > DSP_WIN_COPY)
+        n = DSP_WIN_COPY;
+    if (n) {
+        const volatile u32 *w = (const volatile u32 *)(uptr)(WINDOW + ((s->rec[DSP_R_SLOT] & 1) << 24) + s->win_at);
+
+        for (i = 0; i < n; i++)
+            s->win[i] = w[i];
+    }
+    dsp_answer(s, result & 0xffff, drv_ticks());
+    drv_ev_iset((int)s->ev);
+}
+
+/* The table word's change on CPU 1 (task CPUCALL_CPU1). It may run after CPU 0 gave the attempt up: then it does nothing */
+void drv_dsp_cpu1(void)
+{
+    dsp_inst_t *b = IB;
+    u32 a = b->attempt, v;
+    volatile u32 *unc = (volatile u32 *)(uptr)(TABLE13 + DRV_UNCACHED);
+
+    if (!a || b->cancel == a || b->done == a)
+        return;
+    b->cpu = drv_cpu();
+    v = *unc;
+    if (v != b->expect && v != b->want) {
+        b->seen = v;
+        b->state = IB_OTHER;
+        b->done = a;
+        return;
+    }
+    *unc = b->want;
+    drv_dcache_inv_fw(TABLE13, 16);
+    v = *(volatile u32 *)(uptr)TABLE13;
+    b->seen = v;
+    b->state = v == b->want ? IB_OK : IB_UNSEEN;
+    b->done = a;
+}
+
+/* ---- CPU 0 ---- */
+
+static u32 table_word(void)
+{
+    return *(volatile u32 *)(uptr)(TABLE13 + DRV_UNCACHED);
+}
+
+/* The table word: expect -> want, on CPU 1. 0, or <0. The firmware's call does not wait for the function and has no
+ * answer of its own: the result comes back in the mailbox, polled at 1 ms as the firmware itself waits for its calls
+ * (0x6005a72e); an event set from CPU 1 would need the cross-CPU path of OlyEvSt, which nothing of ours has used. A call
+ * that has not run within CPU1_WAIT_MS is given up (cancel) and the service stays off until a restart: CPU 1 may still
+ * change the word later */
+static int word_change(u32 want, u32 expect)
+{
+    dsp_inst_t *b = IB;
+    u32 a = ++attempts, i;
+    int rc;
+
+    b->want = want;
+    b->expect = expect;
+    b->seen = 0;
+    b->state = IB_NONE;
+    b->cpu = 0xff;
+    b->attempt = a;                         /* last */
+    rc = drv_fw_cpu_call(1, drv_tramp_dsp_cpu1);
+    if (rc) {
+        log_printf(OMK_LOG_WARN, "dsp: the call on CPU 1 not posted (%d)", rc);
+        return -1;
+    }
+    for (i = 0; i < CPU1_WAIT_MS && b->done != a; i++)
+        drv_sleep(1);
+    if (b->done != a) {
+        b->cancel = a;
+        log_printf(OMK_LOG_WARN, "dsp: the call on CPU 1 did not run in %u ms; the service off", CPU1_WAIT_MS);
+        return -2;
+    }
+    if (b->state != IB_OK) {
+        log_printf(OMK_LOG_WARN, "dsp: table word on CPU %u: %s %08x (want %08x)", b->cpu,
+                   b->state == IB_OTHER ? "another value" : "not seen through the cache, read", b->seen, want);
+        return -3;
+    }
+    log_printf(OMK_LOG_DEBUG, "dsp: table word %08x on CPU %u after %u ms", want, b->cpu, i);
+    return 0;
+}
+
+int drv_dsp_init(void)
+{
+    u32 *p, got, crc;
+    int ev;
+
+    if (drv_cpu())
+        return -1;
+    if (state != ST_OFF)
+        return state == ST_BROKEN ? -5 : 0;
+    for (p = (u32 *)(uptr)MBOX; p < (u32 *)(uptr)SAFE; p++)
+        *(volatile u32 *)p = 0;
+    state = ST_BROKEN;
+    ev = drv_ev_create("OMK_DSPD");
+    if (ev < 0) {
+        log_printf(OMK_LOG_WARN, "dsp: no event (%d)", ev);
+        return -5;
+    }
+    MB->ev = (u32)ev;
+    got = drv_fw_flash_read(SAFE_LEN, SAFE_FLASH, SAFE);
+    crc = got == SAFE ? crc32_update(0, (const void *)(uptr)SAFE, SAFE_LEN) : 0;
+    if (got != SAFE || crc != SAFE_CRC) {
+        log_printf(OMK_LOG_WARN, "dsp: the safe program: read %08x, crc %08x (want %08x)", got, crc, SAFE_CRC);
+        return -5;
+    }
+    state = ST_READY;
+    log_printf(OMK_LOG_INFO, "dsp: ready: mailbox %08x, safe program %08x, event %d", MBOX, SAFE, ev);
+    return 0;
+}
+
+/* Our setter in job 13's table word, seen on CPU 1. Read again before every post: a sleep may have taken it back */
+int drv_dsp_install(void)
+{
+    u32 ours = (u32)(uptr)drv_tramp_dsp_setter, v;
+
+    if (drv_cpu())
+        return -1;
+    if (state == ST_SET) {
+        if (table_word() == ours)
+            return 0;
+        state = ST_READY;
+    }
+    if (state != ST_READY)
+        return -2;
+    v = table_word();
+    if (v != STUB13 && v != ours) {
+        log_printf(OMK_LOG_WARN, "dsp: job 13's setter is %08x, not the stub %08x: the service off", v, STUB13);
+        state = ST_BROKEN;
+        return -6;
+    }
+    if (word_change(ours, STUB13)) {
+        state = ST_BROKEN;
+        return -3;
+    }
+    state = ST_SET;
+    return 0;
+}
+
+/* The stub back (before a sleep or the power off): only with no request pending - its setter may still be called */
+int drv_dsp_restore(void)
+{
+    if (drv_cpu())
+        return -1;
+    if (state != ST_SET)
+        return 0;
+    if (dsp_busy(MB)) {
+        log_printf(OMK_LOG_WARN, "dsp: a request pending: the setter stays");
+        return -4;
+    }
+    if (word_change(STUB13, (u32)(uptr)drv_tramp_dsp_setter)) {
+        state = ST_BROKEN;
+        return -3;
+    }
+    state = ST_READY;
+    return 0;
+}
+
+typedef struct {
+    u32 t_post;
+} run_ctx;
+
+static void run_wait(void *x, u32 ms)
+{
+    (void)x;
+    drv_ev_wait((int)MB->ev, ms);
+    drv_ev_clear((int)MB->ev);
+}
+
+static u32 run_since(void *x)
+{
+    return drv_ticks_since(((run_ctx *)x)->t_post);
+}
+
+int drv_dsp_run(const drv_dsp_req *q, drv_dsp_res *o)
+{
+    dsp_shared_t *s = MB;
+    volatile u32 *r = s->rec;
+    run_ctx c;
+    dsp_env_t e = {run_wait, run_since, &c};
+    u32 seq, code;
+    int rc;
+
+    if (drv_cpu())
+        return -1;
+    rc = drv_dsp_install();
+    if (rc)
+        return rc;
+    if (q->slot > 1 || q->res_words > DSP_WIN_COPY || (q->res_local & 3) || q->res_local > 0x2000 - 4 * q->res_words)
+        return -4;
+    if (dsp_busy(s))
+        return -7;
+    c.t_post = drv_ticks();
+    seq = dsp_post(s, c.t_post);
+    r[DSP_R_CALLBACK] = (u32)(uptr)drv_tramp_dsp_done;
+    r[DSP_R_CONTEXT] = MBOX;
+    r[DSP_R_MAGIC] = DSP_MAGIC;
+    r[DSP_R_PROG] = q->prog;
+    r[DSP_R_PAR] = q->par;
+    r[DSP_R_PAR_BYTES] = q->par_bytes;
+    r[DSP_R_PAR_LOCAL] = q->par_local;
+    r[DSP_R_CONST] = q->cst;
+    r[DSP_R_CONST_BYTES] = q->cst_bytes;
+    r[DSP_R_CONST_LOCAL] = q->cst_local;
+    r[DSP_R_SLOT] = q->slot;
+    s->win_at = q->res_local;
+    s->win_n = q->res_words;
+    /* the setter's own check, here first: a record it would refuse is not posted at all */
+    if (dsp_rec_check(&r[DSP_R_MAGIC], seq, ARENA_LO, MBOX) != DSP_REJ_NONE) {
+        dsp_post_failed(s, 0);
+        return -4;
+    }
+    drv_ev_clear((int)s->ev);
+    code = drv_fw_dsp_submit(q->slot, r);
+    if (code)
+        dsp_post_failed(s, code);
+    else if (!dsp_wait(s, seq, &e, 10, q->wait_ms * 1000)) {
+        o->outcome = DSP_GIVEN_UP;
+        o->seq = seq;
+        o->waited_us = run_since(&c);
+        log_printf(OMK_LOG_WARN, "dsp: request %u on slot %u: no answer in %u ms, pending", seq, q->slot, q->wait_ms);
+        return 0;
+    }
+    o->outcome = code ? DSP_FW_REFUSED : dsp_outcome(s);
+    o->result = s->result;
+    o->rejected = s->rejected;
+    o->seq = seq;
+    o->start_us = s->started == seq ? (s->t_start - c.t_post) & DRV_TICKS_MASK : 0;
+    o->done_us = (s->t_done - c.t_post) & DRV_TICKS_MASK;
+    o->waited_us = run_since(&c);
+    return 0;
+}
+
+#endif
