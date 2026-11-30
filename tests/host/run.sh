@@ -62,6 +62,14 @@ for phase in 1 2 3 4 5 6 7; do
     if [ "$out" = ok ]; then pass "core: optics bisection, power-on $phase"; else fail "core: optics bisection, power-on $phase"; echo "$out" | sed 's/^/        /'; fi
 done
 
+# The optics step's probe of the image engine ([optics] dsp_probe, a debug build's): the keys, the step with the layer
+# off, the image and its blocks after the DSP service's start, each failure turning it off
+for phase in 1 2 3 4 5; do
+    mkdir "$tmp/dsp_probe$phase"
+    out=$("$BIN/test_core" "$tmp/dsp_probe$phase" dsp_probe $phase 2>&1)
+    if [ "$out" = ok ]; then pass "core: optics dsp probe $phase"; else fail "core: optics dsp probe $phase"; echo "$out" | sed 's/^/        /'; fi
+done
+
 # The optics schedule: one entry a press, the loop or the sleep with it, bad entries left out
 mkdir "$tmp/schedule"
 out=$("$BIN/test_core" "$tmp/schedule" schedule 2>&1)
@@ -189,8 +197,9 @@ if [ "$out" = ok ]; then pass "filmlook edits: the blocks and the pace"; else fa
 # one and the definition; the editors' quarter sine table against the full one it replaced; the optics probe's address
 # checks, sum and stripes; the handing of its work to its worker task (request, answer, stop, the limits); the layer's
 # curves, read, Gaussians (their sigma) and words, and the fast code against the first version (the same values); the column's switches;
-# the DSP service's request (post, wait, answer, given up) and the setter's check of the record
-for t in test_texfill test_edtrig test_optprobe test_optwork test_dspwork test_optlayer test_rowsw; do
+# the DSP service's request (post, wait, answer, given up, one caller at a time) and the setter's check of the record;
+# the optics step's probe of the engine (the CPU's sums against the program's model, the band, the states)
+for t in test_texfill test_edtrig test_optprobe test_optwork test_dspwork test_dspprobe test_optlayer test_rowsw; do
     if out=$("$BIN/$t" 2>&1) && [ "$out" = ok ]; then pass "driver: ${t#test_}"; else fail "driver: ${t#test_}"; echo "$out" | sed 's/^/        /'; fi
 done
 

@@ -1250,4 +1250,15 @@ int drv_dsp_pending(void)
 {
     return host_dsp_pending;
 }
+
+/* The optics step's probe of the image engine: the settings core gives, for the test to look at; answers host_optdsp_rc */
+int host_optdsp_rc, host_optdsps;
+drv_optics_dsp_cfg host_optdsp;
+
+int drv_optics_dsp(const drv_optics_dsp_cfg *c)
+{
+    host_optdsps++;
+    host_optdsp = *c;
+    return host_optdsp_rc;
+}
 #endif

@@ -12,6 +12,7 @@
 #include "omk_isp.h"
 #include "omk_ispb.h"
 #include "omk_mod.h"
+#include "omk_dsp.h"
 
 static int failed;
 
@@ -1457,6 +1458,115 @@ static void test_layer_sets(void)
     free(t);
 }
 
+#ifdef OMK_DEBUG
+/* A .DSP image (core/dsp.c's format) of one row, parameters of par bytes at 0x1600, a result of res bytes at 0x1f00 */
+static void write_dsp(const char *name, u32 par, u32 res)
+{
+    static unsigned char b[128];
+    char p[512];
+    u32 crc, i;
+    FILE *f;
+
+    memset(b, 0, sizeof(b));
+    memcpy(b, "OMKD", 4);
+    b[4] = 1;                               /* format */
+    b[6] = 64;                              /* head */
+    b[8] = 1;                               /* words */
+    b[12] = 64;                             /* row */
+    b[14] = 40;                             /* word */
+    b[16] = (unsigned char)par;
+    b[18] = 0x00, b[19] = 0x16;             /* param_local 0x1600 */
+    b[24] = (unsigned char)res;
+    b[26] = 0x00, b[27] = 0x1f;             /* result_local 0x1f00 */
+    memcpy(b + 40, "K4F", 3);
+    b[64] = 0x11;                           /* the word: any bytes, its row's tail zero */
+    crc = crc32_update(0, b, sizeof(b));
+    for (i = 0; i < 4; i++)
+        b[36 + i] = (unsigned char)(crc >> 8 * i);
+    omk_dir("DSP");
+    snprintf(p, sizeof(p), "%s/DSP/%s", host_dir, name);
+    f = fopen(p, "wb");
+    fwrite(b, 1, sizeof(b), f);
+    fclose(f);
+}
+
+/* [optics] dsp_probe, dsp_rows, dsp_y (a debug build's): the keys, the step installed with the layer off (substage A),
+ * the image and its blocks given to the driver after the DSP service's start; each failure turns the probe off and the
+ * step with it. Phases, each on its own empty "card": 1 - copy, dsp_rows above the copy's limit, a row given, the service
+ * not started; 2 - frame, the defaults, the image on the card; 3 - copy, the image's parameters not the probe's;
+ * 4 - an unknown kind; 5 - copy with the image: the copy's block */
+static void test_dsp_probe(int phase)
+{
+    static const char *const ini[5] = {
+        "[optics]\nlayer = off\ndsp_probe = copy\ndsp_rows = 100\ndsp_y = 50\n",
+        "[optics]\nlayer = off\ndsp_probe = frame\n",
+        "[optics]\nlayer = off\ndsp_probe = copy\n",
+        "[optics]\nlayer = off\ndsp_probe = both\n",
+        "[optics]\nlayer = off\ndsp_probe = copy\ndsp_rows = 8\n",
+    };
+    long n;
+    char *t;
+
+    omk_dir(LOG_DIR);
+    write_file("OMKIT.INI", ini[phase - 1]);
+    if (phase == 2 || phase == 5)
+        write_dsp("K4F.DSP", 12, 16);
+    if (phase == 3)
+        write_dsp("K4F.DSP", 8, 16);
+    CHECK(cfg_load() == 1);
+    log_setup(1, OMK_LOG_INFO);
+    host_opt_sub = 99;
+    host_opt_installs = 0;
+    host_optdsps = 0;
+    optics_setup();
+    if (phase == 4) {
+        CHECK(host_opt_installs == 0 && host_opt_sub == 99);
+    } else {
+        CHECK(host_opt_installs == 1 && host_opt_level == 0 && host_opt_sub == DRV_OPTICS_A);
+    }
+    host_dsp_init = 0;
+    if (phase != 1)
+        dsp_start();
+    optics_dsp_setup();
+    log_flush();
+    t = read_file("LOG/CORE.LOG", &n);
+    CHECK(t != 0);
+    if (!t)
+        return;
+    switch (phase) {
+    case 1:
+        CHECK(strstr(t, "optics: dsp_rows = 100 out of 1..64, 64 taken"));
+        CHECK(strstr(t, "optics: dsp probe copy: 64 rows from row 50 (-1: the middle)"));
+        CHECK(strstr(t, "dsp: K4F.DSP: the service not started: no probe"));
+        CHECK(strstr(t, "optics: dsp probe off (code -2): the stills get no step of ours"));
+        CHECK(host_optdsps == 0 && host_opt_sub == DRV_OPTICS_N);
+        break;
+    case 2:
+        CHECK(strstr(t, "optics: dsp probe frame: 16 rows from row -1 (-1: the middle)"));
+        CHECK(strstr(t, "dsp: K4F.DSP kept for the optics probe: program "));
+        CHECK(strstr(t, "optics: dsp probe on: job 13's setter NOT in place (-2)"));   /* the host's driver: -2 */
+        CHECK(host_optdsps == 1 && host_optdsp.mode == DRV_OPTICS_DSP_FRAME && host_optdsp.rows == 16);
+        CHECK(host_optdsp.y == DRV_OPTICS_DSP_MIDDLE && host_optdsp.wait_ms == 200 && !host_optdsp.copy);
+        CHECK(host_optdsp.par && !(host_optdsp.par & 63) && host_optdsp.prog && !(host_optdsp.prog & 63));
+        CHECK(host_optdsp.par_local == 0x1600 && host_optdsp.res_local == 0x1f00 && host_opt_sub == DRV_OPTICS_A);
+        break;
+    case 3:
+        CHECK(strstr(t, "dsp: K4F.DSP: parameters 8 bytes and result 16, the probe wants 12 and 16: no probe"));
+        CHECK(strstr(t, "optics: dsp probe off (code -8)") && host_optdsps == 0 && host_opt_sub == DRV_OPTICS_N);
+        break;
+    case 4:
+        CHECK(strstr(t, "optics: dsp_probe = both unknown (0, copy, frame): no probe"));
+        CHECK(!strstr(t, "optics: dsp probe ") && host_optdsps == 0);
+        break;
+    case 5:
+        CHECK(host_optdsps == 1 && host_optdsp.mode == DRV_OPTICS_DSP_COPY && host_optdsp.rows == 8);
+        CHECK(host_optdsp.copy && !(host_optdsp.copy & 63) && host_optdsp.copy_bytes == 8 * 10368);
+        break;
+    }
+    free(t);
+}
+#endif
+
 /* The hold of core's card writes in a half-press or a transition (power_ui_hold), both builds (the owner's decision
  * 2026-11-27): held from the first pass in the state, UI_SETTLE_MS (0.5 s) after it, at most UI_HOLD_MAX_MS (6 s) of a
  * state that lasts (a stuck camera: its lines go to the card); the state read from RAM words only (drv_ui_state) - never
@@ -1678,6 +1788,10 @@ int main(int argc, char **argv)
         test_lever();
     else if (argc > 2 && !strcmp(argv[2], "uihold"))
         test_ui_hold();
+#ifdef OMK_DEBUG
+    else if (argc > 3 && !strcmp(argv[2], "dsp_probe"))
+        test_dsp_probe(atoi(argv[3]));
+#endif
     else {
         test_cfg_template();
         test_log();

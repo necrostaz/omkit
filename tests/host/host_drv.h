@@ -69,5 +69,10 @@ extern u32 host_ok_presses, host_hfw_posts, host_resets, host_reset_cause;
 extern u32 host_ui_reads;                  /* drv_ui_state's reads (both builds) */
 extern u32 host_probes, host_rtc_reads;    /* the stub's counts: a release build of core must leave them at 0 */
 void host_usb_take(u32 choice);           /* the firmware applies a USB choice (the hook's place) */
+#ifdef OMK_DEBUG
+extern int host_dsp_init;                 /* what drv_dsp_init answers */
+extern int host_optdsp_rc, host_optdsps;  /* drv_optics_dsp: its answer, its calls */
+extern drv_optics_dsp_cfg host_optdsp;    /* ... the settings it got last */
+#endif
 
 #endif

@@ -93,7 +93,8 @@ $(OUT)/import.o: src/platform/$(PLATFORM)/import.c src/core/include/*.h src/sdk/
 	@mkdir -p $(OUT)
 	$(TC)gcc $(CFLAGS) -c $< -o $@
 
-# dspwork.h: the plain C part of the DSP service that the host test runs as it is (tests/host/test_dspwork.c)
+# dspwork.h: the plain C part of the DSP service that the host test runs as it is (tests/host/test_dspwork.c);
+# dspprobe.h: the optics step's probe of the engine (opticsdrv.c, a debug build's; tests/host/test_dspprobe.c)
 $(OUT)/dspdrv.o: src/platform/$(PLATFORM)/dspdrv.c src/platform/$(PLATFORM)/dspwork.h src/core/include/*.h src/sdk/include/*.h
 	@mkdir -p $(OUT)
 	$(TC)gcc $(CFLAGS) -c $< -o $@
@@ -112,7 +113,7 @@ $(OUT)/graindrv.o: src/platform/$(PLATFORM)/graindrv.c src/platform/$(PLATFORM)/
 
 # optprobe.h, optwork.h, optlayer.h: the plain C parts of the optics probe's step and of the layer, run as they are by the host
 # tests (tests/host)
-$(OUT)/opticsdrv.o: src/platform/$(PLATFORM)/opticsdrv.c src/platform/$(PLATFORM)/optprobe.h src/platform/$(PLATFORM)/optwork.h src/platform/$(PLATFORM)/optlayer.h src/core/include/*.h src/sdk/include/*.h
+$(OUT)/opticsdrv.o: src/platform/$(PLATFORM)/opticsdrv.c src/platform/$(PLATFORM)/optprobe.h src/platform/$(PLATFORM)/optwork.h src/platform/$(PLATFORM)/optlayer.h src/platform/$(PLATFORM)/dspprobe.h src/core/include/*.h src/sdk/include/*.h
 	@mkdir -p $(OUT)
 	$(TC)gcc $(CFLAGS) -c $< -o $@
 
@@ -215,6 +216,11 @@ $(TEST)/test_dspwork: src/platform/$(PLATFORM)/dspwork.h tests/host/test_dspwork
 	@mkdir -p $(TEST)
 	$(HOST_CC) $(HOST_CFLAGS) -Isrc/sdk/include -Isrc/platform/$(PLATFORM) tests/host/test_dspwork.c -o $@
 
+$(TEST)/test_dspprobe: src/platform/$(PLATFORM)/dspprobe.h src/platform/$(PLATFORM)/optprobe.h tests/host/test_dspprobe.c \
+		src/sdk/include/omk_types.h
+	@mkdir -p $(TEST)
+	$(HOST_CC) $(HOST_CFLAGS) -Isrc/sdk/include -Isrc/platform/$(PLATFORM) tests/host/test_dspprobe.c -o $@
+
 # The .DSP image's check in both kinds (core/dsp.c: the check is plain C; a debug build adds the load and the start)
 $(TEST)/test_dspimg: $(HOST_CORE) src/core/dsp.c tests/host/test_dspimg.c $(HOST_DEPS)
 	@mkdir -p $(TEST)
@@ -242,7 +248,8 @@ test-hello:
 	$(if $(HAVE_TC),@$(MAKE) -s -C src/modules MOD=hello BUILD=$(BUILD) OUT=$(abspath $(TEST))/modules >/dev/null)
 
 HOST_TESTS := $(TEST)/test_core $(TEST)/test_mod $(TEST)/test_ispb $(TEST)/test_ispfile $(TEST)/test_filmlook \
-              $(TEST)/test_texfill $(TEST)/test_edtrig $(TEST)/test_optprobe $(TEST)/test_optwork $(TEST)/test_dspwork $(TEST)/test_dspimg \
+              $(TEST)/test_texfill $(TEST)/test_edtrig $(TEST)/test_optprobe $(TEST)/test_optwork $(TEST)/test_dspwork $(TEST)/test_dspprobe \
+              $(TEST)/test_dspimg \
               $(TEST)/test_optlayer $(TEST)/test_rowsw $(if $(filter debug,$(BUILD)),$(TEST)/test_shoot $(TEST)/test_debug)
 
 # One kind's host tests (BUILD)
