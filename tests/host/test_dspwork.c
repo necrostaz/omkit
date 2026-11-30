@@ -215,6 +215,46 @@ int main(void)
         check(!dsp_busy(&s), "its late answer: free");
     }
 
+    /* the record's flags: the reset known, another bit refused; the post clears the setter's reset marks */
+    {
+        seq = dsp_post(&s, 0);
+        rec_set(s.rec, seq, LO, 0, 0);
+        s.rec[DSP_R_FLAGS] = DSP_F_RESET;
+        check(dsp_rec_check(r, s.posted, LO, HI) == DSP_REJ_NONE, "flags: the reset accepted");
+        s.rec[DSP_R_FLAGS] = 2;
+        check(dsp_rec_check(r, s.posted, LO, HI) == DSP_REJ_FLAGS, "flags: an unknown bit refused");
+        s.rec[DSP_R_FLAGS] = 0;
+        dsp_answer(&s, DSP_FW_DONE, 0);
+        s.reset = 7;
+        s.reset_us = 9;
+        seq = dsp_post(&s, 0);
+        check(seq && s.reset == 0 && s.reset_us == 0, "a post: the reset marks cleared");
+        dsp_answer(&s, DSP_FW_DONE, 0);
+        check(DSP_R_FLAGS - DSP_R_MAGIC < 17 && DSP_R_FLAGS < DSP_REC_WORDS, "flags: a word the firmware hands the setter");
+    }
+
+    /* the slot's reset: ctl as E + 0x800000 (words +0, +4, +8, +0x40), reg as E + 0x603404 */
+    {
+        static volatile u32 ctl[17], reg[1];
+
+        ctl[0] = 9;
+        ctl[1] = 1;
+        ctl[2] = DSP_RESET_ENDED;           /* ended at the first read */
+        ctl[16] = 5;
+        check(dsp_slot_reset(ctl, reg, DSP_RESET_READS) == 1, "reset: ended at the first status read");
+        check(ctl[0] == 0 && ctl[1] == 0 && ctl[16] == 1 && reg[0] == 15, "reset: GO 0, then the start's step 3 again");
+        ctl[2] = ~DSP_RESET_ENDED;          /* never ends: the other bits set */
+        ctl[1] = 1;
+        ctl[16] = 0;
+        reg[0] = 0;
+        check(dsp_slot_reset(ctl, reg, 1000) == 0, "reset: not ended within the bound - 0");
+        check(ctl[0] == 0 && ctl[1] == 0 && ctl[16] == 1 && reg[0] == 15,
+              "reset not ended: the start's step 3 written all the same");
+        check(dsp_slot_reset(ctl, reg, 0) == 0, "reset: a bound of 0 reads - not ended");
+        check((DSP_E_GO - DSP_E_CTL) >> 2 == 1 && (DSP_E_STATUS - DSP_E_CTL) >> 2 == 2 &&
+              (DSP_E_ON - DSP_E_CTL) >> 2 == 16, "reset: the registers' places");
+    }
+
     if (!failed)
         printf("ok\n");
     return failed;
