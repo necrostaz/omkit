@@ -738,6 +738,7 @@ static void job_dsp(void)
     mem_set(&x, 0, sizeof(x));
     mem_set(&o, 0, sizeof(o));
     b.slot = job.arg[1] & 1;
+    b.reset = (job.arg[1] & DBG_DSP_RESET) != 0;
     b.wait_ms = !wait ? 1000 : wait > 10000 ? 10000 : wait;
     b.probe = probe;
     b.buf_bytes = job.arg[2] & DBG_DSP_BUF_BYTES;
@@ -774,6 +775,8 @@ static void job_dsp(void)
     st32(xfer + 36, (u32)(uptr)x.buf);
     st32(xfer + 40, x.buf_bytes);
     st32(xfer + 44, x.par_bytes);
+    st32(xfer + 48, o.reset);
+    st32(xfer + 52, o.reset_us);
     for (i = 0; i < o.res_n; i++)
         st32(xfer + 4 * (DBG_DSP_HEAD + i), o.res[i]);
     job.bytes = 4 * (DBG_DSP_HEAD + o.res_n);

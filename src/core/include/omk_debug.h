@@ -22,7 +22,7 @@ enum {                                      /* DBG_OP_CMD: p1 */
 };
 enum { DBG_SHOOT_STATUS, DBG_SHOOT_START, DBG_SHOOT_STOP };   /* DBG_SHOOT: p2 */
 /* DBG_DSP: a probe of the image engine (the DSP service), with writes on. p1 = mode | probe number << 8, p2 = slot (bit 0) |
- * our wait in ms << 16 (0 - 1000, at most 10000), p3 = the data buffer: its bytes (DBG_DSP_BUF_BYTES: 0 - none, else a
+ * DBG_DSP_RESET (the setter resets the slot before the program) | our wait in ms << 16 (0 - 1000, at most 10000), p3 = the data buffer: its bytes (DBG_DSP_BUF_BYTES: 0 - none, else a
  * multiple of 64 up to 256 KB) | fill << 20 (0 a byte, 1 the pattern) | the byte or the pattern's seed << 24, p4 = the
  * parameter words (bit i - word i) the buffer's address is added to. Modes: our setter of job 13 put in place and taken
  * back, nothing posted; the safe program posted (job 13's stock program: the firmware's harness alone); the image at PUT
@@ -30,10 +30,12 @@ enum { DBG_SHOOT_STATUS, DBG_SHOOT_START, DBG_SHOOT_STOP };   /* DBG_SHOOT: p2 *
  * The job's data (GET XFER): DBG_DSP_HEAD words - the service's code (0 or <0), the outcome, the firmware's result, the
  * setter's reason, the request's number, us since the post to the setter, to the callback and to the wait's end, the
  * result's words n, the buffer's address and bytes (0 - none; it stays for GET MEM until the next probe), the parameters'
- * bytes - then n words of the engine's local memory (the image's result area). The pattern: byte i =
+ * bytes, the slot's reset (0 not asked, else the status reads, DRV_DSP_RESET_FAILED set if it did not end) and its us -
+ * then n words of the engine's local memory (the image's result area). The pattern: byte i =
  * (i & 0xff) ^ ((i >> 8) * 0x9d & 0xff) ^ (seed * 0x5b & 0xff) */
 enum { DBG_DSP_TABLE, DBG_DSP_SAFE, DBG_DSP_IMAGE };
-#define DBG_DSP_HEAD 12
+#define DBG_DSP_HEAD 14
+#define DBG_DSP_RESET 2u
 #define DBG_DSP_BUF_BYTES 0xfffffu
 #define DBG_DSP_BUF_FILL_SHIFT 20
 #define DBG_DSP_BUF_SEED_SHIFT 24

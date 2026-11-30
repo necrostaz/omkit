@@ -22,7 +22,9 @@
  * be the stub: it writes no program's address, and the engine would start the slot's last program with our parameters.
  *
  * One request at a time, waited for by an event with a deadline of our own; a request given up stays pending until its
- * answer (dspwork.h). A record the setter does not trust starts the safe program: job 13's own program from the flash
+ * answer (dspwork.h). A request may ask the setter to reset the slot first (DSP_F_RESET, the debug bench: the engine's
+ * state the stock jobs leave behind): the firmware's own reset of a slot, bounded (dsp_slot_reset); the slot's control
+ * registers are device addresses 0x9d.../0x9e..., not the firmware's memory. A record the setter does not trust starts the safe program: job 13's own program from the flash
  * (it only stops), read into the mailbox at start and checked by its CRC. */
 #include "omk_types.h"
 #include "omk_drv.h"
@@ -69,7 +71,7 @@ typedef char dsp_shared_fits[sizeof(dsp_shared_t) <= IB_AT - MBOX ? 1 : -1];
 typedef char dsp_inst_fits[sizeof(dsp_inst_t) <= SAFE - IB_AT ? 1 : -1];
 typedef char dsp_outcomes_are_the_api[(int)DSP_OK == (int)DRV_DSP_OK && (int)DSP_REJECTED == (int)DRV_DSP_REJECTED &&
     (int)DSP_ENGINE_LATE == (int)DRV_DSP_ENGINE_LATE && (int)DSP_FW_REFUSED == (int)DRV_DSP_FW_REFUSED &&
-    (int)DSP_GIVEN_UP == (int)DRV_DSP_GIVEN_UP ? 1 : -1];
+    (int)DSP_GIVEN_UP == (int)DRV_DSP_GIVEN_UP && DSP_RESET_FAILED == DRV_DSP_RESET_FAILED ? 1 : -1];
 
 /* thunks.s */
 void drv_tramp_dsp_setter(void);
@@ -120,8 +122,18 @@ void drv_dsp_setter(const volatile u32 *r)
     u32 slot = ((const volatile u8 *)r)[71] & 15;
     volatile u32 *w = (volatile u32 *)(uptr)(WINDOW + (slot << 24));
     u32 why = dsp_rec_check(r, s->posted, ARENA_LO, MBOX);
-    u32 prog = SAFE;
+    u32 prog = SAFE, t, n;
 
+    /* the reset first: whatever it clears, the window is written after it. Our posts go to slots 0 and 1 alone */
+    if (why == DSP_REJ_NONE && (r[DSP_R_FLAGS - DSP_R_MAGIC] & DSP_F_RESET) && slot <= 1) {
+        t = drv_ticks();
+        n = dsp_slot_reset((volatile u32 *)(uptr)(WINDOW + (slot << 24) + DSP_E_CTL),
+                           (volatile u32 *)(uptr)(WINDOW + (slot << 24) + DSP_E_603404), DSP_RESET_READS);
+        s->reset_us = (drv_ticks() - t) & DRV_TICKS_MASK;
+        s->reset = n ? n : DSP_RESET_READS | DSP_RESET_FAILED;
+        if (!n)
+            why = DSP_REJ_RESET;            /* the safe program: the slot's state is not known */
+    }
     if (why == DSP_REJ_NONE) {
         win_copy(w, r[DSP_R_CONST_LOCAL - DSP_R_MAGIC], r[DSP_R_CONST - DSP_R_MAGIC], r[DSP_R_CONST_BYTES - DSP_R_MAGIC]);
         win_copy(w, r[DSP_R_PAR_LOCAL - DSP_R_MAGIC], r[DSP_R_PAR - DSP_R_MAGIC], r[DSP_R_PAR_BYTES - DSP_R_MAGIC]);
@@ -376,6 +388,7 @@ static int run(const drv_dsp_req *q, drv_dsp_res *o)
     r[DSP_R_CONST_BYTES] = q->cst_bytes;
     r[DSP_R_CONST_LOCAL] = q->cst_local;
     r[DSP_R_SLOT] = q->slot;
+    r[DSP_R_FLAGS] = q->reset ? DSP_F_RESET : 0;
     s->win_at = q->res_local;
     s->win_n = q->res_words;
     /* the setter's own check, here first: a record it would refuse is not posted at all - but for prog 0, which asks
@@ -386,6 +399,9 @@ static int run(const drv_dsp_req *q, drv_dsp_res *o)
         return -4;
     }
     drv_ev_clear((int)s->ev);
+#ifdef OMK_EMU
+    log_printf(OMK_LOG_INFO, "dsp: emu: request %u, the record's flags %x", seq, r[DSP_R_FLAGS]);
+#endif
     code = drv_fw_dsp_submit(q->slot, r);
     if (code)
         dsp_post_failed(s, code);
@@ -399,6 +415,8 @@ static int run(const drv_dsp_req *q, drv_dsp_res *o)
     o->outcome = code ? DSP_FW_REFUSED : dsp_outcome(s);
     o->result = s->result;
     o->rejected = s->rejected;
+    o->reset = s->reset;
+    o->reset_us = s->reset_us;
     o->seq = seq;
     o->start_us = s->started == seq ? (s->t_start - c.t_post) & DRV_TICKS_MASK : 0;
     o->done_us = (s->t_done - c.t_post) & DRV_TICKS_MASK;
@@ -443,6 +461,27 @@ int drv_dsp_emu_set(void)
     state = ST_SET;
     log_printf(OMK_LOG_INFO, "dsp: emu: job 13's setter %08x set from CPU 0, not checked on CPU 1", ours);
     return 0;
+}
+
+/* An emulator build alone: the setter's reset (dsp_slot_reset, as compiled for the camera) on two stand-ins for a slot's
+ * registers in RAM - the emulator models no engine, and the setter, on CPU 1, never runs there. One stand-in has bit 2
+ * of the status set (ended at the first read), the other never does (the bound). 0 - both as expected */
+int drv_dsp_emu_reset(void)
+{
+    static volatile u32 ctl[17], reg[1];
+    u32 t, n1, n2, us;
+
+    ctl[(DSP_E_STATUS - DSP_E_CTL) >> 2] = DSP_RESET_ENDED;
+    n1 = dsp_slot_reset(ctl, reg, DSP_RESET_READS);
+    ctl[(DSP_E_STATUS - DSP_E_CTL) >> 2] = ~DSP_RESET_ENDED;
+    reg[0] = 0;
+    t = drv_ticks();
+    n2 = dsp_slot_reset(ctl, reg, DSP_RESET_READS);
+    us = drv_ticks_since(t);
+    log_printf(OMK_LOG_INFO, "dsp: emu: reset: ended after %u reads; never ending: %u (0 - not ended) after %u reads, %u us, "
+               "then CTL %u, ON %u, +603404 %u", n1, n2, DSP_RESET_READS, us, ctl[0], ctl[(DSP_E_ON - DSP_E_CTL) >> 2],
+               reg[0]);
+    return n1 == 1 && n2 == 0 && ctl[0] == 0 && ctl[(DSP_E_ON - DSP_E_CTL) >> 2] == 1 && reg[0] == 15 ? 0 : -1;
 }
 #endif
 

@@ -43,8 +43,14 @@ enum {
     DSP_R_CONST,                            /* the program's constants (the image's block past its rows) */
     DSP_R_CONST_BYTES,
     DSP_R_CONST_LOCAL,
-    DSP_R_SLOT                              /* the engine's slot (the callback's copy of the result) */
+    DSP_R_SLOT,                             /* the engine's slot (the callback's copy of the result) */
+    DSP_R_FLAGS                             /* DSP_F_*: what the setter does before the program (word 13 of 19: the
+                                               firmware hands the setter words 2..18) */
 };
+
+/* DSP_R_FLAGS */
+#define DSP_F_RESET 1u                      /* reset the slot before the window is written (dsp_slot_reset) */
+#define DSP_F_ALL DSP_F_RESET
 
 /* Why the setter refused a record (the shared block's rejected; 0 - accepted) */
 enum {
@@ -54,7 +60,9 @@ enum {
     DSP_REJ_PROG = 3,                       /* the program out of the arena or not at a 64-byte boundary */
     DSP_REJ_PAR = 4,                        /* the parameters out of the arena or of the window, or not in words */
     DSP_REJ_SEQ = 5,                        /* not the request the service posted */
-    DSP_REJ_CONST = 6                       /* the constants: as the parameters */
+    DSP_REJ_CONST = 6,                      /* the constants: as the parameters */
+    DSP_REJ_FLAGS = 7,                      /* a flag the setter does not know */
+    DSP_REJ_RESET = 8                       /* the slot's reset asked for did not end within DSP_RESET_READS reads */
 };
 
 /* The firmware's results in the callback (observed in the firmware's code; see the service's notes) */
@@ -80,6 +88,9 @@ typedef struct {
     volatile u32 started;                   /* the setter: the number it set up, written after rejected and t_start */
     volatile u32 rejected;                  /* the setter: DSP_REJ_* */
     volatile u32 ev;                        /* the service: the event the callback sets (an RTOS flag of CPU 0) */
+    volatile u32 reset;                     /* the setter: the slot's reset - 0 not asked, else the status reads it
+                                               took, DSP_RESET_FAILED set if it did not end; written before started */
+    volatile u32 reset_us;                  /* the setter: the reset's time */
     volatile u32 win_at;                    /* the debug bench: where in the window the callback copies from, bytes */
     volatile u32 win_n;                     /* ... and how many words (<= DSP_WIN_COPY) */
     volatile u32 win[DSP_WIN_COPY];
@@ -110,6 +121,8 @@ static inline u32 dsp_post(dsp_shared_t *s, u32 now_us)
         seq = 1;
     s->rec[DSP_R_SEQ] = seq;
     s->rejected = DSP_REJ_NOT_RUN;
+    s->reset = 0;
+    s->reset_us = 0;
     s->started = 0;
     s->result = 0;
     s->t_post = now_us;
@@ -206,8 +219,50 @@ static inline u32 dsp_rec_check(const volatile u32 *r, u32 posted, u32 lo, u32 h
         return DSP_REJ_PAR;
     if (!dsp_block_ok(DSP_RW(DSP_R_CONST), DSP_RW(DSP_R_CONST_BYTES), DSP_RW(DSP_R_CONST_LOCAL), lo, hi))
         return DSP_REJ_CONST;
+    if (DSP_RW(DSP_R_FLAGS) & ~DSP_F_ALL)
+        return DSP_REJ_FLAGS;
     return DSP_REJ_NONE;
 #undef DSP_RW
+}
+
+/* The slot's control registers (firmware 1.100, the harness's own writes, base E = 0x9d000000 + slot << 24; the
+ * start 0x6032dd54, the stop 0x6032dc44, the reset 0x6032dd02). No other code of the firmware writes them */
+#define DSP_E_CTL 0x800000u                 /* 0 at the start, 1 the stop, 2 the reset */
+#define DSP_E_GO 0x800004u                  /* 1 starts the program, 0 at the reset and the end */
+#define DSP_E_STATUS 0x800008u              /* bit 2: the reset has ended (the only reader is the reset) */
+#define DSP_E_ON 0x800040u                  /* 1 at the start, 0 at the stop */
+#define DSP_E_603404 0x603404u              /* 15 at every start, nothing else known */
+#define DSP_RESET_ENDED 4u
+#define DSP_RESET_READS 20000u              /* our bound on the status reads (the firmware's has none): a few ms at the
+                                               engine bus's pace; the reset's real time is measured by the bench */
+#define DSP_RESET_FAILED 0x80000000u
+
+/* The slot's reset as the firmware recovers a slot after a job's deadline, with a bound: the reset 0x6032dd02 (GO = 0,
+ * CTL = 2, then the status until bit 2), the stop's writes 0x6032dc44 (ON = 0, CTL = 1) and the start's step 3 of
+ * 0x6032dd54 again (CTL = 0, ON = 1, +0x603404 = 15) - the state in which the firmware's start calls a setter. The
+ * firmware then writes the rest of the start (its steps 5 and 6) after the setter. ctl - the slot's E + DSP_E_CTL,
+ * reg - its E + DSP_E_603404, uncached device addresses. The stop's and the start's writes follow a reset that did not
+ * end as well: the firmware's start goes on after the setter whatever it does, so the slot gets the state it would
+ * have had without the reset. Returns the status reads it took (>= 1), or 0 - the reset did not end within most */
+static inline u32 dsp_slot_reset(volatile u32 *ctl, volatile u32 *reg, u32 most)
+{
+    u32 n = 0, ended = 0;
+
+    ctl[(DSP_E_GO - DSP_E_CTL) >> 2] = 0;
+    ctl[0] = 2;
+    while (n < most) {
+        n++;
+        if (ctl[(DSP_E_STATUS - DSP_E_CTL) >> 2] & DSP_RESET_ENDED) {
+            ended = 1;
+            break;
+        }
+    }
+    ctl[(DSP_E_ON - DSP_E_CTL) >> 2] = 0;
+    ctl[0] = 1;
+    ctl[0] = 0;
+    ctl[(DSP_E_ON - DSP_E_CTL) >> 2] = 1;
+    *reg = 15;
+    return ended ? n : 0;
 }
 
 #endif

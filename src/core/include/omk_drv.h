@@ -595,11 +595,15 @@ typedef struct {
     u32 res_local, res_words;               /* words of the window the callback copies back (<= 64) */
     u32 slot;                               /* the engine's slot, 0 or 1 */
     u32 wait_ms;                            /* our deadline: the engine's 100 ms and the slot's queue */
+    u32 reset;                              /* 1 - the setter resets the slot before the program (the firmware's
+                                               reset of a slot, bounded; debug bench) */
 } drv_dsp_req;
 typedef struct drv_dsp_res_s {              /* tagged: omk_dsp.h names it without this header */
     u32 outcome;                            /* DRV_DSP_* */
     u32 result;                             /* the firmware's result */
     u32 rejected;                           /* the setter's reason (DSP_REJ_*) */
+    u32 reset;                              /* the setter's reset: 0 not asked, else status reads (bit 31: not ended) */
+    u32 reset_us;
     u32 seq;
     u32 start_us, done_us, waited_us;       /* since the post: the setter, the callback, the end of the wait */
     u32 res_n;                              /* words of the window copied back (the request's res_words, if answered) */
@@ -609,6 +613,7 @@ typedef struct drv_dsp_res_s {              /* tagged: omk_dsp.h names it withou
  * deadline passed (the firmware recovered the slot); the firmware refused the post on the way; no answer within our
  * wait (the request stays pending) */
 enum { DRV_DSP_OK, DRV_DSP_REJECTED, DRV_DSP_ENGINE_LATE, DRV_DSP_FW_REFUSED, DRV_DSP_GIVEN_UP };
+#define DRV_DSP_RESET_FAILED 0x80000000u    /* drv_dsp_res.reset: the slot's reset did not end within its bound */
 int drv_dsp_init(void);
 int drv_dsp_install(void);
 int drv_dsp_restore(void);
@@ -616,6 +621,7 @@ int drv_dsp_run(const drv_dsp_req *q, drv_dsp_res *o);
 int drv_dsp_pending(void);                  /* 1 - a posted request has no answer yet (one given up too): its blocks stay */
 #ifdef OMK_EMU
 int drv_dsp_emu_set(void);                   /* an emulator build alone: the table word from CPU 0, no check on CPU 1 */
+int drv_dsp_emu_reset(void);                 /* an emulator build alone: the setter's reset on stand-in registers: 0 ok */
 #endif
 #endif
 

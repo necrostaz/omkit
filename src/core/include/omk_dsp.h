@@ -113,7 +113,7 @@ typedef struct {
     u32 buf_bytes;                          /* the buffer: 0 - none */
     u32 fill, seed;                         /* DSP_FILL_*; the byte or the pattern's seed, 0..255 */
     u32 reloc;                              /* the parameter words the buffer's address is added to */
-    u32 slot, wait_ms;                      /* as drv_dsp_req */
+    u32 slot, wait_ms, reset;               /* as drv_dsp_req */
     u32 probe;                              /* the probe's number in the log (the crumb before the post) */
 } dsp_bench_req;
 typedef struct {

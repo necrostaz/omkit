@@ -296,6 +296,7 @@ int dsp_bench(const dsp_bench_req *b, drv_dsp_res *o, dsp_bench_out *x)
     mem_set(&q, 0, sizeof(q));
     q.slot = b->slot;
     q.wait_ms = b->wait_ms;
+    q.reset = b->reset ? 1 : 0;
     if (b->path) {
         rc = dsp_image_load(b->path, &im, &img);
         if (rc)
@@ -345,14 +346,18 @@ int dsp_bench(const dsp_bench_req *b, drv_dsp_res *o, dsp_bench_out *x)
                    "words %08x %08x", b->probe, (u32)(uptr)buf, b->buf_bytes, b->fill == DSP_FILL_PATTERN ? "pattern" :
                    "byte", b->seed, b->par_len, (u32)(uptr)par, b->par_len >= 4 ? rd32(par) : 0,
                    b->par_len >= 8 ? rd32(par + 4) : 0);
-    log_printf(OMK_LOG_INFO, "dsp: probe %u: posting %s on slot %u, waiting %u ms", b->probe,
-               b->path ? b->path : "the safe program", q.slot, q.wait_ms);
+    log_printf(OMK_LOG_INFO, "dsp: probe %u: posting %s on slot %u, waiting %u ms%s", b->probe,
+               b->path ? b->path : "the safe program", q.slot, q.wait_ms, q.reset ? ", the slot reset first" : "");
     rc = drv_dsp_run(&q, o);
     /* the safe program is asked for by the setter's refusal of the program: that outcome is its success */
     log_printf(rc || (o->outcome != DRV_DSP_OK && !(!b->path && o->outcome == DRV_DSP_REJECTED)) ? OMK_LOG_WARN :
                OMK_LOG_INFO, "dsp: probe %u: code %d, outcome %u, result %x, setter %u, request %u, setter at %u us, "
                "callback at %u us, waited %u us", b->probe, rc, o->outcome, o->result, o->rejected, o->seq, o->start_us,
                o->done_us, o->waited_us);
+    if (q.reset && !rc && o->outcome != DRV_DSP_GIVEN_UP)
+        log_printf(o->reset && !(o->reset & DRV_DSP_RESET_FAILED) ? OMK_LOG_INFO : OMK_LOG_WARN, "dsp: probe %u: the slot's "
+                   "reset: %s after %u status reads, %u us", b->probe, !o->reset ? "not done" : o->reset &
+                   DRV_DSP_RESET_FAILED ? "NOT ended" : "ended", o->reset & ~DRV_DSP_RESET_FAILED, o->reset_us);
     if (rc) {                               /* not posted: nothing of it can be in use */
         mem_free(img);
         mem_free(par);
@@ -419,6 +424,35 @@ static void emu_probe(void)
     mem_free(blk);
 }
 
+/* EMURST.DSP: the slot's reset in the setter (DBG_DSP_RESET). The emulator runs no setter (CPU 1) and no engine, so:
+ * the reset's code on stand-in registers (drv_dsp_emu_reset: ended at once; never ending - refused at its bound), then
+ * the bench's post with the reset asked: the record carries the flag into the firmware's ring, the request is given up */
+static int emu_reset(void)
+{
+    char path[OMK_PATH_MAX];
+    dsp_bench_req b;
+    dsp_bench_out x;
+    drv_dsp_res o;
+    void *fp;
+    int rc;
+
+    if (omk_path(path, "DSP", "EMURST.DSP") || !(fp = drv_fopen(path, "r")))
+        return 0;
+    drv_fclose(fp);
+    rc = drv_dsp_emu_reset();
+    log_printf(OMK_LOG_INFO, "dsp: emu: the reset's code: %s", rc ? "WRONG" : "as expected");
+    mem_set(&b, 0, sizeof(b));
+    b.path = path;
+    b.reset = 1;
+    b.wait_ms = 20;                         /* as emu_probe: the log must be on the card before the session ends */
+    b.probe = 2;
+    rc = drv_dsp_emu_set();
+    log_printf(OMK_LOG_INFO, "dsp: emu: the table word from CPU 0: %d", rc);
+    rc = dsp_bench(&b, &o, &x);
+    log_printf(OMK_LOG_INFO, "dsp: emu: bench with the reset: code %d, outcome %u, reset %x", rc, o.outcome, o.reset);
+    return 1;
+}
+
 /* EMUBUF.DSP: the debug bench as the computer drives it - parameters of 8 bytes (offsets 0 and 0x800, both relocated),
  * a buffer of 4 KB filled with the pattern; the table word from CPU 0, so the post reaches the firmware's ring and is
  * given up. Then: the parameters' block holds the buffer's address and +0x800, the buffer is readable as GET MEM reads it
@@ -482,7 +516,7 @@ void dsp_start(void)
     if (rc)
         log_printf(OMK_LOG_WARN, "dsp: the service did not start (%d)", rc);
 #ifdef OMK_EMU
-    else if (!emu_bench())
+    else if (!emu_reset() && !emu_bench())
         emu_probe();
 #endif
 }
