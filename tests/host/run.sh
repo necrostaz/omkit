@@ -188,10 +188,17 @@ if [ "$out" = ok ]; then pass "filmlook edits: the blocks and the pace"; else fa
 # The driver's plain C parts (src/platform/om5m2/fw1100): the grain texture's fill by rows against the word-by-word
 # one and the definition; the editors' quarter sine table against the full one it replaced; the optics probe's address
 # checks, sum and stripes; the handing of its work to its worker task (request, answer, stop, the limits); the layer's
-# curves, read, Gaussians (their sigma) and words, and the fast code against the first version (the same values); the column's switches
-for t in test_texfill test_edtrig test_optprobe test_optwork test_optlayer test_rowsw; do
+# curves, read, Gaussians (their sigma) and words, and the fast code against the first version (the same values); the column's switches;
+# the DSP service's request (post, wait, answer, given up) and the setter's check of the record
+for t in test_texfill test_edtrig test_optprobe test_optwork test_dspwork test_optlayer test_rowsw; do
     if out=$("$BIN/$t" 2>&1) && [ "$out" = ok ]; then pass "driver: ${t#test_}"; else fail "driver: ${t#test_}"; echo "$out" | sed 's/^/        /'; fi
 done
+
+# The DSP image's check (tests/host/test_dspimg.c): good images, each refusal, the edges; in a debug build also its load
+# from the card and the service's start and power steps
+mkdir "$tmp/dspimg"
+out=$("$BIN/test_dspimg" "$tmp/dspimg" 2>&1)
+if [ "$out" = ok ]; then pass "core: DSP images"; else fail "core: DSP images"; echo "$out" | sed 's/^/        /'; fi
 
 if [ -z "$MODS" ] || [ -z "$TC" ]; then
     echo "  skip  module loader and firmware symbol checks: no MN10300 toolchain (docs/build.md)"

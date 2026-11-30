@@ -215,6 +215,12 @@ $(TEST)/test_dspwork: src/platform/$(PLATFORM)/dspwork.h tests/host/test_dspwork
 	@mkdir -p $(TEST)
 	$(HOST_CC) $(HOST_CFLAGS) -Isrc/sdk/include -Isrc/platform/$(PLATFORM) tests/host/test_dspwork.c -o $@
 
+# The .DSP image's check in both kinds (core/dsp.c: the check is plain C; a debug build adds the load and the start)
+$(TEST)/test_dspimg: $(HOST_CORE) src/core/dsp.c tests/host/test_dspimg.c $(HOST_DEPS)
+	@mkdir -p $(TEST)
+	$(HOST_CC) $(HOST_CFLAGS) $(HOST_INC) $(filter-out src/core/dsp.c,$(HOST_CORE)) src/core/dsp.c tests/host/host_drv.c \
+		tests/host/test_dspimg.c -o $@
+
 $(TEST)/test_optlayer: src/platform/$(PLATFORM)/optlayer.h tests/host/test_optlayer.c tests/host/optlayer_ref.h src/sdk/include/omk_types.h
 	@mkdir -p $(TEST)
 	$(HOST_CC) $(HOST_CFLAGS) -Isrc/sdk/include -Isrc/platform/$(PLATFORM) tests/host/test_optlayer.c -o $@
@@ -236,7 +242,7 @@ test-hello:
 	$(if $(HAVE_TC),@$(MAKE) -s -C src/modules MOD=hello BUILD=$(BUILD) OUT=$(abspath $(TEST))/modules >/dev/null)
 
 HOST_TESTS := $(TEST)/test_core $(TEST)/test_mod $(TEST)/test_ispb $(TEST)/test_ispfile $(TEST)/test_filmlook \
-              $(TEST)/test_texfill $(TEST)/test_edtrig $(TEST)/test_optprobe $(TEST)/test_optwork $(TEST)/test_dspwork \
+              $(TEST)/test_texfill $(TEST)/test_edtrig $(TEST)/test_optprobe $(TEST)/test_optwork $(TEST)/test_dspwork $(TEST)/test_dspimg \
               $(TEST)/test_optlayer $(TEST)/test_rowsw $(if $(filter debug,$(BUILD)),$(TEST)/test_shoot $(TEST)/test_debug)
 
 # One kind's host tests (BUILD)

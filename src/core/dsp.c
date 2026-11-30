@@ -110,6 +110,7 @@ int dsp_image_load(const char *path, dsp_image *im, void **block)
     void *fp;
     u8 *b;
     u32 size, got;
+    char name[sizeof(im->h.name) + 1];
     int e;
 
     *block = 0;
@@ -148,11 +149,65 @@ int dsp_image_load(const char *path, dsp_image *im, void **block)
         return -3;
     }
     *block = b;
-    log_printf(OMK_LOG_INFO, "dsp: %s: '%.16s', %u words, parameters %u at %x, constants %u at %x, result %u at %x, "
-               "estimate %u us, flags %x", path, im->h.name, im->h.words, im->h.param_bytes, im->h.param_local,
+    /* the name ends in its 16 bytes or before: core's log_printf has no precision (%.16s), so a copy with its end */
+    mem_copy(name, im->h.name, sizeof(im->h.name));
+    name[sizeof(im->h.name)] = 0;
+    log_printf(OMK_LOG_INFO, "dsp: %s: '%s', %u words, parameters %u at %x, constants %u at %x, result %u at %x, "
+               "estimate %u us, flags %x", path, name, im->h.words, im->h.param_bytes, im->h.param_local,
                im->h.const_bytes, im->h.const_local, im->h.result_bytes, im->h.result_local, im->h.est_us, im->h.flags);
     return 0;
 }
+
+#ifdef OMK_EMU
+/* An emulator build alone, never a camera. The emulator runs CPU 0 alone and has no image engine; the card of the case
+ * picks the path by the image it holds in OMKIT/DSP (no key of OMKIT.INI):
+ * - EMU.DSP: a post as the bench makes it - the table word's change on CPU 1 never runs, so the service goes off after
+ *   its 50 ms;
+ * - EMUPOST.DSP: the word set from CPU 0 (drv_dsp_emu_set), the post goes into the firmware's ring and no answer comes
+ *   within our wait: the request is given up, and a second post is refused while it is pending */
+static void emu_probe(void)
+{
+    static const char *const names[2] = {"EMU.DSP", "EMUPOST.DSP"};
+    char path[OMK_PATH_MAX];
+    drv_dsp_req q;
+    drv_dsp_res o;
+    dsp_image im;
+    void *blk, *fp = 0;
+    int k, rc;
+
+    for (k = 0; k < 2 && !fp; k++)
+        if (!omk_path(path, "DSP", names[k]))
+            fp = drv_fopen(path, "r");
+    if (!fp)
+        return;
+    drv_fclose(fp);
+    if (dsp_image_load(path, &im, &blk))
+        return;
+    mem_set(&q, 0, sizeof(q));
+    mem_set(&o, 0, sizeof(o));
+    q.prog = (u32)(uptr)im.rows;
+    q.cst = (u32)(uptr)im.consts;
+    q.cst_bytes = im.h.const_bytes;
+    q.cst_local = im.h.const_local;
+    q.res_local = im.h.result_local;
+    q.res_words = im.h.result_bytes >> 2;
+    q.wait_ms = 20;                         /* no engine to wait for; the emulator ends its session soon after a doorbell
+                                               of CPU 1 (at the end of its step), and the log must be on the card by then */
+    if (k == 2) {
+        rc = drv_dsp_emu_set();
+        log_printf(OMK_LOG_INFO, "dsp: emu: the table word from CPU 0: %d", rc);
+    }
+    rc = drv_dsp_run(&q, &o);
+    log_printf(OMK_LOG_INFO, "dsp: emu: post: code %d, outcome %u, result %x, setter %u, request %u, waited %u us", rc,
+               o.outcome, o.result, o.rejected, o.seq, o.waited_us);
+    if (rc == 0 && o.outcome == DRV_DSP_GIVEN_UP) {
+        rc = drv_dsp_run(&q, &o);           /* refused: the first one has no answer yet; its image stays */
+        log_printf(OMK_LOG_INFO, "dsp: emu: a second post: code %d", rc);
+        return;
+    }
+    mem_free(blk);
+}
+#endif
 
 void dsp_start(void)
 {
@@ -166,6 +221,10 @@ void dsp_start(void)
     started = !rc;
     if (rc)
         log_printf(OMK_LOG_WARN, "dsp: the service did not start (%d)", rc);
+#ifdef OMK_EMU
+    else
+        emu_probe();
+#endif
 }
 
 int dsp_ready(void)
