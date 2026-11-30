@@ -227,7 +227,14 @@ int drv_dsp_init(void)
         return -5;
     }
     MB->ev = (u32)ev;
+#ifdef OMK_EMU
+    /* An emulator build alone: the emulator models no NAND but the file system's area, and a read of 0x60179b28 stops
+     * its session. The case puts job 13's 0x600 bytes at SAFE before core starts; the CRC below checks them as on a
+     * camera */
+    got = SAFE;
+#else
     got = drv_fw_flash_read(SAFE_LEN, SAFE_FLASH, SAFE);
+#endif
     crc = got == SAFE ? crc32_update(0, (const void *)(uptr)SAFE, SAFE_LEN) : 0;
     if (got != SAFE || crc != SAFE_CRC) {
         log_printf(OMK_LOG_WARN, "dsp: the safe program: read %08x, crc %08x (want %08x)", got, crc, SAFE_CRC);
