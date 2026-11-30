@@ -179,6 +179,7 @@ reports them once: `config: [optics]: N keys are not a release build's and are n
 | `bloom`, `halation` | - | 0..5: a test's strengths in place of the preset's rows |
 | `schedule`, sections `[optics.A]`..`[optics.F]` | - | a list of test stages and sets of the keys above, one a press |
 | `probe`, `bisect`, `bisect_from`, `run`, `worker_test`, `bench` | - | the probe of the pipeline's step, its bisection over power-ons, a test of the worker task, a CPU bench in every job. With `probe` above 0 and no `layer` key the layer is off |
+| `dsp_probe`, `dsp_rows`, `dsp_y` | `0`, `16`, `middle` | the image engine on a still's picture (development of the image engine service, `[core] dsp_service`): in every still of the look a band of `dsp_rows` rows (1..256; `copy`: 1..64) from row `dsp_y` is added up by the CPU and by the engine's program `OMKIT\DSP\K4F.DSP`, one request a still, before the layer. `copy` - the engine reads a copy of the band in core's memory, `frame` - the picture itself. The still's log gets `optics: dsp probe: ... match` or `MISMATCH` with both sums; also with `layer = off` |
 
 ## 7. `[debug]` (debug build only)
 
