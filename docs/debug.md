@@ -89,6 +89,10 @@ python tools/omkdebug.py dsp image HALT.DSP    ... with a program image of this 
 python tools/omkdebug.py dsp image LOAD.DSP --par 0,0x800 --reloc 3 --buf 4096 --seed 41 --expect-pattern
                                                ... with parameters, a data buffer of 4 KB filled with the pattern
                                                (both parameter words get its address added) and the buffer read back
+python tools/omkdebug.py dsp image K6.DSP ... --reset
+                                               ... the engine's slot reset first, as the firmware recovers a slot after
+                                               a job's deadline (with a bound on its wait); the answer says whether the
+                                               reset ended, after how many status reads and in how many us
 python tools/omkdebug.py session --help        a whole test session (section 6)
 ```
 
