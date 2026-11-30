@@ -50,14 +50,18 @@ HELLO, STATUS, LEVEL, MARK, SNAP, READ, LIST, WBEGIN, WCOMMIT, WABORT, RESTART, 
 SHOOT_STATUS, SHOOT_START, SHOOT_STOP = 0, 1, 2
 DSP = 0x32                                  # an image engine probe (omk_debug.h DBG_DSP)
 DSP_MODES = {"table": 0, "safe": 1, "image": 2}
-DSP_HEAD = 12                               # the XFER record's head words (9 before the buffer's words, core of card179)
+DSP_HEAD = 14                               # the XFER record's head words (12 before the slot's reset, 9 before the
+                                            # buffer's words - core of card179)
+DSP_RESET = 2                               # DSP p2: the setter resets the slot before the program
+DSP_RESET_FAILED = 0x80000000
 DSP_FILLS = {"byte": 0, "pattern": 1}
 DSP_BUF_MAX = 0x40000
 DSP_PAR_MAX = 0x1700
 DSP_OUTCOMES = ["ok: the program ran to its end", "the setter refused the record: the safe program ran",
                 "the engine's deadline passed: the firmware recovered the slot",
                 "the firmware refused the post", "no answer within the wait: the request is PENDING"]
-DSP_REJECTS = ["accepted", "the setter did not run", "magic", "program", "parameters", "request number", "constants"]
+DSP_REJECTS = ["accepted", "the setter did not run", "magic", "program", "parameters", "request number", "constants",
+               "flags it does not know", "the slot's reset did not end"]
 BANKS, BANK, MEM, HIST, XFER, INFO = 1, 2, 3, 4, 5, 6
 PATH, TEXT, DSP_PAR, WDATA = 1, 2, 3, 0x21
 F_RESTART, F_SHOOT, F_INFO, F_HANDS_FREE, F_DSP = 64, 128, 256, 512, 1024
@@ -561,6 +565,8 @@ def main(argv=None) -> int:
     dp.add_argument("image", nargs="?", help="image: a .DSP file of this computer (put to OMKIT/DSP/NAME first) or a "
                     "card path OMKIT/...")
     dp.add_argument("--slot", type=int, choices=(0, 1), default=0)
+    dp.add_argument("--reset", action="store_true", help="image: the setter resets the slot before the program, as the "
+                    "firmware recovers a slot (bounded); the result says whether the reset ended")
     dp.add_argument("--wait", type=int, default=1000, metavar="MS", help="core's wait for the answer, at most 10000")
     dp.add_argument("--probe", type=int, default=0, help="the probe's number for the log (the crumb before the post)")
     dp.add_argument("--par", metavar="W0,W1,...", help="image: the parameters as 32-bit words (as in C: 0x... or "
@@ -881,8 +887,8 @@ def dsp_probe(cam, p: list[int], a) -> int:
     if a.buf % 64 or not 0 <= a.buf <= DSP_BUF_MAX or not 0 <= a.seed <= 255 or len(par) % 4 or len(par) > DSP_PAR_MAX:
         raise Refused("dsp: the buffer is a multiple of 64 up to 256 KB, the seed 0..255, the parameters whole words "
                       f"up to {DSP_PAR_MAX:#x} bytes")
-    if mode != DSP_MODES["image"] and (par or a.buf):
-        raise Refused("dsp: parameters and a buffer go with an image only")
+    if mode != DSP_MODES["image"] and (par or a.buf or a.reset):
+        raise Refused("dsp: parameters, a buffer and the slot's reset go with an image only")
     if mode == DSP_MODES["image"]:
         if not a.image:
             raise Refused("dsp image: which .DSP?")
@@ -898,11 +904,12 @@ def dsp_probe(cam, p: list[int], a) -> int:
             code, _ = cam.put(par, DSP_PAR)
             ok(code, "DSP_PAR")
     buf = a.buf | DSP_FILLS[a.fill] << 20 | a.seed << 24
-    st = job(cam, DSP, mode | (a.probe & 0xFFFFFF) << 8, a.slot | min(max(a.wait, 0), 10000) << 16, buf,
+    st = job(cam, DSP, mode | (a.probe & 0xFFFFFF) << 8,
+             a.slot | (DSP_RESET if a.reset else 0) | min(max(a.wait, 0), 10000) << 16, buf,
              a.reloc & 0xFFFFFFFF, timeout=a.wait / 1000 + 10)
     rec = fetch(cam, st[2])
     w = struct.unpack(f"<{len(rec) // 4}I", rec)
-    head = 9 if len(w) >= 9 and len(w) == 9 + w[8] else DSP_HEAD     # a core without the buffer's words
+    head = next((h for h in (DSP_HEAD, 12, 9) if len(w) >= h and len(w) == h + w[8]), DSP_HEAD)   # older cores
     code = w[0] - (1 << 32) if w[0] & 0x80000000 else w[0]
     if mode == DSP_MODES["table"]:
         print(f"table word on CPU 1 and back: {'ok' if code == 0 else f'FAILED ({code})'}")
@@ -914,10 +921,16 @@ def dsp_probe(cam, p: list[int], a) -> int:
     print(f"request {w[4]} on slot {a.slot}: {DSP_OUTCOMES[out] if out < len(DSP_OUTCOMES) else out}")
     print(f"  firmware result {w[2]:#x}, setter: {DSP_REJECTS[w[3]] if w[3] < len(DSP_REJECTS) else w[3]}")
     print(f"  since the post: setter {w[5]} us, callback {w[6]} us, wait ended {w[7]} us")
+    if head >= DSP_HEAD and w[12]:
+        print(f"  slot reset: {'NOT ended' if w[12] & DSP_RESET_FAILED else 'ended'} after "
+              f"{w[12] & ~DSP_RESET_FAILED} status reads, {w[13]} us")
+    elif a.reset:
+        print("  slot reset: not done (" + ("a core without the reset" if head < DSP_HEAD else "the setter refused first")
+              + ")")
     if w[8]:
         print("  result: " + " ".join(f"{x:08x}" for x in w[head:head + w[8]]))
     good = out == 0 or (mode == DSP_MODES["safe"] and out == 1 and w[3] == 3)
-    if head == DSP_HEAD and w[9]:
+    if head >= 12 and w[9]:
         print(f"  buffer {w[9]:#010x}, {w[10]} bytes; parameters {w[11]} bytes")
         if a.dump or a.expect or a.expect_pattern:
             if out == 4:
