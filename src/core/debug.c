@@ -729,6 +729,7 @@ static void job_dsp(void)
     drv_dsp_res o;
     dsp_image im;
     void *blk = 0;
+    char full[OMK_PATH_MAX + 8];
     int rc;
 
     mem_set(&q, 0, sizeof(q));
@@ -743,7 +744,8 @@ static void job_dsp(void)
     } else if (mode == DBG_DSP_SAFE || mode == DBG_DSP_IMAGE) {
         rc = 0;
         if (mode == DBG_DSP_IMAGE) {
-            rc = dsp_image_load(path, &im, &blk);
+            card_path(full, path);          /* PATH is the card's path without its root, as for READ */
+            rc = dsp_image_load(full, &im, &blk);
             if (!rc) {
                 q.prog = (u32)(uptr)im.rows;
                 q.cst = (u32)(uptr)im.consts;
@@ -757,7 +759,9 @@ static void job_dsp(void)
             log_printf(OMK_LOG_INFO, "dsp: probe %u: posting %s on slot %u, waiting %u ms", probe,
                        mode == DBG_DSP_SAFE ? "the safe program" : path, q.slot, q.wait_ms);
             rc = drv_dsp_run(&q, &o);
-            log_printf(rc || o.outcome != DRV_DSP_OK ? OMK_LOG_WARN : OMK_LOG_INFO, "dsp: probe %u: code %d, outcome %u, "
+            /* the safe program is asked for by the setter's refusal of the program: that outcome is its success */
+            log_printf(rc || (o.outcome != DRV_DSP_OK && !(mode == DBG_DSP_SAFE && o.outcome == DRV_DSP_REJECTED)) ?
+                       OMK_LOG_WARN : OMK_LOG_INFO, "dsp: probe %u: code %d, outcome %u, "
                        "result %x, setter %u, request %u, setter at %u us, callback at %u us, waited %u us", probe, rc,
                        o.outcome, o.result, o.rejected, o.seq, o.start_us, o.done_us, o.waited_us);
         }
