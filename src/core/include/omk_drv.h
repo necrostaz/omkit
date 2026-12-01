@@ -171,6 +171,14 @@ u32 drv_look_edit_take(u32 *ev, u32 max, u32 *lost);
  * 0, -1 bad, -2 not available */
 int drv_look_grain_tiles(const char *const *names, u32 count);
 int drv_look_grain(u32 entry, s32 tile, u32 level);
+/* The look's lens item (API 21, platform pictprof.c): drv_look_lens_types - the lens types' names (copied), how many
+ * (0..OMK_LENS_TYPES); with any the item is installed in the column (0; -1 bad or no look; -2 memory; -3 the item not
+ * installed: the column has none). drv_look_lens - entry's type (an index of the types) and variant 0..OMK_LENS_VARIANTS
+ * to show; another entry than the UI shows: dropped (0); -1 bad, -2 not available. drv_look_lens_labels: 1 - the lens
+ * item's dial label pictures are in place. Core task */
+int drv_look_lens_types(const char *const *names, u32 count);
+int drv_look_lens(u32 entry, u32 type, u32 variant);
+int drv_look_lens_labels(void);
 /* The look's optics rows (API 20, platform pictprof.c): drv_look_optics - entry's strengths (OMK_OPTICS_ROWS of
  * 0..OMK_OPTICS_MAX) to show; another entry than the UI shows: dropped (0). 0, -1 bad, -2 the rows are not available
  * (not installed on this firmware). Core task */

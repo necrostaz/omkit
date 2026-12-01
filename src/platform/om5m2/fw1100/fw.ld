@@ -135,6 +135,7 @@ find2_back = 0x60e4a1aa;                /* the left column's item table search: 
 find2_found = 0x60e4a1ba;               /* ... past the loop: (16,sp) = the descriptor */
 hold_back = 0x60e3ca69;                 /* the column's long-OK case past exthu d0; cmp 5029,d0 */
 hold_none = 0x60e3cac9;                 /* ... its end: mov d2,d0; ret */
+hold_editor = 0x60e3ca7d;               /* ... its case of 5029, 5373, 5374, 5375: 0x903e to the item's child */
 child_update = 0x60e2c539;              /* the slider child reads its count and value again: a0 the child */
 stop_back = 0x60e2c46f;                 /* the slider child's setup: mov d0,(a0) = +116 (stop at the ends) */
 order_back = 0x60e2c63f;                /* ... its bne after cmp 469,d0 (a2 = 1: the list top-down) */
@@ -146,6 +147,15 @@ str_back = 0x60d52ee3;                  /* the string getter past mov 0x61e53d30
 orig_ui_count = 0x608ef279;             /* UI object +24: d0 id -> d0 the number of values */
 orig_ui_byidx = 0x608ef4a1;             /* +28: d0 id, d1 index, a1 where (or 0) -> d0 the value, -1 past the end */
 orig_ui_selectable = 0x608eee71;        /* +36: d0 id, d1 value -> d0 1 selectable */
+/* The lens item as item 5374 (pictprof.c, thunks.s) */
+lens_redraw_back = 0x60e49d96;          /* the redraw past movhu (a0),d0; cmp 5029,d0: its beq */
+lens_redraw_editor = 0x60e49db0;        /* ... the "editor" branch of 5029, 662, 5374, 5373 (call 0x60e3daef) */
+lens_panel_back = 0x60e4a5ac;           /* the redraw's end past movhu (4456,a0),d0; cmp 662,d0: its beq */
+lens_panel_editor = 0x60e4a5fe;         /* ... the case of 662, 5374, 5373, 5375: mov 2,d0 -> panel +809 */
+lens_info_back = 0x60e3caa9;            /* the column's INFO (36884) past exthu d0; cmp 5374,d0: its beq */
+lens_info_child = 0x60e3cab1;           /* ... the case of 5374, 5375: the event to the item's child */
+lens_open_back = 0x60e3c4be;            /* the column's start past the item's call and exthu d0: cmp 5029,d0 */
+lens_open_editor = 0x60e3c4dc;          /* ... the case of 5029, 662, 5373, 5374, 5375: clr d0 -> +84 */
 
 /* the DSP service (dspdrv.c) */
 f_dsp_submit = 0x6032cd5c;              /* the image engine's post: d0 job, d1 batch (0), a0 record (19 words), a1 slot -> d0 (u16) */

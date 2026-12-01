@@ -200,11 +200,11 @@ int look_optics(omk_mod *m, u32 entry, const u8 *strength, u32 count)
     return rc;
 }
 
-/* API 21: the lens type and variant of entry `entry` (lens.c keeps the chosen entry's for the look's stills). The
- * firmware has no lens item yet: nothing to show */
+/* API 21: the lens type and variant of entry `entry` (lens.c keeps the chosen entry's for the look's stills; the lens
+ * item shows them while the UI is at that entry) */
 int look_lens(omk_mod *m, u32 entry, u32 type, u32 variant)
 {
-    static int lens_rc;
+    static int lens_rc, item_rc;
     int rc;
 
     if (!m || m != owner)
@@ -213,7 +213,14 @@ int look_lens(omk_mod *m, u32 entry, u32 type, u32 variant)
     if (rc && rc != lens_rc)                /* once per code */
         log_printf(OMK_LOG_WARN, "look: lens not set, code %d", rc);
     lens_rc = rc;
-    return rc;
+    if (rc)
+        return rc;
+    rc = drv_look_lens(entry, type, variant);
+    if (rc && rc != item_rc)                /* once per code: the stills have the lens all the same */
+        log_printf(OMK_LOG_WARN, "look: lens item not shown, code %d", rc);
+    item_rc = rc;
+    log_printf(OMK_LOG_DEBUG, "look: entry %u: lens type %u, variant %u", entry + 1, type, variant);
+    return 0;
 }
 
 int look_optics_now(u8 *out)

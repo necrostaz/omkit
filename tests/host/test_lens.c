@@ -374,9 +374,17 @@ static void test_start(void)
     CHECK(strstr(host_logtext(), "LENSK.DSP takes 428 bytes of parameters, the lens needs 432: not used"));
     CHECK(strstr(host_logtext(), "lens: 2 types, layer 1296 wide; the kernel off (no program: the layer alone), the grain "
                                  "by the engine after the kernel"));
-    /* the owner: the first caller in its module_init; another module gets nothing after it */
+    /* the owner: the first caller in its module_init; another module gets nothing after it. The look's lens item gets the
+     * types once, at the first call; its refusal is logged, the types stay the owner's */
+    k = host_lens_item_calls;
+    host_lens_item_rc = -3;
     CHECK(lens_list(&m, names, OMK_LENS_TYPES) == 2 && !strcmp(names[0], "monocle") && !strcmp(names[1], "kolosov"));
-    CHECK(lens_list(&other, names, OMK_LENS_TYPES) == 0);
+    CHECK(host_lens_item_calls == k + 1 && host_lens_items == 2 && !strcmp(host_lens_item[0], "monocle") &&
+          !strcmp(host_lens_item[1], "kolosov"));
+    CHECK(strstr(host_logtext(), "lens: the look's column has no lens item, code -3"));
+    host_lens_item_rc = 0;
+    CHECK(lens_list(&m, names, OMK_LENS_TYPES) == 2 && host_lens_item_calls == k + 1);
+    CHECK(lens_list(&other, names, OMK_LENS_TYPES) == 0 && host_lens_item_calls == k + 1);
     /* the choice: a set while the look is on, none while it is off or for a variant without a record; the grain told */
     k = host_grain_changes;
     CHECK(lens_look(5, 0, 3) == 0 && lens_now_set == 3 && lens_active() && lens_grain() && host_grain_changes == k + 1);

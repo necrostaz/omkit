@@ -363,12 +363,30 @@ void lens_setup(void)
 
 /* ---- the owner's choice ---- */
 
+/* The lens item of the look's column (the first call): the types' names to the driver. A module that has not taken the
+ * look yet gets the types all the same - the item then never shows (logged) */
+static void lens_item(void)
+{
+    const char *names[OMK_LENS_TYPES];
+    u32 i;
+    int rc;
+
+    for (i = 0; i < ls.n && i < OMK_LENS_TYPES; i++)
+        names[i] = types[ls.type[i]].name;
+    rc = drv_look_lens_types(names, i);
+    if (rc)
+        log_printf(OMK_LOG_WARN, "lens: the look's column has no lens item, code %d (the stills keep the owner's choice)",
+                   rc);
+}
+
 u32 lens_list(omk_mod *m, char (*names)[OMK_LENS_NAME], u32 max)
 {
     u32 i, k;
 
     if (!m || !ls.on || (ls.owner && ls.owner != m) || (!ls.owner && m->state != MOD_LOADING))
         return 0;
+    if (!ls.owner && ls.n)
+        lens_item();
     ls.owner = m;
     for (i = 0; i < ls.n && i < max && names; i++) {
         for (k = 0; types[ls.type[i]].name[k] && k < OMK_LENS_NAME - 1; k++)

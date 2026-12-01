@@ -1276,6 +1276,38 @@ void drv_optics_lens(u32 k)
     host_lens_now = k;
 }
 
+/* The look's lens item (pictprof.c): the types given, the last values; host_lens_item_rc - the answer of the types */
+char host_lens_item[HOST_LENS_TYPES][HOST_LENS_NAME];
+u32 host_lens_items = ~0u, host_lens_item_calls, host_lens_item_entry, host_lens_item_type, host_lens_item_variant;
+int host_lens_item_rc;
+
+int drv_look_lens_types(const char *const *names, u32 count)
+{
+    u32 i, k;
+
+    host_lens_item_calls++;
+    host_lens_items = count;
+    for (i = 0; i < count && i < HOST_LENS_TYPES; i++) {
+        for (k = 0; names[i][k] && k < HOST_LENS_NAME - 1; k++)
+            host_lens_item[i][k] = names[i][k];
+        host_lens_item[i][k] = 0;
+    }
+    return host_lens_item_rc;
+}
+
+int drv_look_lens(u32 entry, u32 type, u32 variant)
+{
+    host_lens_item_entry = entry;
+    host_lens_item_type = type;
+    host_lens_item_variant = variant;
+    return 0;
+}
+
+int drv_look_lens_labels(void)
+{
+    return 0;
+}
+
 /* The DSP service's driver (both builds): the host has no image engine. Counts for the tests; init answers host_dsp_init */
 int host_dsp_init, host_dsp_inits, host_dsp_restores;
 

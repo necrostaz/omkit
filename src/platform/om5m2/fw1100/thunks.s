@@ -1509,15 +1509,21 @@ _drv_fw_job_cancel:
 	.equ	ROW_SEND, 0x7e02
 	.equ	ROW_N, 6
 	.equ	ROW_STR, 0x7f00
+	.equ	LENS_I, 5358			# the lens item (pictprof.c ITEM_LENS): its descriptor is the third of drv_row_desc
 	.global	_drv_row_find1, _drv_row_find2, _drv_row_fac0, _drv_row_fac1, _drv_row_bar, _drv_row_hold
 	.global	_drv_row_stop, _drv_row_order, _drv_row_sign, _drv_row_digit, _drv_row_str
 	.global	_drv_ui_count, _drv_ui_byidx, _drv_ui_selectable
 
-# The redraw's item table search, 0x60e49d6b (mov d3,a0; movhu (a0),d2; mov 0x611b50f8,a0): our descriptors first
+# The redraw's item table search, 0x60e49d6b (mov d3,a0; movhu (a0),d2; mov 0x611b50f8,a0): our descriptors first (the
+# rows', the lens item's)
 _drv_row_find1:
 	mov	d3,a0
 	movhu	(a0),d2
 	mov	_drv_row_desc,a0
+	movhu	(a0),d0
+	cmp	d2,d0
+	beq	1f
+	add	40,a0
 	movhu	(a0),d0
 	cmp	d2,d0
 	beq	1f
@@ -1535,6 +1541,10 @@ _drv_row_find2:
 	exthu	d3
 	clr	d1
 	mov	_drv_row_desc,a3
+	movhu	(a3),d0
+	cmp	d3,d0
+	beq	1f
+	add	40,a3
 	movhu	(a3),d0
 	cmp	d3,d0
 	beq	1f
@@ -1568,15 +1578,19 @@ _drv_row_bar:
 	jmp	item_back
 
 # The column's long OK (0x903e), 0x60e3ca64 (exthu d0; cmp 5029,d0), d0 the item under the cursor, a3 the column + 72:
-# our rows are reset here (drv_row_reset(item) -> 1, the column's result in d2), then the row's child reads its value
+# our rows are reset here (drv_row_reset(item) -> 1, the column's result in d2), then the row's child reads its value; the
+# lens item as 5374: the event to its child (0x60e3ca7d)
 _drv_row_hold:
 	exthu	d0
 	cmp	ROW_I0,d0
 	beq	1f
 	cmp	ROW_I1,d0
 	beq	1f
+	cmp	LENS_I,d0
+	beq	3f
 	cmp	5029,d0
 	jmp	hold_back
+3:	jmp	hold_editor
 1:	add	-32,sp
 	call	_drv_row_reset,[],0
 	add	32,sp
@@ -1623,13 +1637,16 @@ _drv_row_order:
 	jmp	order_back
 
 # The left cell's readout: the sign (0x60e4b02c) and digit (0x60e4b09d) lookups pick a table by the item; ours take item
-# 5376's -5..+5 tables. At 0x60e4b043 / 0x60e4b0b4 (cmp 5376,d0; beq <5376's case>), the beq said again with absolute jumps
+# 5376's -5..+5 tables (the lens item: 5374's, the same case). At 0x60e4b043 / 0x60e4b0b4 (cmp 5376,d0; beq <5376's case>),
+# the beq said again with absolute jumps
 _drv_row_sign:
 	cmp	5376,d0
 	beq	1f
 	cmp	ROW_I0,d0
 	beq	1f
 	cmp	ROW_I1,d0
+	beq	1f
+	cmp	LENS_I,d0
 	beq	1f
 	jmp	sign_back
 1:	jmp	sign_11
@@ -1639,6 +1656,8 @@ _drv_row_digit:
 	cmp	ROW_I0,d0
 	beq	1f
 	cmp	ROW_I1,d0
+	beq	1f
+	cmp	LENS_I,d0
 	beq	1f
 	jmp	digit_back
 1:	jmp	digit_11
@@ -1843,3 +1862,73 @@ _drv_ev_iset:
 	call	f_ev_iset,[d2,d3,a2],28
 	add	4,sp
 	rets
+
+# ------------------------------------------------------------------------------------------------------------------
+# The lens item (pictprof.c, "The look's optics rows": ITEM_LENS as 5374). GUI task, CPU 0
+	.global	_drv_item_lens, _drv_lens_redraw, _drv_lens_panel, _drv_lens_info, _drv_lens_open
+
+# Its redraw case (switch 0x611b79a8): as _drv_item_vivid - item 5374's own handler (its child, cells and dial labels' place),
+# then the lens's drawing (drv_edp_lens, editor.c) and the Color Creator item's "background", so the GUI frame orders
+# the Color Creator drawing for it
+_drv_item_lens:
+	mov	a3,a0
+	mov	a0,a1
+	call	item_vivid_fw,[d2,d3,a2,a3],68
+	add	-32,sp
+	call	_drv_edp_lens,[],0
+	add	32,sp
+	mov	4278,a0
+	add	a3,a0
+	movbu	d0,(8,a0)			# the "Reset OK Hold" hint: 1 - not Off
+	clr	d0
+	movbu	d0,(9,a0)
+	mov	0xfff8,d0
+	movhu	d0,(10,a0)
+	mov	1,d0
+	movbu	d0,(12,a0)
+	movbu	d0,(17,a3)
+	jmp	item_back
+
+# The redraw's "editor" branch, 0x60e49d90 (movhu (a0),d0; cmp 5029,d0; then beq 0x60e49db0 for 5029, 662, 5374, 5373):
+# the lens item takes it too (no strip of modes, no title)
+_drv_lens_redraw:
+	movhu	(a0),d0
+	cmp	LENS_I,d0
+	beq	1f
+	cmp	5029,d0
+	jmp	lens_redraw_back		# its beq, on these flags
+1:	jmp	lens_redraw_editor
+
+# The redraw's end, 0x60e4a5a4 (movhu (4456,a0),d0; cmp 662,d0; then beq 0x60e4a5fe for 662, 5374, 5373, 5375: +809 = 2)
+_drv_lens_panel:
+	movhu	(4456,a0),d0
+	cmp	LENS_I,d0
+	beq	1f
+	cmp	662,d0
+	jmp	lens_panel_back
+1:	jmp	lens_panel_editor
+
+# The column's INFO (36884), 0x60e3caa4 (exthu d0; cmp 5374,d0; then beq 0x60e3cab1 for 5374, 5375: to the child)
+_drv_lens_info:
+	exthu	d0
+	cmp	LENS_I,d0
+	beq	1f
+	cmp	5374,d0
+	jmp	lens_info_back
+1:	jmp	lens_info_child
+
+# The column's start on its item, 0x60e3c4b2 (mov (a2),d1; exthu d0; mov d1,a0; mov (a0),a1; then mov (16,a1),a1;
+# calls (a1) - the item at the cursor -> d0; exthu d0; cmp 5029,d0 ...: +84 = 0 for 5029, 662, 5373, 5374, 5375): the
+# call made here, the lens item to their case
+_drv_lens_open:
+	mov	(a2),d1
+	exthu	d0
+	mov	d1,a0
+	mov	(a0),a1
+	mov	(16,a1),a1
+	calls	(a1)
+	exthu	d0
+	cmp	LENS_I,d0
+	beq	1f
+	jmp	lens_open_back			# cmp 5029,d0 and on
+1:	jmp	lens_open_editor		# clr d0: +84 = 0

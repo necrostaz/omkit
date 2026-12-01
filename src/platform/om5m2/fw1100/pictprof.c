@@ -32,6 +32,7 @@
 #include "omk_core.h"
 #include "omk_log.h"
 #include "rowsw.h"
+#include "dial2.h"
 
 #define NATURAL 1                           /* setting 111 value of Natural as the UI object reads and writes it */
 #define NATURAL_RAW 2                       /* the same as the raw settings read (drv_setting_read) returns it, and in S;
@@ -226,20 +227,12 @@ typedef struct {
     u32 odd_val[ED_ODD];
     u32 since;                              /* drv_ticks when the look came on without the module's editors yet */
     /* The grain item (API 17) on the native Color/Vivid item 5374 (while the module shows neither Color/Vivid nor
-     * Color/Level): the rear dial (the cursor 2201, a ring of 13 places, "sub" in the emulator) steps the tile, the front
-     * dial (the cell under the cursor 928 + k, or all 12 at the "all" place; "main" in the emulator) the strength; a long
-     * OK writes 0 into all 12: the strength Off. The tiles' names (arena, LOOK_NAME bytes each) and their number come
-     * from core once; the tile and strength of the entry shown from the module (look_grain), the view at once from a step */
-    u32 g_names, g_count;                   /* g_count 0 - no grain item */
-    u32 g_known, g_stale;                   /* the module's values came for the entry shown; a dial chose another entry */
-    s32 g_tile;                             /* the view: the tile (-1 none), the strength */
-    u32 g_level;
-    u32 g_cursor, g_one;                    /* the shadow: 2201 and 2197 as the native code wrote them last */
-    s32 g_sat[12];                          /* ... 928..939 */
-    u32 g_old_cursor;                       /* ... before the writes since the last commit */
-    s32 g_old_sat[12];
-    u32 g_wr, g_hold;                       /* written since the last commit: bits 0..11 the cells 928 + k, bit 12 the
-                                               cursor; the view's last step (drv_ticks | 1), 0 - none */
+     * Color/Level) and the lens item (API 21) on the same native code with its own id (ITEM_LENS): the rear dial (the
+     * cursor 2201, "sub" in the emulator) steps the tile or the lens type, the front dial (the cell under the cursor
+     * 928 + k, or all 12 at the "all" place; "main" in the emulator) the strength or the variant; a long OK writes 0 into
+     * all 12: Off (dial2.h). The names (arena, LOOK_NAME bytes each) and their number come from core once; the values of
+     * the entry shown from the module (look_grain, look_lens), the view at once from a step */
+    dial2_t g, l;
     /* The optics rows (API 20, after the grain item): the strengths shown - the module's of the entry shown, a step's at
      * once (the rows' writes, GUI task); the module's replace a step's only on a new entry or when its hold is over */
     u32 o_val[OMK_OPTICS_ROWS];
@@ -284,9 +277,10 @@ typedef struct {
     u32 exif_seq, exif_len, exif_put;
     u8 exif[EXIF_TEXT];
     look_ed_t ed;                           /* the look's editors (core task and GUI task, CPU 0, under drv_lock) */
-    u32 row_item;                           /* the cursor's row memory 2148 while it is on an optics row: the row's item
-                                               (the UI reads it back), the strip 111 stored in its place; 0 - none */
+    u32 row_item;                           /* the cursor's row memory 2148 while it is on an optics row or the lens item:
+                                               its item (the UI reads it back), the strip 111 stored in its place; 0 - none */
     u32 rows_ok;                            /* the optics rows were installed whole (written by the core task) */
+    u32 lens_ok;                            /* the lens item was installed whole (written by the core task) */
     /* The optics rows' strengths of every entry as the module gave them last (look_optics, any entry) or a row's step
      * made them, + 1; 0 - not given (the list is given once, at the module's start). A dial's step onto an entry shows
      * its strengths at once: the GUI draws the column in that step, and nothing draws it again when the module's values
@@ -326,6 +320,7 @@ static int look_installed;
                                                the emulator; a dial test on the camera) */
 static int look_changed_ui(volatile shared_t *sh, u32 on);
 static int rows_service(int first);
+static int lens_service(int first);
 static void sign_list_fix(void);
 static int look_column_put(void);
 static u32 look_icons_put(void);
@@ -489,10 +484,15 @@ void drv_ui_after_write(void)
 static void look_ed_read(volatile shared_t *sh, u32 id, u32 ret, u32 *where);
 static int row_of_id(volatile shared_t *sh, u32 id);
 static int row_shown(volatile shared_t *sh);
-static int row_ready(void);
+static int row_ready(u32 who);
+static int lens_shown(volatile shared_t *sh);
 #define ID_ITEM_NOW 2148                    /* the picture mode screen's item under the cursor: 111 the strip, 5029 the item */
 #define ITEM_BLOOM 5372                     /* the optics rows' items (the look's column only) */
 #define ITEM_HALATION 5370
+#define ITEMS_ROWS 1                        /* row_ready, row_install: the optics rows, the lens item */
+#define ITEMS_LENS 2
+#define ITEM_LENS 5358                      /* the lens item (the look's column only): an id no stock list has, its home index
+                                               free in every switch of the column (pictprof.c, "The look's optics rows") */
 #define ROW_SET 0x7e00                      /* the rows' virtual settings ROW_SET + row (OMK_OPTICS_*): their slider children's
                                                ids; no setting of the firmware (thunks.s answers count and values for them) */
 
@@ -529,7 +529,8 @@ void drv_ui_read_fix(u32 id, u32 *where, u32 ret)
         if (id == ID_ITEM_NOW) {
             /* the row memory: the strip stored in place of an optics row's item (drv_ui_write_fix), the row given back
              * while the column has the rows - otherwise the strip, which every column has */
-            if (sh->row_item && *where == ID_COLORTONE && !drv_cpu() && row_shown(sh))
+            if (sh->row_item && *where == ID_COLORTONE && !drv_cpu() &&
+                (sh->row_item == ITEM_LENS ? lens_shown(sh) : row_shown(sh)))
                 *where = sh->row_item;
         } else if (id == ID_COLORTONE) {
             if (*where != NATURAL) {        /* stored mode changed without us: the look is off */
@@ -583,7 +584,7 @@ u32 drv_ui_write_fix(u32 id, u32 value)
     if (id == ID_ITEM_NOW) {                /* the row memory: an optics row's item is not a stock one (it must never be
                                                stored - the camera without OMKit would open the screen on it): the strip
                                                is stored, the row kept here and given back to the UI's reads */
-        if (sh->look && (value == ITEM_BLOOM || value == ITEM_HALATION)) {
+        if (sh->look && (value == ITEM_BLOOM || value == ITEM_HALATION || value == ITEM_LENS)) {
             sh->row_item = value;
             return ID_COLORTONE;
         }
@@ -1774,6 +1775,8 @@ static u32 tables_service(void)
         n++;
     if (look_installed && rows_service(0) > 0)
         n++;
+    if (look_installed && lens_service(0) > 0)
+        n++;
     for (slot = 0; slot < MF_SLOTS; slot++)
         if (mf_code[slot] && *mem_word(mf_entry[slot]) == mf_stock[slot]) {
             put_word(mf_entry[slot], (u32)mf_handler[slot]);
@@ -1973,6 +1976,8 @@ u32 drv_ui_read_id(u32 id, u32 ret)
 #define IMG_LOOK_STRENGTH 4241
 #define IMG_LOOK_BLOOM 4242                 /* stub numbers (free next to the dial labels): the optics rows' signs */
 #define IMG_LOOK_HALATION 4243
+#define IMG_LOOK_LENS 4244                  /* stub numbers (free next to the dial labels): the lens item's picture and */
+#define IMG_LOOK_LENS_TYPE 4245             /* its type dial's label */
 #define MODE_CC 21                          /* Color Creator, the UI's picture mode */
 #define ITEM_CC_ID 5029
 
@@ -2005,9 +2010,9 @@ static const look_slot_t look_slots[] = {
 /* Picture sizes (the largest width; the strip, large and item pictures exactly as wide) */
 /* the dial labels (PREV, NEXT, TYPE, STRENGTH) at most 56 wide: the stock widgets, which show every label at one place */
 /* the optics rows' signs (BLOOM, HALATION) 46 x 46: the left column's slider signs (S 11424) and their place {4, 67 + 60k,
- * 46, 46} */
-static const u8 look_w[OMK_LOOK_PICTURES] = {66, 80, LABEL_W, PANEL_W, SHOOT_W, 66, 56, 56, 66, 66, 56, 56, 46, 46};
-static const u8 look_h[OMK_LOOK_PICTURES] = {50, 60, LABEL_H, PANEL_H, SHOOT_H, 50, 24, 24, 50, 50, 24, 24, 46, 46};
+ * 46, 46}; the lens item (LENS) as the grain item, its type dial's label (LENS_TYPE) as the other labels */
+static const u8 look_w[OMK_LOOK_PICTURES] = {66, 80, LABEL_W, PANEL_W, SHOOT_W, 66, 56, 56, 66, 66, 56, 56, 46, 46, 66, 56};
+static const u8 look_h[OMK_LOOK_PICTURES] = {50, 60, LABEL_H, PANEL_H, SHOOT_H, 50, 24, 24, 50, 50, 24, 24, 46, 46, 50, 24};
 
 static const look_slot_t *look_at;
 static u32 look_obj[OMK_LOOK_PICTURES], look_cap[OMK_LOOK_PICTURES], look_native[OMK_LOOK_PICTURES];
@@ -2064,7 +2069,8 @@ static u32 look_number(u32 k)
     return k == LOOK_PIC_ITEM ? IMG_CC_ITEM : k == OMK_LOOK_PIC_PREV ? IMG_LOOK_PREV : k == OMK_LOOK_PIC_NEXT ? IMG_LOOK_NEXT :
            k == OMK_LOOK_PIC_LEVEL ? IMG_LOOK_LEVEL : k == OMK_LOOK_PIC_GRAIN ? IMG_LOOK_GRAIN :
            k == OMK_LOOK_PIC_TYPE ? IMG_LOOK_TYPE : k == OMK_LOOK_PIC_STRENGTH ? IMG_LOOK_STRENGTH :
-           k == OMK_LOOK_PIC_BLOOM ? IMG_LOOK_BLOOM : k == OMK_LOOK_PIC_HALATION ? IMG_LOOK_HALATION : look_at->pic[k];
+           k == OMK_LOOK_PIC_BLOOM ? IMG_LOOK_BLOOM : k == OMK_LOOK_PIC_HALATION ? IMG_LOOK_HALATION :
+           k == OMK_LOOK_PIC_LENS ? IMG_LOOK_LENS : k == OMK_LOOK_PIC_LENS_TYPE ? IMG_LOOK_LENS_TYPE : look_at->pic[k];
 }
 
 /* The column function's entry of key (mode + 1): its index, -1 none */
@@ -2151,6 +2157,16 @@ int drv_look_grain_labels(void)
            t[IMG_LOOK_TYPE] == look_obj[OMK_LOOK_PIC_TYPE] && t[IMG_LOOK_STRENGTH] == look_obj[OMK_LOOK_PIC_STRENGTH];
 }
 
+/* The lens item's dial labels are in place: its type's ("Lens") and the grain's strength one ("Level") for the variant
+ * (editor.c shows them over the lens item) */
+int drv_look_lens_labels(void)
+{
+    volatile u32 *t = (volatile u32 *)IMG_TABLE;
+
+    return look_at && table_ok() && look_obj[OMK_LOOK_PIC_LENS_TYPE] && look_obj[OMK_LOOK_PIC_STRENGTH] &&
+           t[IMG_LOOK_LENS_TYPE] == look_obj[OMK_LOOK_PIC_LENS_TYPE] && t[IMG_LOOK_STRENGTH] == look_obj[OMK_LOOK_PIC_STRENGTH];
+}
+
 /* The dial labels "Prev" and "Next" are in place (editor.c shows them over the look's item) */
 int drv_look_labels(void)
 {
@@ -2175,7 +2191,7 @@ int drv_look_picture(u32 pic, u32 w, u32 h, const u8 *pixels)
     volatile u32 *t = (volatile u32 *)IMG_TABLE;
     u32 num, now, exact = pic == OMK_LOOK_PIC_MODE || pic == OMK_LOOK_PIC_LARGE || pic == LOOK_PIC_ITEM ||
                           pic == OMK_LOOK_PIC_LEVEL || pic == OMK_LOOK_PIC_GRAIN || pic == OMK_LOOK_PIC_BLOOM ||
-                          pic == OMK_LOOK_PIC_HALATION;
+                          pic == OMK_LOOK_PIC_HALATION || pic == OMK_LOOK_PIC_LENS;
     u32 stub = pic == OMK_LOOK_PIC_PREV || pic == OMK_LOOK_PIC_NEXT || pic == OMK_LOOK_PIC_LEVEL || pic >= OMK_LOOK_PIC_GRAIN;
 
     if (!look_at || pic >= OMK_LOOK_PICTURES || !w || w > look_w[pic] || h != look_h[pic] || (exact && w != look_w[pic]))
@@ -2249,7 +2265,8 @@ static void look_step(volatile shared_t *sh, s32 d)
         sh->look_index = (sh->look_index + (d > 0 ? 1 : n - 1)) % n;
         sh->look_pick++;
         sh->ed.stale = 1;                   /* the editors' values are the entry's before until the module's next */
-        sh->ed.g_stale = 1;
+        sh->ed.g.stale = 1;
+        sh->ed.l.stale = 1;
         row_entry(sh);
         drv_edp_look(sh->look_names, sh->look_index, n);
     }
@@ -2407,7 +2424,6 @@ u32 drv_look_trace(u32 *from, u32 *lost, u32 *t, u32 *w, u32 max)
 #define ITEM_ED_CURVE 5375
 #define G_LEVEL_MAX 3                       /* the grain's strengths 0..3 */
 #define G_HOLD_US ED_HOLD_US
-#define G_ALL 0xfff                         /* the 12 saturation cells */
 #define GETTER_VIVID 0x60e3d0a7             /* return of the read of 111 in the getter of the Color/Vivid item's id (table
                                                0x611a02d8 {54: 5417, 55: 5418, 56: 5419, 64: 5420}) */
 #define GETTER_CURVE 0x60e3d13d             /* the same of the tone curve (table 0x611a0318 {57: 5421 .. 64: 5428}) */
@@ -2440,24 +2456,36 @@ u32 drv_look_trace(u32 *from, u32 *lost, u32 *t, u32 *w, u32 max)
 static const u8 filter_at[FILTERS] = {0, 1, 2, 3, 6, 7, 8, 4, 5};
 
 /* The look's columns {count, items}: the look's item, then the curve (bit 0), item 5374 (bit 1: Color/Vivid, Color/Level
- * or the grain item - only while Color/Vivid and Color/Level are not shown) and the optics rows Bloom, Halation (bit 2;
- * six items: two pages of the column) */
-static const u32 look_cols[8][7] = {
+ * or the grain item - only while Color/Vivid and Color/Level are not shown), the lens item (bit 3) and the optics rows
+ * Bloom, Halation (bit 2). Five items a page: the editor items on the first, the rows on the second */
+#define LC(n, ...) {n, ID_COLORTONE, ITEM_CC_ID, __VA_ARGS__}
+static const u32 look_cols[16][8] = {
     {2, ID_COLORTONE, ITEM_CC_ID},
-    {3, ID_COLORTONE, ITEM_CC_ID, ITEM_ED_CURVE},
-    {3, ID_COLORTONE, ITEM_CC_ID, ITEM_ED_VIVID},
-    {4, ID_COLORTONE, ITEM_CC_ID, ITEM_ED_CURVE, ITEM_ED_VIVID},
-    {4, ID_COLORTONE, ITEM_CC_ID, ITEM_BLOOM, ITEM_HALATION},
-    {5, ID_COLORTONE, ITEM_CC_ID, ITEM_ED_CURVE, ITEM_BLOOM, ITEM_HALATION},
-    {5, ID_COLORTONE, ITEM_CC_ID, ITEM_ED_VIVID, ITEM_BLOOM, ITEM_HALATION},
-    {6, ID_COLORTONE, ITEM_CC_ID, ITEM_ED_CURVE, ITEM_ED_VIVID, ITEM_BLOOM, ITEM_HALATION},
+    LC(3, ITEM_ED_CURVE),
+    LC(3, ITEM_ED_VIVID),
+    LC(4, ITEM_ED_CURVE, ITEM_ED_VIVID),
+    LC(4, ITEM_BLOOM, ITEM_HALATION),
+    LC(5, ITEM_ED_CURVE, ITEM_BLOOM, ITEM_HALATION),
+    LC(5, ITEM_ED_VIVID, ITEM_BLOOM, ITEM_HALATION),
+    LC(6, ITEM_ED_CURVE, ITEM_ED_VIVID, ITEM_BLOOM, ITEM_HALATION),
+    LC(3, ITEM_LENS),
+    LC(4, ITEM_ED_CURVE, ITEM_LENS),
+    LC(4, ITEM_ED_VIVID, ITEM_LENS),
+    LC(5, ITEM_ED_CURVE, ITEM_ED_VIVID, ITEM_LENS),
+    LC(5, ITEM_LENS, ITEM_BLOOM, ITEM_HALATION),
+    LC(6, ITEM_ED_CURVE, ITEM_LENS, ITEM_BLOOM, ITEM_HALATION),
+    LC(6, ITEM_ED_VIVID, ITEM_LENS, ITEM_BLOOM, ITEM_HALATION),
+    LC(7, ITEM_ED_CURVE, ITEM_ED_VIVID, ITEM_LENS, ITEM_BLOOM, ITEM_HALATION),
 };
+#undef LC
 
-/* The groups the column shows: the module's, or until its first values the curve, the grain item when core has tiles and
- * the optics rows when the module has given their values (an older module never does) */
+/* The groups the column shows: the module's, or until its first values the curve, the grain item when core has tiles,
+ * the lens item when core has lens types and the optics rows when the module has given their values (an older module
+ * never does) */
 static u32 look_groups(volatile shared_t *sh)
 {
-    return sh->ed.known ? sh->ed.groups : 1u << OMK_EDIT_TONE | (sh->ed.g_count ? 1u << OMK_EDIT_GRAIN : 0) |
+    return sh->ed.known ? sh->ed.groups : 1u << OMK_EDIT_TONE | (sh->ed.g.count ? 1u << OMK_EDIT_GRAIN : 0) |
+                                              (sh->ed.l.count ? 1u << OMK_EDIT_LENS : 0) |
                                               (sh->ed.o_known ? 1u << OMK_EDIT_OPTICS : 0);
 }
 
@@ -2465,7 +2493,14 @@ static u32 look_groups(volatile shared_t *sh)
  * firmware may have unpacked its data again since: the core loop puts it back, the column waits for it). GUI task */
 static int row_shown(volatile shared_t *sh)
 {
-    return sh->look && look_groups(sh) >> OMK_EDIT_OPTICS & 1 && row_ready();
+    return sh->look && look_groups(sh) >> OMK_EDIT_OPTICS & 1 && row_ready(ITEMS_ROWS);
+}
+
+/* The lens item is in the column: the look is active, the module shows it, core has lens types and everything of it is in
+ * place. GUI task */
+static int lens_shown(volatile shared_t *sh)
+{
+    return sh->look && look_groups(sh) >> OMK_EDIT_LENS & 1 && sh->ed.l.count && row_ready(ITEMS_LENS);
 }
 
 /* The column function, GUI task (thunks.s): {count, items} */
@@ -2478,10 +2513,12 @@ u32 drv_look_column(void)
         return (u32)look_cols[0];
     g = look_groups(sh);
     k = g >> OMK_EDIT_TONE & 1;
-    if (g & (1u << OMK_EDIT_VIVID | 1u << OMK_EDIT_LEVEL) || (g >> OMK_EDIT_GRAIN & 1 && sh->ed.g_count))
+    if (g & (1u << OMK_EDIT_VIVID | 1u << OMK_EDIT_LEVEL) || (g >> OMK_EDIT_GRAIN & 1 && sh->ed.g.count))
         k |= 2;
     if (row_shown(sh))
         k |= 4;
+    if (lens_shown(sh))
+        k |= 8;
     return (u32)look_cols[k];
 }
 
@@ -2492,15 +2529,33 @@ static int ed_screen(void)
     return g[0] == 0x04 && g[1] == 0x18;
 }
 
-/* The look's editor item under the cursor on the picture mode screen: 5374, 5375, or 0. CPU 0 only (the settings getter) */
+/* The item under the cursor on the picture mode screen: the row memory 2148, the lens item where the strip is stored in its
+ * place while the column has it (drv_ui_write_fix; the optics rows have no editor). CPU 0 only (the settings getter) */
+static u32 item_now(volatile shared_t *sh)
+{
+    u32 item = drv_setting_read(ID_ITEM_NOW);
+
+    return item == ID_COLORTONE && sh->row_item == ITEM_LENS && lens_shown(sh) ? ITEM_LENS : item;
+}
+
+/* For editor.c (core task): the item under the cursor, as above */
+u32 drv_look_item_now(void)
+{
+    volatile shared_t *sh = shared();
+
+    return sh && !drv_cpu() ? item_now(sh) : drv_setting_read(ID_ITEM_NOW);
+}
+
+/* The look's editor item under the cursor on the picture mode screen: 5374, 5375, the lens item, or 0. CPU 0 only (the
+ * settings getter) */
 static u32 ed_item(volatile shared_t *sh)
 {
     u32 item;
 
     if (drv_cpu() || !sh->look || !ed_screen())
         return 0;
-    item = drv_setting_read(ID_ITEM_NOW);
-    return item == ITEM_ED_VIVID || item == ITEM_ED_CURVE ? item : 0;
+    item = item_now(sh);
+    return item == ITEM_ED_VIVID || item == ITEM_ED_CURVE || item == ITEM_LENS ? item : 0;
 }
 
 /* Item 5374 is the grain item: the module shows the grain and neither Color/Vivid nor Color/Level (until it published,
@@ -2509,7 +2564,28 @@ static int ed_grain(volatile look_ed_t *e)
 {
     u32 g = e->known ? e->groups : 1u << OMK_EDIT_GRAIN;
 
-    return e->g_count && g >> OMK_EDIT_GRAIN & 1 && !(g & (1u << OMK_EDIT_VIVID | 1u << OMK_EDIT_LEVEL));
+    return e->g.count && g >> OMK_EDIT_GRAIN & 1 && !(g & (1u << OMK_EDIT_VIVID | 1u << OMK_EDIT_LEVEL));
+}
+
+/* The two-dial item under item (dial2.h): the grain item on 5374, the lens item; its event group and the front dial's
+ * largest value. 0 - none */
+static volatile dial2_t *ed_dial(volatile look_ed_t *e, u32 item, u32 *group, u32 *max)
+{
+    if (item == ITEM_ED_VIVID && ed_grain(e)) {
+        if (group) {
+            *group = OMK_EDIT_GRAIN;
+            *max = G_LEVEL_MAX;
+        }
+        return &e->g;
+    }
+    if (item == ITEM_LENS && e->l.count) {
+        if (group) {
+            *group = OMK_EDIT_LENS;
+            *max = OMK_LENS_VARIANTS;
+        }
+        return &e->l;
+    }
+    return 0;
 }
 
 static int ed_level_shape(volatile look_ed_t *e)
@@ -2524,20 +2600,6 @@ static u32 filter_place(u32 f)
     for (i = 0; i < FILTERS && filter_at[i] != f; i++)
         ;
     return i < FILTERS ? i : 0;
-}
-
-/* The native cursor's place: 0 "all", k + 1 for the cell 928 + k */
-static u32 ed_place(u32 cell)
-{
-    return cell >= CELL_ED_SAT && cell < CELL_ED_SAT + 12 ? cell - CELL_ED_SAT + 1 : 0;
-}
-
-/* The step between two places of the native cursor's ring of 13 ("all", then 928..939), -6..6 */
-static s32 ed_ring_step(u32 from, u32 to)
-{
-    s32 d = ((s32)ed_place(to) - (s32)ed_place(from) + 13) % 13;
-
-    return d > 6 ? d - 13 : d;
 }
 
 static s32 clamp_s(s32 v, s32 lo, s32 hi)
@@ -2555,6 +2617,7 @@ static int ed_read_cell(u32 id)
 static void look_ed_read(volatile shared_t *sh, u32 id, u32 ret, u32 *where)
 {
     volatile look_ed_t *e = &sh->ed;
+    volatile dial2_t *d;
     u32 k;
 
     if (id == ID_COLORTONE) {
@@ -2570,15 +2633,15 @@ static void look_ed_read(volatile shared_t *sh, u32 id, u32 ret, u32 *where)
     }
     if (!ed_read_cell(id) || !(k = ed_item(sh)))
         return;
-    if (k == ITEM_ED_VIVID && ed_grain(e)) {   /* the grain item: the native code's own cells */
+    if ((d = ed_dial(e, k, 0, 0)) != 0) {  /* the grain item, the lens item: the native code's own cells */
         if (id == ID_ED_KEY)
             *where = ED_PROFILE;
         else if (id == CELL_ED_ONE)
-            *where = e->g_one;
+            *where = d->one;
         else if (id == CELL_ED_CURSOR)
-            *where = e->g_cursor;
+            *where = d->cursor;
         else if (id >= CELL_ED_SAT && id < CELL_ED_SAT + 12)
-            *where = (u32)e->g_sat[id - CELL_ED_SAT];
+            *where = (u32)d->sat[id - CELL_ED_SAT];
         return;
     }
     if (id == ID_ED_KEY)
@@ -2719,7 +2782,7 @@ static int ed_commit(volatile look_ed_t *e)
             e->fplace = 0;
             n += ed_push(e, OMK_EDIT_EVENT(OMK_EDIT_LEVEL | OMK_EDIT_RESET, 0, 0));
         } else {
-            k = ed_place(e->sh_cursor);
+            k = d2_place(e->sh_cursor);
             k = s == 12 || !k ? 0 : k - 1;
             d = e->sh_sat[k] - e->old_sat[k];
             v = clamp_s((e->view.level ? e->view.level : 2) + d, 1, 3);
@@ -2738,34 +2801,19 @@ static int ed_commit(volatile look_ed_t *e)
 static int look_ed_write(volatile shared_t *sh, u32 id, u32 kind, u32 value)
 {
     volatile look_ed_t *e = &sh->ed;
+    volatile dial2_t *dl;
     u32 item, st, ev = 0, p, f, k;
     s32 v = (s32)value, d;
 
     if (!ed_profile_cell(id) || !(item = ed_item(sh)))
         return 0;
     st = drv_lock();
-    if (item == ITEM_ED_VIVID && ed_grain(e)) {   /* the grain item: the writes are steps; commit at the item's redraw */
-        if (!e->g_known || e->g_stale || kind) {
+    if ((dl = ed_dial(e, item, 0, 0)) != 0) {   /* the grain item, the lens item: the writes are steps; commit at the
+                                                   item's redraw */
+        if (!dl->known || dl->stale || kind || !d2_write(dl, id, v))
             ed_odd(e, id, kind, value);
-        } else if (id == CELL_ED_ONE) {
-            e->g_one = value;               /* INFO: one cell or all, as the native code keeps it */
-        } else if (id == CELL_ED_CURSOR || (id >= CELL_ED_SAT && id < CELL_ED_SAT + 12)) {
-            if (!e->g_wr) {
-                e->g_old_cursor = e->g_cursor;
-                for (k = 0; k < 12; k++)
-                    e->g_old_sat[k] = e->g_sat[k];
-            }
-            if (id == CELL_ED_CURSOR) {
-                e->g_cursor = value;
-                e->g_wr |= 1u << 12;
-            } else {
-                e->g_sat[id - CELL_ED_SAT] = v;
-                e->g_wr |= 1u << (id - CELL_ED_SAT);
-            }
+        else if (id != CELL_ED_ONE)
             e->wr_t = drv_ticks();
-        } else {
-            ed_odd(e, id, kind, value);
-        }
         drv_unlock(st);
         return 1;
     }
@@ -2790,7 +2838,7 @@ static int look_ed_write(volatile shared_t *sh, u32 id, u32 kind, u32 value)
     } else if (item == ITEM_ED_VIVID && id == CELL_ED_ONE) {
         e->sh_one = value;                  /* INFO: one hue or all, as the native code keeps it */
     } else if (item == ITEM_ED_VIVID && id == CELL_ED_CURSOR && ed_level_shape(e)) {
-        d = ed_ring_step(e->sh_cursor, value);
+        d = d2_ring_step(e->sh_cursor, value);
         e->sh_cursor = value;
         e->fplace = (e->fplace + (u32)(d % FILTERS + FILTERS)) % FILTERS;
         f = filter_at[e->fplace];
@@ -2803,8 +2851,8 @@ static int look_ed_write(volatile shared_t *sh, u32 id, u32 kind, u32 value)
         }
     } else if (item == ITEM_ED_VIVID && id == CELL_ED_CURSOR) {
         /* the cursor: the native code's next place; one the preset does not have is passed by the same way */
-        d = ed_ring_step(e->sh_cursor, value);
-        p = ed_place(value);
+        d = d2_ring_step(e->sh_cursor, value);
+        p = d2_place(value);
         for (k = 0; p && !(e->mask >> e->ord[p - 1] & 1) && k < 13; k++)
             p = (p + (d < 0 ? 12 : 1)) % 13;
         e->sh_cursor = p ? CELL_ED_SAT + p - 1 : 0;
@@ -2817,55 +2865,23 @@ static int look_ed_write(volatile shared_t *sh, u32 id, u32 kind, u32 value)
     return 1;
 }
 
-void drv_edp_look_grain(u32 names, u32 tile, u32 count, u32 level);   /* editor.c: the grain item */
+void drv_edp_look_grain(u32 names, u32 tile, u32 count, u32 level);   /* editor.c: the grain item, */
+void drv_edp_look_lens(u32 names, u32 type, u32 count, u32 variant);  /* the lens item */
 
-/* The grain item's writes since the last commit into the view and events (under drv_lock). All 12 cells written 0, not
- * one step of all from +-1 - the long OK: the strength Off. The cursor - a step of the tile by the places of the native
- * ring (one place on: the next tile, the way the rear dial steps the presets). A saturation cell (the cursor's; all 12 at
- * the "all" place or by INFO: the first of them) - a step of the strength by its change; the same value again (pushed at
- * an end of -5..5) a step that way. 1 - an event queued */
-static int ed_commit_grain(volatile look_ed_t *e)
+/* A two-dial item's writes since the last commit into its view and events of its group (under drv_lock; dial2.h). 1 - an
+ * event queued */
+static int ed_commit_dial(volatile look_ed_t *e, volatile dial2_t *d, u32 group, u32 max)
 {
-    s32 d, v;
-    u32 n = 0, wr = e->g_wr, k, zero = 1, pm1 = 1;
+    u32 idx[2], n, i, q = 0;
+    s32 val[2];
 
-    if (!wr)
+    if (!d->wr)
         return 0;
-    e->g_wr = 0;
-    e->g_hold = drv_ticks() | 1;
-    for (k = 0; k < 12; k++) {
-        zero &= e->g_sat[k] == 0;
-        pm1 &= e->g_old_sat[k] == e->g_old_sat[0] && (e->g_old_sat[0] == 1 || e->g_old_sat[0] == -1);
-    }
-    if ((wr & G_ALL) == G_ALL && zero && !pm1) {
-        if (e->g_level) {
-            e->g_level = 0;
-            n += ed_push(e, OMK_EDIT_EVENT(OMK_EDIT_GRAIN, 1, 0));
-        }
-        return n != 0;
-    }
-    if (wr >> 12 & 1) {
-        d = ed_ring_step(e->g_old_cursor, e->g_cursor);
-        d = d > 0 ? 1 : d < 0 ? -1 : 0;
-        if (d && e->g_count) {
-            v = e->g_tile < 0 ? (d > 0 ? 0 : (s32)e->g_count - 1) : (e->g_tile + d + (s32)e->g_count) % (s32)e->g_count;
-            e->g_tile = v;
-            n += ed_push(e, OMK_EDIT_EVENT(OMK_EDIT_GRAIN, 0, v));
-        }
-    }
-    if (wr & G_ALL) {
-        for (k = 0; k < 12 && !(wr >> k & 1); k++)
-            ;
-        d = e->g_sat[k] - e->g_old_sat[k];
-        if (!d)
-            d = e->g_sat[k] >= 5 ? 1 : e->g_sat[k] <= -5 ? -1 : 0;
-        v = clamp_s((s32)e->g_level + (d > 0 ? 1 : d < 0 ? -1 : 0), 0, G_LEVEL_MAX);
-        if ((u32)v != e->g_level) {
-            e->g_level = (u32)v;
-            n += ed_push(e, OMK_EDIT_EVENT(OMK_EDIT_GRAIN, 1, v));
-        }
-    }
-    return n != 0;
+    d->hold = drv_ticks() | 1;
+    n = d2_commit(d, max, idx, val);
+    for (i = 0; i < n; i++)
+        q += (u32)ed_push(e, OMK_EDIT_EVENT(group, idx[i], val[i]));
+    return q != 0;
 }
 
 void drv_edp_look_level(u32 filter, u32 level);             /* editor.c: what the look's items draw */
@@ -2914,20 +2930,23 @@ u32 drv_look_item(u32 item)
 {
     volatile shared_t *sh = shared();
     volatile look_ed_t *e;
+    volatile dial2_t *d;
     signed char v[12], pub[3];
     /* u32 arrays: copied from the block by words (ed_words); the bytes are read through the u8 pointers below */
-    u32 anglew[3], basew[3], curvew[16], rgba[12], st, i, cur, mask, mid, groups, filter, level, all, ev;
+    u32 anglew[3], basew[3], curvew[16], rgba[12], st, i, cur, mask, mid, groups, filter, level, all, ev, names;
     u32 edited = 0;
     const u8 *angle = (const u8 *)anglew;
     const signed char *base = (const signed char *)basew;
 
-    if (sh && item == ITEM_ED_VIVID && ed_grain(&sh->ed)) {   /* the grain item */
+    if (sh && (d = ed_dial(&sh->ed, item, &groups, &mask)) != 0) {   /* the grain item, the lens item */
         e = &sh->ed;
         st = drv_lock();
-        ev = e->g_known && !e->g_stale ? (u32)ed_commit_grain(e) : 0;
-        i = e->g_tile >= 0 && (u32)e->g_tile < e->g_count ? (u32)e->g_tile : 0xff;
-        level = e->g_level;
-        all = e->g_known && e->g_count;
+        ev = d->known && !d->stale ? (u32)ed_commit_dial(e, d, groups, mask) : 0;
+        i = d->a >= 0 && (u32)d->a < d->count ? (u32)d->a : 0xff;
+        level = d->b;
+        all = d->known && d->count;
+        names = d->names;
+        filter = d->count;
         drv_unlock(st);
         if (ev)
             drv_wake();
@@ -2935,10 +2954,14 @@ u32 drv_look_item(u32 item)
             drv_edp_look_none();
             return 0;
         }
-        drv_edp_look_grain(e->g_names, i, e->g_count, level);
-        return level != 0;                  /* the Reset hint: a long OK turns the strength Off */
+        if (item == ITEM_LENS)
+            drv_edp_look_lens(names, i, filter, level);
+        else
+            drv_edp_look_grain(names, i, filter, level);
+        return level != 0;                  /* the Reset hint: a long OK turns the strength or the variant Off */
     }
-    if (!sh || !sh->ed.known || !sh->ed.groups) {
+    if (!sh || !sh->ed.known || !sh->ed.groups || item == ITEM_LENS) {   /* (the lens item without lens types: never in
+                                                                           the column) */
         drv_edp_look_none();
         return 0;
     }
@@ -2949,7 +2972,7 @@ u32 drv_look_item(u32 item)
     mask = e->mask;
     mid = e->sh_mid == 1;
     all = !e->sh_one || !e->sh_cursor;      /* INFO, or the cursor's "all" place: the rear dial moves every vertex */
-    i = ed_place(e->sh_cursor);
+    i = d2_place(e->sh_cursor);
     cur = i ? e->ord[i - 1] : 12;
     filter = e->view.filter;
     level = e->view.level ? e->view.level : 2;
@@ -3049,7 +3072,7 @@ int drv_look_edits(const struct omk_look_edits *m)
 
     if (!sh || !look_installed)
         return -2;
-    /* the lens group (API 21) is taken: this firmware has no lens item yet, so it shows nothing of it */
+    /* the lens group (API 21): the lens item, shown while core has lens types (drv_look_lens_types) */
     if (!m || m->groups & ~(((1u << OMK_EDIT_GROUPS) - 1) | 1u << OMK_EDIT_GRAIN | 1u << OMK_EDIT_OPTICS |
                             1u << OMK_EDIT_LENS) || m->filter > 8 || m->level < 1 || m->level > 3)
         return -1;
@@ -3139,14 +3162,13 @@ int drv_look_edits(const struct omk_look_edits *m)
     return 0;
 }
 
-/* The grain item's tiles (core task, once): names copied into a new arena block. 0, -1 bad, -2 memory */
-int drv_look_grain_tiles(const char *const *names, u32 count)
+/* A two-dial item's names (core task, once): copied into a new arena block. 0, -1 bad, -2 memory */
+static int dial_names(volatile dial2_t *d, const char *const *names, u32 count, u32 max)
 {
-    volatile shared_t *sh = shared();
     u8 *blk = 0;
     u32 i, k, st;
 
-    if (!look_installed || !sh || count > OMK_GRAIN_TILES || (count && !names))
+    if (count > max || (count && !names))
         return -1;
     if (count) {
         blk = mem_alloc(count * LOOK_NAME);
@@ -3158,54 +3180,92 @@ int drv_look_grain_tiles(const char *const *names, u32 count)
                 blk[i * LOOK_NAME + k] = names[i][k] >= 32 && names[i][k] < 127 ? names[i][k] : '?';
     }
     st = drv_lock();
-    sh->ed.g_names = (u32)blk;
-    sh->ed.g_count = count;
+    d->names = (u32)blk;
+    d->count = count;
     drv_unlock(st);
-    ed_item_picture();
     return 0;
 }
 
-/* The entry's tile and strength from the module (core task): taken unless another entry is shown, or a step is newer
- * than these values (its hold). 0, -1 bad, -2 not available */
-int drv_look_grain(u32 entry, s32 tile, u32 level)
+/* A two-dial item's values of entry from the module (core task): taken unless another entry is shown, or a step is newer
+ * than these values (its hold) */
+static void dial_values(volatile shared_t *sh, volatile dial2_t *d, u32 entry, s32 a, u32 b)
 {
-    volatile shared_t *sh = shared();
-    volatile look_ed_t *e;
-    u32 st, i, k;
+    u32 st = drv_lock(), i = sh->look_index;
 
-    if (!sh || !look_installed || !sh->ed.g_count)
-        return -2;
-    if (level > G_LEVEL_MAX || tile >= (s32)sh->ed.g_count || tile < -1)
-        return -1;
-    e = &sh->ed;
-    st = drv_lock();
-    i = sh->look_index;
 #ifdef OMK_EMU                              /* emulator build: the UI entry a test sets (drv_emu_look_ui) */
     if (((volatile u32 *)((u32)drv_emu_look_ui + UNCACHED))[0])
         i = ((volatile u32 *)((u32)drv_emu_look_ui + UNCACHED))[0] - 1;
 #endif
     if (entry != i) {
         drv_unlock(st);
-        return 0;
+        return;
     }
-    if (e->g_stale || !e->g_known || !e->g_hold || drv_ticks_since(e->g_hold) >= G_HOLD_US) {
-        e->g_tile = tile;
-        e->g_level = level;
-        e->g_hold = 0;
-        if (!e->g_known || e->g_stale) {    /* the native code's cells as it will read them on the item: one cell, the
-                                               cursor on the first, all saturations 0 (the strength steps need at most 3
-                                               of the 5 each way) */
-            e->g_one = 1;
-            e->g_cursor = CELL_ED_SAT;
-            for (k = 0; k < 12; k++)
-                e->g_sat[k] = 0;
-            e->g_wr = 0;
-        }
+    if (d->stale || !d->known || !d->hold || drv_ticks_since(d->hold) >= ED_HOLD_US) {
+        d->a = a;
+        d->b = b;
+        d->hold = 0;
+        if (!d->known || d->stale)
+            d2_cells_reset(d);
     }
-    e->g_known = 1;
-    e->g_stale = 0;
+    d->known = 1;
+    d->stale = 0;
     drv_unlock(st);
+}
+
+/* The grain item's tiles (core task, once). 0, -1 bad, -2 memory */
+int drv_look_grain_tiles(const char *const *names, u32 count)
+{
+    volatile shared_t *sh = shared();
+    int rc;
+
+    if (!look_installed || !sh)
+        return -1;
+    rc = dial_names(&sh->ed.g, names, count, OMK_GRAIN_TILES);
+    if (!rc)
+        ed_item_picture();
+    return rc;
+}
+
+/* The entry's tile and strength from the module (core task). 0, -1 bad, -2 not available */
+int drv_look_grain(u32 entry, s32 tile, u32 level)
+{
+    volatile shared_t *sh = shared();
+
+    if (!sh || !look_installed || !sh->ed.g.count)
+        return -2;
+    if (level > G_LEVEL_MAX || tile >= (s32)sh->ed.g.count || tile < -1)
+        return -1;
+    dial_values(sh, &sh->ed.g, entry, tile, level);
     return 0;
+}
+
+/* The lens item's types (core task, once): their names; with any, the item is installed (lens_service). 0, -1 bad, -2
+ * memory, -3 the item not installed (the column has none) */
+int drv_look_lens_types(const char *const *names, u32 count)
+{
+    volatile shared_t *sh = shared();
+    int rc;
+
+    if (!look_installed || !sh)
+        return -1;
+    rc = dial_names(&sh->ed.l, names, count, OMK_LENS_TYPES);
+    if (rc || !count)
+        return rc;
+    return lens_service(1) || sh->lens_ok ? 0 : -3;
+}
+
+/* The entry's lens type (an index of the types) and variant 0..OMK_LENS_VARIANTS from the module (core task). 0, -1 bad,
+ * -2 not available */
+int drv_look_lens(u32 entry, u32 type, u32 variant)
+{
+    volatile shared_t *sh = shared();
+
+    if (!sh || !look_installed || !sh->ed.l.count)
+        return -2;
+    if (type >= sh->ed.l.count || variant > OMK_LENS_VARIANTS)
+        return -1;
+    dial_values(sh, &sh->ed.l, entry, (s32)type, variant);
+    return sh->lens_ok ? 0 : -2;
 }
 
 /* The editors' events since the last call (core task); the writes not understood go to the log here */
@@ -3246,14 +3306,18 @@ u32 drv_look_edit_take(u32 *ev, u32 max, u32 *lost)
     for (id = 0; id < OMK_EDIT_GROUPS; id++)
         if (e->hold_t[id] && drv_ticks_since(e->hold_t[id]) >= ED_HOLD_US)
             e->hold_t[id] = 0;
-    if (e->g_hold && drv_ticks_since(e->g_hold) >= G_HOLD_US)
-        e->g_hold = 0;
+    if (e->g.hold && drv_ticks_since(e->g.hold) >= G_HOLD_US)
+        e->g.hold = 0;
+    if (e->l.hold && drv_ticks_since(e->l.hold) >= G_HOLD_US)
+        e->l.hold = 0;
     if (e->o_hold && drv_ticks_since(e->o_hold) >= ED_HOLD_US)
         e->o_hold = 0;
     if ((e->wr_sat || e->wr_tone) && !e->stale && drv_ticks_since(e->wr_t) >= ED_LATE_US)
         ed_commit(e);                       /* writes no item redraw took (the native code's action ended elsewhere) */
-    if (e->g_wr && !e->g_stale && drv_ticks_since(e->wr_t) >= ED_LATE_US)
-        ed_commit_grain(e);
+    if (e->g.wr && !e->g.stale && drv_ticks_since(e->wr_t) >= ED_LATE_US)
+        ed_commit_dial(e, &e->g, OMK_EDIT_GRAIN, G_LEVEL_MAX);
+    if (e->l.wr && !e->l.stale && drv_ticks_since(e->wr_t) >= ED_LATE_US)
+        ed_commit_dial(e, &e->l, OMK_EDIT_LENS, OMK_LENS_VARIANTS);
     while (n < max && e->tail != e->head)
         ev[n++] = e->ring[e->tail++ % ED_RING];
     *lost = e->lost;
@@ -3309,19 +3373,35 @@ u32 drv_look_edit_take(u32 *ev, u32 max, u32 *lost)
 #define SIGN_STOCK 3
 #define SIGN_N (SIGN_STOCK + OMK_OPTICS_ROWS)
 #define IMG_SIGN_S 11424                    /* the stock "S": a row's sign while the module has not given its own */
-#define ROW_HOOKS 8
+#define ROW_HOOKS 12
 #define ROW_TABS 8
 extern void drv_row_find1(void), drv_row_find2(void), drv_row_fac0(void), drv_row_fac1(void), drv_row_bar(void);
 extern void drv_row_hold(void), drv_row_stop(void), drv_row_order(void), drv_row_sign(void), drv_row_digit(void);
 extern void drv_row_str(void), drv_ui_count(void), drv_ui_byidx(void), drv_ui_selectable(void);
+extern void drv_lens_redraw(void), drv_lens_panel(void), drv_lens_info(void), drv_lens_open(void), drv_item_lens(void);
+/* The lens item (API 21) is an item of the native Color/Vivid item 5374's own kind on the same native code, with its own
+ * id ITEM_LENS: its descriptor a copy of 5374's (0x611b52d8: the id, the picture record +28; no lists, no title) with our
+ * picture record {u16 3, u16 IMG_LOOK_LENS, u32 5374's text}; 5374's cases in the seven switches that have one (none in
+ * 0x611b7aa8), our redraw case drv_item_lens (5374's handler, then the lens's drawing). The code that compares the item
+ * with 5374 by number takes ITEM_LENS as 5374: the redraw's "editor" branch (0x60e49d92..ae: no strip of modes and no
+ * title), the redraw's end (0x60e4a5a8: panel +809 = 2), INFO (36884, 0x60e3caa5: to the child), the column's start on an
+ * item (0x60e3c4be: +84 = 0), the long OK (drv_row_hold: 0x903e to the child) and the left cell's number tables
+ * (drv_row_sign, drv_row_digit). Not taken: 0x60e377ca - the column function's flag of the Color Creator modes 21, 51..53
+ * (never the look's slot) */
+#define DESC_VIVID 0x611b52d8               /* item 5374's descriptor: {u16 5374, 0 x 6, u32 picture record, 0, 0} */
+#define REC_VIVID 0x611b4ce0                /* ... its picture record {u16 3, u16 11397, u32 0x611b42ac} */
+#define REC_VIVID_TEXT 0x611b42ac
 
 static const u16 row_item[OMK_OPTICS_ROWS] = {ITEM_BLOOM, ITEM_HALATION};
 static const u32 row_title[OMK_OPTICS_ROWS][2] = {{4u | (u32)ROW_STR << 16, 0x611b46ac},
                                                   {4u | (u32)(ROW_STR + 1) << 16, 0x611b46ac}};
-/* As item 5376's descriptor 0x611b5378: the id, the title, the sign; drv_row_find1/2 read them (GUI task) */
-const u32 drv_row_desc[OMK_OPTICS_ROWS][10] = {
+static const u32 lens_rec[2] = {3u | (u32)IMG_LOOK_LENS << 16, REC_VIVID_TEXT};
+/* As item 5376's descriptor 0x611b5378: the id, the title, the sign; the lens item's as 5374's (DESC_VIVID); drv_row_find1/2
+ * read them (GUI task) */
+const u32 drv_row_desc[OMK_OPTICS_ROWS + 1][10] = {
     {ITEM_BLOOM, 0, 0, 0, (u32)row_title[0], 0, (u32)ROW_SIGN << 16, 0, 0, 0},
-    {ITEM_HALATION, 0, 0, 0, (u32)row_title[1], 0, (u32)(ROW_SIGN + 1) << 16, 0, 0, 0}};
+    {ITEM_HALATION, 0, 0, 0, (u32)row_title[1], 0, (u32)(ROW_SIGN + 1) << 16, 0, 0, 0},
+    {ITEM_LENS, 0, 0, 0, 0, 0, 0, (u32)lens_rec, 0, 0}};
 /* The titles, UTF-16LE (drv_row_str: 24 bytes apart), the same in every language */
 const u16 drv_row_text[OMK_OPTICS_ROWS][12] = {{'B', 'l', 'o', 'o', 'm', 0}, {'H', 'a', 'l', 'a', 't', 'i', 'o', 'n', 0}};
 static const u32 row_tabs[ROW_TABS][2] = {{0x611a0618, 32}, {0x611a0718, 32}, {0x611a0818, 32}, {0x611a0918, 32},
@@ -3330,19 +3410,26 @@ static const u32 row_tabs[ROW_TABS][2] = {{0x611a0618, 32}, {0x611a0718, 32}, {0
 #define TAB_REDRAW 5
 static const u32 row_vt[3][3] = {{24, 0x608ef279, (u32)drv_ui_count}, {28, 0x608ef4a1, (u32)drv_ui_byidx},
                                  {36, 0x608eee71, (u32)drv_ui_selectable}};
+/* The code hooks (each site checked: whole instructions, no relative ones, within a 16-byte line,
+ * nothing jumps into them), by who needs them: ITEMS_ROWS, ITEMS_LENS or both */
 static const struct {
     u32 site;
     u8 before[5];
+    u8 who;
     void (*f)(void);
 } row_hooks[ROW_HOOKS] = {
-    {0x60e49d6b, {0xf1, 0xec, 0xf0, 0x68, 0xfc}, drv_row_find1},     /* mov d3,a0; movhu (a0),d2; mov 0x611b50f8,a0 */
-    {0x60e4a1a2, {0x1f, 0x04, 0xfc, 0xdf, 0xf8}, drv_row_find2},     /* exthu d3; clr d1; mov 0x611b50f8,a3 */
-    {0x60e3ca64, {0x1c, 0xfa, 0xc8, 0xa5, 0x13}, drv_row_hold},      /* exthu d0; cmp 5029,d0 */
-    {0x60e2c46a, {0x00, 0x90, 0x74, 0xf1, 0x7c}, drv_row_stop},      /* clr d0; mov 116,a0; add a3,a0 */
-    {0x60e2c637, {0x5c, 0x10, 0xf0, 0x60, 0xfa}, drv_row_order},     /* mov (16,sp),a0; movhu (a0),d0; cmp 469,d0 */
-    {0x60e4b043, {0xfa, 0xc8, 0x00, 0x15, 0xc8}, drv_row_sign},      /* cmp 5376,d0; beq 0x60e4b07b */
-    {0x60e4b0b4, {0xfa, 0xc8, 0x00, 0x15, 0xc8}, drv_row_digit},     /* cmp 5376,d0; beq 0x60e4b0ec */
-    {0x60d52edb, {0x14, 0x54, 0xfc, 0xdc, 0x30}, drv_row_str}};      /* extbu d0; asl2 d0; mov 0x61e53d30,a0 */
+    {0x60e49d6b, {0xf1, 0xec, 0xf0, 0x68, 0xfc}, 3, drv_row_find1},  /* mov d3,a0; movhu (a0),d2; mov 0x611b50f8,a0 */
+    {0x60e4a1a2, {0x1f, 0x04, 0xfc, 0xdf, 0xf8}, 3, drv_row_find2},  /* exthu d3; clr d1; mov 0x611b50f8,a3 */
+    {0x60e3ca64, {0x1c, 0xfa, 0xc8, 0xa5, 0x13}, 3, drv_row_hold},   /* exthu d0; cmp 5029,d0 */
+    {0x60e2c46a, {0x00, 0x90, 0x74, 0xf1, 0x7c}, 1, drv_row_stop},   /* clr d0; mov 116,a0; add a3,a0 */
+    {0x60e2c637, {0x5c, 0x10, 0xf0, 0x60, 0xfa}, 1, drv_row_order},  /* mov (16,sp),a0; movhu (a0),d0; cmp 469,d0 */
+    {0x60e4b043, {0xfa, 0xc8, 0x00, 0x15, 0xc8}, 3, drv_row_sign},   /* cmp 5376,d0; beq 0x60e4b07b */
+    {0x60e4b0b4, {0xfa, 0xc8, 0x00, 0x15, 0xc8}, 3, drv_row_digit},  /* cmp 5376,d0; beq 0x60e4b0ec */
+    {0x60d52edb, {0x14, 0x54, 0xfc, 0xdc, 0x30}, 1, drv_row_str},    /* extbu d0; asl2 d0; mov 0x61e53d30,a0 */
+    {0x60e49d90, {0xf0, 0x60, 0xfa, 0xc8, 0xa5}, 2, drv_lens_redraw},   /* movhu (a0),d0; cmp 5029,d0 */
+    {0x60e4a5a4, {0xfa, 0x60, 0x68, 0x11, 0xfa}, 2, drv_lens_panel},    /* movhu (4456,a0),d0; cmp 662,d0 */
+    {0x60e3caa4, {0x1c, 0xfa, 0xc8, 0xfe, 0x14}, 2, drv_lens_info},     /* exthu d0; cmp 5374,d0 */
+    {0x60e3c4b2, {0x76, 0x1c, 0xf1, 0xe4, 0xf0}, 2, drv_lens_open}};    /* mov (a2),d1; exthu d0; mov d1,a0; mov (a0),a1 */
 static u32 *sign_list;                      /* arena: SIGN_N choices of 4 words; 0 - not made */
 
 /* row + 1 for a row's virtual setting, or for its item read on the picture mode screen with the look on; 0 */
@@ -3399,27 +3486,38 @@ static u32 row_target(u32 i, u32 r, u32 item7)
     return item7;
 }
 
-/* Everything the rows need is in place: the method words, the hooks and the switch entries (GUI task: the column has the
- * rows only then; about 100 reads, at the column's build and at the reads of the row memory) */
-static int row_ready(void)
+/* The lens item's target in switch i: our redraw case; item 5374's elsewhere (0 - it has none there: neither has the lens
+ * item) */
+static u32 lens_target(u32 i)
+{
+    return i == TAB_REDRAW ? (u32)drv_item_lens : sw_target(i, ITEM_ED_VIVID - 6u);
+}
+
+/* Everything the items of who (ITEMS_ROWS, ITEMS_LENS) need is in place: the method words, the hooks and the switch
+ * entries (GUI task: the column has them only then; about 100 reads, at the column's build and at the reads of the row
+ * memory) */
+static int row_ready(u32 who)
 {
     volatile shared_t *sh = shared();
     u32 i, r, t;
 
-    if (!sh || !sh->rows_ok)
+    if (!sh || (who == ITEMS_ROWS ? !sh->rows_ok : !sh->lens_ok))
         return 0;
-    for (i = 0; i < 3; i++)
+    for (i = 0; who == ITEMS_ROWS && i < 3; i++)
         if (*mem_word(UI_VT + row_vt[i][0]) != row_vt[i][2])
             return 0;
     for (i = 0; i < ROW_HOOKS; i++)
-        if (!jump_is(row_hooks[i].site, row_hooks[i].f))
+        if (row_hooks[i].who & who && !jump_is(row_hooks[i].site, row_hooks[i].f))
             return 0;
-    for (r = 0; r < OMK_OPTICS_ROWS; r++)
+    for (r = 0; who == ITEMS_ROWS && r < OMK_OPTICS_ROWS; r++)
         for (i = 0; i < ROW_TABS; i++) {
             t = sw_target(i, row_item[r] - 6u);
             if (!t || ((i == TAB_FACTORY || i == TAB_REDRAW) && t != row_target(i, r, 0)))
                 return 0;
         }
+    for (i = 0; who == ITEMS_LENS && i < ROW_TABS; i++)
+        if (sw_target(i, ITEM_LENS - 6u) != (i == TAB_REDRAW || sw_target(i, ITEM_ED_VIVID - 6u) ? lens_target(i) : 0))
+            return 0;
     return 1;
 }
 
@@ -3481,16 +3579,32 @@ static int sign_list_put(void)
     return bad ? -1 : (int)n;
 }
 
-/* Install, or put back what the firmware took (core task). 0, or bits of what failed: 1 << 0..2 a method word, 8 << k
- * hook k, 0x10000 << i a switch */
-static u32 row_install(void)
+/* Item 5374's descriptor and picture record as the lens item's copy has them (DESC_VIVID): the copy is right */
+static int lens_desc_ok(void)
+{
+    u32 k;
+
+    if ((*word(DESC_VIVID) & 0xffff) != ITEM_ED_VIVID || *word(DESC_VIVID + 28) != REC_VIVID ||
+        (*word(REC_VIVID) & 0xffff) != 3 || *word(REC_VIVID + 4) != REC_VIVID_TEXT)
+        return 0;
+    for (k = 1; k < 10; k++)
+        if (k != 7 && *word(DESC_VIVID + 4 * k))
+            return 0;
+    return 1;
+}
+
+/* Install the items of who, or put back what the firmware took (core task). 0, or bits of what failed: 1 << 0..2 a method
+ * word, 8 << k hook k (k < ROW_HOOKS), 0x10000 << i a switch, 0x1000000 item 5374's descriptor not as known */
+static u32 row_install(u32 who)
 {
     u32 i, r, t, e, bad = 0, st;
 
     for (i = 0; i < ROW_TABS; i++)
         if (row_tabs[i][0] < GUARD_HI)
             return 0x10000u << i;           /* never: the switches are written through the cache (rowsw.h) */
-    for (i = 0; i < 3; i++) {
+    if (who == ITEMS_LENS && !lens_desc_ok())
+        return 0x1000000u;
+    for (i = 0; who == ITEMS_ROWS && i < 3; i++) {
         e = *mem_word(UI_VT + row_vt[i][0]);
         if (e == row_vt[i][1])
             put_word(UI_VT + row_vt[i][0], row_vt[i][2]);
@@ -3498,16 +3612,20 @@ static u32 row_install(void)
             bad |= 1u << i;                 /* someone else's method: left alone */
     }
     for (i = 0; i < ROW_HOOKS; i++)
-        if (!jump_is(row_hooks[i].site, row_hooks[i].f) &&
+        if (row_hooks[i].who & who && !jump_is(row_hooks[i].site, row_hooks[i].f) &&
             drv_code_jump(row_hooks[i].site, row_hooks[i].before, (void *)row_hooks[i].f))
             bad |= 8u << i;
     st = drv_lock();
-    for (r = 0; r < OMK_OPTICS_ROWS; r++)
+    for (r = 0; who == ITEMS_ROWS && r < OMK_OPTICS_ROWS; r++)
         for (i = 0; i < ROW_TABS; i++) {
             t = row_target(i, r, sw_target(i, 1));      /* item 7's case */
             if (!t || sw_put((volatile u32 *)row_tabs[i][0], row_tabs[i][1], row_item[r] - 6u, t) < 0)
                 bad |= 0x10000u << i;
         }
+    for (i = 0; who == ITEMS_LENS && i < ROW_TABS; i++)
+        if ((t = lens_target(i)) != 0 && (i == TAB_REDRAW || sw_target(i, ITEM_ED_VIVID - 6u)) &&
+            sw_put((volatile u32 *)row_tabs[i][0], row_tabs[i][1], ITEM_LENS - 6u, t) < 0)
+            bad |= 0x10000u << i;
     drv_unlock(st);
     evict_cache();                          /* the method words: CPU 0's cached view */
     return bad;
@@ -3526,9 +3644,9 @@ static int rows_service(int first)
     s = sign_list_put();
     if (first && s < 0)
         log_printf(OMK_LOG_WARN, "look: the left column's sign lists not as expected, the optics rows show the camera's S");
-    if (!first && row_ready())
+    if (!first && row_ready(ITEMS_ROWS))
         return s > 0;
-    bad = row_install();
+    bad = row_install(ITEMS_ROWS);
     if (bad) {
         sh->rows_ok = 0;
         log_printf(OMK_LOG_WARN, "look: optics rows not %s (%x): the column has none", first ? "installed" : "put back", bad);
@@ -3538,6 +3656,29 @@ static int rows_service(int first)
     if (first)
         log_printf(OMK_LOG_INFO, "look: optics rows in place: Bloom %u, Halation %u", ITEM_BLOOM, ITEM_HALATION);
     return !first;
+}
+
+/* Core task: the lens item when core gives the lens types (first), then at every service as rows_service. 1 - installed
+ * (first) or something put back */
+static int lens_service(int first)
+{
+    volatile shared_t *sh = shared();
+    u32 bad;
+
+    if (!sh || (!first && !sh->lens_ok) || (first && sh->lens_ok))
+        return 0;
+    if (!first && row_ready(ITEMS_LENS))
+        return 0;
+    bad = row_install(ITEMS_LENS);
+    if (bad) {
+        sh->lens_ok = 0;
+        log_printf(OMK_LOG_WARN, "look: lens item not %s (%x): the column has none", first ? "installed" : "put back", bad);
+        return 0;
+    }
+    sh->lens_ok = 1;
+    if (first)
+        log_printf(OMK_LOG_INFO, "look: lens item in place: %u, %u types", ITEM_LENS, sh->ed.l.count);
+    return 1;
 }
 
 /* An optics row's bar, after the stock slider handler drew value 0 of an unknown item (GUI task, drv_row_bar): the +-2
@@ -3760,7 +3901,8 @@ int drv_look_choose(int on, u32 index)
         if (sh->look) {
             sh->look_pick++;
             sh->ed.stale = 1;               /* the editors' values are the entry's before until the module's next */
-            sh->ed.g_stale = 1;
+            sh->ed.g.stale = 1;
+            sh->ed.l.stale = 1;
         }
         row_entry(sh);
         drv_edp_look(sh->look_names, index, sh->look_count);

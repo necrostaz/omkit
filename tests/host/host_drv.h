@@ -76,6 +76,12 @@ extern u32 host_lens_progs_have, host_lens_width;
 extern u32 host_lens_grain, host_lens_grains, host_grain_changes;   /* drv_optics_lens_grain, grain_lens_changed */
 extern drv_lens_set host_lens_set[DRV_LENS_SETS];   /* drv_optics_lens_set: the sets given (bits in host_lens_sets) */
 extern u32 host_lens_sets, host_lens_now;           /* drv_optics_lens: the set now (0xffff - never called) */
+#define HOST_LENS_TYPES 8                         /* OMK_LENS_TYPES, OMK_LENS_NAME of omk_api.h */
+#define HOST_LENS_NAME 16
+extern char host_lens_item[HOST_LENS_TYPES][HOST_LENS_NAME];   /* drv_look_lens_types: the types given, how many (~0 never), */
+extern u32 host_lens_items, host_lens_item_calls;   /* the calls; drv_look_lens: the last entry, type, variant */
+extern u32 host_lens_item_entry, host_lens_item_type, host_lens_item_variant;
+extern int host_lens_item_rc;                       /* what drv_look_lens_types answers */
 extern int host_dsp_init;                 /* what drv_dsp_init answers (both builds) */
 extern int host_dsp_inits, host_dsp_restores, host_dsp_runs, host_dsp_run_rc, host_dsp_pending;
 extern u32 host_dsp_outcome;

@@ -127,7 +127,10 @@ typedef struct omk_look_edits {
                                                116 and 104 before) */
 #define OMK_LOOK_PIC_BLOOM 12               /* API 20: the optics rows' signs in the editor column's left cell, 46 x 46, */
 #define OMK_LOOK_PIC_HALATION 13            /* left of the camera's own number (without them: the camera's "S") */
-#define OMK_LOOK_PICTURES 14
+#define OMK_LOOK_PIC_LENS 14                /* API 21: the editor column's lens item, 66 x 50 */
+#define OMK_LOOK_PIC_LENS_TYPE 15           /* API 21: the lens item's label over the dial that changes the type, up to
+                                               56 x 24 (over the variant's dial: OMK_LOOK_PIC_STRENGTH) */
+#define OMK_LOOK_PICTURES 16
 
 /* Event handler: data is the event structure from omk_events.h, ctx is what the module passed at registration */
 typedef void (*omk_handler)(omk_ev *ev, void *data, void *ctx);
@@ -334,8 +337,9 @@ typedef struct {
      * type's number is its index here), the number of them; the first call (only from module_init) takes the service.
      * 0 - no types (the optics layer off, no lens tables on the card, no image engine service; the log says why).
      * look_lens: the type and the variant 0..OMK_LENS_VARIANTS (0 - Off) of entry `entry`, the one the UI shows: core keeps
-     * the chosen entry's for the look's stills (the last one given, as look_optics) and the lens item shows them. Only
-     * the owner of the look. 0; -1 not the owner or bad; -2 no lens service */
+     * the chosen entry's for the look's stills (the last one given, as look_optics) and the lens item shows them (the
+     * editor column's item after the grain item while the module shows OMK_EDIT_LENS; core given lens types). Only the
+     * owner of the look. 0; -1 not the owner or bad; -2 no lens service */
     u32 (*lens_list)(omk_mod *m, char (*names)[OMK_LENS_NAME], u32 max);
     int (*look_lens)(omk_mod *m, u32 entry, u32 type, u32 variant);
 } omk_api;
