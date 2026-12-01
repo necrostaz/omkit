@@ -3,18 +3,24 @@
  *
  *   [optics]
  *   lens = on                 ; the lens types for the look's owner (API 21), with the optics layer (layer = on)
- *   ; a debug build's: lens_layer (the lens's layer width, 1296 or 648), lens_band (rows of a kernel's band, 389),
- *   ; lens_kernel, lens_grain (on: their programs used when on the card)
+ *   ; a debug build's: lens_layer (the lens's layer width, 1296 or 648), lens_kernel, lens_grain (on: their
+ *   ; containers used when on the card)
  *
  * What is on the card (core reads it once, at start):
  *   OMKIT\LENS\<TYPE>.LNS     a type's table (OLNS, omk_lens.h): its variants' records, one f-number at one layer width
  *                             each; a type is listed when its table is there and passes the checks
- *   OMKIT\DSP\LENSC.DSP       L1, the picture's cells into the layer (F_l)      } both needed: without either no still
- *   OMKIT\DSP\LENSL.DSP       L2, the layer's words over F_l                    } gets the lens (said once at start)
+ *   OMKIT\DSP\LENSC.DSP       the cells: the picture's cells into the layer (F_l) } both needed: without either no
+ *   OMKIT\DSP\LENSL.DSP       the layer's words over F_l                         } still gets the lens (said at start)
  *   OMKIT\DSP\LENSK.DSP       the kernel, band by band over the picture in place: without it the layer alone
  *   OMKIT\DSP\LENSG.DSP       the look's grain after the kernel: with it the look's stills with a lens take the route
  *                             without the stock grain (the kernel would soften it) and get the grain from here;
  *                             without it the stock grain stays (under the kernel)
+ * Each .DSP of the lens is a container (OMKC, omk_lensc.h): its programs and its jobs in their order, each job a
+ * program, its parameter block's template and the fixups the worker applies (lensjob.h); its tables' recipe, the block
+ * the worker makes for a set (lenstab.h). The containers are built for one picture and layer size (their geometry):
+ * the worker checks the still's planes against it. Core checks each container once: its CRC, its directory and
+ * fixups, its programs' heads (format 1), the same picture and layer as the cells' container, recipes that do not
+ * overlap; and each variant's record against what the containers read of it (levels, bases, the fields' bytes).
  * The lens's layer is LENS_WIDTH wide (the height by the picture's aspect); a variant is the record of its f-number at
  * that width; a variant without one is listed but its stills go without the lens (said at start). The edge strength of a
  * variant (+1 .. +2) is in its record: the tables are fitted with it.
@@ -26,19 +32,15 @@
 #include "omk_log.h"
 #include "omk_dsp.h"
 #include "omk_lens.h"
+#include "omk_lensc.h"
 #include "omk_look.h"
 #include "omk_mod.h"
 
 #define LENS_DIR "LENS"
 #define LENS_WIDTH 1296                     /* the lens's layer (R21): 1296 x 972, a cell of 4 pixels; 648 the spare */
-#define LENS_WAIT_MS 1000                   /* a request without the image's estimate: job 13's 100 ms and the slot's queue */
-#define LENS_WAIT_MORE 100                  /* our wait past the image's estimate: the engine's 100 ms (the queue before the
-                                               start counted in it: K4b's posts waited up to 35 ms) */
-#define LENS_BAND 389                       /* rows of a kernel's band: 10 requests over 3888 rows for the kernel RGB with the
-                                               lateral colour (R23: 0.29..0.44 s, each <= 45 ms) */
-#define LENS_BORDER 0x1a000u                /* the kernel's border area: 8 rows of 10368 bytes (83 KB) and 8 columns of a band
-                                               (<= 21 KB), the arena's */
-#define LENS_PAR_HEAD 128                   /* lensjob.h's LJ_HEAD: what a block needs besides the record */
+#define LENS_CONT_MAX 0x100000u             /* the largest container read: the kernel's at 1296 is 0.45 MB, the layer's 0.54 */
+#define LENS_LEVELS 7                       /* the pyramid's levels L and the halo's bases J the containers are built for */
+#define LENS_BASES 2
 
 /* The programs, by kind (omk_drv.h's DRV_LENS_*: L1, the kernel, the grain, L2) */
 static const char *const prog_file[DRV_LENS_PROGS] = {"LENSC.DSP", "LENSK.DSP", "LENSG.DSP", "LENSL.DSP"};
@@ -64,7 +66,8 @@ static struct {
     u32 n;                                  /* types listed */
     u8 type[TYPES];                         /* the listed one's index in types[] */
     u8 sets[TYPES];                         /* bit v - 1: variant v's set given to the driver */
-    u32 progs;                              /* bit k: the program of kind k (DRV_LENS_*) */
+    u32 progs;                              /* bit k: the container of kind k (DRV_LENS_*) */
+    u8 *rec[TYPES][OMK_LENS_VARIANTS];      /* the variants' records read (the arena), given as sets after the containers */
     omk_mod *owner;
     int known;                              /* the owner gave a choice */
     u32 entry, ltype, variant;              /* ... its entry, the listed type, the variant 0..4 */
@@ -192,13 +195,13 @@ static u32 read_file(const char *dir, const char *name, u8 *b, u32 max)
     return n;
 }
 
-/* Type ti's table: the variants' records at the layer's width into the arena, their sets to the driver. 1 - listed */
-static int load_type(u32 ti, u8 *buf, lens_table *t, u32 *rec_max)
+/* Type ti's table: the variants' records at the layer's width into the arena (ls.rec; their sets are given after the
+ * containers, give_sets). 1 - listed */
+static int load_type(u32 ti, u8 *buf, lens_table *t)
 {
     const lens_type *ty = &types[ti];
-    drv_lens_set s;
-    u32 n, v, k;
-    int e, i, made = 0;
+    u32 n, v;
+    int e, i;
     u8 *rec;
 
     n = read_file(LENS_DIR, ty->file, buf, LENS_FILE_MAX);
@@ -213,97 +216,250 @@ static int load_type(u32 ti, u8 *buf, lens_table *t, u32 *rec_max)
         i = lens_table_find(t, ty->n10[v - 1], ls.width);
         if (i < 0)
             continue;
+        if (t->rec[i].levels != LENS_LEVELS || t->rec[i].bases != LENS_BASES) {
+            log_printf(OMK_LOG_WARN, "lens: %s %s: its record has %u levels and %u bases, the programs %u and %u",
+                       ty->name, ty->vname[v - 1], t->rec[i].levels, t->rec[i].bases, LENS_LEVELS, LENS_BASES);
+            continue;
+        }
         rec = dsp_block(t->rec[i].bytes);
         if (!rec) {
             log_printf(OMK_LOG_WARN, "lens: %s %s: no memory for its record", ty->name, ty->vname[v - 1]);
             continue;
         }
         mem_copy(rec, buf + t->rec[i].off, t->rec[i].bytes);
-        mem_set(&s, 0, sizeof(s));
-        s.rec = (u32)(uptr)rec;
-        s.rec_bytes = t->rec[i].bytes;
-        for (k = 0; ty->name[k] && k < DRV_LENS_NAME - 7; k++)
-            s.name[k] = ty->name[k];
-        s.name[k++] = ' ';
-        for (n = 0; ty->vname[v - 1][n] && k < DRV_LENS_NAME - 1; n++)
-            s.name[k++] = ty->vname[v - 1][n];
-        if (drv_optics_lens_set(set_of(ti, v), &s)) {
-            mem_free(rec);
-            continue;
-        }
-        ls.sets[ti] |= (u8)(1u << (v - 1));
-        if (t->rec[i].bytes > *rec_max)
-            *rec_max = t->rec[i].bytes;
-        made++;
+        ls.rec[ti][v - 1] = rec;
     }
-    log_printf(made == OMK_LENS_VARIANTS ? OMK_LOG_INFO : OMK_LOG_WARN, "lens: %s (%s, '%s', %u records): %u of %u variants "
-               "at the layer's width %u%s", ty->name, ty->file, t->name, t->n, made, OMK_LENS_VARIANTS, ls.width,
-               made < OMK_LENS_VARIANTS ? " - the others' stills go without the lens" : "");
+    log_printf(OMK_LOG_INFO, "lens: %s (%s, '%s', %u records) read", ty->name, ty->file, t->name, t->n);
     return 1;
 }
 
-/* Program kind k: its image read and kept, its parameters' block (and the kernel's border area). 1 - given in *g */
-static int load_prog(u32 k, u32 rec_max, drv_lens_prog *g)
+/* The variants' records read as the driver's sets: each record must hold what the containers read of it (rec_need) */
+static void give_sets(u32 rec_need)
+{
+    const lens_type *ty;
+    drv_lens_set s;
+    u32 i, ti, v, k, n, bytes, made;
+
+    for (i = 0; i < ls.n; i++) {
+        ti = ls.type[i];
+        ty = &types[ti];
+        for (v = 1, made = 0; v <= OMK_LENS_VARIANTS; v++) {
+            if (!ls.rec[ti][v - 1])
+                continue;
+            bytes = ls.rec[ti][v - 1][0] | (u32)ls.rec[ti][v - 1][1] << 8;
+            if (bytes < rec_need) {
+                log_printf(OMK_LOG_WARN, "lens: %s %s: its record has %u bytes, the programs read %u", ty->name,
+                           ty->vname[v - 1], bytes, rec_need);
+                continue;
+            }
+            mem_set(&s, 0, sizeof(s));
+            s.rec = (u32)(uptr)ls.rec[ti][v - 1];
+            s.rec_bytes = bytes;
+            for (k = 0; ty->name[k] && k < DRV_LENS_NAME - 7; k++)
+                s.name[k] = ty->name[k];
+            s.name[k++] = ' ';
+            for (n = 0; ty->vname[v - 1][n] && k < DRV_LENS_NAME - 1; n++)
+                s.name[k++] = ty->vname[v - 1][n];
+            if (drv_optics_lens_set(set_of(ti, v), &s))
+                continue;
+            ls.sets[ti] |= (u8)(1u << (v - 1));
+            made++;
+        }
+        log_printf(made == OMK_LENS_VARIANTS ? OMK_LOG_INFO : OMK_LOG_WARN, "lens: %s: %u of %u variants at the "
+                   "layer's width %u%s", ty->name, made, OMK_LENS_VARIANTS, ls.width,
+                   made < OMK_LENS_VARIANTS ? " - the others' stills go without the lens" : "");
+    }
+}
+
+static const char *const lc_error[] = {"ok", "not the length its head says", "not a container of format 1 with blocks "
+                                       "of version 2", "its directory", "a program's place", "a job's block",
+                                       "a fixup", "a section of its tables"};
+
+/* The CRC-32 of a container with zero in its field */
+static u32 cont_crc(const u8 *b, u32 n)
+{
+    static const u8 zero[4];
+    u32 c = crc32_update(0, b, LC_H_CRC);
+
+    c = crc32_update(c, zero, 4);
+    return crc32_update(c, b + LC_H_CRC + 4, n - LC_H_CRC - 4);
+}
+
+/* Container of kind k: read into the arena and checked (its head, CRC, directory, programs), its geometry against the
+ * cells' container (c0, 0 for the cells' own). Its block - 0 none; *g for the driver */
+static u8 *load_cont(u32 k, const lc_info *c0, drv_lens_prog *g)
 {
     char path[OMK_PATH_MAX];
-    dsp_image im;
-    void *img, *par, *work = 0;
+    u8 head[LC_DIR], *b = 0;
     void *fp;
-    u32 need = LENS_PAR_HEAD + (k == DRV_LENS_GRAIN ? 0 : rec_max);
+    u32 size, n = 0, got, i;
+    dsp_image im;
+    const char *why = 0;
+    int e;
 
     mem_set(g, 0, sizeof(*g));
-    if (omk_path(path, "DSP", prog_file[k]))
-        return 0;
-    fp = drv_fopen(path, "r");              /* not there: said once, not as the image's error */
-    if (!fp) {
+    if (omk_path(path, "DSP", prog_file[k]) || !(fp = drv_fopen(path, "r"))) {
         log_printf(OMK_LOG_INFO, "lens: no %s on the card", prog_file[k]);
         return 0;
     }
+    /* the head first: the size it says, then one block of that size for the whole file */
+    while (n < LC_DIR && (got = drv_fread(head + n, 1, LC_DIR - n, fp)) != 0)
+        n += got;
+    size = n == LC_DIR ? lc_rd32(head + LC_H_SIZE) : 0;
+    if (n < LC_DIR || lc_rd32(head) != LC_MAGIC)
+        why = "not a container of the lens (OMKC)";
+    else if (size < LC_DIR || size > LENS_CONT_MAX)
+        why = "its size";
+    else if (!(b = dsp_block(size)))
+        why = "no memory";
+    if (!why) {
+        mem_copy(b, head, LC_DIR);
+        while (n < size && (got = drv_fread(b + n, 1, size - n, fp)) != 0)
+            n += got;
+        if (n != size)
+            why = "shorter than its head says";
+        else if (cont_crc(b, size) != lc_rd32(b + LC_H_CRC))
+            why = "CRC";
+    }
     drv_fclose(fp);
-    if (dsp_image_load(path, &im, &img))
-        return 0;
-    if (im.h.param_bytes < need) {
-        log_printf(OMK_LOG_WARN, "lens: %s takes %u bytes of parameters, the lens needs %u: not used", prog_file[k],
-                   im.h.param_bytes, need);
-        mem_free(img);
+    if (!why && (e = lc_check(b, size, &g->info)) != LC_OK)
+        why = lc_error[e];
+    for (i = 0; !why && i < g->info.programs; i++) {
+        const u8 *p = b + g->info.dir + LC_PROG * i;
+
+        if (dsp_image_parse(b + lc_rd32(p), lc_rd32(p + 4), &im) || im.h.words != lc_rd32(p + 8) || im.h.const_bytes)
+            why = "a program's image";
+    }
+    if (!why && !(g->info.flags & 1))
+        why = "its programs not all checked by lint";
+    else if (!why && g->info.layer_w && g->info.layer_w != ls.width)
+        why = "built for another layer width";
+    else if (!why && g->info.levels && g->info.levels != LENS_LEVELS)
+        why = "built for other levels";
+    else if (!why && c0 && (g->info.frame_w != c0->frame_w || g->info.frame_h != c0->frame_h ||
+                            g->info.frame_pitch != c0->frame_pitch))
+        why = "built for another picture than the cells' container";
+    if (why) {
+        log_printf(OMK_LOG_WARN, "lens: %s: %s: not used", prog_file[k], why);
+        mem_free(b);
         return 0;
     }
-    par = dsp_block(im.h.param_bytes);
-    if (k == DRV_LENS_KERNEL)
-        work = dsp_block(LENS_BORDER);
-    if (!par || (k == DRV_LENS_KERNEL && !work)) {
-        log_printf(OMK_LOG_WARN, "lens: %s: no memory for its blocks: not used", prog_file[k]);
-        mem_free(img);
-        mem_free(par);
-        mem_free(work);
+    g->cont = (u32)(uptr)b;                 /* (the camera's addresses are 32 bits) */
+    g->cont_bytes = size;
+    log_printf(OMK_LOG_INFO, "lens: %s: %u programs (%u words), %u jobs, estimate %u us, blocks up to %u bytes, tables "
+               "%u vectors, picture %ux%u, layer %ux%u, work %u bytes", prog_file[k], g->info.programs, g->info.words,
+               g->info.jobs, g->info.est_us, g->info.par_max, g->info.tables_vectors, g->info.frame_w,
+               g->info.frame_h, g->info.layer_w, g->info.layer_h, g->info.work_bytes);
+    return b;
+}
+
+/* Recipes a and b the same: their sections and the static sections' data */
+static int recipe_same(const u8 *a, const lc_info *ia, const u8 *b, const lc_info *ib)
+{
+    u32 i, n;
+    const u8 *sa, *sb;
+
+    if (ia->n_tables != ib->n_tables || ia->tables_vectors != ib->tables_vectors)
         return 0;
+    for (i = 0; i < ia->n_tables; i++) {
+        sa = a + ia->tables + LC_TAB * i;
+        sb = b + ib->tables + LC_TAB * i;
+        for (n = 0; n < 8; n++)
+            if (sa[n] != sb[n])
+                return 0;
+        if (sa[0] == LC_TAB_STATIC)
+            for (n = 0; n < LC_VEC * lc_rd16(sa + 4); n++)
+                if (a[lc_rd32(sa + 8) + n] != b[lc_rd32(sb + 8) + n])
+                    return 0;
     }
-    g->prog = (u32)(uptr)im.rows;
-    g->cst = (u32)(uptr)im.consts;
-    g->cst_bytes = im.h.const_bytes;
-    g->cst_local = im.h.const_local;
-    g->par = (u32)(uptr)par;
-    g->par_bytes = im.h.param_bytes;
-    g->par_local = im.h.param_local;
-    g->work = (u32)(uptr)work;
-    g->work_bytes = work ? LENS_BORDER : 0;
-    /* the image's estimate (the tools' upper bound) and the engine's 100 ms: the wait of one request */
-    g->wait_ms = im.h.est_us == 0xffffffffu || !im.h.est_us ? LENS_WAIT_MS : im.h.est_us / 1000 + LENS_WAIT_MORE;
-    g->band = LENS_BAND;
-#ifdef OMK_DEBUG
-    g->band = (u32)cfg_int("optics", "lens_band", LENS_BAND);
-    if (g->band < 16 || g->band > 3888)
-        g->band = LENS_BAND;
-#endif
     return 1;
+}
+
+/* A section of recipe a overlapping one of recipe b: 1 */
+static int recipe_overlap(const u8 *a, const lc_info *ia, const u8 *b, const lc_info *ib)
+{
+    u32 i, j, fa, na, fb, nb;
+
+    for (i = 0; i < ia->n_tables; i++) {
+        fa = lc_rd16(a + ia->tables + LC_TAB * i + 2);
+        na = lc_rd16(a + ia->tables + LC_TAB * i + 4);
+        for (j = 0; j < ib->n_tables; j++) {
+            fb = lc_rd16(b + ib->tables + LC_TAB * j + 2);
+            nb = lc_rd16(b + ib->tables + LC_TAB * j + 4);
+            if (fa < fb + nb && fb < fa + na)
+                return 1;
+        }
+    }
+    return 0;
+}
+
+/* The containers: read and checked, their recipes made once each (a recipe the same as an earlier group's is not made
+ * again; one overlapping another is refused), the blocks the worker writes. 0 - given to the driver */
+static int load_conts(u32 off, drv_lens_progs *p)
+{
+    u8 *cb[DRV_LENS_PROGS];
+    u32 k, i, rec_need = 0, par = 0;
+    drv_lens_prog *g;
+
+    for (k = 0; k < DRV_LENS_PROGS; k++) {
+        g = &p->g[k];
+        cb[k] = off >> k & 1 ? 0 : load_cont(k, k == DRV_LENS_CELLS || !cb[DRV_LENS_CELLS] ? 0 :
+                                             &p->g[DRV_LENS_CELLS].info, g);
+        if (!cb[k])
+            continue;
+        g->recipe = g->info.n_tables != 0;
+        for (i = 0; i < k && g->recipe; i++) {
+            const drv_lens_prog *h = &p->g[i];
+
+            if (!cb[i] || !h->recipe)
+                continue;
+            if (recipe_same(cb[k], &g->info, cb[i], &h->info)) {
+                g->recipe = 0;              /* the same tables as h's: made once, its preset words are h's */
+                g->preset_at = h->preset_at;
+            } else if (recipe_overlap(cb[k], &g->info, cb[i], &h->info)) {
+                log_printf(OMK_LOG_WARN, "lens: %s: its tables overlap those of %s: not used", prog_file[k],
+                           prog_file[i]);
+                mem_free(cb[k]);
+                cb[k] = 0;
+                mem_set(g, 0, sizeof(*g));
+                break;
+            }
+        }
+        if (!cb[k])
+            continue;
+        ls.progs |= 1u << k;
+        if (g->recipe) {
+            g->preset_at = p->presets;
+            p->presets += g->info.presets;
+        }
+        if (g->info.tables_vectors > p->tables_vectors)
+            p->tables_vectors = g->info.tables_vectors;
+        if (g->info.par_max > par)
+            par = g->info.par_max;
+        if (g->info.rec_need > rec_need)
+            rec_need = g->info.rec_need;
+    }
+    give_sets(rec_need);
+    if (!par)
+        return 0;
+    p->par = (u32)(uptr)dsp_block(par);
+    p->par_bytes = par;
+    p->tables = p->tables_vectors ? (u32)(uptr)dsp_block(LC_VEC * p->tables_vectors) : 0;
+    p->preset = p->presets ? (u32)(uptr)dsp_block(4 * p->presets) : 0;
+    if (!p->par || (p->tables_vectors && !p->tables) || (p->presets && !p->preset)) {
+        log_printf(OMK_LOG_WARN, "lens: no memory for the jobs' blocks (%u bytes) and tables (%u vectors)", par,
+                   p->tables_vectors);
+        return -1;
+    }
+    return 0;
 }
 
 void lens_setup(void)
 {
-    static drv_lens_prog pg[DRV_LENS_PROGS];   /* copied by the driver: static only to keep them off the stack */
+    static drv_lens_progs pg;               /* copied by the driver: static only to keep it off the stack */
     lens_table *t;
     u8 *buf;
-    u32 ti, k, rec_max = 0, off = 0;
+    u32 ti, off = 0;
 
     if (!cfg_bool("optics", "lens", 1)) {
         log_printf(OMK_LOG_INFO, "lens: off ([optics] lens)");
@@ -328,7 +484,7 @@ void lens_setup(void)
         return;
     }
     for (ti = 0; ti < TYPES; ti++)
-        if (load_type(ti, buf, t, &rec_max))
+        if (load_type(ti, buf, t))
             ls.type[ls.n++] = (u8)ti;
     mem_free(buf);
     mem_free(t);
@@ -343,10 +499,9 @@ void lens_setup(void)
         ls.n = 0;
         return;
     }
-    for (k = 0; k < DRV_LENS_PROGS; k++)
-        if (!(off >> k & 1) && load_prog(k, rec_max, &pg[k]))
-            ls.progs |= 1u << k;
-    if (drv_optics_lens_progs(pg, ls.width)) {
+    mem_set(&pg, 0, sizeof(pg));
+    pg.width = ls.width;
+    if (load_conts(off, &pg) || drv_optics_lens_progs(&pg)) {
         log_printf(OMK_LOG_WARN, "lens: the programs not taken by the driver: no lenses");
         ls.n = 0;
         return;

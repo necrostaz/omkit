@@ -1,7 +1,10 @@
 /* Host test of the lens (both builds): the lens table's check (src/core/lens.c, lens_table_parse, lens_table_find), the
- * parameter blocks of the engine's programs (src/platform/om5m2/fw1100/lensjob.h), and the lens's start and choice
- * (lens_setup, lens_list, lens_look) with the tables and the programs on a "card" and a stand-in for the driver. The
- * tables are built here field by field as the computer's tool writes them (OLNS: the head of 32 bytes, records of 16).
+ * lens's containers (src/core/include/omk_lensc.h: lc_check), the jobs' parameter blocks and the tables' block of the
+ * engine's programs (src/platform/om5m2/fw1100/lensjob.h, lenstab.h), and the lens's start and choice (lens_setup,
+ * lens_list, lens_look) with the tables and the containers on a "card" and a stand-in for the driver. The tables and
+ * the containers are built here field by field as the computer's tools write them (OLNS: the head of 32 bytes, records
+ * of 16; OMKC: docs/formats/dsp.md). The tables' values against the tools' are checked byte for byte elsewhere, with the
+ * tools themselves; here: their shapes, the edges and a few values worked out by hand.
  * Run as test_lens <dir standing for the card>; prints "ok", or what failed. */
 #include <stdio.h>
 #include <stdlib.h>
@@ -16,7 +19,9 @@
 #include "omk_mod.h"
 #include "omk_drv.h"
 #include "host_drv.h"
+#include "omk_lensc.h"
 #include "lensjob.h"
+#include "lenstab.h"
 
 static int failed;
 
@@ -46,7 +51,7 @@ u32 optics_layer_width(void)
 
 /* the driver's side: host_drv.c's stand-ins */
 #define look_on host_look_active
-#define got_prog host_lens_prog
+#define got host_lens_progs
 #define progs_calls host_lens_progs_calls
 #define progs_have host_lens_progs_have
 #define got_set host_lens_set
@@ -175,21 +180,197 @@ static void test_table(void)
 
 /* ---- the parameter blocks ---- */
 
-static u32 le32(const u8 *r)
+/* ---- a container (OMKC) as the computer's tool (pack.py) builds it ---- */
+
+typedef struct {
+    u32 prog;                               /* the program's number */
+    u32 words;                              /* the template's words past the head */
+    const u32 *tmpl;
+    u32 nfix;
+    const u8 (*fix)[4];                     /* u16 word, kind, argument */
+    u32 est;
+} t_job;
+
+typedef struct {
+    u32 kind, arg, first, vectors, extra;
+} t_sec;
+
+static u32 pad64(u32 n)
 {
-    return (u32)r[0] | (u32)r[1] << 8 | (u32)r[2] << 16 | (u32)r[3] << 24;
+    return (n + 63) & ~63u;
 }
 
-static void test_blocks(void)
+/* A .DSP image (omk_dsp.h) of `words` words taking par_bytes of parameters at 0x100 */
+static u32 make_image(u8 *b, u32 words, u32 par_bytes)
 {
-    static u32 par[0x1700 / 4];
-    u8 rec[304];
-    lj_job j;
-    u32 i, y0, rows, ok;
+    u32 n = DSP_IMG_HEAD + words * DSP_IMG_ROW, i;
 
+    memset(b, 0, n);
+    put32(b, DSP_IMG_MAGIC);
+    put16(b + 4, DSP_IMG_FORMAT);
+    put16(b + 6, DSP_IMG_HEAD);
+    put32(b + 8, words);
+    put16(b + 0x0c, DSP_IMG_ROW);
+    put16(b + 0x0e, DSP_IMG_WORD);
+    put16(b + 0x10, par_bytes);
+    put16(b + 0x12, 0x100);
+    memcpy(b + 0x28, "LENS", 4);
+    for (i = 0; i < words; i++)
+        b[DSP_IMG_HEAD + i * DSP_IMG_ROW] = (u8)(i + 1);
+    put32(b + 0x24, 0);
+    put32(b + 0x24, crc32_update(crc32_update(crc32_update(0, b, 0x24), "\0\0\0\0", 4), b + 0x28, n - 0x28));
+    return n;
+}
+
+static void cont_crc(u8 *b, u32 n)
+{
+    put32(b + LC_H_CRC, 0);
+    put32(b + LC_H_CRC, crc32_update(0, b, n));
+}
+
+/* A container: programs of 4, 3, .. words, the jobs, the recipe (static sections' data: a pattern), the geometry of a
+ * still 5184 x 3888 with a layer 1296 x 972 (layer_w 0 - none); its bytes */
+static u32 make_cont(u8 *b, const char *name, u32 progs, const t_job *jobs, u32 nj, const t_sec *secs, u32 ns, u32 tvec,
+                     u32 layer_w)
+{
+    u32 i, k, n, fix = 0, tmpl = 0, at, dir = LC_DIR, fx, tp, tab, data, prog;
+
+    for (k = 0; k < nj; k++) {
+        fix += LC_FIX * jobs[k].nfix;
+        tmpl += LC_PAR_HEAD + 4 * jobs[k].words;
+    }
+    fx = dir + LC_PROG * progs + LC_JOB * nj;
+    tp = fx + fix;
+    tab = pad64(tp + tmpl);
+    data = pad64(tab + LC_TAB * ns);
+    prog = data;
+    for (k = 0; k < ns; k++)
+        prog += secs[k].kind == LC_TAB_STATIC ? LC_VEC * secs[k].vectors : 0;
+    memset(b, 0, prog + 8 * 64 * progs);
+    put32(b, LC_MAGIC);
+    put16(b + 4, LC_FORMAT);
+    put16(b + 6, LC_HEAD);
+    put16(b + LC_H_PROGRAMS, progs);
+    put16(b + LC_H_JOBS, nj);
+    put32(b + LC_H_DIR, dir);
+    put32(b + LC_H_FIXUPS, fx);
+    put32(b + LC_H_TEMPLATES, tp);
+    put32(b + LC_H_TABLES, tab);
+    put32(b + LC_H_FLAGS, 1);
+    strncpy((char *)b + LC_H_NAME, name, 16);
+    put16(b + LC_H_PARAM_VERSION, LC_PARAM_VERSION);
+    put16(b + LC_H_NTABLES, ns);
+    put16(b + LC_H_TVECTORS, tvec);
+    put16(b + 0x40, 5184);
+    put16(b + 0x42, 3888);
+    put16(b + 0x44, layer_w);
+    put16(b + 0x46, layer_w ? 972 : 0);
+    put16(b + 0x48, 4);
+    put16(b + 0x4a, 7);
+    put32(b + 0x4c, 10368);
+    put32(b + 0x50, layer_w ? 5184 : 0);
+    put32(b + 0x54, 4096);
+    for (k = 0, fix = 0, tmpl = 0; k < nj; k++) {
+        u8 *e = b + dir + LC_PROG * progs + LC_JOB * k;
+
+        snprintf((char *)e, 16, "J%u", k);
+        put16(e + 16, jobs[k].prog);
+        put16(e + 18, 1);
+        put32(e + 20, jobs[k].est);
+        put16(e + 24, LC_PAR_LOCAL);
+        put16(e + 26, LC_PAR_HEAD + 4 * jobs[k].words);
+        put32(e + 28, tmpl);
+        put16(e + 32, fix);
+        put16(e + 34, jobs[k].nfix);
+        put16(e + 36, 100);
+        for (i = 0; i < jobs[k].nfix; i++)
+            memcpy(b + fx + LC_FIX * (fix + i), jobs[k].fix[i], 4);
+        for (i = 0; i < jobs[k].words; i++)
+            put32(b + tp + tmpl + LC_PAR_HEAD + 4 * i, jobs[k].tmpl[i]);
+        fix += jobs[k].nfix;
+        tmpl += LC_PAR_HEAD + 4 * jobs[k].words;
+    }
+    for (k = 0, at = data; k < ns; k++) {
+        u8 *e = b + tab + LC_TAB * k;
+
+        e[0] = (u8)secs[k].kind;
+        e[1] = (u8)secs[k].arg;
+        put16(e + 2, secs[k].first);
+        put16(e + 4, secs[k].vectors);
+        put16(e + 6, secs[k].extra);
+        if (secs[k].kind == LC_TAB_STATIC) {
+            put32(e + 8, at);
+            for (i = 0; i < LC_VEC * secs[k].vectors; i++)
+                b[at + i] = (u8)(i * 5 + 3);
+            at += LC_VEC * secs[k].vectors;
+        }
+    }
+    for (k = 0, at = prog; k < progs; k++) {
+        n = make_image(b + at, 4 - k % 2, 256);
+        put32(b + dir + LC_PROG * k, at);
+        put32(b + dir + LC_PROG * k + 4, n);
+        put32(b + dir + LC_PROG * k + 8, 4 - k % 2);
+        at = pad64(at + n);
+    }
+    put32(b + LC_H_SIZE, at);
+    cont_crc(b, at);
+    return at;
+}
+
+static const u32 T0[4] = {0x100, 8, 0x40, 64}, T1[4] = {24, 0, 1, 7}, T2[2] = {5, 6};
+static const u8 F0[4][4] = {{32, 0, LC_FIX_FRAME, 0}, {33, 0, LC_FIX_LAYER, 0}, {34, 0, LC_FIX_WORK, 0},
+                            {35, 0, LC_FIX_TABLES, 0}};
+static const u8 F1[3][4] = {{32, 0, LC_FIX_REC16, 0}, {33, 0, LC_FIX_TONE, 0}, {34, 0, LC_FIX_PRESET, 0}};
+static const t_job JOBS[3] = {{0, 4, T0, 4, F0, 12000}, {1, 4, T1, 3, F1, 3000}, {0, 2, T2, 0, 0, 0xffffffffu}};
+/* every kind of section: 57 vectors, 1 + 1 + 4 x 21 = 86 preset words */
+static const t_sec SECS[7] = {{LC_TAB_STATIC, 0, 0, 1, 0}, {LC_TAB_LIN, 0, 1, 4, 0}, {LC_TAB_LOSS, 0, 5, 2, 0},
+                              {LC_TAB_INV, 0, 7, 11, 0}, {LC_TAB_HCA, 0, 18, 12, 0}, {LC_TAB_PWL, 1, 30, 6, 0},
+                              {LC_TAB_VW, 2, 36, 21, 324}};
+
+static void test_container(void)
+{
+    static u8 b[16384], c[16384];
+    static u32 par[0x1700 / 4], pw[100];
+    static u16 tab[57 * 32];
+    u8 rec[304];
+    u32 n, i, ok;
+    lc_info ci;
+    lc_job o;
+    lj_job j;
+    lt_rec r;
+    lt_ca a;
+    s32 i0, sl[LT_TONE];
+    u32 w, sh;
+
+    n = make_cont(b, "LENSC", 2, JOBS, 3, SECS, 7, 57, 1296);
+    CHECK(lc_check(b, n, &ci) == LC_OK && ci.programs == 2 && ci.jobs == 3 && ci.presets == 86 && ci.rec_need == 26 &&
+          ci.par_max == LC_PAR_HEAD + 16 && ci.words == 7 && ci.est_us == LC_EST_NONE && ci.tables_vectors == 57 &&
+          ci.layer_w == 1296 && ci.frame_pitch == 10368 && ci.work_bytes == 4096);
+    /* refusals: each a copy with one thing wrong */
+#define BAD(at, v, code) do { memcpy(c, b, n); put16(c + (at), (v)); CHECK(lc_check(c, n, &ci) == (code)); } while (0)
+    BAD(0, 0x4d4e, LC_E_MAGIC);                                   /* not OMKC */
+    BAD(LC_H_PARAM_VERSION, 1, LC_E_MAGIC);                       /* blocks of version 1 */
+    BAD(LC_H_SIZE, n - 4, LC_E_SHORT);
+    BAD(LC_H_DIR, 0x90, LC_E_DIR);
+    BAD(LC_DIR + 0, n & ~63u, LC_E_PROG);                         /* program 0 past the file */
+    BAD(LC_DIR + 2 * LC_PROG + 16, 2, LC_E_JOB);                  /* job 0's program 2 of 2 */
+    BAD(LC_DIR + 2 * LC_PROG + 24, 0x700, LC_E_JOB);              /* below the window's 0x0800 */
+    BAD(LC_DIR + 2 * LC_PROG + 26, 0x1000, LC_E_JOB);             /* past 0x1700 */
+    BAD(lc_rd32(b + LC_H_FIXUPS), 31, LC_E_FIX);                  /* a fixup in the head */
+    BAD(lc_rd32(b + LC_H_FIXUPS), 36, LC_E_FIX);                  /* past its block */
+    BAD(lc_rd32(b + LC_H_FIXUPS) + 2, LC_FIX_END, LC_E_FIX);      /* no such kind */
+    BAD(lc_rd32(b + LC_H_FIXUPS) + 4 * 5 + 2, LC_FIX_TONE | 1 << 8, LC_E_FIX);   /* a tone value not known */
+    BAD(lc_rd32(b + LC_H_TEMPLATES) + 2 * LC_PAR_HEAD + 16 + 8, 86, LC_E_FIX);   /* job 1: preset word 86 of 86 */
+    BAD(lc_rd32(b + LC_H_TABLES) + 4, 58, LC_E_TAB);             /* a static section past the block */
+    BAD(lc_rd32(b + LC_H_TABLES) + LC_TAB + 4, 3, LC_E_TAB);     /* lin of 3 vectors */
+    BAD(lc_rd32(b + LC_H_TABLES) + 4 * LC_TAB + 4, 11, LC_E_TAB); /* a ribbon of 11 */
+    BAD(lc_rd32(b + LC_H_TABLES) + 5 * LC_TAB, LC_TAB_PWL | 3 << 8, LC_E_TAB);   /* channel 3 */
+#undef BAD
+    /* the blocks: the head, the template, the fixups */
     for (i = 0; i < sizeof(rec); i++)
         rec[i] = (u8)(i * 13 + 1);
     memset(&j, 0, sizeof(j));
+    j.kind = LJ_CELLS;
     j.frame.bus = 0xcde18480u;              /* the still of card146 */
     j.frame.w = 5184;
     j.frame.h = 3888;
@@ -198,64 +379,116 @@ static void test_blocks(void)
     j.layer.w = 1296;
     j.layer.h = 972;
     j.layer.row = 5184;
-    j.flags = 0x00240001u;
-    j.band = 389;
-    /* L1: the whole picture, the record after the head of 128 bytes, zeros to the block's end, nothing past it */
-    j.kind = LJ_CELLS;
-    memset(par, 0xee, sizeof(par));
-    CHECK(lj_block(par, 1024, &j, rec, sizeof(rec)) == LJ_OK);
-    CHECK(par[0] == 0x4c534e31u && par[1] == LJ_VERSION && par[2] == j.frame.bus && par[3] == (5184u | 3888u << 16));
-    CHECK(par[4] == 10368 && par[5] == j.layer.bus && par[6] == (1296u | 972u << 16) && par[7] == 5184 && !par[8] &&
-          !par[9] && par[10] == (0u | 3888u << 16) && par[11] == (0u | 1u << 16) && par[12] == 0x00240001u);
-    CHECK(!par[13] && !par[14] && par[15] == 304);
-    for (i = 16, ok = 1; i < 32; i++)
-        ok &= par[i] == 0;
-    for (i = 0; i < 304 / 4; i++)           /* the record by words, little-endian */
-        ok &= par[32 + i] == le32(rec + 4 * i);
-    for (i = (128 + 304) / 4; i < 1024 / 4; i++)
-        ok &= par[i] == 0;
-    CHECK(ok && par[1024 / 4] == 0xeeeeeeeeu);
-    /* K: band 9 of 389 rows - the last, 387 rows; its border area */
-    j.kind = LJ_KERNEL;
-    j.k = 9;
-    j.work = 0xa3500000u;
-    j.work_bytes = 0x1a000;
-    CHECK(lj_block(par, 1024, &j, rec, sizeof(rec)) == LJ_OK);
-    CHECK(par[0] == 0x4c534e4bu && par[8] == 0xa3500000u && par[9] == 0x1a000 && par[10] == (3501u | 387u << 16) &&
-          par[11] == (9u | 10u << 16));
-    j.k = 10;
-    CHECK(lj_block(par, 1024, &j, rec, sizeof(rec)) == LJ_E_SHAPE);   /* no such band */
-    CHECK(lj_bands(3888, 389) == 10 && lj_bands(3888, 0) == 0 && lj_band(3888, 389, 9, &y0, &rows) && y0 == 3501 &&
-          rows == 387 && !lj_band(3888, 389, 10, &y0, &rows));
-    /* the grain: no record, no layer; its gain and strength, the texture */
-    j.kind = LJ_GRAIN;
-    j.k = 0;
-    j.work = 0;
-    j.grain = 300 | 2u << 16;
-    j.texture = 0;
-    CHECK(lj_block(par, LJ_HEAD, &j, 0, 0) == LJ_OK && par[0] == 0x4c534e47u && !par[5] && par[13] == (300u | 2u << 16) &&
-          !par[15]);
-    /* L2: the work buffer 0x10A0 */
-    j.kind = LJ_LAYER;
     j.work = 0xcc475d00u;
     j.work_bytes = 26873856;
-    CHECK(lj_block(par, 1024, &j, rec, sizeof(rec)) == LJ_OK && par[0] == 0x4c534e4cu && par[8] == 0xcc475d00u &&
-          par[9] == 26873856 && !par[13]);
-    /* refusals write nothing */
+    j.tables = 0xa3500000u;
+    j.flags = 0x00240001u;
+    j.rec = rec;
+    j.rec_bytes = sizeof(rec);
+    j.preset = pw;
+    j.presets = 86;
+    j.tone_shift = 11;
+    pw[1] = 0x12345678u;
+    CHECK(lc_check(b, n, &ci) == LC_OK && lj_fits(&ci, &j));
     memset(par, 0xee, sizeof(par));
-    CHECK(lj_block(par, 128 + 300, &j, rec, 304) == LJ_E_SIZE);       /* the record does not fit */
-    CHECK(lj_block(par, 1024, &j, rec, 302) == LJ_E_SIZE);            /* not in words */
-    CHECK(lj_block(par, 1024, &j, 0, 0) == LJ_E_SIZE);                /* L2 without a record */
-    CHECK(lj_block(par, 0x1704, &j, rec, 304) == LJ_E_SIZE);          /* past the window */
+    CHECK(lj_block(par, sizeof(par), b, 0, &j, &o) == LJ_OK && o.par_bytes == 144 && o.par_local == 0x800 &&
+          o.est_us == 12000 && o.prog == lc_rd32(b + LC_DIR));
+    CHECK(par[0] == 0x4c534e31u && par[1] == 2 && par[2] == j.frame.bus && par[3] == (5184u | 3888u << 16) &&
+          par[4] == 10368 && par[5] == j.layer.bus && par[6] == (1296u | 972u << 16) && par[7] == 5184 &&
+          par[8] == j.work && par[9] == 26873856 && par[10] == 3888u << 16 && par[11] == 1u << 16 &&
+          par[12] == 0x00240001u && !par[13] && !par[14] && par[15] == 304 && par[16] == 0xa3500000u &&
+          par[17] == (128u | 4u << 16) && par[18] == (0u | 3u << 16));
+    for (i = 19, ok = 1; i < 32; i++)
+        ok &= par[i] == 0;
+    CHECK(ok && par[32] == 0xcde18580u && par[33] == 0xcc000008u && par[34] == 0xcc475d40u && par[35] == 0xa3500040u &&
+          par[36] == 0xeeeeeeeeu);
+    CHECK(lj_block(par, sizeof(par), b, 1, &j, &o) == LJ_OK && par[18] == (1u | 3u << 16) &&
+          par[32] == (rec[24] | (u32)rec[25] << 8) && par[33] == 11 && par[34] == 0x12345678u && par[35] == 7);
+    CHECK(lj_block(par, sizeof(par), b, 2, &j, &o) == LJ_OK && o.est_us == LC_EST_NONE && par[32] == 5 && par[33] == 6);
+    CHECK(lj_block(par, 140, b, 0, &j, &o) == LJ_E_SIZE);       /* the block longer than the buffer */
+    j.rec_bytes = 25;
+    CHECK(lj_block(par, sizeof(par), b, 1, &j, &o) == LJ_E_FIX);   /* the record shorter than its field */
+    j.rec_bytes = sizeof(rec);
+    j.presets = 1;
+    CHECK(lj_block(par, sizeof(par), b, 1, &j, &o) == LJ_E_FIX);   /* the preset word not made */
+    j.presets = 86;
+    /* the planes against the geometry */
     j.layer.row = 1280 * 4;
-    CHECK(lj_block(par, 1024, &j, rec, 304) == LJ_E_SHAPE);           /* a row shorter than the width */
+    CHECK(!lj_fits(&ci, &j));
     j.layer.row = 5184;
-    j.frame.bus = 0;
-    CHECK(lj_block(par, 1024, &j, rec, 304) == LJ_E_SHAPE);
-    j.frame.bus = 0xcde18480u;
-    j.kind = LJ_KINDS;
-    CHECK(lj_block(par, 1024, &j, rec, 304) == LJ_E_SHAPE);
-    CHECK(par[0] == 0xeeeeeeeeu);
+    j.frame.h = 2916;
+    CHECK(!lj_fits(&ci, &j));
+    j.frame.h = 3888;
+    j.work_bytes = 4095;
+    CHECK(!lj_fits(&ci, &j));
+    j.work_bytes = 26873856;
+    /* the lateral colour: exact values (K = 16777 along 5184 points, -30000 along 3888: clipped at both ends) */
+    {
+        static const s32 x1[7] = {0, 1, 1000, 2591, 2592, 5182, 5183}, i1[7] = {2, 3, 1001, 2591, 2591, 5179, 5180};
+        static const u32 w1[7] = {38593, 38527, 38659, 33, 65503, 27009, 26943};
+        static const s32 x2[6] = {0, 1, 100, 1943, 3886, 3887}, i2[6] = {0, 0, 96, 1942, 3887, 3887};
+        static const u32 w2[6] = {0, 0, 45722, 65477, 0, 0};
+
+        lt_ca_start(&a, 16777, 5184, 0);
+        for (i = 0, ok = 1; i < 7; i++) {
+            lt_ca_get(&a, x1[i], &i0, &w);
+            ok &= i0 == i1[i] && w == w1[i];
+        }
+        CHECK(ok);
+        lt_ca_start(&a, -30000, 3888, 0);
+        for (i = 0, ok = 1; i < 6; i++) {
+            lt_ca_get(&a, x2[i], &i0, &w);
+            ok &= i0 == i2[i] && w == w2[i];
+        }
+        CHECK(ok);
+        lt_ca_start(&a, 16777, 5184, 0);    /* a run point by point = each point anew */
+        for (i = 0, ok = 1; i < 5184; i++) {
+            lt_ca b2;
+            s32 j0;
+            u32 w0;
+
+            lt_ca_get(&a, (s32)i, &i0, &w);
+            lt_ca_start(&b2, 16777, 5184, (s32)i);
+            lt_ca_get(&b2, (s32)i, &j0, &w0);
+            ok &= i0 == j0 && w == w0;
+        }
+        CHECK(ok);
+    }
+    /* the tone: the inverse's slope shift and slopes of the sRGB curve */
+    CHECK(lt_slopes(lt_srgb.enc, sl, &sh) == LT_OK && sh == 11 && sl[0] == 26112 && sl[1] == 25941 && sl[30] == 948 &&
+          sl[31] == 910 && sl[32] == 0);
+    /* the tables' block: k 0 for every channel - the sources are the points themselves */
+    make_rec(rec, 56, 1296, 1, 7, 2);
+    for (i = 12; i < 24; i++)
+        rec[i] = 0;
+    memset(rec + 24 + 2 * 3 * 2 * 8, 0, 2 * 6 + 2 * 17);   /* F = 0: the kept share 1 (65535) everywhere; no loss */
+    CHECK(lt_rec_read(rec, 304, &r) == LT_OK && r.F == 120 && r.loss == 132 && r.mix == 166);
+    memset(tab, 0, sizeof(tab));
+    CHECK(lt_apply(tab, 57, b, rec, &r, &lt_srgb, pw, 86) == LT_OK);
+    CHECK(tab[0] == 0x0803 && tab[31] == 0x3e39);                    /* the static section: bytes 3, 8, .. 57, 62 */
+    CHECK(tab[32] == 0 && tab[32 + 16] == 0 && tab[64 + 15] == 3844 && tab[64 + 31] == 3844 && tab[96] == 10 &&
+          tab[128 + 15] == 288);                                          /* lin: y_31 3844, dy_0 10, dy_31 288 */
+    CHECK(tab[7 * 32] == 1024 && tab[8 * 32] == 2303 && tab[8 * 32 + 1] == 256 && tab[8 * 32 + 2] == 0 &&
+          tab[11 * 32] == 3843 && tab[11 * 32 + 15] == 4 && tab[11 * 32 + 16] == 3843);   /* inv: x_16, the levels */
+    for (i = 0, ok = 1; i < 192; i++)       /* the ribbon: S 0, t the point's place in its half, no shares */
+        ok &= tab[18 * 32 + i] == (i & 15) && tab[18 * 32 + 192 + i] == 0;
+    CHECK(ok && pw[0] == (u32)-64);
+    for (i = 0, ok = 1; i < 16; i++)        /* pwl: the kept share 65535 everywhere, no differences */
+        ok &= tab[33 * 32 + i] == 65535 && tab[34 * 32 + i] == 0 && tab[35 * 32 + i] == 0;
+    CHECK(ok);
+    CHECK(pw[1] == 316 && pw[2] == 0x01010100u && pw[3] == 0x01010101u && pw[85] == 0x01010101u);   /* rows 316.. */
+    put32(rec + 20, (u32)-5);               /* k of B, Q24, negative */
+    CHECK(lt_rec_read(rec, 304, &r) == LT_OK && r.k[2] == -5);
+    put32(rec + 20, 0x800000);              /* |k| 0.5: refused */
+    CHECK(lt_rec_read(rec, 304, &r) == LT_E_REC);
+    put32(rec + 20, 0);
+    put32(rec + 12, (u32)-6710886);         /* k of R -0.4: a ribbon's sources spread past its window */
+    CHECK(lt_rec_read(rec, 304, &r) == LT_OK && lt_apply(tab, 57, b, rec, &r, &lt_srgb, pw, 86) == LT_E_FIT);
+    put32(rec + 12, 0);
+    rec[8] = 3;                             /* J 3: not the programs' */
+    CHECK(lt_rec_read(rec, 304, &r) == LT_E_REC);
+    rec[8] = 2;
+    CHECK(lt_rec_read(rec, 200, &r) == LT_E_REC);
 }
 
 /* ---- the start and the choice, with the files on the "card" ---- */
@@ -307,31 +540,9 @@ static int put_file(const char *dir, const char *name, const u8 *b, u32 n)
     return fclose(f);
 }
 
-/* A .DSP image (omk_dsp.h) of `words` words taking par_bytes of parameters at 0x100 */
-static u32 make_image(u8 *b, u32 words, u32 par_bytes)
-{
-    u32 n = DSP_IMG_HEAD + words * DSP_IMG_ROW, i;
-
-    memset(b, 0, n);
-    put32(b, DSP_IMG_MAGIC);
-    put16(b + 4, DSP_IMG_FORMAT);
-    put16(b + 6, DSP_IMG_HEAD);
-    put32(b + 8, words);
-    put16(b + 0x0c, DSP_IMG_ROW);
-    put16(b + 0x0e, DSP_IMG_WORD);
-    put16(b + 0x10, par_bytes);
-    put16(b + 0x12, 0x100);
-    memcpy(b + 0x28, "LENS", 4);
-    for (i = 0; i < words; i++)
-        b[DSP_IMG_HEAD + i * DSP_IMG_ROW] = (u8)(i + 1);
-    put32(b + 0x24, 0);
-    put32(b + 0x24, crc32_update(crc32_update(crc32_update(0, b, 0x24), "\0\0\0\0", 4), b + 0x28, n - 0x28));
-    return n;
-}
-
 static void test_start(void)
 {
-    static u8 b[8192];
+    static u8 b[16384];
     static const u32 W1296[4] = {1296, 1296, 1296, 1296};
     char names[OMK_LENS_TYPES][OMK_LENS_NAME];
     omk_mod m, other;
@@ -350,30 +561,39 @@ static void test_start(void)
         len = make_table(b, "kolosov", n2, w2, 2);     /* f/7 at 1296 alone of its variants (f/8 at another width) */
         CHECK(put_file("LENS", "KOLOSOV.LNS", b, len) == 0);
     }
-    len = make_image(b, 4, LJ_HEAD + 304);
-    CHECK(put_file("DSP", "LENSC.DSP", b, len) == 0);
-    CHECK(put_file("DSP", "LENSL.DSP", b, len) == 0);
-    len = make_image(b, 3, LJ_HEAD + 304 - 4);         /* the kernel's program takes too few bytes: not used */
-    CHECK(put_file("DSP", "LENSK.DSP", b, len) == 0);
-    len = make_image(b, 2, LJ_HEAD);                   /* the grain's: no record */
-    CHECK(put_file("DSP", "LENSG.DSP", b, len) == 0);
+    {
+        static const t_sec ks[1] = {{LC_TAB_HCA, 1, 57, 12, 0}}, gs[1] = {{LC_TAB_STATIC, 0, 0, 1, 0}};
+        static const t_job kj[1] = {{1, 2, T2, 0, 0, 1000}}, gj[1] = {{0, 2, T2, 0, 0, 1000}};
+
+        len = make_cont(b, "LENSC", 2, JOBS, 3, SECS, 7, 57, 1296);
+        CHECK(put_file("DSP", "LENSC.DSP", b, len) == 0);
+        CHECK(put_file("DSP", "LENSL.DSP", b, len) == 0);   /* the same recipe: made once */
+        len = make_cont(b, "LENSK", 2, kj, 1, ks, 1, 69, 0);   /* the kernel: its tables after the layer's */
+        CHECK(put_file("DSP", "LENSK.DSP", b, len) == 0);
+        len = make_cont(b, "LENSG", 1, gj, 1, gs, 1, 1, 0);    /* vector 0 again, another recipe: refused */
+        CHECK(put_file("DSP", "LENSG.DSP", b, len) == 0);
+    }
     lens_setup();
     CHECK(host_dsp_inits == 1);                         /* the service started by the lens (a release build's way) */
     CHECK(progs_calls == 1 && host_lens_width == 1296);
-    CHECK(progs_have == (1u << DRV_LENS_CELLS | 1u << DRV_LENS_GRAIN | 1u << DRV_LENS_LAYER));
+    CHECK(progs_have == (1u << DRV_LENS_CELLS | 1u << DRV_LENS_KERNEL | 1u << DRV_LENS_LAYER));
     for (k = 0; k < DRV_LENS_PROGS; k++)
         if (progs_have >> k & 1)
-            CHECK(got_prog[k].prog && !(got_prog[k].prog & 63) && got_prog[k].par && !(got_prog[k].par & 63) &&
-                  got_prog[k].par_local == 0x100 && got_prog[k].wait_ms == 1000);   /* no estimate in the head */
-    CHECK(got_prog[DRV_LENS_LAYER].par_bytes == LJ_HEAD + 304 && got_prog[DRV_LENS_GRAIN].par_bytes == LJ_HEAD);
+            CHECK(got.g[k].cont && !(got.g[k].cont & 63) && got.g[k].cont_bytes);
+    CHECK(got.g[DRV_LENS_CELLS].recipe && !got.g[DRV_LENS_LAYER].recipe && got.g[DRV_LENS_KERNEL].recipe);
+    CHECK(got.g[DRV_LENS_CELLS].preset_at == 0 && got.g[DRV_LENS_LAYER].preset_at == 0 &&
+          got.g[DRV_LENS_KERNEL].preset_at == 86 && got.presets == 87 && got.tables_vectors == 69);
+    CHECK(got.par && !(got.par & 63) && got.par_bytes == LC_PAR_HEAD + 16 && got.tables && got.preset);
+    CHECK(strstr(host_logtext(), "lens: LENSC.DSP: 2 programs (7 words), 3 jobs, estimate 4294967295 us"));
+    CHECK(strstr(host_logtext(), "lens: LENSG.DSP: its tables overlap those of LENSC.DSP: not used"));
     /* monocle's four, kolosov's f/7 (set 1 + 4 + 2 = 7) */
     CHECK(sets_given == (0xfu | 1u << 6));
     CHECK(!strcmp(got_set[2].name, "monocle f/7") && got_set[2].rec_bytes == 304 && !strcmp(got_set[6].name, "kolosov f/7"));
     CHECK(got_set[2].rec && got_set[2].rec != got_set[3].rec);    /* (a u32 on the camera: not read back on a 64-bit host) */
-    CHECK(strstr(host_logtext(), "lens: kolosov (KOLOSOV.LNS, 'kolosov', 2 records): 1 of 4 variants"));
-    CHECK(strstr(host_logtext(), "LENSK.DSP takes 428 bytes of parameters, the lens needs 432: not used"));
-    CHECK(strstr(host_logtext(), "lens: 2 types, layer 1296 wide; the kernel off (no program: the layer alone), the grain "
-                                 "by the engine after the kernel"));
+    CHECK(strstr(host_logtext(), "lens: kolosov (KOLOSOV.LNS, 'kolosov', 2 records) read"));
+    CHECK(strstr(host_logtext(), "lens: kolosov: 1 of 4 variants"));
+    CHECK(strstr(host_logtext(), "lens: 2 types, layer 1296 wide; the kernel on, the grain the stock one (under the "
+                                 "kernel)"));
     /* the owner: the first caller in its module_init; another module gets nothing after it. The look's lens item gets the
      * types once, at the first call; its refusal is logged, the types stay the owner's */
     k = host_lens_item_calls;
@@ -387,7 +607,7 @@ static void test_start(void)
     CHECK(lens_list(&other, names, OMK_LENS_TYPES) == 0 && host_lens_item_calls == k + 1);
     /* the choice: a set while the look is on, none while it is off or for a variant without a record; the grain told */
     k = host_grain_changes;
-    CHECK(lens_look(5, 0, 3) == 0 && lens_now_set == 3 && lens_active() && lens_grain() && host_grain_changes == k + 1);
+    CHECK(lens_look(5, 0, 3) == 0 && lens_now_set == 3 && lens_active() && !lens_grain() && host_grain_changes == k + 1);
     CHECK(lens_look(5, 1, 3) == 0 && lens_now_set == 7);
     CHECK(lens_look(5, 1, 4) == 0 && lens_now_set == 0 && !lens_active() && !lens_grain());   /* no record at 1296 */
     CHECK(lens_look(5, 2, 1) == -1 && lens_look(5, 0, 5) == -1);
@@ -405,7 +625,7 @@ int main(int argc, char **argv)
 {
     host_dir = argc > 1 ? argv[1] : ".";
     test_table();
-    test_blocks();
+    test_container();
     mem_init();
     cfg_load();
     omk_dir(LOG_DIR);

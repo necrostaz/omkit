@@ -1229,24 +1229,23 @@ int drv_look_active(void)
     return host_look_active;
 }
 
-drv_lens_prog host_lens_prog[DRV_LENS_PROGS];
+drv_lens_progs host_lens_progs;
 int host_lens_progs_calls, host_lens_progs_rc;
 u32 host_lens_progs_have;                   /* bit k: the program of kind k given */
 u32 host_lens_width;
 drv_lens_set host_lens_set[DRV_LENS_SETS];
 u32 host_lens_sets, host_lens_now = 0xffff, host_lens_grain, host_lens_grains, host_grain_changes;
 
-int drv_optics_lens_progs(const drv_lens_prog *p, u32 width)
+int drv_optics_lens_progs(const drv_lens_progs *p)
 {
     u32 k;
 
     host_lens_progs_calls++;
     host_lens_progs_have = 0;
-    host_lens_width = width;
-    for (k = 0; k < DRV_LENS_PROGS; k++) {
-        host_lens_prog[k] = p[k];
-        host_lens_progs_have |= p[k].prog ? 1u << k : 0;
-    }
+    host_lens_width = p->width;
+    host_lens_progs = *p;
+    for (k = 0; k < DRV_LENS_PROGS; k++)
+        host_lens_progs_have |= p->g[k].cont ? 1u << k : 0;
     return host_lens_progs_rc;
 }
 

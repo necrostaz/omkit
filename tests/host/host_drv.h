@@ -70,7 +70,7 @@ extern u32 host_ui_reads;                  /* drv_ui_state's reads (both builds)
 extern u32 host_probes, host_rtc_reads;    /* the stub's counts: a release build of core must leave them at 0 */
 void host_usb_take(u32 choice);           /* the firmware applies a USB choice (the hook's place) */
 extern int host_look_active;              /* what drv_look_active answers (1) */
-extern drv_lens_prog host_lens_prog[DRV_LENS_PROGS];   /* drv_optics_lens_progs: what it got last, its calls, which */
+extern drv_lens_progs host_lens_progs;     /* drv_optics_lens_progs: what it got last, its calls, which */
 extern int host_lens_progs_calls, host_lens_progs_rc;
 extern u32 host_lens_progs_have, host_lens_width;
 extern u32 host_lens_grain, host_lens_grains, host_grain_changes;   /* drv_optics_lens_grain, grain_lens_changed */

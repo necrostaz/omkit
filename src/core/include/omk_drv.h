@@ -3,6 +3,7 @@
 #define OMK_DRV_H
 
 #include "omk_types.h"
+#include "omk_lensc.h"
 
 /* OMK_EMU - the probes for runs in an emulator - is an option of a debug build: a release image is tested as it is */
 #if defined(OMK_EMU) && !defined(OMK_DEBUG)
@@ -368,33 +369,42 @@ void drv_optics_set(u32 k);                 /* 0 - the first set ([optics]), 1..
  * and-white film; its light kept), white - the tables' white (isp_white: a code of Y, 0 - not known). A job takes those in
  * force when it is listed (with its set, as drv_optics_set); mono and white hold for a test's strengths too */
 void drv_optics_strength(u32 bloom, u32 halation, u32 mono, u32 white);
-/* The lens of the layer (core/lens.c; opticsdrv.c, lensjob.h): the image engine's programs instead of the CPU's work.
- * A job listed with a lens asks the reduction for the lens's layer (its width, the height by the picture's aspect), then
- * its worker posts, one request at a time on slot 0: the cells (L1), the kernel band by band (K1..Kn), the grain
- * (when the lens has the look's grain: the route then blends none), the layer (L2). Bloom and Halation of that job are
- * not made - the layer is the lens's. Every check comes before L1: a refusal there, or of L1 - the chain left out, the
- * picture as without the layer. After K1 the bands go on to the end (a band given up is waited for while the step
- * waits); a failure then - the picture as it is, the layer left out, a warning. Core task, before any job is listed:
- * drv_optics_lens_progs - the programs by kind (DRV_LENS_CELLS ..; prog 0 - none: without L1 or L2 no job gets the
- * lens, without K or G those steps are left out), their blocks kept for good (a request given up may still read them),
- * and the layer's width; drv_optics_lens_set - set k (1..DRV_LENS_SETS) once: the variant's record (the arena, kept for
- * good) and its name for the log; drv_optics_lens: the set of the jobs listed from now on (0 - none);
- * drv_optics_lens_grain: the look's grain for those jobs (gain 0 - none; the route blends none when it is not 0) */
+/* The lens of the layer (core/lens.c; opticsdrv.c, lensjob.h, lenstab.h): the image engine's programs instead of the
+ * CPU's work. A job listed with a lens asks the reduction for the lens's layer (its width, the height by the picture's
+ * aspect), then its worker posts the jobs of the lens's containers (omk_lensc.h) one request at a time on slot 0: the
+ * cells (LENSC), the kernel band by band (LENSK), the grain (LENSG, when the lens has the look's grain: the route then
+ * blends none), the layer (LENSL). Bloom and Halation of that job are not made - the layer is the lens's. Every check
+ * comes before the first job (the planes against the containers' geometry, the tables made for the job's set): a
+ * refusal there, or of the cells - the chain left out, the picture as without the layer. After the kernel's first job
+ * the kernel goes on to its end (a job given up is waited for while the step waits); a failure then - the picture as
+ * it is, the layer left out, a warning. Core task, before any job is listed: drv_optics_lens_progs - the containers by
+ * kind (DRV_LENS_CELLS ..; cont 0 - none: without the cells or the layer no job gets the lens, without the kernel or the
+ * grain those steps are left out), checked and kept for good with the blocks the worker writes (the jobs' parameters,
+ * the tables, the preset words: a request given up may still read them), and the layer's width; drv_optics_lens_set -
+ * set k (1..DRV_LENS_SETS) once: the variant's record (the arena, kept for good, checked against the containers) and
+ * its name for the log; drv_optics_lens: the set of the jobs listed from now on (0 - none); drv_optics_lens_grain: the
+ * look's grain for those jobs (gain 0 - none; the route blends none when it is not 0) */
 #define DRV_LENS_SETS 16
 #define DRV_LENS_NAME 16
 enum { DRV_LENS_CELLS, DRV_LENS_KERNEL, DRV_LENS_GRAIN, DRV_LENS_LAYER, DRV_LENS_PROGS };   /* lensjob.h's LJ_* */
 typedef struct {
-    u32 prog, cst, cst_bytes, cst_local;    /* the program's rows and constants (the image's, dsp_image); prog 0 - none */
-    u32 par, par_bytes, par_local;          /* the parameters' block (arena, 64-aligned, the image's param_bytes) */
-    u32 work, work_bytes;                   /* K: the border area in the arena (0 - none) */
-    u32 wait_ms;                            /* our wait for one request: the image's estimate and 100 ms */
-    u32 band;                               /* K: rows of a band */
+    u32 cont, cont_bytes;                   /* the group's container in the arena (64-aligned), checked; 0 - none */
+    lc_info info;                           /* its check's numbers: the geometry, the jobs, the preset words */
+    u32 preset_at;                          /* its first preset word in the block of the preset words */
+    u32 recipe;                             /* 1 - its tables' recipe is made; 0 - the same as an earlier group's */
 } drv_lens_prog;
+typedef struct {
+    drv_lens_prog g[DRV_LENS_PROGS];        /* by kind */
+    u32 par, par_bytes;                     /* the jobs' block (one request at a time), its bytes: the largest job's */
+    u32 tables, tables_vectors;             /* the tables' block (64 bytes a vector), made for a set by the worker */
+    u32 preset, presets;                    /* the preset words' block (u32), all the groups' */
+    u32 width;                              /* the lens's layer width */
+} drv_lens_progs;
 typedef struct {
     u32 rec, rec_bytes;                     /* the variant's record of the lens table (arena) */
     char name[DRV_LENS_NAME];               /* for the job's line: "monocle f/7" */
 } drv_lens_set;
-int drv_optics_lens_progs(const drv_lens_prog *p, u32 width);   /* p[DRV_LENS_PROGS] */
+int drv_optics_lens_progs(const drv_lens_progs *p);
 int drv_optics_lens_set(u32 k, const drv_lens_set *s);
 void drv_optics_lens(u32 k);
 void drv_optics_lens_grain(u32 gain, u32 level);

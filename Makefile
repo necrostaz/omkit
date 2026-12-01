@@ -113,7 +113,7 @@ $(OUT)/graindrv.o: src/platform/$(PLATFORM)/graindrv.c src/platform/$(PLATFORM)/
 
 # optprobe.h, optwork.h, optlayer.h: the plain C parts of the optics probe's step and of the layer, run as they are by the host
 # tests (tests/host)
-$(OUT)/opticsdrv.o: src/platform/$(PLATFORM)/opticsdrv.c src/platform/$(PLATFORM)/optprobe.h src/platform/$(PLATFORM)/optwork.h src/platform/$(PLATFORM)/optlayer.h src/platform/$(PLATFORM)/dspprobe.h src/core/include/*.h src/sdk/include/*.h
+$(OUT)/opticsdrv.o: src/platform/$(PLATFORM)/opticsdrv.c src/platform/$(PLATFORM)/optprobe.h src/platform/$(PLATFORM)/optwork.h src/platform/$(PLATFORM)/optlayer.h src/platform/$(PLATFORM)/dspprobe.h src/platform/$(PLATFORM)/lensjob.h src/platform/$(PLATFORM)/lenstab.h src/core/include/*.h src/sdk/include/*.h
 	@mkdir -p $(OUT)
 	$(TC)gcc $(CFLAGS) -c $< -o $@
 
@@ -229,8 +229,10 @@ $(TEST)/test_dspimg: $(HOST_CORE) src/core/dsp.c tests/host/test_dspimg.c $(HOST
 	$(HOST_CC) $(HOST_CFLAGS) $(HOST_INC) $(filter-out src/core/dsp.c,$(HOST_CORE)) src/core/dsp.c tests/host/host_drv.c \
 		tests/host/test_dspimg.c -o $@
 
-# The lens (both kinds): its table's check, the programs' parameter blocks (lensjob.h), its start and choice (core/lens.c)
-$(TEST)/test_lens: $(HOST_CORE) src/core/lens.c src/platform/$(PLATFORM)/lensjob.h tests/host/test_lens.c $(HOST_DEPS)
+# The lens (both kinds): its table's check, its containers (omk_lensc.h), the jobs' parameter blocks (lensjob.h), the
+# tables' block (lenstab.h), its start and choice (core/lens.c)
+$(TEST)/test_lens: $(HOST_CORE) src/core/lens.c src/platform/$(PLATFORM)/lensjob.h src/platform/$(PLATFORM)/lenstab.h \
+		tests/host/test_lens.c $(HOST_DEPS)
 	@mkdir -p $(TEST)
 	$(HOST_CC) $(HOST_CFLAGS) $(HOST_INC) -Isrc/platform/$(PLATFORM) $(HOST_CORE) src/core/lens.c tests/host/host_drv.c \
 		tests/host/test_lens.c -o $@
