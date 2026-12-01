@@ -267,6 +267,8 @@ enum { CR_MAGIC, CR_BOOT, CR_BEAT, CR_STATE, CR_TICKS, CR_PHASES, CR_LISTED, CR_
        CR_W_TICKS, CR_W_DONE, CR_W_SP, CR_W_PSW, CR_W_PRI, CR_W_FLAGS, CR_N };
 /* The worker's phases (CR_W_PHASE) */
 enum { WP_NONE, WP_STARTED, WP_WAITING, WP_WOKEN, WP_WORKING, WP_ANSWERED, WP_NAP };
+#define WP_LENS 0x10                        /* a lens job about to be posted: WP_LENS | its group (LJ_*) << 8 | its job in
+                                               the container << 16 - after a hang the crumbs name the request (69 3.1) */
 typedef char op_crumb_words_are_the_api_s[DRV_OPTICS_CRUMB == CR_N ? 1 : -1];
 /* Phases of a job, in the crumbs (state: job << 16 | substage << 8 | phase; phases: bit 1 << phase of each reached) */
 enum { P_NONE, P_LISTED, P_ENTER, P_WAITED, P_SLOTS, P_SLEPT, P_LOOP, P_BUSY, P_MAP, P_MAPPED, P_HEAD, P_READ, P_READ_END,
@@ -280,12 +282,13 @@ enum { OE_NONE, OE_WAIT, OE_NOBUF, OE_SLOT, OE_ADDR, OE_MAP, OE_WIN, OE_BUDGET, 
  * (the picture, the layer or the work buffer not what a container was built for: the detail's low byte the group),
  * TABLES (the set's tables not made: lenstab.h's LT_* in the detail); a job: PARAMS (its block not made: lensjob.h's
  * LJ_*), SERVICE (not posted: the service's code), OUTCOME (the driver's outcome DRV_DSP_* in the detail's low byte, the
- * firmware's result above it), ABANDON (the step gave up on the worker). LS_LATE: given up, answered later (counted,
- * taken as answered). The job of a failure: ls_kind, ls_job */
+ * firmware's result above it), ABANDON (the step gave up on the worker), STOPPED (a debug build's [optics] lens_jobs:
+ * the jobs after the first N not posted, the detail N). LS_LATE: given up, answered later (counted, taken as answered).
+ * The job of a failure: ls_kind, ls_job */
 /* Why the lens's grain was left out of a still (op_rec_t's ls_gwhy): its texture gone, or lensjob.h's LJ_T_* + LG_TEX */
 enum { LG_POSTED, LG_NOROW, LG_TEX };
 enum { LS_NONE, LS_DONE, LS_NOPROG, LS_NOWORK, LS_PENDING, LS_PARAMS, LS_SERVICE, LS_OUTCOME, LS_ABANDON, LS_LATE,
-       LS_SHAPE, LS_TABLES, LS_N };
+       LS_SHAPE, LS_TABLES, LS_STOPPED, LS_N };
 #define LENS_DRAIN_MS 3000                  /* L1 given up: its answer waited for this long more (it writes the layer) */
 #define LENS_DRAIN_STEP_MS 5
 #define LENS_RETRY_MS 500                   /* the service busy with another caller (the debug bench): tried again so long */
@@ -2183,7 +2186,7 @@ static int op_lens_tables(volatile op_t *o, const volatile drv_lens_set *s, cons
 
 /* The jobs of group kind, in their order: LS_DONE, or why not (r->ls_*). The cells' failure is a failure even when it
  * answered late (the layer may have been written after the next group began); the other groups count it and go on */
-static u32 op_lens_group(volatile op_t *o, volatile op_rec_t *r, lj_job *j, u32 kind, u32 drain)
+static u32 op_lens_group(volatile op_t *o, volatile op_rec_t *r, lj_job *j, u32 kind, u32 drain, u32 *posted)
 {
     const volatile drv_lens_prog *g = &o->lp.g[kind];
     lc_job c;
@@ -2198,6 +2201,13 @@ static u32 op_lens_group(volatile op_t *o, volatile op_rec_t *r, lj_job *j, u32 
         d = lj_block((volatile u32 *)(uptr)o->lp.par, o->lp.par_bytes, (const volatile u8 *)(uptr)g->cont, k, j, &c);
         if (d)
             return op_lens_fail(r, kind, k, LS_PARAMS, d);
+#ifdef OMK_DEBUG                            /* [optics] lens_jobs: the steps of a session on the camera, a group or a band
+                                               at a time (the layer then left out, as at a failure) */
+        if (o->lp.stop && *posted >= o->lp.stop)
+            return op_lens_fail(r, kind, k, LS_STOPPED, o->lp.stop);
+        op_wphase(WP_LENS | kind << 8 | k << 16);
+#endif
+        ++*posted;
         st = op_lens_post(o, r, kind, &c, drain, &d);
         if (st == LS_LATE && kind != LJ_CELLS)
             r->late++;
@@ -2216,7 +2226,7 @@ static u32 op_lens(volatile op_t *o, volatile op_rec_t *r)
     const volatile drv_lens_set *s = &o->lset[r->lens - 1];
     lj_job j;
     lt_tone tone;
-    u32 kind, st, t, shift = 0, gen, mgen, look = 0, grain = 0, row0 = 0, d;
+    u32 kind, st, t, shift = 0, gen, mgen, look = 0, grain = 0, row0 = 0, d, posted = 0;
     u16 mask[LT_TONE];
     const u16 *gmask;
     lj_tex tx;
@@ -2293,16 +2303,16 @@ static u32 op_lens(volatile op_t *o, volatile op_rec_t *r)
     r->ls_look = o->ltab_look;
     j.tone_shift = o->ltone_shift;
     /* the cells: read the picture, write F_l and the work area - a failure leaves the picture as it was */
-    st = op_lens_group(o, r, &j, LJ_CELLS, LENS_DRAIN_MS);
+    st = op_lens_group(o, r, &j, LJ_CELLS, LENS_DRAIN_MS, &posted);
     /* the kernel: the picture in place, to the end; a job given up is waited for while the step waits */
     if (st == LS_DONE && o->lp.g[LJ_KERNEL].cont)
-        st = op_lens_group(o, r, &j, LJ_KERNEL, WORKER_GIVE_UP_US / 1000);
+        st = op_lens_group(o, r, &j, LJ_KERNEL, WORKER_GIVE_UP_US / 1000, &posted);
     /* the grain: on the picture after the kernel, as the film's after the lens */
     if (st == LS_DONE && grain)
-        st = op_lens_group(o, r, &j, LJ_GRAIN, WORKER_GIVE_UP_US / 1000);
+        st = op_lens_group(o, r, &j, LJ_GRAIN, WORKER_GIVE_UP_US / 1000, &posted);
     /* the layer: its words over F_l, the pyramid over the work area (the kernel has read what the cells left there) */
     if (st == LS_DONE)
-        st = op_lens_group(o, r, &j, LJ_LAYER, WORKER_GIVE_UP_US / 1000);
+        st = op_lens_group(o, r, &j, LJ_LAYER, WORKER_GIVE_UP_US / 1000, &posted);
     return st == LS_DONE ? (r->ls_state = LS_DONE) : st;
 }
 
@@ -3366,8 +3376,12 @@ static const char *op_lens_why(u32 st)
                                            "a request of the engine pending", "a block not made",
                                            "the DSP service refused", "the engine's answer", "the step gave up",
                                            "answered late", "not the picture or layer its programs were built for",
-                                           "the tables not made"};
+                                           "the tables not made", "?"};
 
+#ifdef OMK_DEBUG
+    if (st == LS_STOPPED)
+        return "stopped by [optics] lens_jobs";
+#endif
     return st < LS_N ? name[st] : "?";
 }
 

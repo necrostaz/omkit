@@ -490,6 +490,9 @@ class SessionSteps(unittest.TestCase):
         self.assertIn("job 4 at W1: last phase 'job ended' at 35885934 us", t[1])
         self.assertIn("last wait -2, phase 'waiting'", t[3])
         self.assertIn("no crumbs", omkdebug.format_crumbs(bytes(128))[0])
+        b = bytearray(crumbs())
+        struct.pack_into("<I", b, 4 * 21, 0x10 | 1 << 8 | 37 << 16)     # the worker about to post the kernel's job 37
+        self.assertIn("phase 'posting the lens's kernel (LENSK) job 37'", omkdebug.format_crumbs(bytes(b))[3])
         self.assertEqual(omkdebug.parse_mem_spec("0xa377ff80:128"), (0xA377FF80, 128))
 
     def test_texts(self):

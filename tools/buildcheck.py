@@ -31,7 +31,7 @@ DEBUG_TEXTS = [
     b"shoot:", b"hands_free", b"hands-free", b"power_rescue", b"rescue", b"mask_test", b"chroma_test", b"census",
     b"dial trace", b"emu:", b"emu_restart", b"stuck", b"watchdog", b"NMI record", b"core_events", b"fw_cache_inv",
     b"boot: config", b"boot: installing", b"stack: %u of %u bytes used", b"subprocessor clock", b"schedule", b"crumb", b"bench", b"heartbeat",
-    b"worker_test", b"bisect",
+    b"worker_test", b"bisect", b"lens_jobs",
 ]
 # Hardware registers only the debug kind reads or writes (little-endian words in the code): the video compositor block
 # (the screen or viewfinder word of the probe line), the subprocessor clock, the reset cause

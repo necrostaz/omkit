@@ -753,6 +753,12 @@ static void test_start(void)
     lens_setup();
     CHECK(host_dsp_inits == 1);                         /* the service started by the lens (a release build's way) */
     CHECK(progs_calls == 1 && host_lens_width == 1296);
+#ifdef OMK_DEBUG                            /* [optics] lens_jobs (main's OMKIT.INI): the driver stops after 14 jobs */
+    CHECK(got.stop == 14 && strstr(host_logtext(), "lens: [optics] lens_jobs = 14: a still's lens stops after its first "
+                                                   "14 jobs"));
+#else                                       /* a release build reads no debug key */
+    CHECK(got.stop == 0 && !strstr(host_logtext(), "lens_jobs"));
+#endif
     CHECK(progs_have == (1u << DRV_LENS_CELLS | 1u << DRV_LENS_KERNEL | 1u << DRV_LENS_LAYER));
     for (k = 0; k < DRV_LENS_PROGS; k++)
         if (progs_have >> k & 1)
@@ -825,6 +831,14 @@ int main(int argc, char **argv)
     test_grain();
     test_tone();
     mem_init();
+    {
+        char path[512];
+        FILE *f;
+
+        snprintf(path, sizeof(path), "%s/OMKIT.INI", host_dir);
+        f = fopen(path, "w");
+        CHECK(f && fputs("[optics]\nlens_jobs = 14\n", f) >= 0 && fclose(f) == 0);
+    }
     cfg_load();
     omk_dir(LOG_DIR);
     log_setup(1, OMK_LOG_DEBUG);

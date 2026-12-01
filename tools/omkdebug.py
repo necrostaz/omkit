@@ -265,6 +265,15 @@ OPTICS_PHASES = ("none", "listed", "step entered", "pass waited for", "slots rea
                  "window released", "step returned", "job ended", "handed to the worker", "worker began", "worker ended",
                  "worker late: stop asked", "the step has the worker's answer")
 WORKER_PHASES = ("none", "started", "waiting", "woken", "working", "answered", "nap")
+WP_LENS = 0x10              # opticsdrv.c: a lens job about to be posted (a debug build): WP_LENS | group << 8 | job << 16
+LENS_GROUPS = ("L1 (LENSC)", "kernel (LENSK)", "grain (LENSG)", "L2 (LENSL)")
+
+
+def worker_phase(v: int) -> str:
+    """The worker's phase word: a named phase, or the lens job it was about to post"""
+    if v & 0xFF == WP_LENS:
+        return f"posting the lens's {name_of(LENS_GROUPS, v >> 8 & 0xFF)} job {v >> 16}"
+    return name_of(WORKER_PHASES, v)
 
 
 def name_of(names: tuple, i: int) -> str:
@@ -285,7 +294,7 @@ def format_crumbs(b: bytes) -> list[str]:
             f"{w['stk']:08x} + {w['stksz']}, request {w['mode']:08x}; worker request {w['work'] & 0xFFFF} done "
             f"{w['work'] >> 16}",
             f"worker: {w['w_loops']} waits, {w['w_empty']} woken with no request ({w['w_fast']} at once), {w['w_naps']} "
-            f"naps, last wait {rc}, phase '{name_of(WORKER_PHASES, w['w_phase'])}' at {w['w_ticks']} us, {w['w_done']} "
+            f"naps, last wait {rc}, phase '{worker_phase(w['w_phase'])}' at {w['w_ticks']} us, {w['w_done']} "
             f"requests done; at its start sp {w['w_sp']:08x} psw {w['w_psw']:08x} priority {w['w_pri'] & 0xFFFF} (base "
             f"{w['w_pri'] >> 16}), flags {w['w_flags'] & 0xFFFF} {w['w_flags'] >> 16}"]
 
