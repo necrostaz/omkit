@@ -459,6 +459,7 @@ typedef struct {
     u8 enc[OL_ENC];
     u32 wbuf, wsize;                        /* the worker's buffer: its cached address, bytes */
     u32 fallbacks, blends[CPUS][2];         /* jobs whose chain was left out; blends made additive by the hook, by case */
+    u32 blends_y[CPUS];                     /* ... of them the lens's, with the layer's Y offset -128 (lj_blend_y) */
     op_rec_t ring[RING];
     /* The lens (core: drv_optics_lens_progs, _set, drv_optics_lens): the programs, the variants' sets, the set of the jobs
      * listed from now on. Given once each before any job can take them, never changed after (a job's worker reads them) */
@@ -2452,6 +2453,12 @@ void drv_optics_blend(u8 *ctx, u32 kase)
         *(u32 *)(img + BL_GAIN_B2) = 1024;
     }
     cpu = drv_cpu();
+    if (o->row[i].lens && !o->lp.y_flat) {  /* the lens's layer: Y with its offset 128 (lensjob.h); the CPU's layer and
+                                               a still without the lens keep the image as it was */
+        lj_blend_y(img, c == CASE_403);
+        if (cpu < CPUS)
+            o->blends_y[cpu]++;
+    }
     if (cpu < CPUS)
         o->blends[cpu][c == CASE_403]++;
     r = (volatile op_rec_t *)o->row[i].rec;
@@ -3748,16 +3755,19 @@ void drv_optics_service(drv_optics_info *st)
     }
     if (o->layer_on) {
         static u32 blends_seen, fallbacks_seen;
-        u32 b = 0;
+        u32 b = 0, by = 0;
 
-        for (k = 0; k < CPUS; k++)
+        for (k = 0; k < CPUS; k++) {
             b += o->blends[k][0] + o->blends[k][1];
+            by += o->blends_y[k];
+        }
         if (b != blends_seen || o->fallbacks != fallbacks_seen) {
             blends_seen = b;
             fallbacks_seen = o->fallbacks;
             log_printf(o->fallbacks ? OMK_LOG_WARN : OMK_LOG_DEBUG, "optics: layer: blends made additive %u (cpu 0/1/2 case "
-                       "11: %u %u %u, case 12: %u %u %u); chains left out %u", b, o->blends[0][0], o->blends[1][0],
-                       o->blends[2][0], o->blends[0][1], o->blends[1][1], o->blends[2][1], o->fallbacks);
+                       "11: %u %u %u, case 12: %u %u %u), the lens's with Y at -128 %u; chains left out %u", b,
+                       o->blends[0][0], o->blends[1][0], o->blends[2][0], o->blends[0][1], o->blends[1][1], o->blends[2][1],
+                       by, o->fallbacks);
         }
     }
     if (o->seconds != c.seconds) {

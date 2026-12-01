@@ -146,6 +146,11 @@ read them) and the fixups applied:
 The jobs run one request at a time in the container's order, the containers in the order of the groups: the cells, the
 kernel, the grain, the layer.
 
+**The layer's word.** The layer's group writes a word per point of the layer: Y, Cb and Cr each as 128 plus what the lens
+adds there (the bytes' order by word 12), the fourth byte 0; `80 80 80 00` adds nothing. The camera's pipeline enlarges
+the layer and adds it to the picture; for a still with the lens `core` sets the blend's offset of the layer's Y to -128, as
+the camera's own blend has it for the chroma, so the layer can take light away as well as add it.
+
 **The grain's texture.** The grain's jobs read the texture the camera builds for the still's grain (2 bytes a pixel:
 the tile's value 0..63 in the first byte, the second byte not read; the tile repeated over the whole texture). Before the
 first request `core` takes its description from the camera and checks it against the picture: the format, its row

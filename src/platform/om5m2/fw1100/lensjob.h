@@ -118,6 +118,22 @@ static inline u32 lj_texture(const lj_tex *d, const lj_plane *f, u32 *row0)
     return LJ_T_OK;
 }
 
+/* The blend of a still's layer with the picture (the blend block's image, opticsdrv.c's drv_optics_blend): the lens's
+ * layer word holds Y with an offset of 128, as it holds its chroma (the layer program's literal), so the layer's input
+ * takes -128 in Y too: the low half of that input's offset word, a signed 16-bit value (the grain's own case writes
+ * minus its tile's mean there, seen on the camera). The high half - the chroma's -128 - and every other word stay as the
+ * image has them. layer_is_a: case 12 (the pass that enlarges and blends, 0x403), the layer the first input (+80); else
+ * case 11, the layer the second input (+124) */
+#define LJ_BL_OFFSET_A 80
+#define LJ_BL_OFFSET_B 124
+#define LJ_Y_OFFSET 0xff80u                 /* -128 */
+static inline void lj_blend_y(volatile u8 *img, u32 layer_is_a)
+{
+    volatile u32 *w = (volatile u32 *)(img + (layer_is_a ? LJ_BL_OFFSET_A : LJ_BL_OFFSET_B));
+
+    *w = (*w & 0xffff0000u) | LJ_Y_OFFSET;
+}
+
 /* The planes and the work area fit what a container was built for (its geometry; 0 - any): 1 - yes */
 static inline int lj_fits(const lc_info *c, const lj_job *j)
 {

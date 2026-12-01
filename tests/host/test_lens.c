@@ -495,6 +495,31 @@ static void test_container(void)
 
 /* ---- the lens's grain (R22): its container's fixups and section, the texture's checks, core's mask curve ---- */
 
+/* The lens's layer in the blend block's image: Y's offset -128 in the layer's input alone (case 11: input B at +124;
+ * case 12: input A at +80), the chroma's half and every other byte as they were */
+static void test_blend_y(void)
+{
+    static u8 img[256], was[256];
+    u32 i, k, n;
+
+    for (k = 0; k < 2; k++) {
+        for (i = 0; i < sizeof(img); i++)
+            img[i] = was[i] = (u8)(i * 7 + 3);
+        img[126] = was[126] = img[82] = was[82] = 0x80;     /* the chroma's -128 in the high halves, as the stock */
+        img[127] = was[127] = img[83] = was[83] = 0xff;
+        lj_blend_y(img, k);
+        for (i = n = 0; i < sizeof(img); i++)
+            n += img[i] != was[i];
+        if (k) {
+            CHECK(img[80] == 0x80 && img[81] == 0xff && img[82] == 0x80 && img[83] == 0xff && n == 2);
+            CHECK(img[124] == was[124] && img[125] == was[125]);
+        } else {
+            CHECK(img[124] == 0x80 && img[125] == 0xff && img[126] == 0x80 && img[127] == 0xff && n == 2);
+            CHECK(img[80] == was[80] && img[81] == was[81]);
+        }
+    }
+}
+
 static void test_grain(void)
 {
     static u8 b[16384], c[16384];
@@ -756,8 +781,11 @@ static void test_start(void)
 #ifdef OMK_DEBUG                            /* [optics] lens_jobs (main's OMKIT.INI): the driver stops after 14 jobs */
     CHECK(got.stop == 14 && strstr(host_logtext(), "lens: [optics] lens_jobs = 14: a still's lens stops after its first "
                                                    "14 jobs"));
-#else                                       /* a release build reads no debug key */
-    CHECK(got.stop == 0 && !strstr(host_logtext(), "lens_jobs"));
+    CHECK(got.y_flat == 1 && strstr(host_logtext(), "lens: [optics] lens_y_signed = off: the lens's layer Y is blended "
+                                                    "without its offset -128"));
+#else                                       /* a release build reads no debug key: the offset always */
+    CHECK(got.stop == 0 && got.y_flat == 0 && !strstr(host_logtext(), "lens_jobs") &&
+          !strstr(host_logtext(), "lens_y_signed"));
 #endif
     CHECK(progs_have == (1u << DRV_LENS_CELLS | 1u << DRV_LENS_KERNEL | 1u << DRV_LENS_LAYER));
     for (k = 0; k < DRV_LENS_PROGS; k++)
@@ -829,6 +857,7 @@ int main(int argc, char **argv)
     test_table();
     test_container();
     test_grain();
+    test_blend_y();
     test_tone();
     mem_init();
     {
@@ -837,7 +866,7 @@ int main(int argc, char **argv)
 
         snprintf(path, sizeof(path), "%s/OMKIT.INI", host_dir);
         f = fopen(path, "w");
-        CHECK(f && fputs("[optics]\nlens_jobs = 14\n", f) >= 0 && fclose(f) == 0);
+        CHECK(f && fputs("[optics]\nlens_jobs = 14\nlens_y_signed = off\n", f) >= 0 && fclose(f) == 0);
     }
     cfg_load();
     omk_dir(LOG_DIR);

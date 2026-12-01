@@ -403,6 +403,9 @@ typedef struct {
     u32 tables, tables_vectors;             /* the tables' block (64 bytes a vector), made for a set by the worker */
     u32 preset, presets;                    /* the preset words' block (u32), all the groups' */
     u32 width;                              /* the lens's layer width */
+    u32 y_flat;                             /* 1 - the layer's Y blended as it is, without the offset -128 (a debug
+                                               build's [optics] lens_y_signed = off, for an L2 that writes Y without its
+                                               offset); a release build gives 0: the offset always */
     u32 stop;                               /* a debug build's [optics] lens_jobs: the jobs of a still posted at most, in
                                                the groups' order (0 - all); a release build gives 0 and never reads it */
 } drv_lens_progs;

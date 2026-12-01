@@ -461,7 +461,7 @@ void lens_setup(void)
     static drv_lens_progs pg;               /* copied by the driver: static only to keep it off the stack */
     lens_table *t;
     u8 *buf;
-    u32 ti, off = 0, stop = 0;
+    u32 ti, off = 0, stop = 0, y_flat = 0;
 
     if (!cfg_bool("optics", "lens", 1)) {
         log_printf(OMK_LOG_INFO, "lens: off ([optics] lens)");
@@ -484,6 +484,10 @@ void lens_setup(void)
             log_printf(OMK_LOG_WARN, "lens: [optics] lens_jobs = %u: a still's lens stops after its first %u jobs of the "
                        "engine, the layer left out (a test)", stop, stop);
     }
+    y_flat = !cfg_bool("optics", "lens_y_signed", 1);
+    if (y_flat)
+        log_printf(OMK_LOG_WARN, "lens: [optics] lens_y_signed = off: the lens's layer Y is blended without its offset "
+                   "-128 (for a layer program that writes Y without it)");
 #endif
     buf = mem_alloc(LENS_FILE_MAX + 1);
     t = mem_alloc(sizeof(*t));
@@ -512,6 +516,7 @@ void lens_setup(void)
     mem_set(&pg, 0, sizeof(pg));
     pg.width = ls.width;
     pg.stop = stop;
+    pg.y_flat = y_flat;
     if (load_conts(off, &pg) || drv_optics_lens_progs(&pg)) {
         log_printf(OMK_LOG_WARN, "lens: the programs not taken by the driver: no lenses");
         ls.n = 0;
