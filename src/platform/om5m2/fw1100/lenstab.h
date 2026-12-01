@@ -13,24 +13,35 @@
  *   Q16, rounded to even;
  * - the tone: the code -> linear light curve's 33 nodes (Q12, every 8 codes) and the inverse's codes (x 16) at its 33
  *   nodes x_i = rint(4095 (i/32)^2); the inverse's slopes rounded to even with the largest shift that keeps them in 16
- *   bits. */
+ *   bits, at most 15 (the programs' rounding takes no more);
+ * - the look's tone (lt_look): the curve of the look's tables in force (omk_ispb.h: the gamma R, G, B, their Y, the tone
+ *   on Y - the curve omk_ispb_white reads the look's white from), its rising hull over the 4096 values of linear light,
+ *   and the nodes above taken from it; without the curve, or with one that is not a tone, the sRGB curve. */
 #ifndef OMK_LENSTAB_H
 #define OMK_LENSTAB_H
 
-enum { LT_OK, LT_E_REC, LT_E_TONE, LT_E_FIT, LT_E_STEP, LT_E_SLOPE, LT_E_SIZE };
+#include "omk_ispb.h"
+
+enum { LT_OK, LT_E_REC, LT_E_TONE, LT_E_FIT, LT_E_STEP, LT_E_SLOPE, LT_E_SIZE, LT_E_NONE, LT_E_DIP, LT_E_WHITE };
 
 #define LT_NODES 17                         /* the record's tables by h^2 */
 #define LT_TONE 33                          /* the tone's nodes */
 #define LT_RIBBON 192                       /* a ribbon of the lateral colour along the rows: 6 vectors of the picture */
 #define LT_K_MAX 0x800000                   /* |K| below 2^23: |k| < 0.5 */
+#define LT_SHIFT_MAX 15                     /* the inverse's slope shift: the programs round by at most 15 bits */
+#define LT_LOOK_WHITE 160                   /* the least white of a look's tone, a code (the optics layer's least white) */
+#define LT_LOOK_DIP 256                     /* the most a look's curve may fall below what it reached, a code x 16: the
+                                               reference presets' gamma curves fall by 1..9 of 4095 here and there (up to
+                                               8/16 of a code) and one of them by 188/16 near its black; a solarising curve
+                                               falls by the whole scale - not a tone */
 
 typedef struct {
     u16 lin[LT_TONE];                       /* linear light (Q12) of the codes 0, 8, .. 256 */
     u16 enc[LT_TONE];                       /* the code x 16 of the linear light x_i (lt_x) */
 } lt_tone;
 
-/* The sRGB curve: the tone the programs were checked with on the computer. The look's own tone takes its place when
- * core reads it from the look's tables (not yet) */
+/* The sRGB curve: the tone the programs were checked with on the computer, and the lens's tone while the look's tables
+ * give none (lt_look) */
 static const lt_tone lt_srgb = {
     {0, 10, 21, 37, 59, 87, 121, 162, 210, 265, 329, 400, 479, 567, 664, 769, 884, 1008, 1142, 1286, 1440, 1603, 1778,
      1963, 2159, 2365, 2583, 2812, 3052, 3304, 3568, 3844, 4132},
@@ -207,6 +218,8 @@ static inline int lt_slopes(const u16 *c, s32 *s, u32 *shift)
         if (!sh)
             return LT_E_TONE;
         sh--;
+        if (sh > LT_SHIFT_MAX)
+            sh = LT_SHIFT_MAX;
     }
     for (i = 0; i < 32; i++) {
         n = lt_x(i + 1) - lt_x(i);
@@ -216,6 +229,97 @@ static inline int lt_slopes(const u16 *c, s32 *s, u32 *shift)
     }
     s[32] = 0;
     *shift = sh;
+    return LT_OK;
+}
+
+/* The look's curve at the linear light v (Q12, 0..4095 of the gamma's full scale): its code x 16 (0..4080), in 32 bits.
+ * The gamma R, G, B at v (node i at i/255, linear between, Q4 of their 12 bits; a node above 4095 read as 4095), their Y
+ * (BT.601 in Q16), the tone on Y (node j at Y = j/256, its place in Q12 of a node; above node 255 its last segment
+ * continued; a node above 1023 read as 1023), clipped to 0..1023, x 255/1023 x 16 rounded to even */
+static inline u32 lt_look_node(const u8 *b, u32 at, u32 top)
+{
+    u32 n = omk_ispb_u16(b, at);
+
+    return n > top ? top : n;
+}
+
+static inline u32 lt_look_code(const u8 *b, u32 v)
+{
+    u32 p = ((v * 255) << 12) / 4095, i = p >> 12, f = p & 4095, g[3], c, y, tp, j, u, a;
+    s32 t0, t1, t;
+
+    if (i >= 255) {
+        i = 254;
+        f = 4096;
+    }
+    for (c = 0; c < 3; c++)
+        g[c] = (lt_look_node(b, OMK_ISPB_GAMMA + 512 * c + 2 * i, 4095) * (4096 - f) +
+                lt_look_node(b, OMK_ISPB_GAMMA + 512 * c + 2 * i + 2, 4095) * f + 128) >> 8;
+    y = (19595 * g[0] + 38470 * g[1] + 7471 * g[2] + 32768) >> 16;   /* <= 65520: y << 16 still fits 32 bits */
+    tp = (y << 16) / 4095;
+    j = tp >> 12;
+    u = tp & 4095;
+    if (j > 254) {
+        u += (j - 254) << 12;
+        j = 254;
+    }
+    t0 = (s32)lt_look_node(b, OMK_ISPB_TONE + 2 * j, 1023);
+    t1 = (s32)lt_look_node(b, OMK_ISPB_TONE + 2 * j + 2, 1023);
+    t = t0 * 4096 + (t1 - t0) * (s32)u;
+    t = t < 0 ? 0 : t > 1023 * 4096 ? 1023 * 4096 : t;
+    a = (u32)t * 255;
+    return lt_even(a / 261888, a % 261888, 261888);
+}
+
+/* What lt_look saw: the white (the hull at v = 4095), the black (the curve at v = 0) and the deepest fall below the hull,
+ * all codes x 16 */
+typedef struct {
+    u32 white, black, dip;
+} lt_look_info;
+
+/* The look's tone from the ISPB block b (omk_ispb.h; 0 - none): LT_OK; LT_E_NONE - the block sets not both the gamma and
+ * the tone (the picture mode's own curves are in force: not known); LT_E_DIP - the curve falls below what it reached by
+ * more than LT_LOOK_DIP (not a tone); LT_E_WHITE - its white below LT_LOOK_WHITE or its black not below half the white.
+ * One pass over v = 0..4095 with the hull m(v) = the most of the curve up to v: enc[i] = m(x_i); lin[k] - the light of
+ * the code 8k: the nearer of v - 1 and v where m(v - 1) < 128k <= m(v) (a tie - v), 0 at or below the black, 4095 above
+ * the white; lin[32] continues the segment from the code 248 to the code 255. In the caller's task: about 4096 points of
+ * some 60 operations each */
+static inline int lt_look(const u8 *b, lt_tone *t, lt_look_info *in)
+{
+    u32 v, c, m = 0, prev = 0, k = 1, x = 0, last = 4095, aim, l;
+
+    in->white = in->black = in->dip = 0;
+    if (!b || (omk_ispb_u16(b, OMK_ISPB_PRESENT) & (OMK_ISPB_P_GAMMA | OMK_ISPB_P_TONE)) !=
+              (OMK_ISPB_P_GAMMA | OMK_ISPB_P_TONE))
+        return LT_E_NONE;
+    t->lin[0] = 0;
+    for (v = 0; v < 4096; v++) {
+        c = lt_look_code(b, v);
+        if (!v)
+            m = in->black = c;
+        else if (c > m)
+            m = c;
+        if (m - c > in->dip)
+            in->dip = m - c;
+        while (x < LT_TONE && lt_x(x) == v)
+            t->enc[x++] = (u16)m;
+        for (; k <= 32 && (aim = k < 32 ? 128 * k : 16 * 255) <= m; k++) {   /* the codes 8k, then 255: rising */
+            l = !v ? 0 : 2 * (aim - prev) >= m - prev ? v : v - 1;
+            if (k < 32)
+                t->lin[k] = (u16)l;
+            else
+                last = l;
+        }
+        prev = m;
+    }
+    for (; k < 32; k++)
+        t->lin[k] = 4095;
+    t->lin[32] = (u16)(t->lin[31] + (16 * (last - t->lin[31]) + 7) / 14);
+    in->white = m;
+    if (in->dip > LT_LOOK_DIP)
+        return LT_E_DIP;
+    if (m < 16 * LT_LOOK_WHITE || 2 * in->black >= m)
+        return LT_E_WHITE;
     return LT_OK;
 }
 

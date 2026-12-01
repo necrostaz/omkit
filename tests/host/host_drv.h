@@ -76,6 +76,10 @@ extern u32 host_lens_progs_have, host_lens_width;
 extern u32 host_lens_grain, host_lens_grains, host_grain_changes;   /* drv_optics_lens_grain, grain_lens_changed */
 extern drv_lens_set host_lens_set[DRV_LENS_SETS];   /* drv_optics_lens_set: the sets given (bits in host_lens_sets) */
 extern u32 host_lens_sets, host_lens_now;           /* drv_optics_lens: the set now (0xffff - never called) */
+extern u32 host_lens_tones;                         /* drv_optics_lens_tone: calls, the last block, the answer */
+extern const void *host_lens_tone_block;
+extern int host_lens_tone_rc;
+extern drv_lens_tone host_lens_tone_info;
 #define HOST_LENS_TYPES 8                         /* OMK_LENS_TYPES, OMK_LENS_NAME of omk_api.h */
 #define HOST_LENS_NAME 16
 extern char host_lens_item[HOST_LENS_TYPES][HOST_LENS_NAME];   /* drv_look_lens_types: the types given, how many (~0 never), */

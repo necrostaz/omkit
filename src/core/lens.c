@@ -33,6 +33,7 @@
 #include "omk_dsp.h"
 #include "omk_lens.h"
 #include "omk_lensc.h"
+#include "omk_isp.h"
 #include "omk_look.h"
 #include "omk_mod.h"
 
@@ -73,7 +74,8 @@ static struct {
     u32 entry, ltype, variant;              /* ... its entry, the listed type, the variant 0..4 */
     u32 pushed;                             /* the set given to the driver: 0 none, ~0 not yet */
     u32 told;                               /* the set logged, ~0 not yet */
-} ls = {.pushed = ~0u, .told = ~0u};
+    u32 tone_told;                          /* the lens's tone logged: its kind | white << 8 | black << 16, ~0 not yet */
+} ls = {.pushed = ~0u, .told = ~0u, .tone_told = ~0u};
 
 /* ---- the table (plain C) ---- */
 
@@ -595,14 +597,42 @@ int lens_active(void)
     return lens_set_now() != 0;
 }
 
+/* The lens's tone (isp.c took it from the colour tables in force at their change, drv_optics_lens_tone): its line when
+ * what it took changed - the kind, the white or the black by a code */
+static void lens_tone_line(void)
+{
+    u32 w, b, d, key;
+    int e = isp_lens_tone(&w, &b, &d);
+
+    key = (u32)e | ((w + 8) >> 4) << 8 | ((b + 8) >> 4) << 16;
+    if (key == ls.tone_told)
+        return;
+    ls.tone_told = key;
+    if (e == DRV_LENS_TONE_LOOK && d > 16)  /* a fall of more than a code: taken flat (lenstab.h's hull) */
+        log_printf(OMK_LOG_INFO, "lens: the look's tone for its tables: white %u, black %u, a fall of %u/16 of a code taken "
+                   "flat", (w + 8) >> 4, (b + 8) >> 4, d);
+    else if (e == DRV_LENS_TONE_LOOK)
+        log_printf(OMK_LOG_INFO, "lens: the look's tone for its tables: white %u, black %u", (w + 8) >> 4, (b + 8) >> 4);
+    else if (e == DRV_LENS_TONE_NONE)
+        log_printf(OMK_LOG_INFO, "lens: the tables in force set no gamma and tone: the lens's tables take the sRGB tone");
+    else if (e == DRV_LENS_TONE_DIP)
+        log_printf(OMK_LOG_WARN, "lens: the look's curve falls by %u/16 of a code below what it reached, not a tone: the "
+                   "lens's tables take the sRGB tone", d);
+    else
+        log_printf(OMK_LOG_WARN, "lens: the look's curve ends at white %u with black %u, not a tone: the lens's tables take "
+                   "the sRGB tone", (w + 8) >> 4, (b + 8) >> 4);
+}
+
 /* The core loop: the choice to the driver (the look may have been left or chosen again without the owner's call), and
- * its line when it changed */
+ * its line when it changed; the lens's tone's line */
 void lens_service(void)
 {
     u32 k, ti;
 
     if (!ls.on)
         return;
+    if (lens_progs_ok())
+        lens_tone_line();
     lens_now();
     k = ls.pushed;
     if (!ls.known || k == ls.told)

@@ -377,6 +377,7 @@ typedef struct {
     u32 ls_us[4];                           /* the engine's time by group (lensjob.h's LJ_*; its jobs' sum) */
     u32 ls_wait;                            /* our whole wait for the engine, us */
     u32 ls_tab_us;                          /* the set's tables made for this job (0 - they were there), us */
+    u32 ls_look;                            /* the tables' tone: 1 - the look's, 0 - sRGB */
     u32 kb_all, kb_done;                    /* the kernel's jobs: all, answered */
     u32 late, drained;                      /* requests given up and answered later; ms waited for them */
 #ifdef OMK_DEBUG
@@ -455,6 +456,13 @@ typedef struct {
     u32 lens, lgrain, lwidth;               /* the set, the grain of the jobs listed now; the lens's layer width */
     u32 ltab_set, ltone_shift;              /* the worker's: the set the tables' block is made for (0 - none), the tone's
                                                slope shift */
+    /* The lens's tone (core: drv_optics_lens_tone), two copies: core writes the one not in force, then moves ltone_gen
+     * on (its parity is the copy in force; 0 - none given, sRGB); the worker copies the one in force and takes the copy
+     * only if ltone_gen did not move meanwhile */
+    lt_tone ltone[2];
+    u32 ltone_look[2];                      /* ... 1 - the look's curve, 0 - sRGB */
+    u32 ltone_gen;
+    u32 ltab_gen, ltab_look;                /* the worker's: the tone's ltone_gen the tables' block is made with; its kind */
 #ifdef OMK_DEBUG
     drv_optics_dsp_cfg dsp;                 /* the probe of the image engine (core: drv_optics_dsp; mode 0 - none) */
     dp_state_t dps;                         /* ... its state: the worker's alone */
@@ -2100,9 +2108,30 @@ static u32 op_lens_fail(volatile op_rec_t *r, u32 kind, u32 job, u32 st, u32 det
     return r->ls_state = st;
 }
 
-/* The tables' block and the preset words for set s (lenstab.h): every group's recipe that is made. LT_OK, or why not.
- * Only while no request is pending: a request given up may read the block */
-static int op_lens_tables(volatile op_t *o, const volatile drv_lens_set *s, u32 *shift)
+/* The worker: the lens's tone in force into t (drv_optics_lens_tone's copy, else sRGB) and its kind; its ltone_gen. A
+ * copy core rewrote while it was read is read again (core writes at a change of the look: a second try is enough); after
+ * the fourth the sRGB curve and ~0, which ltone_gen does not hold: the block is made anew for the next job */
+static u32 op_lens_tone(volatile op_t *o, lt_tone *t, u32 *look)
+{
+    u32 g, k;
+
+    for (k = 0; k < 4; k++) {
+        g = o->ltone_gen;
+        if (!g)
+            break;
+        mem_copy(t, (const void *)&o->ltone[g & 1], sizeof(*t));
+        *look = o->ltone_look[g & 1];
+        if (o->ltone_gen == g)
+            return g;
+    }
+    mem_copy(t, &lt_srgb, sizeof(*t));         /* no struct copy: memcpy is not linked */
+    *look = 0;
+    return k < 4 ? 0 : ~0u;
+}
+
+/* The tables' block and the preset words for set s (lenstab.h) with the tone t: every group's recipe that is made. LT_OK,
+ * or why not. Only while no request is pending: a request given up may read the block */
+static int op_lens_tables(volatile op_t *o, const volatile drv_lens_set *s, const lt_tone *t, u32 *shift)
 {
     s32 sl[LT_TONE];
     lt_rec rec;
@@ -2112,9 +2141,9 @@ static int op_lens_tables(volatile op_t *o, const volatile drv_lens_set *s, u32 
     for (k = 0; k < LJ_KINDS && !e; k++)
         if (o->lp.g[k].cont && o->lp.g[k].recipe)
             e = lt_apply((volatile u16 *)(uptr)o->lp.tables, o->lp.tables_vectors, (const volatile u8 *)(uptr)o->lp.g[k].cont,
-                         (const volatile u8 *)(uptr)s->rec, &rec, &lt_srgb, (volatile u32 *)(uptr)o->lp.preset +
+                         (const volatile u8 *)(uptr)s->rec, &rec, t, (volatile u32 *)(uptr)o->lp.preset +
                          o->lp.g[k].preset_at, o->lp.g[k].info.presets);
-    return e ? e : lt_slopes(lt_srgb.enc, sl, shift);
+    return e ? e : lt_slopes(t->enc, sl, shift);
 }
 
 /* The jobs of group kind, in their order: LS_DONE, or why not (r->ls_*). The cells' failure is a failure even when it
@@ -2151,7 +2180,8 @@ static u32 op_lens(volatile op_t *o, volatile op_rec_t *r)
 {
     const volatile drv_lens_set *s = &o->lset[r->lens - 1];
     lj_job j;
-    u32 kind, st, t, shift = 0;
+    lt_tone tone;
+    u32 kind, st, t, shift = 0, gen, look = 0;
     int e;
     u32 grain = o->lp.g[LJ_GRAIN].cont && (r->l_grain & 0xffff);
 
@@ -2183,16 +2213,21 @@ static u32 op_lens(volatile op_t *o, volatile op_rec_t *r)
     for (kind = 0; kind < LJ_KINDS; kind++)
         if (o->lp.g[kind].cont && (kind != LJ_GRAIN || grain) && !lj_fits((const lc_info *)&o->lp.g[kind].info, &j))
             return op_lens_fail(r, kind, 0, LS_SHAPE, kind);
-    if (o->ltab_set != r->lens) {           /* the set's tables: made once, kept while the set stays the same */
+    if (o->ltab_set != r->lens || o->ltab_gen != o->ltone_gen) {   /* the set's tables with the look's tone: made once,
+                                                                       kept while the set and the tone stay the same */
         t = drv_ticks();
         o->ltab_set = 0;
-        e = op_lens_tables(o, s, &shift);
+        gen = op_lens_tone(o, &tone, &look);
+        e = op_lens_tables(o, s, &tone, &shift);
         r->ls_tab_us = drv_ticks_since(t) | 1;
         if (e)
             return op_lens_fail(r, LJ_CELLS, 0, LS_TABLES, (u32)e);
         o->ltone_shift = shift;
+        o->ltab_gen = gen;
+        o->ltab_look = look;
         o->ltab_set = r->lens;
     }
+    r->ls_look = o->ltab_look;
     j.tone_shift = o->ltone_shift;
     /* the cells: read the picture, write F_l and the work area - a failure leaves the picture as it was */
     st = op_lens_group(o, r, &j, LJ_CELLS, LENS_DRAIN_MS);
@@ -2226,6 +2261,37 @@ int drv_optics_lens_progs(const drv_lens_progs *p)
     o->ltab_set = 0;
     o->lwidth = p->width;
     return 0;
+}
+
+/* Core task, at a change of the colour tables in force: the lens's tone into the copy not in force, then ltone_gen on
+ * (the worker's next job makes the tables' block with it). About 4096 points of the look's curve: a millisecond or two */
+int drv_optics_lens_tone(const void *block, drv_lens_tone *info)
+{
+    volatile op_t *o = op();
+    lt_look_info in;
+    lt_tone t;
+    u32 g;
+    int e;
+
+    if (!o || !o->lwidth) {                 /* no lens programs: nothing reads the tone, its curve is not made */
+        if (info)
+            info->white = info->black = info->dip = 0;
+        return LT_E_NONE;
+    }
+    e = lt_look((const u8 *)block, &t, &in);
+    if (e)
+        mem_copy(&t, &lt_srgb, sizeof(t));
+    if (info) {
+        info->white = in.white;
+        info->black = in.black;
+        info->dip = in.dip;
+    }
+    g = o->ltone_gen + 1;
+    g += !g ? 2 : 0;                        /* past 0 (none given): the parity stays */
+    mem_copy((void *)&o->ltone[g & 1], &t, sizeof(t));
+    o->ltone_look[g & 1] = !e;
+    o->ltone_gen = g;
+    return e;
 }
 
 /* Core task: set k (1..DRV_LENS_SETS) once - a set a job may hold is never changed */
@@ -3254,9 +3320,9 @@ static void op_report_lens(volatile op_t *o, volatile op_rec_t *r, u32 n)
         return;
     }
     log_printf(r->late ? OMK_LOG_WARN : OMK_LOG_INFO, "optics: job %u: lens %s: L1 %u us, kernel %u jobs %u us, grain %u "
-               "us, L2 %u us; waited %u ms, tables %u us%s", n, name, r->ls_us[LJ_CELLS], r->kb_done,
+               "us, L2 %u us; waited %u ms, tables %u us (%s tone)%s", n, name, r->ls_us[LJ_CELLS], r->kb_done,
                r->ls_us[LJ_KERNEL], r->ls_us[LJ_GRAIN], r->ls_us[LJ_LAYER], r->ls_wait / 1000, r->ls_tab_us,
-               r->late ? " (requests answered late)" : "");
+               r->ls_look ? "the look's" : "sRGB", r->late ? " (requests answered late)" : "");
     if (r->str & 0xffff)
         log_printf(OMK_LOG_INFO, "optics: job %u: Bloom %u, Halation %u not made: the layer is the lens's", n, r->str & 0xff,
                    r->str >> 8 & 0xff);

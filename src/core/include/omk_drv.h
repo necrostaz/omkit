@@ -408,6 +408,17 @@ int drv_optics_lens_progs(const drv_lens_progs *p);
 int drv_optics_lens_set(u32 k, const drv_lens_set *s);
 void drv_optics_lens(u32 k);
 void drv_optics_lens_grain(u32 gain, u32 level);
+/* Core task, at every change of the colour tables in force (isp_override; 0 - the camera's own again): the lens's tone
+ * from them, the code -> linear light curve of its tables' block (the look's gamma and tone, lenstab.h's lt_look). The
+ * worker makes the block anew for its next job. DRV_LENS_TONE_LOOK - the look's curve; else the sRGB curve: _NONE - the
+ * tables set not both the gamma and the tone, _DIP - the curve falls too far below what it reached, _WHITE - its white
+ * below 160 or its black not below half the white. *t: the white (the curve at full light), the black and the deepest
+ * fall, codes x 16 */
+enum { DRV_LENS_TONE_LOOK, DRV_LENS_TONE_NONE = 7, DRV_LENS_TONE_DIP, DRV_LENS_TONE_WHITE };   /* lenstab.h's LT_* */
+typedef struct {
+    u32 white, black, dip;
+} drv_lens_tone;
+int drv_optics_lens_tone(const void *block, drv_lens_tone *t);
 /* The layer's state for the log: the smallest sigma (pixels) the transport gives a picture W wide, 0 - no layer; *wsize
  * the worker's buffer, *wbuf its address (the cached one) */
 u32 drv_optics_layer_floor(u32 W, u32 *wsize, u32 *wbuf);

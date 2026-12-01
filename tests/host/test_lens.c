@@ -18,6 +18,7 @@
 #include "omk_mem.h"
 #include "omk_mod.h"
 #include "omk_drv.h"
+#include "omk_isp.h"
 #include "host_drv.h"
 #include "omk_lensc.h"
 #include "lensjob.h"
@@ -491,7 +492,74 @@ static void test_container(void)
     CHECK(lt_rec_read(rec, 200, &r) == LT_E_REC);
 }
 
+/* ---- the look's tone (lenstab.h's lt_look) ---- */
+
+/* An ISPB block with the parts present: the gamma R = G = B g(i) and the tone t(j) */
+static void make_ispb(u8 *b, u32 present, u32 (*g)(u32), u32 (*t)(u32))
+{
+    u32 i, c;
+
+    memset(b, 0, OMK_ISPB_SIZE);
+    b[0] = 1;
+    b[OMK_ISPB_PRESENT] = (u8)present;
+    for (i = 0; i < 256; i++) {
+        for (c = 0; c < 3; c++) {
+            b[OMK_ISPB_GAMMA + 512 * c + 2 * i] = (u8)g(i);
+            b[OMK_ISPB_GAMMA + 512 * c + 2 * i + 1] = (u8)(g(i) >> 8);
+        }
+        b[OMK_ISPB_TONE + 2 * i] = (u8)t(i);
+        b[OMK_ISPB_TONE + 2 * i + 1] = (u8)(t(i) >> 8);
+    }
+}
+
+static u32 g_lin(u32 i) { return (4095 * i + 127) / 255; }               /* linear light, full scale */
+static u32 t_lin(u32 j) { return (1023 * j + 128) / 256; }               /* Y to its 10 bits: node j at j/256 */
+static u32 t_dark(u32 j) { return (1023 * j + 128) / 256 * 150 / 255; }   /* white at a code of 150 */
+static u32 t_lift(u32 j) { return 300 + (1023 * j + 128) / 256 * 2 / 3; }  /* black 75, white 245 */
+static u32 g_sol(u32 i) { return i < 128 ? 32 * i : 32 * (255 - i); }   /* solarised: up, then down */
+static u32 g_wig(u32 i) { return i == 100 ? g_lin(99) - 1 : g_lin(i); }  /* falls by 1 of 4095 at node 100 */
+
+/* The values: the computer's model of the very count (camera.look_tone_nodes, the lens's checks) */
+static void test_tone(void)
+{
+    static u8 b[OMK_ISPB_SIZE];
+    lt_tone t, t2;
+    lt_look_info in;
+    s32 sl[LT_TONE];
+    u32 sh;
+
+    /* linear gamma and tone: the code is the light x 255/4095 */
+    make_ispb(b, OMK_ISPB_P_GAMMA | OMK_ISPB_P_TONE, g_lin, t_lin);
+    CHECK(lt_look(b, &t, &in) == LT_OK && in.white == 4080 && in.black == 0 && in.dip == 0);
+    CHECK(t.lin[0] == 0 && t.lin[1] == 129 && t.lin[9] == 1155 && t.lin[31] == 3982 && t.lin[32] == 4111);
+    CHECK(t.enc[0] == 0 && t.enc[1] == 4 && t.enc[2] == 16 && t.enc[31] == 3829 && t.enc[32] == 4080);
+    CHECK(lt_slopes(t.enc, sl, &sh) == LT_OK && sh == 14 && sl[0] == 16384);
+    /* a lifted black and a white below 255: below the black no light, above the white all of it */
+    make_ispb(b, OMK_ISPB_P_GAMMA | OMK_ISPB_P_TONE, g_lin, t_lift);
+    CHECK(lt_look(b, &t, &in) == LT_OK && in.black == 1196 && in.white == 3916 && in.dip == 0);
+    CHECK(t.lin[9] == 0 && t.lin[10] == 128 && t.lin[30] == 3981 && t.lin[31] == 4095 && t.lin[32] == 4095 &&
+          t.enc[0] == 1196 && t.enc[1] == 1198 && t.enc[32] == 3916);
+    CHECK(lt_slopes(t.enc, sl, &sh) == LT_OK && sh == LT_SHIFT_MAX && sl[0] == 16384);   /* 16 would fit: 15 at most */
+    /* a fall of 1 of 4095 in the gamma: taken flat - the light the same, the code at x_20 (in the fall) the hull's */
+    make_ispb(b, OMK_ISPB_P_GAMMA | OMK_ISPB_P_TONE, g_lin, t_lin);
+    lt_look(b, &t2, &in);
+    make_ispb(b, OMK_ISPB_P_GAMMA | OMK_ISPB_P_TONE, g_wig, t_lin);
+    CHECK(lt_look(b, &t, &in) == LT_OK && in.dip == 1 && !memcmp(t.lin, t2.lin, sizeof(t.lin)) && t.enc[20] == 1586 &&
+          t2.enc[20] == 1596 && !memcmp(t.enc, t2.enc, 40) && !memcmp(t.enc + 21, t2.enc + 21, 24));
+    /* not a tone: solarised, too dark; no curve: no gamma or no tone, no block */
+    make_ispb(b, OMK_ISPB_P_GAMMA | OMK_ISPB_P_TONE, g_sol, t_lin);
+    CHECK(lt_look(b, &t, &in) == LT_E_DIP && in.dip == 4049 && in.white == 4049);
+    make_ispb(b, OMK_ISPB_P_GAMMA | OMK_ISPB_P_TONE, g_lin, t_dark);
+    CHECK(lt_look(b, &t, &in) == LT_E_WHITE && in.white == 2397);
+    make_ispb(b, OMK_ISPB_P_TONE, g_lin, t_lin);
+    CHECK(lt_look(b, &t, &in) == LT_E_NONE);
+    make_ispb(b, OMK_ISPB_P_GAMMA, g_lin, t_lin);
+    CHECK(lt_look(b, &t, &in) == LT_E_NONE && lt_look(0, &t, &in) == LT_E_NONE);
+}
+
 /* ---- the start and the choice, with the files on the "card" ---- */
+
+static u8 tone_block[OMK_ISPB_SIZE];        /* a look's tables for isp_override (the driver's tone is the host's stub) */
 
 /* The log on the "card" so far */
 static const char *host_logtext(void)
@@ -619,6 +687,25 @@ static void test_start(void)
     lens_service();
     CHECK(lens_now_set == 1 && strstr(host_logtext(), "lens: monocle f/5.6 on the look's stills (entry 6)"));
     CHECK(lens_look(5, 0, 0) == 0 && lens_now_set == 0);
+    /* the lens's tone: isp.c asks the driver at a change of the tables, the loop logs what it took */
+    CHECK(strstr(host_logtext(), "lens: the tables in force set no gamma and tone: the lens's tables take the sRGB tone"));
+    host_isp_ok = 1;
+    k = host_lens_tones;
+    host_lens_tone_rc = DRV_LENS_TONE_LOOK;
+    host_lens_tone_info.white = 3858;
+    host_lens_tone_info.black = 255;
+    host_lens_tone_info.dip = 188;
+    CHECK(isp_override(&m, tone_block, sizeof(tone_block)) == 0 && host_lens_tones == k + 1 &&
+          host_lens_tone_block == tone_block);
+    lens_service();
+    CHECK(strstr(host_logtext(), "lens: the look's tone for its tables: white 241, black 16, a fall of 188/16 of a code "
+                                 "taken flat"));
+    host_lens_tone_rc = DRV_LENS_TONE_DIP;
+    host_lens_tone_info.dip = 4080;
+    tone_block[0] ^= 1;
+    CHECK(isp_override(&m, tone_block, sizeof(tone_block)) == 0 && host_lens_tones == k + 2);
+    lens_service();
+    CHECK(strstr(host_logtext(), "lens: the look's curve falls by 4080/16 of a code below what it reached, not a tone"));
 }
 
 int main(int argc, char **argv)
@@ -626,6 +713,7 @@ int main(int argc, char **argv)
     host_dir = argc > 1 ? argv[1] : ".";
     test_table();
     test_container();
+    test_tone();
     mem_init();
     cfg_load();
     omk_dir(LOG_DIR);

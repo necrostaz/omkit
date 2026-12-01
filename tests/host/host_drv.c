@@ -1275,6 +1275,21 @@ void drv_optics_lens(u32 k)
     host_lens_now = k;
 }
 
+/* The lens's tone (opticsdrv.c): the blocks given and the answer host_lens_tone_rc with host_lens_tone_info */
+u32 host_lens_tones;
+const void *host_lens_tone_block;
+int host_lens_tone_rc = DRV_LENS_TONE_NONE;
+drv_lens_tone host_lens_tone_info;
+
+int drv_optics_lens_tone(const void *block, drv_lens_tone *t)
+{
+    host_lens_tones++;
+    host_lens_tone_block = block;
+    if (t)
+        *t = host_lens_tone_info;
+    return host_lens_tone_rc;
+}
+
 /* The look's lens item (pictprof.c): the types given, the last values; host_lens_item_rc - the answer of the types */
 char host_lens_item[HOST_LENS_TYPES][HOST_LENS_NAME];
 u32 host_lens_items = ~0u, host_lens_item_calls, host_lens_item_entry, host_lens_item_type, host_lens_item_variant;
