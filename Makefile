@@ -107,7 +107,7 @@ $(OUT)/ispdrv.o: src/platform/$(PLATFORM)/ispdrv.c src/core/include/*.h src/sdk/
 	@mkdir -p $(OUT)
 	$(TC)gcc $(CFLAGS) -c $< -o $@
 
-$(OUT)/graindrv.o: src/platform/$(PLATFORM)/graindrv.c src/platform/$(PLATFORM)/texfill.h src/core/include/*.h src/sdk/include/*.h
+$(OUT)/graindrv.o: src/platform/$(PLATFORM)/graindrv.c src/platform/$(PLATFORM)/texfill.h src/platform/$(PLATFORM)/lensjob.h src/core/include/*.h src/sdk/include/*.h
 	@mkdir -p $(OUT)
 	$(TC)gcc $(CFLAGS) -c $< -o $@
 

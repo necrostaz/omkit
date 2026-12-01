@@ -21,6 +21,7 @@
 #include "omk_isp.h"
 #include "host_drv.h"
 #include "omk_lensc.h"
+#include "omk_gmask.h"
 #include "lensjob.h"
 #include "lenstab.h"
 
@@ -465,7 +466,7 @@ static void test_container(void)
     memset(rec + 24 + 2 * 3 * 2 * 8, 0, 2 * 6 + 2 * 17);   /* F = 0: the kept share 1 (65535) everywhere; no loss */
     CHECK(lt_rec_read(rec, 304, &r) == LT_OK && r.F == 120 && r.loss == 132 && r.mix == 166);
     memset(tab, 0, sizeof(tab));
-    CHECK(lt_apply(tab, 57, b, rec, &r, &lt_srgb, pw, 86) == LT_OK);
+    CHECK(lt_apply(tab, 57, b, rec, &r, &lt_srgb, 0, pw, 86) == LT_OK);
     CHECK(tab[0] == 0x0803 && tab[31] == 0x3e39);                    /* the static section: bytes 3, 8, .. 57, 62 */
     CHECK(tab[32] == 0 && tab[32 + 16] == 0 && tab[64 + 15] == 3844 && tab[64 + 31] == 3844 && tab[96] == 10 &&
           tab[128 + 15] == 288);                                          /* lin: y_31 3844, dy_0 10, dy_31 288 */
@@ -484,12 +485,120 @@ static void test_container(void)
     CHECK(lt_rec_read(rec, 304, &r) == LT_E_REC);
     put32(rec + 20, 0);
     put32(rec + 12, (u32)-6710886);         /* k of R -0.4: a ribbon's sources spread past its window */
-    CHECK(lt_rec_read(rec, 304, &r) == LT_OK && lt_apply(tab, 57, b, rec, &r, &lt_srgb, pw, 86) == LT_E_FIT);
+    CHECK(lt_rec_read(rec, 304, &r) == LT_OK && lt_apply(tab, 57, b, rec, &r, &lt_srgb, 0, pw, 86) == LT_E_FIT);
     put32(rec + 12, 0);
     rec[8] = 3;                             /* J 3: not the programs' */
     CHECK(lt_rec_read(rec, 304, &r) == LT_E_REC);
     rec[8] = 2;
     CHECK(lt_rec_read(rec, 200, &r) == LT_E_REC);
+}
+
+/* ---- the lens's grain (R22): its container's fixups and section, the texture's checks, core's mask curve ---- */
+
+static void test_grain(void)
+{
+    static u8 b[16384], c[16384];
+    static u32 par[0x1700 / 4], pw[1];
+    static u16 tab[8 * 32];
+    static const u32 TG[4] = {0x40, 3 * 10368, 0, 0};
+    static const u8 FG[4][4] = {{32, 0, LC_FIX_FRAME, 0}, {33, 0, LC_FIX_GRAIN, 0}, {34, 0, LC_FIX_GRAIN, 1},
+                                {35, 0, LC_FIX_GRAIN, 2}};
+    static const t_job GJ[1] = {{0, 4, TG, 4, FG, 15340}};
+    static const t_sec GS[1] = {{LC_TAB_GMASK, 0, 4, 4, 0}};
+    /* a still's texture (the record's descriptor as the stand read it): 5184 x 3904, the centre (2592, 1952) */
+    static const lj_tex T = {0xc4000000u, 0x302, 5184, 5184, 3904, 2592, 1952, 1089, 32, 0};
+    u16 nodes[GM_NODES], w[256];
+    u32 n, i, ok, row0 = 0;
+    lc_info ci;
+    lc_job o;
+    lj_job j;
+    lj_tex tx;
+    lt_rec r;
+
+    n = make_cont(b, "LENSG", 1, GJ, 1, GS, 1, 8, 0);
+    CHECK(lc_check(b, n, &ci) == LC_OK && ci.presets == 0 && ci.tables_vectors == 8 && ci.rec_need == 0);
+#define BAD(at, v, code) do { memcpy(c, b, n); put16(c + (at), (v)); CHECK(lc_check(c, n, &ci) == (code)); } while (0)
+    BAD(lc_rd32(b + LC_H_FIXUPS) + 4 * 3 + 2, LC_FIX_GRAIN | 3 << 8, LC_E_FIX);   /* a grain value not known */
+    BAD(lc_rd32(b + LC_H_TABLES) + 4, 3, LC_E_TAB);              /* the weight of 3 vectors */
+#undef BAD
+    /* the texture against the picture */
+    memset(&j, 0, sizeof(j));
+    j.kind = LJ_GRAIN;
+    j.frame.bus = 0xcde18480u;
+    j.frame.w = 5184;
+    j.frame.h = 3888;
+    j.frame.row = 10368;
+    j.tables = 0xa3500000u;
+    j.work = 0xcc475d00u;                   /* the test's containers ask for 4096 bytes of it */
+    j.work_bytes = 26873856;
+    CHECK(lc_check(b, n, &ci) == LC_OK && lj_fits(&ci, &j));
+    tx = T;
+    CHECK(lj_texture(&tx, &j.frame, &row0) == LJ_T_OK && row0 == 0xc4000000u + 8 * 10368);
+#define TEX(field, v, code) do { tx = T; tx.field = (v); CHECK(lj_texture(&tx, &j.frame, &row0) == (code)); } while (0)
+    TEX(bus, 0, LJ_T_NONE);
+    TEX(format, 0x304, LJ_T_FORMAT);
+    TEX(w2, 5120, LJ_T_ROWS);                                    /* the widths differ */
+    TEX(w, 5120, LJ_T_ROWS);                                     /* rows not the picture's */
+    TEX(cy, 1900, LJ_T_CENTRE);                                  /* the picture's centre above the texture's */
+    TEX(cx, 2560, LJ_T_CENTRE);
+    TEX(h, 3888, LJ_T_COVER);                                    /* 8 rows short */
+    TEX(cx, 2624, LJ_T_COVER);                                   /* 32 columns to the right: past its right edge */
+    TEX(bus, 0xc4000020u, LJ_T_ALIGN);
+    TEX(gain, 0, LJ_T_GAIN);
+    TEX(gain, 2048, LJ_T_GAIN);
+    TEX(mean, 64, LJ_T_GAIN);
+#undef TEX
+    tx = T;
+    tx.cy = 1968;                                                /* 24 rows lower: still inside (3904 - 3888 + 8) */
+    tx.h = 3920;
+    CHECK(lj_texture(&tx, &j.frame, &row0) == LJ_T_OK && row0 == 0xc4000000u + 24 * 10368);
+    /* the block: the texture's row on the picture's row 0, the gain, 4 x the mean; the head's words 13, 14, 19 */
+    tx = T;
+    CHECK(lj_texture(&tx, &j.frame, &row0) == LJ_T_OK);
+    j.grain = tx.gain | 2u << 16;
+    j.texture = row0;
+    j.mean = tx.mean;
+    memset(par, 0xee, sizeof(par));
+    CHECK(lj_block(par, sizeof(par), b, 0, &j, &o) == LJ_OK && o.par_bytes == LC_PAR_HEAD + 16 && o.est_us == 15340);
+    CHECK(par[0] == 0x4c534e47u && par[13] == (1089u | 2u << 16) && par[14] == row0 && par[15] == 0 && par[19] == 32 &&
+          par[20] == 0 && par[32] == 0xcde184c0u && par[33] == row0 + 3 * 10368 && par[34] == 1089 && par[35] == 128);
+    j.texture = 0;                          /* none: the picture's own rows and the gain 0 - the picture written back */
+    CHECK(lj_block(par, sizeof(par), b, 0, &j, &o) == LJ_OK && par[14] == 0 && par[33] == 0xcde18480u + 3 * 10368 &&
+          par[34] == 0 && par[35] == 0);
+    j.texture = row0;
+    j.kind = LJ_KERNEL;                     /* another group's job: no grain whatever it is given */
+    CHECK(lj_block(par, sizeof(par), b, 0, &j, &o) == LJ_OK && par[0] == 0x4c534e4bu && par[13] == 0 && par[14] == 0 &&
+          par[19] == 0 && par[33] == 0xcde18480u + 3 * 10368 && par[34] == 0 && par[35] == 0);
+    /* core's mask curve (grain.c's, the ISP driver's): film by the bands' middles, step, flat */
+    gm_curve(GM_FILM, w);
+    CHECK(w[0] == 481 && w[25] == 481 && w[50] == 701 && w[75] == 921 && w[125] == 1023 && w[100] == 987 && w[101] == 990 && w[200] == 768 &&
+          w[225] == 573 && w[255] == 573);
+    gm_curve(GM_STEP, w);
+    CHECK(w[0] == 0 && w[127] == 0 && w[128] == 1023 && w[255] == 1023);
+    gm_curve(GM_FLAT, w);
+    CHECK(w[0] == 1023 && w[255] == 1023);
+    gm_curve(GM_FILM, w);
+    gm_nodes(GM_FILM, nodes);
+    for (i = 0, ok = 1; i < GM_NODES; i++)
+        ok &= nodes[i] == w[8 * i < 255 ? 8 * i : 255];
+    CHECK(ok && nodes[32] == 573 && nodes[31] == 573 && nodes[4] == 542);
+    /* the section: the nodes and their differences as the tone's lin, twice in a vector */
+    memset(&r, 0, sizeof(r));
+    memset(tab, 0x5a, sizeof(tab));
+    CHECK(lt_apply(tab, 8, b, 0, &r, &lt_srgb, nodes, pw, 0) == LT_OK);
+    for (i = 0, ok = 1; i < 32; i++)
+        ok &= tab[4 * 32 + 32 * (i / 16) + i % 16] == nodes[i] && tab[4 * 32 + 32 * (i / 16) + 16 + i % 16] == nodes[i] &&
+              tab[6 * 32 + 32 * (i / 16) + i % 16] == (u16)(nodes[i + 1] - nodes[i]) &&
+              tab[6 * 32 + 32 * (i / 16) + 16 + i % 16] == (u16)(nodes[i + 1] - nodes[i]);
+    CHECK(ok && tab[0] == 0x5a5a && tab[6 * 32 + 3] == 61 && tab[7 * 32 + 9] == (u16)-62);
+    CHECK(lt_apply(tab, 8, b, 0, &r, &lt_srgb, 0, pw, 0) == LT_OK);   /* no weight given: flat */
+    for (i = 0, ok = 1; i < 64; i++)
+        ok &= tab[4 * 32 + i] == 1023 && tab[6 * 32 + i] == 0;
+    CHECK(ok);
+    nodes[5] = 2000;                        /* a node above 1023: taken as 1023 */
+    CHECK(lt_apply(tab, 8, b, 0, &r, &lt_srgb, nodes, pw, 0) == LT_OK && tab[4 * 32 + 5] == 1023 &&
+          tab[6 * 32 + 4] == (u16)(1023 - nodes[4]));
+    CHECK(lt_apply(tab, 7, b, 0, &r, &lt_srgb, nodes, pw, 0) == LT_E_SIZE);   /* the block too short */
 }
 
 /* ---- the look's tone (lenstab.h's lt_look) ---- */
@@ -713,6 +822,7 @@ int main(int argc, char **argv)
     host_dir = argc > 1 ? argv[1] : ".";
     test_table();
     test_container();
+    test_grain();
     test_tone();
     mem_init();
     cfg_load();

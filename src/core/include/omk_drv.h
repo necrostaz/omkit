@@ -242,6 +242,10 @@ void drv_grain_look_gain(u32 gain);
 /* The optics layer without grain (core task): with gain 0 and on 1 the look's stills still go the mask route's work list,
  * as DRV_GRAIN_LIST (no grain blended), so that the layer's step is in it */
 void drv_grain_look_optics(u32 on);
+/* The lens's grain (core task): with on 1 the look's stills of the mask route that have a gain take its list without the
+ * blend (as DRV_GRAIN_LIST) and keep the gain, the chroma and the texture for the lens's step, which puts the grain on
+ * the picture after the lens's kernel (the image engine's program LENSG) */
+void drv_grain_look_lens(u32 on);
 /* The route of the next stills (core 1.21): DRV_GRAIN_GF - the grain film's work list (texture blend on the development,
  * stage 0x100); DRV_GRAIN_LIST - the monochrome profile's list (key 12: mask development 0x900, development 0x901) with the
  * texture built but no blend; DRV_GRAIN_MASK - that list, the texture blended on 0x901 with the mask as its weight. chroma:
@@ -383,7 +387,7 @@ void drv_optics_strength(u32 bloom, u32 halation, u32 mono, u32 white);
  * the tables, the preset words: a request given up may still read them), and the layer's width; drv_optics_lens_set -
  * set k (1..DRV_LENS_SETS) once: the variant's record (the arena, kept for good, checked against the containers) and
  * its name for the log; drv_optics_lens: the set of the jobs listed from now on (0 - none); drv_optics_lens_grain: the
- * look's grain for those jobs (gain 0 - none; the route blends none when it is not 0) */
+ * look's grain for those jobs (gain 0 - none; which still gets it from the engine: its route's, drv_grain_look_lens) */
 #define DRV_LENS_SETS 16
 #define DRV_LENS_NAME 16
 enum { DRV_LENS_CELLS, DRV_LENS_KERNEL, DRV_LENS_GRAIN, DRV_LENS_LAYER, DRV_LENS_PROGS };   /* lensjob.h's LJ_* */
@@ -408,6 +412,10 @@ int drv_optics_lens_progs(const drv_lens_progs *p);
 int drv_optics_lens_set(u32 k, const drv_lens_set *s);
 void drv_optics_lens(u32 k);
 void drv_optics_lens_grain(u32 gain, u32 level);
+/* Core task: the lens's grain weight by the picture's Y (omk_gmask.h's GM_NODES nodes, 0..1023, of core's mask curve) for
+ * the grain program's table (the tables' section LC_TAB_GMASK); the worker makes the tables' block anew for its next job.
+ * Until it is given: 1023 everywhere */
+void drv_optics_lens_mask(const u16 *nodes);
 /* Core task, at every change of the colour tables in force (isp_override; 0 - the camera's own again): the lens's tone
  * from them, the code -> linear light curve of its tables' block (the look's gamma and tone, lenstab.h's lt_look). The
  * worker makes the block anew for its next job. DRV_LENS_TONE_LOOK - the look's curve; else the sRGB curve: _NONE - the

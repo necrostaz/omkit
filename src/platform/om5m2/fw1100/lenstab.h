@@ -16,7 +16,9 @@
  *   bits, at most 15 (the programs' rounding takes no more);
  * - the look's tone (lt_look): the curve of the look's tables in force (omk_ispb.h: the gamma R, G, B, their Y, the tone
  *   on Y - the curve omk_ispb_white reads the look's white from), its rising hull over the 4096 values of linear light,
- *   and the nodes above taken from it; without the curve, or with one that is not a tone, the sRGB curve. */
+ *   and the nodes above taken from it; without the curve, or with one that is not a tone, the sRGB curve;
+ * - the grain's weight (LC_TAB_GMASK): core's mask curve w(Y) 0..1023 at the 33 nodes Y = 8i (255 the last,
+ *   omk_gmask.h's gm_nodes), as the tone's lin: the program multiplies them by the tile's gain itself. */
 #ifndef OMK_LENSTAB_H
 #define OMK_LENSTAB_H
 
@@ -25,7 +27,8 @@
 enum { LT_OK, LT_E_REC, LT_E_TONE, LT_E_FIT, LT_E_STEP, LT_E_SLOPE, LT_E_SIZE, LT_E_NONE, LT_E_DIP, LT_E_WHITE };
 
 #define LT_NODES 17                         /* the record's tables by h^2 */
-#define LT_TONE 33                          /* the tone's nodes */
+#define LT_TONE 33                          /* the tone's nodes (and the grain weight's) */
+#define LT_GMASK_MAX 1023                   /* the grain's weight: a node above it is taken as it */
 #define LT_RIBBON 192                       /* a ribbon of the lateral colour along the rows: 6 vectors of the picture */
 #define LT_K_MAX 0x800000                   /* |K| below 2^23: |k| < 0.5 */
 #define LT_SHIFT_MAX 15                     /* the inverse's slope shift: the programs round by at most 15 bits */
@@ -338,6 +341,21 @@ static inline int lt_lin(volatile u16 *v, const lt_tone *t)
     return LT_OK;
 }
 
+/* The grain's weight: its nodes (0 - 1023 everywhere) and their differences, as lt_lin's */
+static inline void lt_gmask(volatile u16 *v, const u16 *nodes)
+{
+    u32 i, a, b;
+
+    for (i = 0; i < 32; i++) {
+        a = nodes ? nodes[i] : LT_GMASK_MAX;
+        b = nodes ? nodes[i + 1] : LT_GMASK_MAX;
+        a = a > LT_GMASK_MAX ? LT_GMASK_MAX : a;
+        b = b > LT_GMASK_MAX ? LT_GMASK_MAX : b;
+        lt_twice(v + 32 * (i / 16), i % 16, a);
+        lt_twice(v + 64 + 32 * (i / 16), i % 16, b - a);
+    }
+}
+
 static inline int lt_inv(volatile u16 *v, const lt_tone *t)
 {
     s32 s[LT_TONE];
@@ -486,9 +504,9 @@ static inline int lt_vw(volatile u16 *v, u32 nv, s32 K, u32 H, u32 y0, volatile 
 }
 
 /* The recipe of the container cont into the block tab (vectors tab_vectors), its preset words into pw (count presets,
- * lc_info's): LT_OK, or why not. The record was read by lt_rec_read */
+ * lc_info's): LT_OK, or why not. The record was read by lt_rec_read; gmask: the grain weight's LT_TONE nodes (0 - flat) */
 static inline int lt_apply(volatile u16 *tab, u32 tab_vectors, const volatile u8 *cont, const volatile u8 *rec,
-                           const lt_rec *r, const lt_tone *tone, volatile u32 *pw, u32 presets)
+                           const lt_rec *r, const lt_tone *tone, const u16 *gmask, volatile u32 *pw, u32 presets)
 {
     u32 k, i, n = lc_rd16(cont + LC_H_NTABLES), at = lc_rd32(cont + LC_H_TABLES), used = 0, need;
     u32 W = lc_rd16(cont + 0x40), H = lc_rd16(cont + 0x42);
@@ -513,6 +531,7 @@ static inline int lt_apply(volatile u16 *tab, u32 tab_vectors, const volatile u8
         case LC_TAB_HCA: e = lt_hca(v, nv / 12, r->k[c], W, pw + used); break;
         case LC_TAB_PWL: lt_pwl(v, rec, r, c); break;
         case LC_TAB_VW: e = lt_vw(v, nv, r->k[c], H, extra, pw + used); break;
+        case LC_TAB_GMASK: lt_gmask(v, gmask); break;
         default: e = LT_E_SIZE;
         }
         used += need;

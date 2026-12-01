@@ -51,6 +51,9 @@
  *    constant; 36: the texture in Y and the generator in Cb/Cr, +132 0x002A2824)
  *    The optics layer's step (core 1.33, opticsdrv.c), when [optics] probe is on, goes into the list right before that
  *    pass to the outputs.
+ *    The lens's grain (drv_grain_look_lens): a still of the mask route with a gain takes the list alone instead, its row
+ *    keeps the gain, the chroma and the texture, and the lens's step reads them (drv_grain_texture) for the image
+ *    engine's grain program after the kernel.
  * Chroma (core 1.21): the generator in Cb and Cr of input B (+132 byte 1 0x28, byte 0 0x24 as case 36), its gain in the high
  *    half of +136 and in +140, a new seed +172 (bit 31 restarts it, as cases 32 and 34) a pass.
  *
@@ -72,6 +75,8 @@
 #include "omk_core.h"
 #include "omk_log.h"
 #include "omk_mem.h"
+#include "omk_lensc.h"
+#include "lensjob.h"
 #include "texfill.h"
 
 #define SEL_SITE 0x603ecda1
@@ -219,6 +224,8 @@ typedef struct {
     u32 gain;                               /* the job's gain of input B (+136), set before h */
     u32 key, ring;                          /* the job's own key; its shot number (the ring entry W completes) */
     u32 route, chroma, tag;                 /* DRV_GRAIN_*, the chroma gain and the tag the job was created with */
+    u32 lens;                               /* 1 - the list without the blend for the lens's grain: the lens's step puts
+                                               the texture on the picture after the kernel (drv_grain_texture) */
     u32 t0;                                 /* drv_ticks at W: the job's time to H3 */
 } tex_live_t;
 
@@ -246,6 +253,9 @@ typedef struct {
     u32 route, chroma, tag;                 /* of new jobs; the core task writes, W reads under drv_lock */
     u32 optics;                             /* 1 - with gain 0 the stills still go the mask route's list, without the
                                                blend (DRV_GRAIN_LIST): the optics layer's step is in it (core task) */
+    u32 lens;                               /* 1 - the look's stills have the lens with its grain program: on the mask
+                                               route they take the list without the blend and keep their gain for the
+                                               lens's step (core task) */
     u32 seed;                               /* the generator's seed counter (A, any CPU: a lost step is harmless) */
     u32 freed[CPUS];                        /* H3: our textures released with the current tag */
     u32 t_job[CPUS], t_job_max[CPUS];       /* H3: the last and the longest job, W to H3, us */
@@ -480,7 +490,7 @@ static inline __attribute__((always_inline)) u32 tex_take(volatile tex_t *t, u8 
     volatile tex_shot_t *r;
     volatile tex_entry_t *en;
     volatile tex_fill_t *f = 0;
-    u32 slot, e = 0, seq, st, what, rec, t0, builds, i, mode, gain = 0, fill = 0, route = 0, chroma = 0, tag = 0;
+    u32 slot, e = 0, seq, st, what, rec, t0, builds, i, mode, gain = 0, fill = 0, route = 0, chroma = 0, tag = 0, lens = 0;
     u32 stale = 0, age, oldest;
     u16 par[3];
 
@@ -534,6 +544,11 @@ static inline __attribute__((always_inline)) u32 tex_take(volatile tex_t *t, u8 
         if (!gain && t->optics && route != DRV_GRAIN_GF)
             route = DRV_GRAIN_LIST;         /* the optics layer alone: the mask route's list, no grain blended (the
                                                camera, card129: a picture without grain) */
+        if (gain && t->lens && route == DRV_GRAIN_MASK) {
+            route = DRV_GRAIN_LIST;         /* the lens's grain: nothing blended on the development, the gain and the
+                                               texture kept for the lens's step (the engine's grain after the kernel) */
+            lens = 1;
+        }
         if (!t->ready || e >= DRV_GRAIN_GENS || (!gain && route != DRV_GRAIN_LIST))
             what = T_NOTREADY;
         else
@@ -547,6 +562,7 @@ static inline __attribute__((always_inline)) u32 tex_take(volatile tex_t *t, u8 
         t->live[slot].route = route;
         t->live[slot].chroma = chroma;
         t->live[slot].tag = tag;
+        t->live[slot].lens = lens;
         t->live[slot].t0 = drv_ticks();
         t->live[slot].h = (u32)h;
     }
@@ -888,6 +904,46 @@ u32 drv_grain_shot(u32 h)
     return 0;
 }
 
+/* The worker of the optics layer (opticsdrv.c, CPU 0, inside our job's step - before H3, so the record is alive): the
+ * texture of our job h for the lens's grain (lensjob.h's lj_tex) - its record's descriptor (rec+8: 16 words; the address
+ * as the grain film's callback 0x60390f21 makes it, word 0 + (h+14216 & rec+92), 0 for a still), the job's gain and
+ * chroma, the tile's mean. 0; -1 - not one of our jobs now; -2 - its route is not the lens's grain (the route blended the
+ * grain, or the job has no grain). Under drv_lock: the row is W's and H3's. The record is in the firmware's texture
+ * cache (uncached addresses, 0xa26ed764..), written by the builder on CPU 0; h+14216 is read as the blend hook reads it */
+int drv_grain_texture(u32 h, lj_tex *d)
+{
+    volatile tex_t *t = tex();
+    const volatile u8 *rec;
+    u32 i, st, e;
+    int rc = -1;
+
+    if (!t || !h || !d)
+        return -1;
+    st = drv_lock();
+    for (i = 0; i < TEX_LIVE && !(t->live[i].h == h && t->live[i].rec); i++)
+        ;
+    if (i < TEX_LIVE && (!t->live[i].lens || !t->live[i].gain || t->live[i].route != DRV_GRAIN_LIST)) {
+        rc = -2;
+    } else if (i < TEX_LIVE) {
+        rec = (const volatile u8 *)t->live[i].rec;
+        e = t->live[i].entry;
+        d->bus = *(const volatile u32 *)(rec + REC_DESC) + (*(const volatile u32 *)(h + H_SHIFT) &
+                                                             *(const volatile u32 *)(rec + REC_SHIFT));
+        d->format = *(const volatile u16 *)(rec + REC_DESC + 8);
+        d->w = *(const volatile u16 *)(rec + REC_DESC + 10);
+        d->w2 = *(const volatile u16 *)(rec + REC_DESC + 12);
+        d->h = *(const volatile u16 *)(rec + REC_DESC + 14);
+        d->cx = *(const volatile u16 *)(rec + REC_DESC + 24);
+        d->cy = *(const volatile u16 *)(rec + REC_DESC + 26);
+        d->gain = t->live[i].gain;
+        d->chroma = t->live[i].chroma;
+        d->mean = e < DRV_GRAIN_GENS ? t->e[e].mean : ~0u;
+        rc = 0;
+    }
+    drv_unlock(st);
+    return rc;
+}
+
 /* Core task: the arena block, then the hooks. W last: it is the one that makes our jobs, so it goes in only with S, A
  * (the blend), H2 (the fill), H3 (the release), D (the detail block) and the allocator's setup hook in place. 0, or the
  * step that failed */
@@ -1124,6 +1180,14 @@ void drv_grain_look_optics(u32 on)
 
     if (t)
         t->optics = on != 0;
+}
+
+void drv_grain_look_lens(u32 on)
+{
+    volatile tex_t *t = tex();
+
+    if (t)
+        t->lens = on != 0;
 }
 
 void drv_grain_route(u32 route, u32 chroma, u32 tag)

@@ -50,6 +50,9 @@ enum {
     LC_FIX_REC16,                           /* = the u16 of the variant's record at the template's byte */
     LC_FIX_TONE,                            /* = the tone's value: argument 0 - the inverse table's slope shift */
     LC_FIX_PRESET,                          /* = the preset's word number (the template's), made with the tables */
+    LC_FIX_GRAIN,                           /* the look's grain (the grain's group): argument 0 - + the bus address of the
+                                               texture's row that falls on the picture's row 0; 1 = the tile's gain; 2 = 4
+                                               x the tile's mean */
     LC_FIX_END
 };
 
@@ -65,6 +68,8 @@ enum {
     LC_TAB_PWL,                             /* 6: the kernel's blurred share and what is kept of the picture, by h^2 */
     LC_TAB_VW,                              /* the lateral colour along the columns of a band (16 rows a vector); preset
                                                words: the first row's source, then the rows' steps, a byte each */
+    LC_TAB_GMASK,                           /* 4: the grain's weight by the picture's Y (core's mask curve), its nodes every
+                                               8 codes and their differences */
     LC_TAB_END
 };
 
@@ -126,14 +131,14 @@ static inline u32 lc_tab_presets(u32 kind, u32 vectors)
 /* Vectors a computed section has (0 - any: LC_TAB_STATIC, LC_TAB_HCA by 12, LC_TAB_VW) */
 static inline u32 lc_tab_vectors(u32 kind)
 {
-    static const u8 n[LC_TAB_END] = {0, 0, 4, 2, 11, 0, 6, 0};
+    static const u8 n[LC_TAB_END] = {0, 0, 4, 2, 11, 0, 6, 0, 4};
 
     return n[kind];
 }
 
 /* Check a container of len bytes (its CRC already checked): LC_OK and *c, or LC_E_* - the directory, the programs'
  * places, every job's block (in the window, past its head), every fixup (a word of its block past the head, a kind
- * known, its template in range: a record's u16, a preset word), the recipe (sections in the block, their sizes, the
+ * known, its template in range: a record's u16, a preset word; a tone's or the grain's value known), the recipe (sections in the block, their sizes, the
  * static data in the file) */
 static inline int lc_check(const u8 *b, u32 len, lc_info *c)
 {
@@ -223,7 +228,8 @@ static inline int lc_check(const u8 *b, u32 len, lc_info *c)
                     return LC_E_FIX;
                 if (e > c->rec_need)
                     c->rec_need = e;
-            } else if ((kind == LC_FIX_TONE && f[3]) || (kind == LC_FIX_PRESET && t >= c->presets)) {
+            } else if ((kind == LC_FIX_TONE && f[3]) || (kind == LC_FIX_PRESET && t >= c->presets) ||
+                       (kind == LC_FIX_GRAIN && f[3] > 2)) {
                 return LC_E_FIX;
             }
         }

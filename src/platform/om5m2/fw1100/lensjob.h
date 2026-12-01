@@ -22,9 +22,17 @@
  *   8 the work area's bus address (the job's buffer 0x10A0)   9 its bytes   10 0 | the picture's rows << 16
  *   11 0 | 1 << 16   12 flags: bit 0 the colour tables in force black and white; bits 8..15 the look's white (a code,
  *      0 - not known); bits 16..21 the bytes of Y, Cb, Cr in a layer word (Y | Cb << 2 | Cr << 4)
- *   13 the grain (LJ_GRAIN): its gain | its strength 1..3 << 16   14 the grain texture's bus address (0 - not known)
+ *   13 the grain (LJ_GRAIN): its gain | its strength 1..3 << 16   14 the bus address of the grain texture's row that
+ *      falls on the picture's row 0 (lj_texture)
  *   15 the record's bytes (0 for the grain)   16 the tables' block's bus address   17 0x80 | the template's words << 16
- *   18 the job's number | the group's jobs << 16   19..31 0   32.. the template's words with the fixups */
+ *   18 the job's number | the group's jobs << 16   19 the grain: the tile's mean   20..31 0
+ *   32.. the template's words with the fixups
+ *
+ * The grain (LJ_GRAIN, R22): the still's route blends no grain; the program adds the texture the firmware built for the
+ * job (the grain film's texture node: the tile repeated over 1536 x 1536 and copied over the whole texture) to the Y of
+ * the picture, weighted by the tables' section LC_TAB_GMASK, after the kernel. The texture's descriptor (the record's,
+ * rec+8) is checked against the picture here (lj_texture): its format, its rows those of the picture, the picture's
+ * centre on its centre and the picture inside it, the row the picture's row 0 falls on at a multiple of 64. */
 #ifndef OMK_LENSJOB_H
 #define OMK_LENSJOB_H
 
@@ -36,8 +44,13 @@
 enum { LJ_CELLS, LJ_KERNEL, LJ_GRAIN, LJ_LAYER, LJ_KINDS };
 static const char lj_kind_char[LJ_KINDS] = {'1', 'K', 'G', 'L'};
 
-/* Why a block was not made */
+/* Why a block was not made; why a grain texture is not taken */
 enum { LJ_OK, LJ_E_SIZE, LJ_E_SHAPE, LJ_E_FIX };
+enum { LJ_T_OK, LJ_T_NONE, LJ_T_FORMAT, LJ_T_ROWS, LJ_T_CENTRE, LJ_T_COVER, LJ_T_ALIGN, LJ_T_GAIN, LJ_T_N };
+
+#define LJ_TEX_FORMAT 0x302                 /* 2 bytes a pixel: the tile's value 0..63 in byte 0, a byte not read */
+#define LJ_GAIN_MAX 2047                    /* the tile's gain the program takes (K = w g / 64 in 16 bits) */
+#define LJ_MEAN_MAX 63                      /* the tile's values: 0..63 */
 
 typedef struct {
     u32 bus;                                /* the plane's first row as the engine addresses it */
@@ -52,7 +65,9 @@ typedef struct {
     u32 work, work_bytes;                   /* the work area (0x10A0) */
     u32 tables;                             /* the tables' block (lenstab.h) */
     u32 flags;
-    u32 grain, texture;                     /* LJ_GRAIN: gain | strength << 16, the texture's bus address */
+    u32 grain, texture;                     /* LJ_GRAIN: gain | strength << 16, the texture's row on the picture's row 0
+                                               (lj_texture); 0 - none */
+    u32 mean;                               /* LJ_GRAIN: the tile's mean */
     const volatile u8 *rec;                 /* the variant's record (LC_FIX_REC16) */
     u32 rec_bytes;
     const volatile u32 *preset;             /* the group's preset words (LC_FIX_PRESET) */
@@ -67,6 +82,42 @@ static inline int lj_plane_ok(const lj_plane *p, u32 bpp)
            !(p->row & 3);
 }
 
+/* The grain texture of a still (graindrv.c's drv_grain_texture): the record's descriptor, the job's gain and chroma */
+typedef struct {
+    u32 bus;                                /* its first row: the descriptor's word 0 + (h+14216 & rec+92) */
+    u32 format;                             /* +8 */
+    u32 w, w2, h;                           /* +10, +12: its width (both); +14: its height (the picture's, up to 32) */
+    u32 cx, cy;                             /* +24, +26: its centre, where the picture's centre falls */
+    u32 gain, mean, chroma;                 /* the job's gain of the tile, the tile's mean, the chroma's gain */
+} lj_tex;
+
+/* The texture d for the picture f: LJ_T_OK and *row0 - the bus address of its row that falls on the picture's row 0 (the
+ * column 0 on the picture's column 0), or why not. The program reads it with the picture's row bytes and its own
+ * 64-byte steps */
+static inline u32 lj_texture(const lj_tex *d, const lj_plane *f, u32 *row0)
+{
+    u32 ox, oy;
+
+    if (!d->bus)
+        return LJ_T_NONE;
+    if (d->format != LJ_TEX_FORMAT)
+        return LJ_T_FORMAT;
+    if (!f->row || d->w != d->w2 || 2 * d->w != f->row)
+        return LJ_T_ROWS;                   /* the program steps the picture's and the texture's rows alike */
+    if (2 * d->cx < f->w || 2 * d->cy < f->h)
+        return LJ_T_CENTRE;
+    ox = d->cx - f->w / 2;
+    oy = d->cy - f->h / 2;
+    if (d->w < f->w + ox || d->h < f->h + oy || d->h > 0xffffffffu / f->row)
+        return LJ_T_COVER;
+    *row0 = d->bus + oy * f->row + 2 * ox;
+    if (*row0 & 63)
+        return LJ_T_ALIGN;
+    if (!d->gain || d->gain > LJ_GAIN_MAX || d->mean > LJ_MEAN_MAX)
+        return LJ_T_GAIN;
+    return LJ_T_OK;
+}
+
 /* The planes and the work area fit what a container was built for (its geometry; 0 - any): 1 - yes */
 static inline int lj_fits(const lc_info *c, const lj_job *j)
 {
@@ -78,11 +129,12 @@ static inline int lj_fits(const lc_info *c, const lj_job *j)
 
 /* Job k of the container cont into par (par_max bytes, words): LJ_OK and *o (the job: its program, block, estimate), or
  * LJ_E_SIZE (the block longer than par_max), LJ_E_FIX (a fixup's source missing: the record shorter than its field, a
- * preset word not made). The fixups' targets and kinds were checked with the container (lc_check). A refusal may leave
- * a part written: the block is posted only after LJ_OK */
+ * preset word not made). The grain's fixups of a job without a texture (another group, or texture 0) give the picture's
+ * row for the texture's and the gain 0: the program writes the picture back as it was. The fixups' targets and kinds
+ * were checked with the container (lc_check). A refusal may leave a part written: the block is posted only after LJ_OK */
 static inline u32 lj_block(volatile u32 *par, u32 par_max, const volatile u8 *cont, u32 k, const lj_job *j, lc_job *o)
 {
-    u32 i, w, t, v, n;
+    u32 i, w, t, v, n, tex = j->kind == LJ_GRAIN && j->texture;
     const volatile u8 *f;
 
     lc_job_at(cont, k, o);
@@ -108,7 +160,8 @@ static inline u32 lj_block(volatile u32 *par, u32 par_max, const volatile u8 *co
     par[16] = j->tables;
     par[17] = LC_PAR_HEAD | n << 16;
     par[18] = k | lc_rd16(cont + LC_H_JOBS) << 16;
-    for (i = 19; i < LC_PAR_HEAD / 4; i++)
+    par[19] = j->kind == LJ_GRAIN ? j->mean : 0;
+    for (i = 20; i < LC_PAR_HEAD / 4; i++)
         par[i] = 0;
     for (i = 0; i < n; i++)
         par[LC_PAR_HEAD / 4 + i] = lc_rd32(cont + o->templ + LC_PAR_HEAD + 4 * i);
@@ -130,6 +183,10 @@ static inline u32 lj_block(volatile u32 *par, u32 par_max, const volatile u8 *co
             if (!j->preset || t >= j->presets)
                 return LJ_E_FIX;
             v = j->preset[t];
+            break;
+        case LC_FIX_GRAIN:
+            v = f[3] == 0 ? (tex ? j->texture : j->frame.bus) + t : f[3] == 1 ? (tex ? j->grain & 0xffff : 0) :
+                4 * (tex ? j->mean : 0);
             break;
         default: return LJ_E_FIX;
         }

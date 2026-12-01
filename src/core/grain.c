@@ -29,9 +29,15 @@
  * card (store GRAIN) before the driver gets it, and a run that did not end with a power-off after it was armed (the
  * allocator in mode 1: a still with grain possible) marks it "reset"; after the list, `mask`. mask_run: another number
  * starts the list again.
+ * With the look's lens and its grain program (lens.c, LENSG.DSP) the stills of the mask route take its list without the
+ * blend, and the lens's step puts the grain on the picture after the kernel (opticsdrv.c, R22): the same tile, gain and
+ * texture, weighted by the same curve (omk_gmask.h) by the Y of the picture after the kernel. Its grain is in Y alone:
+ * those stills get no colour grain (R32; a line in the log). With mask = off (the grain film's list) the stills have no
+ * lens step: the stock grain.
  * A release build has mask = film | flat | off and chroma; the test levels step and list, mask_test with its bisection
  * and chroma_test are a debug build's (BIS_ON) */
 #include "omk_core.h"
+#include "omk_gmask.h"
 #include "omk_lens.h"
 #include "omk_log.h"
 #include "omk_mod.h"
@@ -58,8 +64,6 @@ static u8 chunk[CHUNK];
 enum { LV_OFF, LV_LIST, LV_FLAT, LV_STEP, LV_FILM, LV_CHROMA, LV_N };
 static const char *const lv_names[LV_N] = {"off", "list", "flat", "step", "film", "chroma"};
 #define MASK_KEY 2                          /* the job key of the look's stills (Natural's) */
-#define FILM_STEP 50                        /* the archive's bands: Y 0-50, 50-100, ..., their middles 25, 75, ... */
-static const u16 film_w[5] = {481, 921, 1054, 962, 573};   /* x 1023: 0.47, 0.90, 1.03, 0.94, 0.56 (52 sec. 16) */
 
 #ifdef OMK_DEBUG
 #define BIS_STORE "GRAIN"
@@ -99,6 +103,8 @@ static struct {
     u32 level_test;                         /* [grain] level_test: the strength of a preset at Off, for tests (0 - none) */
     u32 route, ch, tag, given;              /* given to the driver */
     u32 curve, seq, warned;                 /* the curve published (LV_*, 0 none) and the tone it was built on */
+    u32 lmask;                              /* the lens's grain program's curve given (GM_* + 1, 0 - none yet) */
+    u32 lchroma;                            /* 1 - told that the lens's stills get no colour grain */
     u16 w[256];
 } mk;                                       /* mk_config fills the settings before the service starts */
 
@@ -315,16 +321,20 @@ static int grn_load(u32 k, u32 *ms)
 /* The gain the look's stills get now, and the allocator's layout: to the driver when they change */
 static void gl_publish(void)
 {
-    u32 look = gl.want >= 0 && gl.level ? grn[gl.want].gain[gl.level] : 0, lg = lens_grain();
-    /* with the lens and its grain program the grain is the engine's, after the kernel (R22): the route blends none */
-    u32 gain = lg ? 0 : look;
+    u32 look = gl.want >= 0 && gl.level ? grn[gl.want].gain[gl.level] : 0;
+    /* with the lens and its grain program the grain is the engine's, after the kernel (R22): the stills of the mask route
+     * take its list without the blend, and the job keeps the gain, the tile and the chroma for the lens's step */
+    u32 lg = look && lens_grain() ? look | (u32)gl.level << 16 : 0, gain = look;
     /* the optics layer on a still without grain: the mask route's list without the blend (its step is in that list) -
      * a tile is still needed (the list's texture is built, not blended) */
     u32 opt = !gain && gl.want >= 0 && optics_route(), large = gl.look && (gain || opt);
 
-    if ((lg ? look | (u32)gl.level << 16 : 0) != gl.lens) {
-        gl.lens = lg ? look | (u32)gl.level << 16 : 0;
+    if (lg != gl.lens) {
+        gl.lens = lg;
+        /* the job's route decides which grain a still gets (graindrv.c keeps it in the job's row, the lens's step
+         * reads it there): a still listed between the two calls gets one or the other */
         drv_optics_lens_grain(lg ? look : 0, gl.level);
+        drv_grain_look_lens(lg != 0);
         if (lg)
             log_printf(OMK_LOG_INFO, "grain: the lens's stills get it from the engine after the kernel (gain %u)", look);
     }
@@ -451,25 +461,10 @@ static u32 mk_route(u32 lv)
     return lv == LV_OFF ? DRV_GRAIN_GF : lv == LV_LIST ? DRV_GRAIN_LIST : DRV_GRAIN_MASK;
 }
 
-/* The weight by the picture's Y after the tone, 0..1023 */
-static void mk_curve(u32 lv, u16 *w)
+/* The curve of a level (omk_gmask.h): flat, step, film; the levels without a mask (off, list) flat, chroma film */
+static u32 mk_gm(u32 lv)
 {
-    u32 y, k, x;
-    s32 v;
-
-    for (y = 0; y < 256; y++) {
-        if (lv == LV_FLAT) {
-            v = 1023;
-        } else if (lv == LV_STEP) {
-            v = y < 128 ? 0 : 1023;
-        } else {                            /* film: constant outside the middles 25 and 225, linear between them */
-            x = y < FILM_STEP / 2 ? 0 : y > FILM_STEP / 2 + 4 * FILM_STEP ? 4 * FILM_STEP : y - FILM_STEP / 2;
-            k = x / FILM_STEP;
-            v = k < 4 ? film_w[k] + ((s32)film_w[k + 1] - (s32)film_w[k]) * (s32)(x - k * FILM_STEP) / FILM_STEP :
-                film_w[4];
-        }
-        w[y] = (u16)(v > 1023 ? 1023 : v);
-    }
+    return lv == LV_STEP ? GM_STEP : lv == LV_FILM || lv == LV_CHROMA ? GM_FILM : GM_FLAT;
 }
 
 #ifdef OMK_DEBUG
@@ -547,13 +542,26 @@ static void bis_start(u32 run)
  * (until then the grain film's list, untagged): a still never gets the look's tone as its mask */
 static void mk_publish(void)
 {
-    u32 lv = mk_level(), route = mk_route(lv), ch, tag, seq = drv_isp_tone_seq(), curve;
+    u32 lv = mk_level(), route = mk_route(lv), ch, tag, seq = drv_isp_tone_seq(), curve, k;
+    u16 nodes[GM_NODES];
     int rc;
+
+    /* the lens's grain program weighs the grain by the same curve, by the Y of the picture after the kernel: its nodes
+     * to the driver, which makes the program's table with the lens's (the level is the same all the run but for a
+     * debug build's mask test) */
+    k = mk_gm(lv) + 1;
+    if (k != mk.lmask) {
+        gm_nodes(k - 1, nodes);
+        drv_optics_lens_mask(nodes);
+        mk.lmask = k;
+        log_printf(OMK_LOG_DEBUG, "grain: the lens's grain weighs by the curve %s", k - 1 == GM_FILM ? "film" :
+                   k - 1 == GM_STEP ? "step" : "flat");
+    }
 
     curve = route == DRV_GRAIN_MASK ? (lv == LV_CHROMA ? LV_FILM : lv) : 0;
     if (curve != mk.curve || (curve && seq != mk.seq)) {
         if (curve)
-            mk_curve(curve, mk.w);
+            gm_curve(mk_gm(curve), mk.w);
         rc = drv_isp_grain_mask(MASK_KEY, curve ? mk.w : 0);
         if (!rc) {
             if (curve != mk.curve)
@@ -579,6 +587,13 @@ static void mk_publish(void)
 #endif
     }
     ch = isp_mono() ? 0 : lv == LV_CHROMA ? mk.chroma_test : mk.chroma;
+    /* the engine's grain is in Y alone (R32): the lens's stills go without the colour grain, said once */
+    if ((gl.lens && ch) != mk.lchroma) {
+        mk.lchroma = gl.lens && ch;
+        if (mk.lchroma)
+            log_printf(OMK_LOG_INFO, "grain: the lens's stills get no colour grain (chroma %u): the engine's grain is in Y "
+                       "alone", ch);
+    }
     if (!mk.given || route != mk.route || ch != mk.ch || tag != mk.tag) {
 #ifdef OMK_DEBUG
         u32 freed, live;

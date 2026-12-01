@@ -282,6 +282,8 @@ enum { OE_NONE, OE_WAIT, OE_NOBUF, OE_SLOT, OE_ADDR, OE_MAP, OE_WIN, OE_BUDGET, 
  * LJ_*), SERVICE (not posted: the service's code), OUTCOME (the driver's outcome DRV_DSP_* in the detail's low byte, the
  * firmware's result above it), ABANDON (the step gave up on the worker). LS_LATE: given up, answered later (counted,
  * taken as answered). The job of a failure: ls_kind, ls_job */
+/* Why the lens's grain was left out of a still (op_rec_t's ls_gwhy): its texture gone, or lensjob.h's LJ_T_* + LG_TEX */
+enum { LG_POSTED, LG_NOROW, LG_TEX };
 enum { LS_NONE, LS_DONE, LS_NOPROG, LS_NOWORK, LS_PENDING, LS_PARAMS, LS_SERVICE, LS_OUTCOME, LS_ABANDON, LS_LATE,
        LS_SHAPE, LS_TABLES, LS_N };
 #define LENS_DRAIN_MS 3000                  /* L1 given up: its answer waited for this long more (it writes the layer) */
@@ -378,6 +380,12 @@ typedef struct {
     u32 ls_wait;                            /* our whole wait for the engine, us */
     u32 ls_tab_us;                          /* the set's tables made for this job (0 - they were there), us */
     u32 ls_look;                            /* the tables' tone: 1 - the look's, 0 - sRGB */
+    u32 ls_gwhy;                            /* the grain's group left out: LG_* (0 - posted, or no grain wanted) */
+#ifdef OMK_DEBUG
+    u32 ls_gtex[6];                         /* the grain texture read (lj_tex): its first row, the row on the picture's
+                                               row 0, format | chroma << 16, width | height << 16, its centre x | y << 16,
+                                               gain | mean << 16 (0 - none read) */
+#endif
     u32 kb_all, kb_done;                    /* the kernel's jobs: all, answered */
     u32 late, drained;                      /* requests given up and answered later; ms waited for them */
 #ifdef OMK_DEBUG
@@ -463,6 +471,10 @@ typedef struct {
     u32 ltone_look[2];                      /* ... 1 - the look's curve, 0 - sRGB */
     u32 ltone_gen;
     u32 ltab_gen, ltab_look;                /* the worker's: the tone's ltone_gen the tables' block is made with; its kind */
+    /* The lens's grain weight (core: drv_optics_lens_mask), two copies as the tone's (lmask_gen 0 - none given: flat) */
+    u16 lmask[2][LT_TONE];
+    u32 lmask_gen;
+    u32 ltab_mgen;                          /* the worker's: the weight's lmask_gen the tables' block is made with */
 #ifdef OMK_DEBUG
     drv_optics_dsp_cfg dsp;                 /* the probe of the image engine (core: drv_optics_dsp; mode 0 - none) */
     dp_state_t dps;                         /* ... its state: the worker's alone */
@@ -578,6 +590,8 @@ u32 drv_fw_win_map(u32 bus, u32 flags);     /* thunks.s: 0x60411572, the window'
 u32 drv_fw_win_unmap(u32 win);              /* thunks.s: 0x604116a1, 0 - not released */
 void drv_fw_cache_flush(void);              /* thunks.s: 0x60069fbf, this CPU's cache written back and dropped */
 u32 drv_grain_shot(u32 h);                  /* graindrv.c: the shot of our job h, 0 - none */
+int drv_grain_texture(u32 h, lj_tex *d);    /* graindrv.c: the texture of our job h for the lens's grain: 0, -1 none,
+                                               -2 its route not the lens's grain */
 u32 drv_fw_sf_down(u8 *h);                  /* thunks.s: 0x603937f8, the reduction 0x400 -> the slot of 0x1060 (u16) */
 u32 drv_fw_xfer(u8 *h, u32 slot, u32 cb, u32 *dep);    /* thunks.s: 0x6038c50f, the pass to the outputs -> 0 or a code */
 void drv_tramp_optics_final(void);          /* thunks.s: our last step (403), d0 drv_optics_final's */
@@ -2129,9 +2143,30 @@ static u32 op_lens_tone(volatile op_t *o, lt_tone *t, u32 *look)
     return k < 4 ? 0 : ~0u;
 }
 
+/* The worker: the lens's grain weight in force into n (drv_optics_lens_mask's copy, else flat: 0 returned and n not
+ * used) and its lmask_gen, as op_lens_tone reads the tone; after the fourth try ~0 and flat */
+static u32 op_lens_mask(volatile op_t *o, u16 *n, const u16 **use)
+{
+    u32 g, k;
+
+    *use = 0;
+    for (k = 0; k < 4; k++) {
+        g = o->lmask_gen;
+        if (!g)
+            return 0;
+        mem_copy(n, (const void *)o->lmask[g & 1], sizeof(o->lmask[0]));
+        if (o->lmask_gen == g) {
+            *use = n;
+            return g;
+        }
+    }
+    return ~0u;
+}
+
 /* The tables' block and the preset words for set s (lenstab.h) with the tone t: every group's recipe that is made. LT_OK,
  * or why not. Only while no request is pending: a request given up may read the block */
-static int op_lens_tables(volatile op_t *o, const volatile drv_lens_set *s, const lt_tone *t, u32 *shift)
+static int op_lens_tables(volatile op_t *o, const volatile drv_lens_set *s, const lt_tone *t, const u16 *gmask,
+                          u32 *shift)
 {
     s32 sl[LT_TONE];
     lt_rec rec;
@@ -2141,7 +2176,7 @@ static int op_lens_tables(volatile op_t *o, const volatile drv_lens_set *s, cons
     for (k = 0; k < LJ_KINDS && !e; k++)
         if (o->lp.g[k].cont && o->lp.g[k].recipe)
             e = lt_apply((volatile u16 *)(uptr)o->lp.tables, o->lp.tables_vectors, (const volatile u8 *)(uptr)o->lp.g[k].cont,
-                         (const volatile u8 *)(uptr)s->rec, &rec, t, (volatile u32 *)(uptr)o->lp.preset +
+                         (const volatile u8 *)(uptr)s->rec, &rec, t, gmask, (volatile u32 *)(uptr)o->lp.preset +
                          o->lp.g[k].preset_at, o->lp.g[k].info.presets);
     return e ? e : lt_slopes(t->enc, sl, shift);
 }
@@ -2181,9 +2216,11 @@ static u32 op_lens(volatile op_t *o, volatile op_rec_t *r)
     const volatile drv_lens_set *s = &o->lset[r->lens - 1];
     lj_job j;
     lt_tone tone;
-    u32 kind, st, t, shift = 0, gen, look = 0;
+    u32 kind, st, t, shift = 0, gen, mgen, look = 0, grain = 0, row0 = 0, d;
+    u16 mask[LT_TONE];
+    const u16 *gmask;
+    lj_tex tx;
     int e;
-    u32 grain = o->lp.g[LJ_GRAIN].cont && (r->l_grain & 0xffff);
 
     /* the checks: all before the first job */
     if (r->lens > DRV_LENS_SETS || !s->rec || !o->lp.g[LJ_CELLS].cont || !o->lp.g[LJ_LAYER].cont || !o->lp.par)
@@ -2205,25 +2242,51 @@ static u32 op_lens(volatile op_t *o, volatile op_rec_t *r)
     j.work_bytes = r->w_len;
     j.tables = o->lp.tables;
     j.flags = op_lens_flags(o, r);
-    j.grain = r->l_grain;
-    j.texture = 0;                          /* the grain texture's buffer on the step: not known yet (R22) */
+    /* the grain (R22): the texture the firmware built for the job, when its route left the grain to the lens (graindrv.c);
+     * not fit for the program - the still has the lens without grain (a warning) */
+    if (o->lp.g[LJ_GRAIN].cont) {
+        e = drv_grain_texture(r->h, &tx);
+        if (!e) {
+            d = lj_texture(&tx, &j.frame, &row0);
+#ifdef OMK_DEBUG
+            r->ls_gtex[0] = tx.bus;
+            r->ls_gtex[1] = row0;
+            r->ls_gtex[2] = (tx.format & 0xffff) | tx.chroma << 16;
+            r->ls_gtex[3] = (tx.w & 0xffff) | tx.h << 16;
+            r->ls_gtex[4] = (tx.cx & 0xffff) | tx.cy << 16;
+            r->ls_gtex[5] = (tx.gain & 0xffff) | tx.mean << 16;
+#endif
+            if (d == LJ_T_OK) {
+                grain = 1;
+                j.grain = tx.gain | (r->l_grain & 0xff0000);   /* the job's gain; the strength for the head */
+                j.texture = row0;
+                j.mean = tx.mean;
+            } else {
+                r->ls_gwhy = LG_TEX + d;
+            }
+        } else if (e == -1 && (r->l_grain & 0xffff)) {
+            r->ls_gwhy = LG_NOROW;           /* the job's row and record gone: never seen */
+        }
+    }
     j.rec = (const volatile u8 *)(uptr)s->rec;
     j.rec_bytes = s->rec_bytes;
     r->kb_all = o->lp.g[LJ_KERNEL].cont ? o->lp.g[LJ_KERNEL].info.jobs : 0;
     for (kind = 0; kind < LJ_KINDS; kind++)
         if (o->lp.g[kind].cont && (kind != LJ_GRAIN || grain) && !lj_fits((const lc_info *)&o->lp.g[kind].info, &j))
             return op_lens_fail(r, kind, 0, LS_SHAPE, kind);
-    if (o->ltab_set != r->lens || o->ltab_gen != o->ltone_gen) {   /* the set's tables with the look's tone: made once,
-                                                                       kept while the set and the tone stay the same */
+    if (o->ltab_set != r->lens || o->ltab_gen != o->ltone_gen || o->ltab_mgen != o->lmask_gen) {
+        /* the set's tables with the look's tone and the grain's weight: made once, kept while they stay the same */
         t = drv_ticks();
         o->ltab_set = 0;
         gen = op_lens_tone(o, &tone, &look);
-        e = op_lens_tables(o, s, &tone, &shift);
+        mgen = op_lens_mask(o, mask, &gmask);
+        e = op_lens_tables(o, s, &tone, gmask, &shift);
         r->ls_tab_us = drv_ticks_since(t) | 1;
         if (e)
             return op_lens_fail(r, LJ_CELLS, 0, LS_TABLES, (u32)e);
         o->ltone_shift = shift;
         o->ltab_gen = gen;
+        o->ltab_mgen = mgen;
         o->ltab_look = look;
         o->ltab_set = r->lens;
     }
@@ -2321,6 +2384,21 @@ void drv_optics_lens_grain(u32 gain, u32 level)
 
     if (o)
         o->lgrain = gain ? (gain & 0xffff) | (level & 0xff) << 16 : 0;
+}
+
+/* Core task: the lens's grain weight (LT_TONE nodes) into the copy not in force, then lmask_gen on (the worker's next job
+ * makes the tables' block with it) */
+void drv_optics_lens_mask(const u16 *nodes)
+{
+    volatile op_t *o = op();
+    u32 g;
+
+    if (!o || !nodes)
+        return;
+    g = o->lmask_gen + 1;
+    g += !g ? 2 : 0;                        /* past 0 (none given): the parity stays */
+    mem_copy((void *)o->lmask[g & 1], nodes, sizeof(o->lmask[0]));
+    o->lmask_gen = g;
 }
 
 /* The blend hook's part (graindrv.c's A, any CPU, after the image of a pass's blend was built): for the blend of our job's
@@ -3293,6 +3371,20 @@ static const char *op_lens_why(u32 st)
     return st < LS_N ? name[st] : "?";
 }
 
+/* Why the lens's grain was left out (LG_*) */
+static const char *op_lens_grain_why(u32 g)
+{
+    static const char *const name[LG_TEX + LJ_T_N] = {"posted", "the job's texture is gone", "?",
+                                                      "its address is 0", "its format is not 0x302",
+                                                      "its rows are not the picture's",
+                                                      "its centre is left of or above the picture's",
+                                                      "it does not cover the picture",
+                                                      "the picture's row 0 falls on it off a 64-byte boundary",
+                                                      "its gain or the tile's mean is out of range"};
+
+    return g < LG_TEX + LJ_T_N ? name[g] : "?";
+}
+
 static void op_report_lens(volatile op_t *o, volatile op_rec_t *r, u32 n)
 {
     static const char *const step[LJ_KINDS] = {"L1", "K", "grain", "L2"};
@@ -3323,6 +3415,16 @@ static void op_report_lens(volatile op_t *o, volatile op_rec_t *r, u32 n)
                "us, L2 %u us; waited %u ms, tables %u us (%s tone)%s", n, name, r->ls_us[LJ_CELLS], r->kb_done,
                r->ls_us[LJ_KERNEL], r->ls_us[LJ_GRAIN], r->ls_us[LJ_LAYER], r->ls_wait / 1000, r->ls_tab_us,
                r->ls_look ? "the look's" : "sRGB", r->late ? " (requests answered late)" : "");
+    if (r->ls_gwhy)
+        log_printf(OMK_LOG_WARN, "optics: job %u: grain: no texture for the DSP: %s; the picture has the lens without "
+                   "grain", n, op_lens_grain_why(r->ls_gwhy));
+#ifdef OMK_DEBUG
+    if (r->ls_gtex[0])
+        log_printf(OMK_LOG_INFO, "optics: job %u: grain texture at %08x (the picture's row 0 on %08x), format %x, %ux%u, "
+                   "centre %u %u, gain %u, mean %u, chroma %u", n, r->ls_gtex[0], r->ls_gtex[1], r->ls_gtex[2] & 0xffff,
+                   r->ls_gtex[3] & 0xffff, r->ls_gtex[3] >> 16, r->ls_gtex[4] & 0xffff, r->ls_gtex[4] >> 16,
+                   r->ls_gtex[5] & 0xffff, r->ls_gtex[5] >> 16, r->ls_gtex[2] >> 16);
+#endif
     if (r->str & 0xffff)
         log_printf(OMK_LOG_INFO, "optics: job %u: Bloom %u, Halation %u not made: the layer is the lens's", n, r->str & 0xff,
                    r->str >> 8 & 0xff);
