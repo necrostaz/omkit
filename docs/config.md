@@ -114,8 +114,8 @@ takes the grain service at power-on - for FILMLOOK, when its grain is on and `OM
 
 | Key | Type | Default | Range | Effect |
 |---|---|---|---|---|
-| `mask` | text | `film` | `film`, `flat`, `off` | how the grain's strength follows the tone of the picture: `film` - weaker in the shadows and highlights, as on film (about half of the mid-tone grain in the deep shadows, a little more in the highlights); `flat` - the same in every tone; `off` - the same in every tone by an older route of the camera, the fallback if `film` or `flat` give trouble. An unknown value: `film`, with a warning |
-| `chroma` | number | `0` | 0..1024 | colour grain: noise in the colour of colour presets, weighted like the grain. 0 - none. Never on a black-and-white preset (the rule: [formats/isp.md](formats/isp.md#51-black-and-white-blocks)). At 100 the colour deviation is about 4 levels. There is no menu item for it |
+| `mask` | text | `film` | `film`, `flat`, `off` | how the grain's strength follows the tone of the picture: `film` - weaker in the shadows and highlights, as on film (about half of the mid-tone grain in the deep shadows, a little more in the highlights); `flat` - the same in every tone; `off` - the same in every tone by an older route of the camera, the fallback if `film` or `flat` give trouble (stills by that route have no optics layer and no lens). An unknown value: `film`, with a warning |
+| `chroma` | number | `0` | 0..1024 | colour grain: noise in the colour of colour presets, weighted like the grain. 0 - none. Never on a black-and-white preset (the rule: [formats/isp.md](formats/isp.md#51-black-and-white-blocks)). At 100 the colour deviation is about 4 levels. Not on the stills with a lens whose grain comes from `LENSG.DSP` (section 6.1): that grain is in Y alone (the log says so once: `grain: the lens's stills get no colour grain (chroma N)`). There is no menu item for it |
 
 The keys below are **diagnostics, debug build only**, not in the sample (a release build takes `film` for `mask =
 step` or `list`, with a warning, and does not read the others):
@@ -198,7 +198,7 @@ and Halation are not made on a still with a lens: the layer is the lens's.
 | `OMKIT\LENS\MONOCLE.LNS`, `KOLOSOV.LNS` | a type's lens table: its variants' records, one f-number at one layer width each; a type is offered when its table is there and passes the checks |
 | `OMKIT\DSP\LENSC.DSP`, `LENSL.DSP` | the image engine's programs of the layer: the cells and the layer itself. Without either no still gets the lens |
 | `OMKIT\DSP\LENSK.DSP` | the kernel's programs: without them the layer alone |
-| `OMKIT\DSP\LENSG.DSP` | the grain's programs: with them the stills with a lens take their grain from them, after the kernel (the camera's own grain would be softened by the kernel); without them the camera's own grain stays |
+| `OMKIT\DSP\LENSG.DSP` | the grain's programs: with them the stills with a lens take their grain from them, after the kernel (the camera's own grain would be softened by the kernel) - the same tile, strength and texture, weighted by the same `[grain] mask` curve, in Y alone (no colour grain); without them the camera's own grain stays |
 
 Each `.DSP` file of the lens is a container of the image engine's programs and of their jobs in order
 ([formats/dsp.md](formats/dsp.md)), built for one picture size (5184 x 3888) and one layer width (1296). `core` reads
@@ -225,7 +225,8 @@ begun, the picture is changed in place: its jobs go on to the end, and a failure
 without the layer, with a warning in the log. Each still with a lens gets one line: `optics: job N: lens monocle f/7: L1
 T us, kernel J jobs T us, grain T us, L2 T us; waited T ms, tables T us (the look's tone)` (`tables 0 us`: the
 variant's tables were there; `sRGB tone` in place of `the look's tone` when the sRGB curve was taken), or `optics: job N:
-lens ... NOT made at STEP JOB (job K): REASON`.
+lens ... NOT made at STEP JOB (job K): REASON`. A still whose grain texture does not fit the grain's programs (or is
+missing) gets the lens without grain and the warning `optics: job N: grain: no texture for the DSP: REASON`.
 
 ## 7. `[debug]` (debug build only)
 

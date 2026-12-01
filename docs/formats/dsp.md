@@ -90,8 +90,10 @@ argument. The template's word is the value's base, offset or index:
 | 5 | the u16 of the variant's lens record at the template's byte |
 | 6 | a value of the tone: argument 0 - the inverse table's slope shift |
 | 7 | the preset word number (the template's word) of the container's recipe (section 4) |
+| 8 | the look's grain (the grain's jobs): argument 0 - the bus address of the grain texture's row that falls on the picture's row 0, + the template's word; 1 - the tile's gain (1..2047); 2 - 4 x the tile's mean (0..63) |
 
-Words without a fixup are taken as they are.
+Words without a fixup are taken as they are. A job of fixup 8 without a texture (or of another group) gets the
+picture's row 0 in place of the texture's, the gain 0 and the mean 0: such a program writes the picture back as it was.
 
 ## 4. The tables' block and the recipe
 
@@ -113,6 +115,7 @@ vectors; u16 extra (kind 7: the band's first row); u32 the data's offset (kind 1
 | 5 | 12 a ribbon | the lateral colour along the rows of a channel: 6 vectors of source places, 6 of shares (Q16), a ribbon of 192 points; a preset word a ribbon: its window's start |
 | 6 | 6 | the kernel's blurred share and the share of the picture it keeps, by h²: nodes, differences, their signs |
 | 7 | rows / 16 | the lateral colour along the columns of a band: the shares of its rows; preset words: the first row's source, then the rows' steps (0..2), a byte each |
+| 8 | 4 | the grain's weight by the picture's Y: `core`'s mask curve (`[grain] mask`: `film` or `flat`) at Y 0, 8, .. 248 and 255, 0..1023, nodes and differences as kind 2. The tile's gain is not in it: the program multiplies the nodes by it |
 
 A section of kind 5 makes `vectors / 12` preset words, one of kind 7 `1 + 4 x vectors`, the others none. The record's
 fields (the lateral colour `k` in Q24, the halo's sums, the loss, the blurred share) are those of the lens table
@@ -132,12 +135,20 @@ read them) and the fixups applied:
 | 8..9 | the work area: bus address, bytes |
 | 10, 11 | the picture's rows << 16; 1 << 16 |
 | 12 | flags: bit 0 - the colour tables in force are black and white; bits 8..15 - the look's white; bits 16..21 - the bytes of Y, Cb, Cr in a layer word |
-| 13, 14 | the grain: gain \| strength << 16, the texture's bus address (the grain's group only) |
+| 13, 14 | the grain: gain \| strength << 16, the bus address of the texture's row on the picture's row 0 (the grain's group only) |
 | 15 | the record's bytes |
 | 16 | the tables' block's bus address |
 | 17 | 0x80 \| the template's words past the head << 16 |
 | 18 | the job's number \| the container's jobs << 16 |
-| 19..31 | 0 |
+| 19 | the grain: the tile's mean (the grain's group only) |
+| 20..31 | 0 |
 
 The jobs run one request at a time in the container's order, the containers in the order of the groups: the cells, the
 kernel, the grain, the layer.
+
+**The grain's texture.** The grain's jobs read the texture the camera builds for the still's grain (2 bytes a pixel:
+the tile's value 0..63 in the first byte, the second byte not read; the tile repeated over the whole texture). Before the
+first request `core` takes its description from the camera and checks it against the picture: the format, its row
+bytes the picture's, its centre at or right of and below the picture's and the picture inside it, the texture's row
+that falls on the picture's row 0 at a multiple of 64 bytes, the gain 1..2047 and the mean 0..63. A texture that fails
+leaves the grain's group out: the still gets the lens without grain, with a warning in the log.
