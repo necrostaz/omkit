@@ -107,9 +107,9 @@ vectors; u16 extra (kind 7: the band's first row); u32 the data's offset (kind 1
 | Kind | Vectors | Made from |
 |---|---|---|
 | 1 | any | the container's data, copied |
-| 2 | 4 | the tone: linear light of the codes 0, 8, .. 256 (Q12), nodes and differences |
+| 2 | 4 | the tone: linear light of the codes 0, 8, .. 256 (Q12), nodes and differences - the look's curve (the gamma and the tone curve of its colour tables in force), the sRGB curve when they give none ([config.md](../config.md) section 6.1) |
 | 3 | 2 | the record's loss of light by h², nodes and differences |
-| 4 | 11 | the tone's inverse (linear light to code) for a binary search: thresholds, nodes, codes, slopes |
+| 4 | 11 | the tone's inverse (linear light to code) for a binary search: thresholds, nodes, codes (the rising hull of the curve), slopes (never negative; their shift at most 15) |
 | 5 | 12 a ribbon | the lateral colour along the rows of a channel: 6 vectors of source places, 6 of shares (Q16), a ribbon of 192 points; a preset word a ribbon: its window's start |
 | 6 | 6 | the kernel's blurred share and the share of the picture it keeps, by h²: nodes, differences, their signs |
 | 7 | rows / 16 | the lateral colour along the columns of a band: the shares of its rows; preset words: the first row's source, then the rows' steps (0..2), a byte each |

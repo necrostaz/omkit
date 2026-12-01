@@ -205,14 +205,27 @@ Each `.DSP` file of the lens is a container of the image engine's programs and o
 and checks the containers at start (their CRC, their jobs, the programs' heads, the same picture as the cells', the
 variants' records against what the programs read of them); a container that fails is not used, with a warning that names
 it. The tables the programs read (the tone, the record's tables, the lateral colour of the lens) are made from the
-variant's record when a still first gets that variant, and kept while it stays chosen.
+variant's record and the look's tone when a still first gets that variant, and kept while the variant and the look's
+tables stay the same.
+
+**The tone.** The programs work in linear light: they turn the picture's codes into light and back with the look's own
+curve - the curve of its colour tables in force (the gamma and the tone curve of the `.isp` block, [formats/isp.md](formats/isp.md)
+section 5), the same curve `core` reads the look's white from. So a look whose white ends below 255 has its white as full
+light, and a look with lifted blacks its black as no light. A small fall of the curve (a code or so, as fitted curves
+have here and there) is taken flat. The sRGB curve takes its place when the tables in force set no gamma and tone (the
+camera's own picture modes), and, with a warning, when the curve is not a tone: it falls by more than 16 codes below
+what it reached (a solarising look), or its white is below 160 or its black not below half the white. At every change
+of the look's tables (a preset, an edit of its curve) `core` logs what it took: `lens: the look's tone for its tables:
+white W, black B`, `lens: the tables in force set no gamma and tone: the lens's tables take the sRGB tone` or a warning
+`lens: the look's curve ... not a tone: the lens's tables take the sRGB tone`.
 
 Every check (the files, the memory, the service, the still's planes against the containers, the tables, the job's
 buffers) comes before the first request; a refusal there leaves the picture as without the lens. Once the kernel has
 begun, the picture is changed in place: its jobs go on to the end, and a failure then leaves the picture as it is,
 without the layer, with a warning in the log. Each still with a lens gets one line: `optics: job N: lens monocle f/7: L1
-T us, kernel J jobs T us, grain T us, L2 T us; waited T ms, tables T us` (`tables 0 us`: the variant's tables were
-there), or `optics: job N: lens ... NOT made at STEP JOB (job K): REASON`.
+T us, kernel J jobs T us, grain T us, L2 T us; waited T ms, tables T us (the look's tone)` (`tables 0 us`: the
+variant's tables were there; `sRGB tone` in place of `the look's tone` when the sRGB curve was taken), or `optics: job N:
+lens ... NOT made at STEP JOB (job K): REASON`.
 
 ## 7. `[debug]` (debug build only)
 
