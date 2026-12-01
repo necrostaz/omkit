@@ -52,6 +52,20 @@ DEBUG_NAMES = {
 DEBUG_OBJECTS = ("taskdump.o", "dring.o", "debug.o", "shoot.o", "handsfree.o")
 
 
+CORE_HEAD = 16                          # CORE.BIN: its head (magic, size, CRC, version), then the image at .text
+
+
+def image_pointer(data: bytes, at: int, base: int | None) -> bool:
+    """A match at `at` whose last byte begins an aligned word of the image that is an address inside the image: the low
+    bytes of a pointer to the image's own data after zero bytes (a table of descriptors), not a register's address.
+    base - the image's address (.text in the map), None - not known: every match counts"""
+    k = at + 3
+    if base is None or at % 4 == 0 or (k - CORE_HEAD) % 4 or k + 4 > len(data):
+        return False
+    (word,) = struct.unpack_from("<I", data, k)
+    return base <= word < base + len(data) - CORE_HEAD
+
+
 def map_symbols(text: str) -> set[str]:
     """The names the linker's map places at an address (lines "   0x6345a010   _name")"""
     return {m.group(1).lstrip("_") for m in re.finditer(r"^\s+0x[0-9a-f]+\s+(_?[A-Za-z]\w*)$", text, re.M)}
@@ -66,12 +80,16 @@ def check_core(data: bytes, kind: str | None, map_text: str | None) -> tuple[str
     if kind and found != kind:
         faults.append(f"the image is a {found} build, {kind} expected")
     symbols = map_symbols(map_text) if map_text is not None else None
+    text_at = re.search(r"^\.text\s+0x([0-9a-f]+)", map_text, re.M) if map_text is not None else None
+    base = int(text_at.group(1), 16) if text_at else None
     if found == "release":
         for t in DEBUG_TEXTS:
             if t in data:
                 faults.append(f"text of the debug build: {t.decode()!r}")
         for word, name in DEBUG_WORDS.items():
-            if struct.pack("<I", word) in data:
+            pat = struct.pack("<I", word)
+            at = [m.start() for m in re.finditer(re.escape(pat), data)]
+            if any(not image_pointer(data, i, base) for i in at):
                 faults.append(f"the word {word:#010x} ({name}) is in the image")
         if symbols is not None:
             bad = sorted(s for s in symbols if s in DEBUG_NAMES or s.startswith(DEBUG_PREFIXES))
