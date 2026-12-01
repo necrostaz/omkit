@@ -199,6 +199,8 @@ case as below.
 | `grain` | `on` | switch | `off` - no grain item and no grain. The grain also needs `enable_edits = on` |
 | `grain_tile` | empty | a tile's file name, with or without `.GRN` (`CLASS400`) | the tile of a preset not edited yet. Empty, or a tile that is not there (a warning): the first tile by file name |
 | `optics` | `on` | switch | `off` - no Bloom and Halation rows. The rows also need `enable_edits = on`, core API 20 and `[optics] layer = on` ([optics.md](optics.md#1-turning-them-on)) |
+| `lens` | `on` | switch | `off` - no lens on the presets. The lens also needs core API 21 and the lens tables and programs on the card ([../../config.md](../../config.md#61-the-lens)) |
+| `lens_default` | empty | a type and its variant 1..4 (`monocle,3`) | the lens of a preset not edited. Empty, or a type core does not have (a warning): Off |
 | `exif` | `off` | switch | `on` - write the preset, its edits and its matrix into the JPEG's UserComment (section 7). For checking a preset on the computer |
 
 Two more keys are read by `core` for every module (`memory`, `event_<event>`): [../../config.md](../../config.md#8-keys-core-reads-in-every-modules-section).
@@ -241,7 +243,7 @@ everything the module keeps, delete `FILMLOOK.STA` and `FILMLOOK.STB` from `OMKI
 With `exif = on` every JPEG taken with the look carries a text in its EXIF UserComment (at most 117 characters):
 
 ```
-FILMLOOK <file> CRC <crc> [E [t=<shadows>,<mid>,<highlights>] [g=<tile>,<strength>] [o=<bloom>,<halation>]] [F <matrix>] '<profile name>'
+FILMLOOK <file> CRC <crc> [E [t=<shadows>,<mid>,<highlights>] [g=<tile>,<strength>] [o=<bloom>,<halation>]] [L=<lens>,<variant>] [F <matrix>] '<profile name>'
 ```
 
 | Part | Meaning |
@@ -249,6 +251,7 @@ FILMLOOK <file> CRC <crc> [E [t=<shadows>,<mid>,<highlights>] [g=<tile>,<strengt
 | `<file>` | the preset's file name; spaces in it are written as `_` |
 | `CRC <crc>` | the CRC-32 of the whole file, 8 hex digits: tells which version of the file it was |
 | `E ...` | present only when the preset is edited: `t=` the tone curve's points -7..7, `g=` the grain tile (file name without `.GRN`) and strength 1 Low, 2 Med, 3 High, `o=` the Bloom and Halation strengths 0..5 (when either is not 0) |
+| `L=<lens>,<variant>` | the preset's lens type and variant 1..4, when not Off (edited or `lens_default`) |
 | `F <matrix>` | the preset's colour matrix, 9 numbers in three groups (rows), 128 = 1.0 |
 | `'<profile name>'` | the name in the file's header |
 

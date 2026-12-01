@@ -2,7 +2,7 @@
 
 Everything a module can use: the headers in `src/sdk/include`, the small C library in `src/sdk/lib`, and the build tools.
 The code is the reference: `src/sdk/include/omk_api.h` (the table), `src/core/api.c` (what each slot is bound to) and the
-`core` sources behind them. This page describes API level **20** (`core` 1.46). Rules for modules: [modules.md](modules.md).
+`core` sources behind them. This page describes API level **21** (`core` 1.46 and the lens). Rules for modules: [modules.md](modules.md).
 
 ## 1. Headers
 
@@ -62,8 +62,8 @@ keep working data that only the module touches in static variables).
 - The table **only grows**: new functions are added at the end, existing slots keep their place and meaning. A function
   that is removed keeps its slot and returns a failure (`overlay_removed`).
 - The build stores the SDK's `OMK_API_VERSION` in the `.OMM` header. `core` refuses to load a module whose level is
-  newer than its own (`needs a newer core API`). A module built with this SDK (level 20) therefore runs only on a `core`
-  with level 20 or later (`core` 1.46 and later); the bundled modules of a release are built so.
+  newer than its own (`needs a newer core API`). A module built with this SDK (level 21) therefore runs only on a `core`
+  with level 21 or later (`core` with the lens); the bundled modules of a release are built so.
 - A module checks in `module_init` that the table is big enough for what it uses, and checks `api->version` before
   calling a function of a later level. The modules in this tree start with
   `if (a->version < OMK_API_VERSION || a->size < sizeof(*a)) return 1;`.
@@ -263,6 +263,7 @@ Editor groups (`omk_look_edits.groups` and `.edited` are bit masks `1 << OMK_EDI
 | `OMK_EDIT_VIVID` 1 | 16 | index 0..11, a hue sector; value -5..5, a shift of 0.05 per step from the entry's own saturation |
 | `OMK_EDIT_LEVEL` 2 | 16 | index 0 the filter 0..8 (0 - the entry's own), index 1 the level 1..3 |
 | `OMK_EDIT_GRAIN` 3 | 17 | index 0 the grain tile (its number in `grain_list`), index 1 the strength 0..3 (Off, Low, Med, High) |
+| `OMK_EDIT_LENS` 5 | 21 | the lens item (section 4.13a): index 0 the type, index 1 the variant 0..4 |
 | `OMK_EDIT_OPTICS` 4 | 20 | the Bloom and Halation rows after the grain item (the bit in `groups`: the rows are shown); index `OMK_OPTICS_BLOOM` 0 or `OMK_OPTICS_HALATION` 1, value the strength 0..5; a long OK on a row - value 0 |
 
 `omk_look_edits` also carries what is drawn: `entry` (the entry these values belong to; if the UI has moved on they are
@@ -293,6 +294,22 @@ place, drawn with `tools/dial_label.py`, a shorter word where one does not fit:
 | `int look_grain(omk_mod *m, u32 entry, s32 tile, u32 level)` | 17 | the tile (-1 none) and strength 0..3 of entry `entry`, the one the UI shows: the grain item shows them and the stills of the look get them while the strength is not Off. `core` loads a new tile from the card after a short pause; a still taken before it is ready has no grain. 0; -1 - not the owner or bad; -2 - no grain service |
 
 `[grain]` in `OMKIT.INI` (`mask`, `chroma`) sets how the grain is applied; it is the user's setting, not the module's.
+
+### 4.13a. Lens (the look's owner)
+
+`core` owns the lens types and their tables (`OMKIT\LENS\*.LNS`) and makes the lens on the look's stills with the
+camera's image engine ([config.md section 6.1](config.md#61-the-lens)). A type has Off and `OMK_LENS_VARIANTS` (4)
+variants; the owner chooses a type and a variant per entry.
+
+| Function | L | Meaning |
+|---|---|---|
+| `u32 lens_list(omk_mod *m, char (*names)[OMK_LENS_NAME], u32 max)` | 21 | the types' names (lower case, e.g. `monocle`, `kolosov`) in order - a type's number is its index here; returns how many (at most `OMK_LENS_TYPES` 8). The first call, **init only**, takes the service. 0 - no types: the optics layer off, `[optics] lens = off`, no lens tables, or no image engine service (the log says why) |
+| `int look_lens(omk_mod *m, u32 entry, u32 type, u32 variant)` | 21 | the type and the variant 0..4 (0 - Off) of entry `entry`, the one the UI shows; `core` keeps the last one given as the chosen entry's for the look's stills. 0; -1 - not the owner or bad; -2 - no lens service |
+
+The lens item's events are `OMK_EDIT_LENS` 5: index 0 - the type (its number in `lens_list`; the rear dial), index 1 -
+the variant 0..4 (the front dial; a long OK on the item: 0). The bit `1 << OMK_EDIT_LENS` in `look_edits`' groups
+shows the item where the platform has it (the first platform does not draw it yet: no event comes, the choice is the
+module's own - FILMLOOK's `lens_default`).
 
 ### 4.14. ISP colour tables (one owner)
 

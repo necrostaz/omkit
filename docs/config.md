@@ -69,7 +69,7 @@ was:
 | `fw_heap_limit` | size | `256K` in the sample, none without it | | the most the modules may take from the firmware heap. Not a size: a warning, and `fw_heap` stays off |
 | `core_events` | switch | `on` | | **debug build only** (a release build always waits on the event flag). How the `core` task waits between its passes: `on` - on an event flag that the power-off and sleep hooks set, so it reacts at once; `off` - a plain 250 ms sleep. A diagnostic switch |
 | `power_rescue` | switch | `on` | | **debug build only** (a release build keeps card writes off while the lever is off and does nothing else). Not in the sample. When the power lever is off but the camera does not switch off because it is stuck in a half-press or a transition (the shutter released, nothing being written, 8 s), `core` saves the log and the stores once and asks the firmware for its own power-off with a restart; the camera then starts with the lever off and switches off. If that power-off does not begin, the watchdog resets the camera. `off` - the camera stays on until the battery is taken out. Whatever this key, `core` writes nothing to the card while the lever is off and the camera still runs |
-| `dsp_service` | switch | `on` | | **debug build only**. Not in the sample. The image engine service of core (programs of our own on the camera's image engine, for development): at start it prepares its mailbox and its safe program; it changes nothing in the firmware until a program is posted. `off` - not started |
+| `dsp_service` | switch | `on` | | Not in the sample. The image engine service of core: programs of our own on the camera's image engine (the lens of the optics layer, section 6). It is started by the lens when lens tables are on the card (a debug build: at every start); it prepares its mailbox and its safe program and changes nothing in the firmware until a program is posted. `off` - not started: no lens |
 
 The `[core]` keys below are **diagnostics, debug build only**, not in the sample:
 
@@ -165,6 +165,7 @@ to change it: [modules/filmlook/optics.md section 6](modules/filmlook/optics.md#
 | `day_bloom`, `day_halation` | number | `100`, `100` | 0..100 | percent of the gains on a day scene (100 - the same by day and by night) |
 | `white` | text | `auto` | `auto`, `table`, `layer`, `off`, 160..255 | the look's white, the scale of the codes: `auto` - the code the look's tables give a blown pixel, else found in the picture; `off` - the codes as they are |
 | `jobs` | text | `first` | `first`, `both` | of a RAW+JPEG press: `first` - only the JPEG gets the layer; `both` - the preview in the ORF too |
+| `lens` | switch | `on` | | the lens of the look's stills (section 6.1); `off` - no lens types for the look module, nothing of the lens is read |
 
 A number out of range is taken at the nearest end, with the warning `optics: KEY = N out of LO..HI, D taken`. Each
 still of the look with a strength above 0 gets one line in the log: `optics: job N: Bloom B, Halation H, white W, day
@@ -179,7 +180,32 @@ reports them once: `config: [optics]: N keys are not a release build's and are n
 | `bloom`, `halation` | - | 0..5: a test's strengths in place of the preset's rows |
 | `schedule`, sections `[optics.A]`..`[optics.F]` | - | a list of test stages and sets of the keys above, one a press |
 | `probe`, `bisect`, `bisect_from`, `run`, `worker_test`, `bench` | - | the probe of the pipeline's step, its bisection over power-ons, a test of the worker task, a CPU bench in every job. With `probe` above 0 and no `layer` key the layer is off |
+| `lens_layer` | `1296` | the lens's layer width: `1296` or `648` (the lens tables' records are by it) |
+| `lens_band` | `389` | rows of a band of the lens's kernel (16..3888): one request of the image engine a band |
+| `lens_kernel`, `lens_grain` | `on` | `off` - the kernel's or the grain's program not used even when on the card |
 | `dsp_probe`, `dsp_rows`, `dsp_y` | `0`, `16`, `middle` | the image engine on a still's picture (development of the image engine service, `[core] dsp_service`): in every still of the look a band of `dsp_rows` rows (1..256; `copy`: 1..64) from row `dsp_y` is added up by the CPU and by the engine's program `OMKIT\DSP\K4F.DSP`, one request a still, before the layer. `copy` - the engine reads a copy of the band in core's memory, `frame` - the picture itself. The still's log gets `optics: dsp probe: ... match` or `MISMATCH` with both sums; also with `layer = off` |
+
+### 6.1. The lens
+
+A lens type (`monocle`, `kolosov`; more to come) and one of its variants (four looks besides Off) on the stills of the
+film look, chosen per preset by the look module (FILMLOOK: `lens`, `lens_default`). `core` makes the lens on the camera's
+image engine, inside the still's optics step: the picture's cells into the layer, the lens's kernel on the picture band
+by band, the look's grain after the kernel, then the layer itself, which the camera's pipeline adds to the picture. It
+needs the optics layer (`layer = on`) and the files below; without them the stills are made as without the lens. Bloom
+and Halation are not made on a still with a lens: the layer is the lens's.
+
+| File | What |
+|---|---|
+| `OMKIT\LENS\MONOCLE.LNS`, `KOLOSOV.LNS` | a type's lens table: its variants' records, one f-number at one layer width each; a type is offered when its table is there and passes the checks |
+| `OMKIT\DSP\LENSC.DSP`, `LENSL.DSP` | the image engine's programs of the layer: the cells and the layer itself. Without either no still gets the lens |
+| `OMKIT\DSP\LENSK.DSP` | the kernel's program: without it the layer alone |
+| `OMKIT\DSP\LENSG.DSP` | the grain's program: with it the stills with a lens take their grain from it, after the kernel (the camera's own grain would be softened by the kernel); without it the camera's own grain stays |
+
+Every check (the files, the memory, the service, the job's buffers) comes before the first request; a refusal there
+leaves the picture as without the lens. Once the kernel has begun, the picture is changed in place: its bands go on to
+the end, and a failure then leaves the picture as it is, without the layer, with a warning in the log. Each still with a
+lens gets one line: `optics: job N: lens monocle f/7: L1 T us, kernel B bands T us, grain T us, L2 T us; waited T ms`, or
+`optics: job N: lens ... NOT made at STEP: REASON`.
 
 ## 7. `[debug]` (debug build only)
 
@@ -206,7 +232,7 @@ These are for developers and troubleshooting; the bundled modules need neither.
 
 | Section | Module | Keys |
 |---|---|---|
-| `[FILMLOOK]` | film looks in a picture mode slot | `slot`, `name`, `presets`, `scope`, `art`, `enable_edits`, `save_preset_edits`, `grain`, `grain_tile`, `optics`, `exif`: [modules/filmlook/README.md](modules/filmlook/README.md#5-settings) |
+| `[FILMLOOK]` | film looks in a picture mode slot | `slot`, `name`, `presets`, `scope`, `art`, `enable_edits`, `save_preset_edits`, `grain`, `grain_tile`, `optics`, `lens`, `lens_default`, `exif`: [modules/filmlook/README.md](modules/filmlook/README.md#5-settings) |
 | `[CREATPRF]` | colour and monochrome profiles | `mono_filters`: [modules/creatprf/README.md](modules/creatprf/README.md#4-settings) |
 | `[HELLO]` | the example module for developers | `greeting`, `hide`, `fail`: [modules/hello/README.md](modules/hello/README.md) |
 
