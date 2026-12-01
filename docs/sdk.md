@@ -308,8 +308,11 @@ variants; the owner chooses a type and a variant per entry.
 
 The lens item's events are `OMK_EDIT_LENS` 5: index 0 - the type (its number in `lens_list`; the rear dial), index 1 -
 the variant 0..4 (the front dial; a long OK on the item: 0). The bit `1 << OMK_EDIT_LENS` in `look_edits`' groups
-shows the item where the platform has it (the first platform does not draw it yet: no event comes, the choice is the
-module's own - FILMLOOK's `lens_default`).
+shows the item (the editor column's item after the grain item; [platform/om5m2/ui.md section 4.4](platform/om5m2/ui.md#44-the-film-looks-items)).
+`core` gives the platform the types at the owner's first `lens_list`; the item shows the type and variant of the entry
+the UI is at, as the owner gives them with `look_lens`. Its pictures: `OMK_LOOK_PIC_LENS` 14 (the item, 66 x 50) and
+`OMK_LOOK_PIC_LENS_TYPE` 15 (the label over the type's dial, up to 56 x 24); the variant's dial shows
+`OMK_LOOK_PIC_STRENGTH` (`OMK_LOOK_PICTURES` 16).
 
 ### 4.14. ISP colour tables (one owner)
 

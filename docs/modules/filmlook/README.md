@@ -81,6 +81,7 @@ of the preset in memory, never the file, and are kept per preset (section 6).
 |---|---|---|---|---|---|
 | Tone curve | the preset has a gamma and a tone curve (every bundled one does) | the highlights ("Hi", the right label), as in the camera's Highlight & Shadow screen | the shadows ("Sh", the left label) | both dials edit the mid tones; again - back | all three back to 0 |
 | Film grain | `grain = on` and at least one valid tile in `OMKIT\GRAIN\` | the tile ("Tile") | the strength Off, Low, Med, High ("Level") | - | strength Off |
+| Lens | `lens = on` and lens types from core (`[optics] lens = on`, the lens tables and programs on the card) | the lens type ("Lens") | the variant Off, 1, 2, 3, 4 ("Level") | - | Off |
 | Bloom, Halation | `optics = on` and `[optics] layer = on` in `OMKIT.INI` | the strength 0..5 on a slider | the same | - | 0 (off) |
 
 - **Tone curve.** The drawing shows the preset's own curve with three points: shadows, mid tones, highlights. Each point
@@ -95,10 +96,15 @@ of the preset in memory, never the file, and are kept per preset (section 6).
   chosen one framed in yellow, and "n / N" of the tile. The tile steps round through all tiles; the strength stops at Off
   and High. Grain goes on **stills only**, never on live view or video; the shooting screen does not change. A preset
   never edited starts at Off with the default tile (`grain_tile`). Details: [grain.md](grain.md).
-- **Bloom and Halation.** Two rows after the grain item, signs B and H (the grain item's sign is G): the glow of a
-  diffusion filter and the red halo of a film without an anti-halation layer, strength 0 (off) to 5 per preset. On the
-  **stills only**, like the grain. The column then takes two pages: Halation is on the second. Details, and the
-  limitations: [optics.md](optics.md).
+- **Lens.** One item after the grain item for every lens type, sign L: the drawing is the grain item's cassette with the
+  type's name (`MONOCLE`, `KOLOSOV`) and a strip of five pictograms Off, 1, 2, 3, 4 with the chosen variant framed in
+  yellow, and "n / N" of the type. The type steps round through the types; the variant stops at Off and 4. The type keeps
+  its variant when it changes. A preset never edited starts at `lens_default`. On the **stills only**.
+- **Bloom and Halation.** Two rows after the grain item (after the lens item when it is shown), signs B and H (the grain
+  item's sign is G): the glow of a diffusion filter and the red halo of a film without an anti-halation layer, strength 0
+  (off) to 5 per preset. On the **stills only**, like the grain. The column then takes two pages: with the lens item the
+  first page ends with it and both rows are on the second, without it Halation alone is. Details, and the limitations:
+  [optics.md](optics.md).
 
 **Not shown.** The code also holds a saturation editor per colour sector (Color/Vivid) and a black-and-white filter
 editor (Color/Level), but both are taken out in this version: they are not shown, and edits of them stored by earlier
@@ -199,7 +205,7 @@ case as below.
 | `grain` | `on` | switch | `off` - no grain item and no grain. The grain also needs `enable_edits = on` |
 | `grain_tile` | empty | a tile's file name, with or without `.GRN` (`CLASS400`) | the tile of a preset not edited yet. Empty, or a tile that is not there (a warning): the first tile by file name |
 | `optics` | `on` | switch | `off` - no Bloom and Halation rows. The rows also need `enable_edits = on`, core API 20 and `[optics] layer = on` ([optics.md](optics.md#1-turning-them-on)) |
-| `lens` | `on` | switch | `off` - no lens on the presets. The lens also needs core API 21 and the lens tables and programs on the card ([../../config.md](../../config.md#61-the-lens)) |
+| `lens` | `on` | switch | `off` - no lens on the presets and no lens item. The lens also needs `enable_edits = on` for the item, core API 21 and the lens tables and programs on the card ([../../config.md](../../config.md#61-the-lens)) |
 | `lens_default` | empty | a type and its variant 1..4 (`monocle,3`) | the lens of a preset not edited. Empty, or a type core does not have (a warning): Off |
 | `exif` | `off` | switch | `on` - write the preset, its edits and its matrix into the JPEG's UserComment (section 7). For checking a preset on the computer |
 
