@@ -1,0 +1,143 @@
+# The .DSP image engine program and the lens's program container
+
+`core` runs programs of its own on the camera's image engine (the DSP service, `[core] dsp_service`). A program comes
+from the card as a `.DSP` file in one of two forms, told apart by the first four bytes:
+
+- `OMKD` - **an image of format 1**: one program and one parameter block (the debug build's probes and bench,
+  `tools/omkdebug.py dsp image`);
+- `OMKC` - **a container**: several programs and a list of jobs in their order, each job a program and its parameter
+  block's template with fixups (the lens, `OMKIT\DSP\LENSC.DSP`, `LENSK.DSP`, `LENSG.DSP`, `LENSL.DSP`; see
+  [config.md](../config.md) section 6.1).
+
+The plain C readers: `src/core/dsp.c` (`dsp_image_parse`), `src/core/include/omk_lensc.h` (`lc_check`, `lc_job_at`),
+`src/platform/om5m2/fw1100/lensjob.h` (a job's block), `lenstab.h` (the tables' block).
+
+## 1. Rules
+
+- Integers are little-endian. CRC-32 is the common one (zlib `crc32`) of the whole file with its own field taken as 0.
+- The engine reads a program in rows of 64 bytes: a word of 40 bytes and 24 zeros. A program is at most 8192 words.
+- The engine's local memory gets the parameter block at its place (`param_local`); what the service's setter writes
+  ends at 0x1700.
+- Addresses given to the engine are bus addresses: the arena's uncached view (`0xa...`), the picture's and the work
+  buffer's as the firmware's buffers give them.
+
+## 2. Image of format 1 (`OMKD`)
+
+| Offset | Type | Field |
+|---|---|---|
+| 0x00 | u32 | magic `0x444b4d4f` (`OMKD`) |
+| 0x04 | u16, u16 | format 1, head 64 |
+| 0x08 | u32 | words |
+| 0x0c | u16, u16 | row 64, word 40 |
+| 0x10 | u16, u16 | parameter bytes, their place in the local memory |
+| 0x14 | u16, u16 | constant bytes, their place |
+| 0x18 | u16, u16 | result bytes, their place |
+| 0x1c | u32 | the tools' upper estimate of the run, us (`0xffffffff` - none) |
+| 0x20 | u32 | flags: bit 0 - the program passed the tools' checks, bit 1 - it has probe signatures |
+| 0x24 | u32 | CRC-32 |
+| 0x28 | char[16] | name |
+| 0x38 | u16, u16 | the checks' version, the engine's deadline in ms |
+| 0x3c | u32 | 0 |
+
+Then the rows of the words, then the constants padded with zeros to 64 bytes. Read at a 64-byte boundary, the rows go
+to the engine as they are (the file's address + 64).
+
+## 3. Container (`OMKC`)
+
+The parts in their order: the head (64 bytes), the geometry (64 bytes at 0x40), the directory at 0x80 (the programs, 16
+bytes each, then the jobs, 48 bytes each), the fixups (4 bytes each), the templates, the tables' recipe (12 bytes a
+section, at a 64-byte boundary), the static sections' data (at a 64-byte boundary), the programs (each a whole image of
+format 1 at a 64-byte boundary). A program used by several jobs is in the file once.
+
+**Head**
+
+| Offset | Type | Field |
+|---|---|---|
+| 0x00 | u32 | magic `0x434b4d4f` (`OMKC`) |
+| 0x04 | u16, u16 | format 1, head 64 |
+| 0x08 | u16, u16 | programs, jobs |
+| 0x0c | u32 | the directory's offset (0x80) |
+| 0x10 | u32 | the fixups' offset |
+| 0x14 | u32 | the templates' offset |
+| 0x18 | u32 | the recipe's offset |
+| 0x1c | u32 | the file's bytes |
+| 0x20 | u32 | flags: bit 0 - every program passed the tools' checks (`core` takes no container without it), bit 1 - probes |
+| 0x24 | u32 | CRC-32 |
+| 0x28 | char[16] | name |
+| 0x38 | u16 | the checks' version |
+| 0x3a | u16 | the parameter blocks' version, 2 |
+| 0x3c | u16, u16 | the recipe's sections, the tables' block's vectors (64 bytes each) |
+
+**Geometry** - what the programs were built for; the still's planes are checked against it before the first request
+(0 - not checked): u16 picture width, height, layer width, height, cell, levels; u32 the picture's row bytes, the
+layer's row bytes, the work area's bytes (of the job's buffer `0x10A0`); 40 zero bytes.
+
+**Program** (16 bytes): u32 the image's offset (a multiple of 64), u32 its bytes, u32 its words, u32 0.
+
+**Job** (48 bytes): char[16] name; u16 program; u16 flags (the program's); u32 the tools' estimate, us (`0xffffffff` -
+none: the wait is then 1 s); u16 the block's place (0x0800); u16 the block's bytes (with its head of 128); u32 the
+template's offset from the templates; u16 the first fixup, u16 fixups; u16 the engine's deadline, ms; 10 zero bytes.
+
+**Fixup** (4 bytes): u16 the block's word (from the block's start, 4 bytes a word; never in the head); u8 kind; u8
+argument. The template's word is the value's base, offset or index:
+
+| Kind | The word becomes |
+|---|---|
+| 1 | the picture's bus address (row 0) + the template's word |
+| 2 | the layer's bus address + the template's word |
+| 3 | the work area's bus address + the template's word |
+| 4 | the tables' block's bus address + the template's word |
+| 5 | the u16 of the variant's lens record at the template's byte |
+| 6 | a value of the tone: argument 0 - the inverse table's slope shift |
+| 7 | the preset word number (the template's word) of the container's recipe (section 4) |
+
+Words without a fixup are taken as they are.
+
+## 4. The tables' block and the recipe
+
+The tables' block is one block of vectors (64 bytes: 32 values of 16 bits) that `core` makes for the chosen variant;
+the programs read it by its address (fixup 4). The containers of one lens share it: each recipe section fills its
+vectors (sections of different containers may not overlap, the same section in two containers is made once). Some
+sections also make **preset words** - numbers the jobs' blocks need that depend on the variant (fixup 7): a container's
+preset words are its sections' in their order.
+
+**Section** (12 bytes): u8 kind; u8 argument (the colour channel 0..2 of kinds 5..7); u16 the first vector; u16
+vectors; u16 extra (kind 7: the band's first row); u32 the data's offset (kind 1).
+
+| Kind | Vectors | Made from |
+|---|---|---|
+| 1 | any | the container's data, copied |
+| 2 | 4 | the tone: linear light of the codes 0, 8, .. 256 (Q12), nodes and differences |
+| 3 | 2 | the record's loss of light by h², nodes and differences |
+| 4 | 11 | the tone's inverse (linear light to code) for a binary search: thresholds, nodes, codes, slopes |
+| 5 | 12 a ribbon | the lateral colour along the rows of a channel: 6 vectors of source places, 6 of shares (Q16), a ribbon of 192 points; a preset word a ribbon: its window's start |
+| 6 | 6 | the kernel's blurred share and the share of the picture it keeps, by h²: nodes, differences, their signs |
+| 7 | rows / 16 | the lateral colour along the columns of a band: the shares of its rows; preset words: the first row's source, then the rows' steps (0..2), a byte each |
+
+A section of kind 5 makes `vectors / 12` preset words, one of kind 7 `1 + 4 x vectors`, the others none. The record's
+fields (the lateral colour `k` in Q24, the halo's sums, the loss, the blurred share) are those of the lens table
+(`src/core/include/omk_lens.h`); `lenstab.h` gives the formulas, in integers.
+
+## 5. A job's parameter block, version 2
+
+The block is the job's template (its bytes from the template's offset) with these head words (0..31, the programs do not
+read them) and the fixups applied:
+
+| Word | What |
+|---|---|
+| 0 | `0x4c534e00` + the group's byte: `1` the cells, `K` the kernel, `G` the grain, `L` the layer |
+| 1 | 2 |
+| 2..4 | the picture: bus address, width \| height << 16, row bytes |
+| 5..7 | the layer: bus address, width \| height << 16, row bytes |
+| 8..9 | the work area: bus address, bytes |
+| 10, 11 | the picture's rows << 16; 1 << 16 |
+| 12 | flags: bit 0 - the colour tables in force are black and white; bits 8..15 - the look's white; bits 16..21 - the bytes of Y, Cb, Cr in a layer word |
+| 13, 14 | the grain: gain \| strength << 16, the texture's bus address (the grain's group only) |
+| 15 | the record's bytes |
+| 16 | the tables' block's bus address |
+| 17 | 0x80 \| the template's words past the head << 16 |
+| 18 | the job's number \| the container's jobs << 16 |
+| 19..31 | 0 |
+
+The jobs run one request at a time in the container's order, the containers in the order of the groups: the cells, the
+kernel, the grain, the layer.

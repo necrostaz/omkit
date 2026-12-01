@@ -181,7 +181,6 @@ reports them once: `config: [optics]: N keys are not a release build's and are n
 | `schedule`, sections `[optics.A]`..`[optics.F]` | - | a list of test stages and sets of the keys above, one a press |
 | `probe`, `bisect`, `bisect_from`, `run`, `worker_test`, `bench` | - | the probe of the pipeline's step, its bisection over power-ons, a test of the worker task, a CPU bench in every job. With `probe` above 0 and no `layer` key the layer is off |
 | `lens_layer` | `1296` | the lens's layer width: `1296` or `648` (the lens tables' records are by it) |
-| `lens_band` | `389` | rows of a band of the lens's kernel (16..3888): one request of the image engine a band |
 | `lens_kernel`, `lens_grain` | `on` | `off` - the kernel's or the grain's program not used even when on the card |
 | `dsp_probe`, `dsp_rows`, `dsp_y` | `0`, `16`, `middle` | the image engine on a still's picture (development of the image engine service, `[core] dsp_service`): in every still of the look a band of `dsp_rows` rows (1..256; `copy`: 1..64) from row `dsp_y` is added up by the CPU and by the engine's program `OMKIT\DSP\K4F.DSP`, one request a still, before the layer. `copy` - the engine reads a copy of the band in core's memory, `frame` - the picture itself. The still's log gets `optics: dsp probe: ... match` or `MISMATCH` with both sums; also with `layer = off` |
 
@@ -198,14 +197,22 @@ and Halation are not made on a still with a lens: the layer is the lens's.
 |---|---|
 | `OMKIT\LENS\MONOCLE.LNS`, `KOLOSOV.LNS` | a type's lens table: its variants' records, one f-number at one layer width each; a type is offered when its table is there and passes the checks |
 | `OMKIT\DSP\LENSC.DSP`, `LENSL.DSP` | the image engine's programs of the layer: the cells and the layer itself. Without either no still gets the lens |
-| `OMKIT\DSP\LENSK.DSP` | the kernel's program: without it the layer alone |
-| `OMKIT\DSP\LENSG.DSP` | the grain's program: with it the stills with a lens take their grain from it, after the kernel (the camera's own grain would be softened by the kernel); without it the camera's own grain stays |
+| `OMKIT\DSP\LENSK.DSP` | the kernel's programs: without them the layer alone |
+| `OMKIT\DSP\LENSG.DSP` | the grain's programs: with them the stills with a lens take their grain from them, after the kernel (the camera's own grain would be softened by the kernel); without them the camera's own grain stays |
 
-Every check (the files, the memory, the service, the job's buffers) comes before the first request; a refusal there
-leaves the picture as without the lens. Once the kernel has begun, the picture is changed in place: its bands go on to
-the end, and a failure then leaves the picture as it is, without the layer, with a warning in the log. Each still with a
-lens gets one line: `optics: job N: lens monocle f/7: L1 T us, kernel B bands T us, grain T us, L2 T us; waited T ms`, or
-`optics: job N: lens ... NOT made at STEP: REASON`.
+Each `.DSP` file of the lens is a container of the image engine's programs and of their jobs in order
+([formats/dsp.md](formats/dsp.md)), built for one picture size (5184 x 3888) and one layer width (1296). `core` reads
+and checks the containers at start (their CRC, their jobs, the programs' heads, the same picture as the cells', the
+variants' records against what the programs read of them); a container that fails is not used, with a warning that names
+it. The tables the programs read (the tone, the record's tables, the lateral colour of the lens) are made from the
+variant's record when a still first gets that variant, and kept while it stays chosen.
+
+Every check (the files, the memory, the service, the still's planes against the containers, the tables, the job's
+buffers) comes before the first request; a refusal there leaves the picture as without the lens. Once the kernel has
+begun, the picture is changed in place: its jobs go on to the end, and a failure then leaves the picture as it is,
+without the layer, with a warning in the log. Each still with a lens gets one line: `optics: job N: lens monocle f/7: L1
+T us, kernel J jobs T us, grain T us, L2 T us; waited T ms, tables T us` (`tables 0 us`: the variant's tables were
+there), or `optics: job N: lens ... NOT made at STEP JOB (job K): REASON`.
 
 ## 7. `[debug]` (debug build only)
 
