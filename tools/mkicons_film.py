@@ -9,7 +9,7 @@ The pictures are committed in OMKit/resources/modules/filmlook/icons, and the mo
 
 Design "negative F": an upright piece of film - a plate with a row of sprocket holes down each side and a letter F cut
 out of the frame, so the F shows dark, as on a negative (in the panel cell, in the background colour). The editor item
-adds two small arrows at the sides: the dials switch the preset. Twelve pictures, laid out like the stock picture mode
+adds two small arrows at the sides: the dials switch the preset. Sixteen pictures, laid out like the stock picture mode
 icons of the same places (sign height and line width measured on them):
 
   id 0  picture mode strip   66 x 50   outline 2 px (round, r^2 = 5), no edge or halo      profile icon
@@ -26,16 +26,20 @@ icons of the same places (sign height and line width measured on them):
   id 11 grain: strength dial <= 56 x 24  "Level", over the dial of Off, Low, Med, High        dial_label.py
   id 12 Bloom row's sign     46 x 46   "B" cut out of a disc, left of the number                  profile icon
   id 13 Halation row's sign  46 x 46   "H" cut out of a disc, left of the number                  profile icon
+  id 14 lens item            66 x 50   "L" cut out of a disc, left: in line with G, B and H          profile icon
+  id 15 lens: type dial      <= 56 x 24  "Lens", over the dial that steps the lens type        dial_label.py
 
-The grain item and the optics rows (ids 9, 12, 13) share one sign, "a letter in a disc": a disc 28 px across, as the
-camera's own row signs (the "S" of a slider row, 46 x 46, in whose place the row signs stand), with a capital G, B or H
-cut out of it, 17 px high, line 3 px (B 2.6 px: else its bowls' openings close up). The grain item is a 66 x 50 item
-picture drawn in the cell at (11, 5), the row signs 46 x 46 at (8, 7): the grain disc's centre is at x = 20 of its
-picture, so that all three discs stand on one vertical (x = 31 of the cell) - the picture itself does the shift.
+The grain item, the lens item and the optics rows (ids 9, 14, 12, 13) share one sign, "a letter in a disc": a disc 28 px
+across, as the camera's own row signs (the "S" of a slider row, 46 x 46, in whose place the row signs stand), with a
+capital G, L, B or H cut out of it, 17 px high, line 3 px (B 2.6 px: else its bowls' openings close up; L a pixel right:
+its weight is on the left). The grain and lens items are 66 x 50 item pictures drawn in the cell at (11, 5), the row
+signs 46 x 46 at (8, 7): the item discs' centre is at x = 20 of their picture, so that all four discs stand on one
+vertical (x = 31 of the cell) - the picture itself does the shift.
 
-The dial labels (ids 6, 7, 10, 11) are drawn by dial_label.py in the face, size and rows of the camera's own labels
+The dial labels (ids 6, 7, 10, 11, 15) are drawn by dial_label.py in the face, size and rows of the camera's own labels
 ("Color", "Vivid"), as every module's dial label is; "Tile" and "Level" stand for "Type" and "Strength" (FILMLOOK 1.9),
-which do not fit: "Type" has descenders, "Strength" is wider than the stock 56 px widget.
+which do not fit: "Type" has descenders, "Strength" is wider than the stock 56 px widget. The lens item shows "Lens" over
+its type dial and the grain's "Level" over its variants (Off, 1..4).
 
 Method: shapes are boolean masks of samples, 4 x 4 per pixel (sample centres at (i + 0.5) / 4), built from rectangles
 (optionally with round corners), the letter's strokes and capsules; a pixel's coverage gives the sign (>= 0.75 -> 1) and
@@ -77,6 +81,8 @@ PICTURES = {
     11: ((None, 56), 24, "dial", "Level", None),
     12: (46, 46, "icon", ("disc", "B", 23.0), 2.6),
     13: (46, 46, "icon", ("disc", "H", 23.0), 3.0),
+    14: (66, 50, "icon", ("disc", "L", 20.0), 3.0),
+    15: ((None, 56), 24, "dial", "Lens", None),
 }
 # The words of the item picture id 8: letters as strokes in a box 0..w x 0..1 (y down, 1 = the cap height; lower
 # case from 0.3)
@@ -275,7 +281,12 @@ def letter_h(g, x0, y0, w, h, s):
     return m_or(m, rect(g, x0, mid - s / 2, x0 + w, mid + s / 2))
 
 
-LETTERS = {"G": letter_g, "B": letter_b, "H": letter_h}
+def letter_l(g, x0, y0, w, h, s):
+    """L: a stem and a foot 0.8 of the width"""
+    return m_or(rect(g, x0, y0, x0 + s, y0 + h), rect(g, x0, y0 + h - s, x0 + w * 0.8, y0 + h))
+
+
+LETTERS = {"G": letter_g, "B": letter_b, "H": letter_h, "L": letter_l}
 
 
 def disc_sign(g, ch, cx, s):
@@ -283,7 +294,7 @@ def disc_sign(g, ch, cx, s):
     (cx, the picture's middle), the letter 11.5 x 17 px cut out of it; B half a pixel right (its right side looks lighter)"""
     cy = g.h / 2
     lw, cap = 11.5, 17.0
-    dx = 0.5 if ch == "B" else 0.0
+    dx = 0.5 if ch == "B" else 1.0 if ch == "L" else 0.0
     return m_andnot(disc(g, cx, cy, 14.0), LETTERS[ch](g, cx - lw / 2 + dx, cy - cap / 2, lw, cap, s))
 
 
