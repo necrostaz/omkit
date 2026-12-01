@@ -360,6 +360,36 @@ void drv_optics_set(u32 k);                 /* 0 - the first set ([optics]), 1..
  * and-white film; its light kept), white - the tables' white (isp_white: a code of Y, 0 - not known). A job takes those in
  * force when it is listed (with its set, as drv_optics_set); mono and white hold for a test's strengths too */
 void drv_optics_strength(u32 bloom, u32 halation, u32 mono, u32 white);
+/* The lens of the layer (core/lens.c; opticsdrv.c, lensjob.h): the image engine's programs instead of the CPU's work.
+ * A job listed with a lens asks the reduction for the lens's layer (its width, the height by the picture's aspect), then
+ * its worker posts, one request at a time on slot 0: the cells (L1), the kernel band by band (K1..Kn), the grain
+ * (when the lens has the look's grain: the route then blends none), the layer (L2). Bloom and Halation of that job are
+ * not made - the layer is the lens's. Every check comes before L1: a refusal there, or of L1 - the chain left out, the
+ * picture as without the layer. After K1 the bands go on to the end (a band given up is waited for while the step
+ * waits); a failure then - the picture as it is, the layer left out, a warning. Core task, before any job is listed:
+ * drv_optics_lens_progs - the programs by kind (DRV_LENS_CELLS ..; prog 0 - none: without L1 or L2 no job gets the
+ * lens, without K or G those steps are left out), their blocks kept for good (a request given up may still read them),
+ * and the layer's width; drv_optics_lens_set - set k (1..DRV_LENS_SETS) once: the variant's record (the arena, kept for
+ * good) and its name for the log; drv_optics_lens: the set of the jobs listed from now on (0 - none);
+ * drv_optics_lens_grain: the look's grain for those jobs (gain 0 - none; the route blends none when it is not 0) */
+#define DRV_LENS_SETS 16
+#define DRV_LENS_NAME 16
+enum { DRV_LENS_CELLS, DRV_LENS_KERNEL, DRV_LENS_GRAIN, DRV_LENS_LAYER, DRV_LENS_PROGS };   /* lensjob.h's LJ_* */
+typedef struct {
+    u32 prog, cst, cst_bytes, cst_local;    /* the program's rows and constants (the image's, dsp_image); prog 0 - none */
+    u32 par, par_bytes, par_local;          /* the parameters' block (arena, 64-aligned, the image's param_bytes) */
+    u32 work, work_bytes;                   /* K: the border area in the arena (0 - none) */
+    u32 wait_ms;                            /* our wait for one request: the image's estimate and 100 ms */
+    u32 band;                               /* K: rows of a band */
+} drv_lens_prog;
+typedef struct {
+    u32 rec, rec_bytes;                     /* the variant's record of the lens table (arena) */
+    char name[DRV_LENS_NAME];               /* for the job's line: "monocle f/7" */
+} drv_lens_set;
+int drv_optics_lens_progs(const drv_lens_prog *p, u32 width);   /* p[DRV_LENS_PROGS] */
+int drv_optics_lens_set(u32 k, const drv_lens_set *s);
+void drv_optics_lens(u32 k);
+void drv_optics_lens_grain(u32 gain, u32 level);
 /* The layer's state for the log: the smallest sigma (pixels) the transport gives a picture W wide, 0 - no layer; *wsize
  * the worker's buffer, *wbuf its address (the cached one) */
 u32 drv_optics_layer_floor(u32 W, u32 *wsize, u32 *wbuf);
@@ -579,9 +609,8 @@ u32 drv_usb_hold_hits(void);                /* choices the hook changed since th
 void drv_usb_probe(drv_usb_info *u);
 int drv_ok_key(int down);                   /* the OK key, by the keys' own path (as the shutter button): 0 - taken */
 
-#ifdef OMK_DEBUG
-/* The DSP service (platform dspdrv.c; a debug build alone until an effect needs it): our programs on the image engine as
- * job 13 of the firmware's engine harness. All calls from a task of CPU 0; negative codes: -1 not CPU 0, -2 not ready,
+/* The DSP service (platform dspdrv.c; both builds - the lens effects of the optics layer use it): our programs on the
+ * image engine as job 13 of the firmware's engine harness. All calls from a task of CPU 0; negative codes: -1 not CPU 0, -2 not ready,
  * -3 the table word's change failed, -4 a bad request, -5 the service broken at start, -6 job 13's setter not the stock
  * stub, -7 the last request has no answer yet, or another task of CPU 0 is inside the service (one caller at a time).
  * drv_dsp_init - once: the mailbox, the event, the safe program; drv_dsp_install - our setter in place (drv_dsp_run does
@@ -596,7 +625,8 @@ typedef struct {
     u32 slot;                               /* the engine's slot, 0 or 1 */
     u32 wait_ms;                            /* our deadline: the engine's 100 ms and the slot's queue */
     u32 reset;                              /* 1 - the setter resets the slot before the program (the firmware's
-                                               reset of a slot, bounded; debug bench) */
+                                               reset of a slot, bounded; the debug bench's alone: a release build
+                                               refuses it, -4, and res_words too - its callback copies no words) */
 } drv_dsp_req;
 typedef struct drv_dsp_res_s {              /* tagged: omk_dsp.h names it without this header */
     u32 outcome;                            /* DRV_DSP_* */
@@ -622,7 +652,6 @@ int drv_dsp_pending(void);                  /* 1 - a posted request has no answe
 #ifdef OMK_EMU
 int drv_dsp_emu_set(void);                   /* an emulator build alone: the table word from CPU 0, no check on CPU 1 */
 int drv_dsp_emu_reset(void);                 /* an emulator build alone: the setter's reset on stand-in registers: 0 ok */
-#endif
 #endif
 
 #endif

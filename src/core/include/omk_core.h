@@ -86,5 +86,9 @@ void optics_dsp_setup(void);                /* after dsp_start: the probe of the
 int optics_route(void);
 /* look.c, core task: the look's strengths (and the tables' black and white, white) to the driver now */
 void optics_strength_now(void);
+/* The optics layer's width (pixels), 0 - no layer (core/lens.c: the lens tables' records are by it) */
+u32 optics_layer_width(void);
+/* grain.c: the look's lens changed (lens.c) - the grain to the engine or back to the route */
+void grain_lens_changed(void);
 
 #endif

@@ -140,6 +140,7 @@
 #include "omk_isp.h"
 #include "omk_log.h"
 #include "omk_look.h"
+#include "omk_lens.h"
 #include "omk_store.h"
 
 #define OPT_STORE "OPTICS"
@@ -254,6 +255,7 @@ static struct {
     int on;                                 /* the driver's step is installed */
     int worker;                             /* 1 - the worker runs; -1 - it could not be made (not tried again) */
     int layer;                              /* the layer is set up */
+    u32 width;                              /* ... its width (the lens's tables are by it) */
     int test_str;                           /* a set gives a test's strength above 0 (in place of the rows') */
     u32 str;                                /* the look's strengths logged: Bloom | Halation << 8 | mono << 16 | white << 24,
                                                or ~0 */
@@ -924,6 +926,7 @@ void optics_setup(void)
         } else {
             layer_sets(&lc);
             op.layer = 1;
+            op.width = lc.width;
             drv_look_rows(1);               /* the look's optics rows: only with the layer */
             drv_optics_layer_floor(5184, &ws, &wb);
             log_printf(OMK_LOG_INFO, "optics: layer set up: the size hook in, the worker's buffer %u bytes at %08x; the "
@@ -1004,7 +1007,7 @@ static void opt_keys(void)
         "halation_mix", "bloom_gain", "halation_gain", "halation_cb", "halation_cr", "halation_dark", "emission",
         "bloom_emission", "halation_emission", "bloom_dark", "halation_first", "bloom_tail", "bloom_tail_sigma",
         "bloom_haze", "bloom_toe", "bloom_max", "halation_toe", "halation_max", "white", "halation_edge_cb",
-        "halation_edge_cr", "halation_edge_code", "halation_core", "bloom_colour", "jobs",
+        "halation_edge_cr", "halation_edge_code", "halation_core", "bloom_colour", "jobs", "lens",
     };
     const char *sec, *key, *val, *first = "";
     u32 i, k, n = 0;
@@ -1048,6 +1051,7 @@ void optics_setup(void)
         return;
     }
     op.layer = 1;
+    op.width = lc.width;
     drv_look_rows(1);                       /* the look's optics rows: only with the layer */
     drv_optics_layer_floor(5184, &ws, &wb);
     drv_optics_sub(DRV_OPTICS_L4);
@@ -1303,7 +1307,12 @@ static void opt_strength(void)
 
 int optics_route(void)
 {
-    return op.layer && ((op.str != ~0u && (op.str & 0xffff)) || op.test_str);
+    return op.layer && ((op.str != ~0u && (op.str & 0xffff)) || op.test_str || lens_active());
+}
+
+u32 optics_layer_width(void)
+{
+    return op.layer ? op.width : 0;
 }
 
 #ifndef OMK_DEBUG
@@ -1317,6 +1326,7 @@ void optics_service(u32 now)
     if (!op.on)
         return;
     opt_strength();
+    lens_service();
     drv_optics_service(&st);
     if (!op.worker && !drv_card_busy() && !drv_prof_take_recent())
         opt_worker();
@@ -1330,8 +1340,10 @@ void optics_service(u32 now)
 
     if (!op.on)
         return;
-    if (op.layer)
+    if (op.layer) {
         opt_strength();
+        lens_service();
+    }
     drv_optics_beat(now);
     drv_optics_service(&st);
     for (ended = k = 0; k < DRV_OPTICS_SUBS; k++)

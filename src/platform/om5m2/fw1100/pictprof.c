@@ -3049,8 +3049,9 @@ int drv_look_edits(const struct omk_look_edits *m)
 
     if (!sh || !look_installed)
         return -2;
-    if (!m || m->groups & ~(((1u << OMK_EDIT_GROUPS) - 1) | 1u << OMK_EDIT_GRAIN | 1u << OMK_EDIT_OPTICS) || m->filter > 8 ||
-        m->level < 1 || m->level > 3)
+    /* the lens group (API 21) is taken: this firmware has no lens item yet, so it shows nothing of it */
+    if (!m || m->groups & ~(((1u << OMK_EDIT_GROUPS) - 1) | 1u << OMK_EDIT_GRAIN | 1u << OMK_EDIT_OPTICS |
+                            1u << OMK_EDIT_LENS) || m->filter > 8 || m->level < 1 || m->level > 3)
         return -1;
     for (i = 0; i < 3; i++)
         if (m->tone[i] < -7 || m->tone[i] > 7)

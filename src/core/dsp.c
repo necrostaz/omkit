@@ -1,6 +1,7 @@
 /* The DSP service of core: images of our programs for the image engine (.DSP), the service's start and its power steps
- * (omk_dsp.h). The post and the wait are the driver's (drv_dsp_*). A debug build alone until an effect needs it; the
- * image's check (dsp_image_parse) is plain C, run by the host test as it is. */
+ * (omk_dsp.h). The post and the wait are the driver's (drv_dsp_*). Both builds: the lens effects of the optics layer
+ * (core/lens.c) post their programs through it; the probes of the engine and the bench over USB are a debug build's.
+ * The image's check (dsp_image_parse) is plain C, run by the host test as it is. */
 #include "omk_types.h"
 #include "omk_dsp.h"
 #include "omk_drv.h"
@@ -100,10 +101,8 @@ const char *dsp_image_error(int e)
     return "?";
 }
 
-#ifdef OMK_DEBUG
-
 static int started;                         /* drv_dsp_init answered 0 */
-static int owner = -1;                      /* the arena's owner of the images and the bench's blocks: one, made at start */
+static int owner = -1;                      /* the arena's owner of the images and the blocks: one, made at start */
 
 /* A block of the arena for the engine: 64-aligned at both ends (MEM_LINES), uncached */
 static void *engine_block(u32 size)
@@ -111,6 +110,11 @@ static void *engine_block(u32 size)
     if (owner < 0)
         owner = mem_owner("dsp", 0);
     return owner < 0 ? 0 : mem_alloc_for(owner, size, MEM_LINES);
+}
+
+void *dsp_block(u32 size)
+{
+    return engine_block(size);
 }
 
 int dsp_image_load(const char *path, dsp_image *im, void **block)
@@ -163,6 +167,8 @@ int dsp_image_load(const char *path, dsp_image *im, void **block)
                im->h.const_bytes, im->h.const_local, im->h.result_bytes, im->h.result_local, im->h.est_us, im->h.flags);
     return 0;
 }
+
+#ifdef OMK_DEBUG
 
 /* ---- the optics step's probe (K4F.DSP; opticsdrv.c) ---- */
 
@@ -503,6 +509,11 @@ static int emu_bench(void)
 }
 #endif
 
+#endif
+
+/* A debug build at every start (the bench over USB and the probes need it), a release build when an effect needs it
+ * (lens_setup, when the service is not running yet). The driver's init is once a start: a second call answers as the
+ * first one did */
 void dsp_start(void)
 {
     int rc;
@@ -532,5 +543,3 @@ void dsp_power(u32 state)
     if (started)
         drv_dsp_restore();                  /* the stock setter back unless a request is pending; again at the next post */
 }
-
-#endif

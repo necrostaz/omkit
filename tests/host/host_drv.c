@@ -771,6 +771,18 @@ int look_optics(omk_mod *m, u32 entry, const u8 *strength, u32 count)
     return -2;
 }
 
+/* core/optics.c's, for the programs without it (weak: test_core's optics.c and test_lens give their own) */
+__attribute__((weak)) u32 optics_layer_width(void)
+{
+    return 0;
+}
+
+int look_lens(omk_mod *m, u32 entry, u32 type, u32 variant)
+{
+    (void)m, (void)entry, (void)type, (void)variant;
+    return -2;
+}
+
 void look_drop_module(omk_mod *m)
 {
     (void)m;
@@ -1209,8 +1221,62 @@ void drv_reset(u32 cause)
     host_reset_cause = cause;
 }
 
-#ifdef OMK_DEBUG
-/* The DSP service's driver: the host has no image engine. Counts for the tests; init answers host_dsp_init */
+/* The film look's state and the lens of the optics layer (opticsdrv.c; core/lens.c): what core gives, for the tests */
+int host_look_active = 1;
+
+int drv_look_active(void)
+{
+    return host_look_active;
+}
+
+drv_lens_prog host_lens_prog[DRV_LENS_PROGS];
+int host_lens_progs_calls, host_lens_progs_rc;
+u32 host_lens_progs_have;                   /* bit k: the program of kind k given */
+u32 host_lens_width;
+drv_lens_set host_lens_set[DRV_LENS_SETS];
+u32 host_lens_sets, host_lens_now = 0xffff, host_lens_grain, host_lens_grains, host_grain_changes;
+
+int drv_optics_lens_progs(const drv_lens_prog *p, u32 width)
+{
+    u32 k;
+
+    host_lens_progs_calls++;
+    host_lens_progs_have = 0;
+    host_lens_width = width;
+    for (k = 0; k < DRV_LENS_PROGS; k++) {
+        host_lens_prog[k] = p[k];
+        host_lens_progs_have |= p[k].prog ? 1u << k : 0;
+    }
+    return host_lens_progs_rc;
+}
+
+void drv_optics_lens_grain(u32 gain, u32 level)
+{
+    host_lens_grains++;
+    host_lens_grain = gain | level << 16;
+}
+
+/* grain.c's, for the programs without it (weak) */
+__attribute__((weak)) void grain_lens_changed(void)
+{
+    host_grain_changes++;
+}
+
+int drv_optics_lens_set(u32 k, const drv_lens_set *s)
+{
+    if (!k || k > DRV_LENS_SETS || host_lens_set[k - 1].rec)
+        return -1;
+    host_lens_set[k - 1] = *s;
+    host_lens_sets |= 1u << (k - 1);
+    return 0;
+}
+
+void drv_optics_lens(u32 k)
+{
+    host_lens_now = k;
+}
+
+/* The DSP service's driver (both builds): the host has no image engine. Counts for the tests; init answers host_dsp_init */
 int host_dsp_init, host_dsp_inits, host_dsp_restores;
 
 int drv_dsp_init(void)
@@ -1251,6 +1317,7 @@ int drv_dsp_pending(void)
     return host_dsp_pending;
 }
 
+#ifdef OMK_DEBUG
 /* The optics step's probe of the image engine: the settings core gives, for the test to look at; answers host_optdsp_rc */
 int host_optdsp_rc, host_optdsps;
 drv_optics_dsp_cfg host_optdsp;

@@ -1,4 +1,4 @@
-/* The DSP service of core (core/dsp.c, a debug build alone for now): images of our programs for the image engine (.DSP)
+/* The DSP service of core (core/dsp.c, both builds): images of our programs for the image engine (.DSP)
  * and the service's start and power steps. The driver's part - the post, the wait, the engine's harness - is
  * drv_dsp_* (omk_drv.h).
  *
@@ -67,13 +67,18 @@ enum {
 int dsp_image_parse(const u8 *b, u32 len, dsp_image *im);
 const char *dsp_image_error(int e);
 
-#ifdef OMK_DEBUG
-/* Read an image from the card into a block of the arena (64-aligned, uncached) and check it: 0 and *im, *block (to
- * mem_free when no request of it is pending), or <0 (the reason in the log). Core task only */
+/* Both builds (the lens effects of the optics layer, core/lens.c). Read an image from the card into a block of the arena
+ * (64-aligned, uncached) and check it: 0 and *im, *block (to mem_free when no request of it is pending), or <0 (the
+ * reason in the log). Core task only */
 int dsp_image_load(const char *path, dsp_image *im, void **block);
 void dsp_start(void);                       /* core task, at start: the driver's mailbox, event and safe program */
 int dsp_ready(void);                        /* 1 - started */
 void dsp_power(u32 state);                  /* core task, at a sleep or the power-off: the stock setter back */
+/* A block of the arena for the engine's parameters or data: 64-aligned at both ends, uncached, of the service's owner
+ * "dsp"; 0 - no memory. Core task only */
+void *dsp_block(u32 size);
+
+#ifdef OMK_DEBUG
 
 /* The optics step's probe of the image engine ([optics] dsp_probe; opticsdrv.c's drv_optics_dsp): the image
  * OMKIT\DSP\<name>, which must take par_bytes of parameters and give at least res_bytes of result, and the blocks of its
@@ -125,10 +130,6 @@ typedef struct {
 u8 dsp_pattern(u32 i, u32 seed);            /* byte i of the pattern: (i & 0xff) ^ ((i >> 8) * 0x9d & 0xff) ^ (seed * 0x5b & 0xff) */
 int dsp_relocate(u8 *par, u32 len, u32 reloc, u32 base);   /* 0, or -1 (a word past len, len not in words): nothing changed */
 int dsp_bench(const dsp_bench_req *b, struct drv_dsp_res_s *o, dsp_bench_out *x);
-#else
-#define dsp_start() ((void)0)
-#define dsp_ready() 0
-#define dsp_power(s) ((void)(s))
 #endif
 
 #endif

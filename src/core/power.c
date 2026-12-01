@@ -237,7 +237,7 @@ static void handle(u32 s, u32 r, u32 now)
         else
             log_printf(OMK_LOG_INFO, "power-off: reason %u, %u ms after the hook", r, ms_since(since_ticks));
         modules_power(OMK_POWER_OFF);       /* they update their stores in memory: the card-off gate saves them */
-        dsp_power(s);                       /* debug build: the image engine's stock setter of job 13 back */
+        dsp_power(s);                       /* the image engine's stock setter of job 13 back (when the service runs) */
         log_close();                        /* no card writes until the card-off gate, which opens it once more */
         break;
     case POWER_SLEEP:

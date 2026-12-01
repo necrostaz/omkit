@@ -1,5 +1,6 @@
-/* The DSP service: our own programs on the image engine, as job 13 of the firmware's engine harness (a debug build alone
- * until an effect needs it).
+/* The DSP service: our own programs on the image engine, as job 13 of the firmware's engine harness. Both builds: the
+ * lens effects of the optics layer post their programs through it. A debug build alone has the slot's reset before a
+ * program (DSP_F_RESET, the bench) and the copy of the window's words in the end callback (the bench's result).
  *
  * The harness (firmware 1.100, read from its code): submit 0x6032cd5c(job, 0, record of 19 words, slot) passes a packet
  * to the engine task of the slot (DSP0/DSP1, CPU 1); the task calls the job's setter from the table 0x61e3aeac (job 13:
@@ -31,8 +32,6 @@
 #include "omk_core.h"
 #include "omk_log.h"
 #include "dspwork.h"
-
-#ifdef OMK_DEBUG
 
 #define MBOX 0xa375f700u                    /* drv.c: ARENA_TAIL, 0xa375f700..0xa375ff00 */
 #define MB ((dsp_shared_t *)MBOX)
@@ -122,7 +121,9 @@ void drv_dsp_setter(const volatile u32 *r)
     u32 slot = ((const volatile u8 *)r)[71] & 15;
     volatile u32 *w = (volatile u32 *)(uptr)(WINDOW + (slot << 24));
     u32 why = dsp_rec_check(r, s->posted, ARENA_LO, MBOX);
-    u32 prog = SAFE, t, n;
+    u32 prog = SAFE;
+#ifdef OMK_DEBUG
+    u32 t, n;
 
     /* the reset first: whatever it clears, the window is written after it. Our posts go to slots 0 and 1 alone */
     if (why == DSP_REJ_NONE && (r[DSP_R_FLAGS - DSP_R_MAGIC] & DSP_F_RESET) && slot <= 1) {
@@ -134,6 +135,10 @@ void drv_dsp_setter(const volatile u32 *r)
         if (!n)
             why = DSP_REJ_RESET;            /* the safe program: the slot's state is not known */
     }
+#else
+    if (why == DSP_REJ_NONE && (r[DSP_R_FLAGS - DSP_R_MAGIC] & DSP_F_RESET))
+        why = DSP_REJ_FLAGS;                /* a release build has no reset: a record asking for it is not ours */
+#endif
     if (why == DSP_REJ_NONE) {
         win_copy(w, r[DSP_R_CONST_LOCAL - DSP_R_MAGIC], r[DSP_R_CONST - DSP_R_MAGIC], r[DSP_R_CONST_BYTES - DSP_R_MAGIC]);
         win_copy(w, r[DSP_R_PAR_LOCAL - DSP_R_MAGIC], r[DSP_R_PAR - DSP_R_MAGIC], r[DSP_R_PAR_BYTES - DSP_R_MAGIC]);
@@ -149,6 +154,7 @@ void drv_dsp_setter(const volatile u32 *r)
 void drv_dsp_done(u32 result)
 {
     dsp_shared_t *s = MB;
+#ifdef OMK_DEBUG                            /* the bench's result: the window's words (a release build copies none) */
     u32 n = s->win_n, i;
 
     if (n > DSP_WIN_COPY)
@@ -159,6 +165,7 @@ void drv_dsp_done(u32 result)
         for (i = 0; i < n; i++)
             s->win[i] = w[i];
     }
+#endif
     dsp_answer(s, result & 0xffff, drv_ticks());
     drv_ev_iset((int)s->ev);
 }
@@ -371,6 +378,10 @@ static int run(const drv_dsp_req *q, drv_dsp_res *o)
         return rc;
     if (q->slot > 1 || q->res_words > DSP_WIN_COPY || (q->res_local & 3) || q->res_local > 0x2000 - 4 * q->res_words)
         return -4;
+#ifndef OMK_DEBUG
+    if (q->reset || q->res_words)
+        return -4;                          /* the reset and the window's copy: the debug bench's alone */
+#endif
     c.t_post = drv_ticks();
     st = drv_lock();
     seq = dsp_post(s, c.t_post);            /* 0: the last request has no answer yet - nothing changed */
@@ -483,6 +494,4 @@ int drv_dsp_emu_reset(void)
                reg[0]);
     return n1 == 1 && n2 == 0 && ctl[0] == 0 && ctl[(DSP_E_ON - DSP_E_CTL) >> 2] == 1 && reg[0] == 15 ? 0 : -1;
 }
-#endif
-
 #endif

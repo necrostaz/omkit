@@ -8,7 +8,7 @@
 #include "omk_types.h"
 #include "omk_events.h"
 
-#define OMK_API_VERSION 20
+#define OMK_API_VERSION 21
 
 #define OMK_LOG_OFF 0
 #define OMK_LOG_ERROR 1
@@ -81,6 +81,15 @@ typedef void (*omk_look_fn)(u32 event, u32 arg, void *ctx);
 #define OMK_OPTICS_HALATION 1
 #define OMK_OPTICS_ROWS 2
 #define OMK_OPTICS_MAX 5                    /* strengths 0 (off) .. 5 */
+#define OMK_EDIT_LENS 5                     /* API 21: the lens item - one item for every lens type, as the grain item: the
+                                               rear dial steps the type, the front dial its variant (Off and
+                                               OMK_LENS_VARIANTS looks). In look_edits' groups: the item is shown (where
+                                               the firmware has it). Events: index 0 - the type, value its number in
+                                               lens_list; index 1 - the variant 0..OMK_LENS_VARIANTS (0 Off); a long OK on
+                                               the item: index 1, value 0 */
+#define OMK_LENS_VARIANTS 4                 /* a type's looks besides Off */
+#define OMK_LENS_TYPES 8                    /* lens types at most */
+#define OMK_LENS_NAME 16                    /* a type's name in lens_list with its terminator */
 #define OMK_EDIT_RESET 0x80                 /* with a group: the group back to the entry's own values (index, value 0) */
 #define OMK_EDIT_EVENT(group, index, value) ((u32)(group) << 24 | (u32)(index) << 16 | ((u32)(value) & 0xffff))
 #define OMK_EDIT_GROUP_OF(arg) ((arg) >> 24 & 0x7f)
@@ -319,6 +328,16 @@ typedef struct {
      * last - core takes the last ones given as the chosen entry's. Only the owner of the look; copied. 0; -1 not the owner
      * or bad; -2 the rows are not available on this firmware; -3 no optics layer ([optics] layer off): no rows */
     int (*look_optics)(omk_mod *m, u32 entry, const u8 *strength, u32 count);
+
+    /* API 21. The lens of the look's stills (core's optics layer with the image engine: [optics] lens in OMKIT.INI).
+     * lens_list: the lens types core has - their names (lower case ASCII, e.g. "monocle", "kolosov") in their order (a
+     * type's number is its index here), the number of them; the first call (only from module_init) takes the service.
+     * 0 - no types (the optics layer off, no lens tables on the card, no image engine service; the log says why).
+     * look_lens: the type and the variant 0..OMK_LENS_VARIANTS (0 - Off) of entry `entry`, the one the UI shows: core keeps
+     * the chosen entry's for the look's stills (the last one given, as look_optics) and the lens item shows them. Only
+     * the owner of the look. 0; -1 not the owner or bad; -2 no lens service */
+    u32 (*lens_list)(omk_mod *m, char (*names)[OMK_LENS_NAME], u32 max);
+    int (*look_lens)(omk_mod *m, u32 entry, u32 type, u32 variant);
 } omk_api;
 
 #define OMK_ISP_LIVE 1

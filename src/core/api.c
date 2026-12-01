@@ -6,6 +6,7 @@
 #include "omk_prof.h"
 #include "omk_isp.h"
 #include "omk_look.h"
+#include "omk_lens.h"
 #include "omk_log.h"
 #include "omk_mem.h"
 #include "omk_mod.h"
@@ -364,6 +365,8 @@ static const omk_api api = {
     prof_mono_matrix_get,
     api_card_busy,
     look_optics,
+    lens_list,
+    look_lens,
 };
 
 const omk_api *omk_api_get(void)

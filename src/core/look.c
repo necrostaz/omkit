@@ -5,6 +5,7 @@
 #include "omk_log.h"
 #include "omk_mod.h"
 #include "omk_look.h"
+#include "omk_lens.h"
 #include "omk_prof.h"
 
 /* [core] fw_cache_inv: the firmware's own cache invalidation in the hooks of the picture mode screen instead of the read
@@ -196,6 +197,22 @@ int look_optics(omk_mod *m, u32 entry, const u8 *strength, u32 count)
     optics_entry = entry;
     optics_known = 1;
     optics_strength_now();                  /* the next still takes them, not only after core's next pass */
+    return rc;
+}
+
+/* API 21: the lens type and variant of entry `entry` (lens.c keeps the chosen entry's for the look's stills). The
+ * firmware has no lens item yet: nothing to show */
+int look_lens(omk_mod *m, u32 entry, u32 type, u32 variant)
+{
+    static int lens_rc;
+    int rc;
+
+    if (!m || m != owner)
+        return -1;
+    rc = lens_look(entry, type, variant);
+    if (rc && rc != lens_rc)                /* once per code */
+        log_printf(OMK_LOG_WARN, "look: lens not set, code %d", rc);
+    lens_rc = rc;
     return rc;
 }
 

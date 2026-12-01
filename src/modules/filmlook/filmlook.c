@@ -26,6 +26,8 @@
  *   grain_tile =           ; the tile of a preset not edited yet: its container's name (CLASS400 or CLASS400.GRN);
  *                          ; empty - the first by name
  *   optics = on            ; API 20: the optics rows Bloom and Halation (strengths 0..5 per preset) after the grain item
+ *   lens = on              ; API 21: the lens per preset (a type and its variant) when core has lens types
+ *   lens_default =         ; the lens of a preset not edited: a type and its variant 1..4 (monocle,3); empty - Off
  *
  * The grain (core 1.15, API 17): core keeps the grain tiles (OMKIT\GRAIN\*.GRN) and puts the grain on the look's stills;
  * the grain item after the editors steps the tile (rear dial) and the strength Off, Low, Med, High (front dial), a long
@@ -36,6 +38,10 @@
  * The optics rows (API 20): Bloom and Halation, strengths 0 (off) .. 5 per preset, kept with its edits (EDITS_FORMAT 3;
  * older records: 0); a long OK on a row sets it to 0. Core keeps the chosen preset's strengths for the look's stills; the
  * effects themselves are core's optics layer ([optics] layer = on in OMKIT.INI; without it the rows are not shown).
+ * The lens (API 21): a type core has (lens_list: monocle, kolosov, ...) and its variant Off or 1..4 per preset, kept with
+ * its edits (EDITS_FORMAT 4; older records: not edited); a preset not edited takes lens_default. The lens item (rear dial
+ * the type, front dial the variant, as the grain item) sends OMK_EDIT_LENS where the firmware has it; core keeps the
+ * chosen preset's lens for the look's stills ([optics] lens = on and the lens tables on the card).
  */
 #include "omk_api.h"
 #include "edits.h"
@@ -70,8 +76,9 @@ typedef struct {
 
 #define EDIT_REC_V1 (OMK_NAME_MAX + 4 + EDITS_V1_SIZE)   /* a record of format 1 (FILMLOOK 1.3, 1.4): no grain */
 /* A record of format 2 (78 bytes of fields, padded to 80 and stored zeroed) has the size of one of format 3: the optics
- * strengths sit in its padding, the format byte tells them apart */
-typedef char edit_rec_size_kept[sizeof(edit_rec) == 80 ? 1 : -1];
+ * strengths sit in its padding, the format byte tells them apart. Format 4 adds the lens: 96 bytes */
+#define EDIT_REC_V3 80
+typedef char edit_rec_size_kept[sizeof(edit_rec) == 96 ? 1 : -1];
 #define STORE_SIZE (64 + OMK_LOOK_MAX * (8 + sizeof(edit_rec)))
 
 enum { NOTHING, APPLY, STOCK };
@@ -100,6 +107,10 @@ static int same(const char *a, const char *b);
 static char (*tiles)[13];                   /* the grain tiles core has (their container files), API 17 */
 static u32 ntiles, tile_default;
 static u32 optics_on;                       /* API 20: the optics rows shown (optics = on, enable_edits = on) */
+static char (*ltypes)[OMK_LENS_NAME];       /* API 21: the lens types core has */
+static u32 nltypes;                         /* ... how many (0 - no lens) */
+static s32 ldef_type = -1;                  /* lens_default: its type (-1 none) and variant */
+static u32 ldef_v;
 
 /* The grain tile of a preset: the number of its container, -1 - its file is gone */
 static s32 tile_of(const preset *p)
@@ -123,6 +134,38 @@ static void grain_publish(void)
     rc = api->look_grain(self, current, edits_on ? tile_of(&presets[current]) : -1, edits_on ? presets[current].e.grain : 0);
     if (rc)
         api->log(self, OMK_LOG_WARN, "grain not given to core, code %d", rc);
+}
+
+/* A preset's lens: its type (the number in ltypes, -1 none) and variant; not edited - lens_default */
+static s32 lens_of(const preset *p, u32 *v)
+{
+    u32 i;
+
+    if (!p->e.lens[0]) {
+        *v = ldef_type >= 0 ? ldef_v : 0;
+        return ldef_type;
+    }
+    for (i = 0; i < nltypes && !same(ltypes[i], p->e.lens); i++)
+        ;
+    *v = i < nltypes ? p->e.lens_v : 0;
+    return i < nltypes ? (s32)i : -1;
+}
+
+/* The chosen preset's lens to core: the item shows it, the look's stills get it */
+static void lens_publish(void)
+{
+    u32 v = 0;
+    s32 t;
+    int rc;
+
+    if (!nltypes || current >= count)
+        return;
+    t = edits_on ? lens_of(&presets[current], &v) : ldef_type;
+    if (!edits_on)
+        v = ldef_v;
+    rc = api->look_lens(self, current, t < 0 ? 0 : (u32)t, t < 0 ? 0 : v);
+    if (rc)
+        api->log(self, OMK_LOG_WARN, "lens not given to core, code %d", rc);
 }
 
 /* The chosen preset's optics strengths to core: the rows show them, core keeps them for the look's stills. all: every
@@ -409,6 +452,17 @@ static void exif_text(const u8 *ispb)
             k = put_num(t, k, p->e.optics[OMK_OPTICS_HALATION], 0);
         }
     }
+    if (nltypes) {                          /* the lens (edited or the default), when not Off */
+        u32 v;
+        s32 lt = lens_of(p, &v);
+
+        if (lt >= 0 && v) {
+            k = put_str(t, k, " L=");
+            k = put_str(t, k, ltypes[lt]);
+            k = put_str(t, k, ",");
+            k = put_num(t, k, (s32)v, 0);
+        }
+    }
     if (ispb && (get16(ispb + 2) & 1)) {    /* the matrix present */
         k = put_str(t, k, " F");
         for (i = 0; i < 9; i++) {
@@ -444,6 +498,8 @@ static void show(void)
         groups |= 1u << OMK_EDIT_GRAIN;     /* the grain item: whatever the preset */
     if (optics_on)
         groups |= 1u << OMK_EDIT_OPTICS;    /* the optics rows: whatever the preset */
+    if (edits_on && nltypes)
+        groups |= 1u << OMK_EDIT_LENS;      /* the lens item: whatever the preset */
 
     edits_show(base, work, &presets[current].e, groups, &st);
     st.entry = current;
@@ -498,6 +554,7 @@ static int apply(void)
         show();
         grain_publish();
         optics_publish(0);
+        lens_publish();
     }
     return rc;
 }
@@ -561,8 +618,15 @@ static int rec_get(u32 k, edit_rec *r)
     for (i = 0; i < sizeof(*r); i++)
         ((u8 *)r)[i] = 0;
     n = api->store_get(store, (u16)(KEY_EDIT + k), r, sizeof(*r));
-    if (n != (int)sizeof(*r) && !(n == EDIT_REC_V1 && r->e.format == 1))
-        return 0;                           /* format 1 (no grain): its fields as they are, the grain 0 - Off */
+    if (n != (int)sizeof(*r) && !(n == EDIT_REC_V3 && r->e.format >= 2 && r->e.format <= 3) &&
+        !(n == EDIT_REC_V1 && r->e.format == 1))
+        return 0;                           /* format 1 (no grain): its fields as they are, the grain 0 - Off; formats 2
+                                               and 3: no lens (the bytes past them zero) - not edited */
+    if (r->e.format < 4) {
+        for (i = 0; i < LENS_TYPE; i++)
+            r->e.lens[i] = 0;
+        r->e.lens_v = 0;
+    }
     if (r->e.format < 3)                    /* formats 1, 2: no optics strengths (2: the padding there) - 0, off */
         for (i = 0; i < OMK_OPTICS_ROWS; i++)
             r->e.optics[i] = 0;
@@ -583,6 +647,9 @@ static void rec_clean(edits_t *e)
     for (n = 0; n < OMK_OPTICS_ROWS; n++)
         if (e->optics[n] > OMK_OPTICS_MAX)
             e->optics[n] = 0;
+    e->lens[LENS_TYPE - 1] = 0;
+    if (e->lens_v > OMK_LENS_VARIANTS)
+        e->lens_v = 0;
 }
 
 /* The stored edits back: by the file name, if the file is the same (CRC); a changed file drops them. Records of files not
@@ -777,6 +844,29 @@ static void on_look(u32 event, u32 arg, void *ctx)
                 exif_text(work);
             return;
         }
+        if (edits_on && current < count && OMK_EDIT_GROUP_OF(arg) == OMK_EDIT_LENS && nltypes) {
+            preset *p = &presets[current];
+            s32 v = OMK_EDIT_VALUE_OF(arg), lt;
+            u32 cv;
+
+            lt = lens_of(p, &cv);
+            if (OMK_EDIT_INDEX_OF(arg) == 0 && v >= 0 && (u32)v < nltypes)
+                lt = v;                     /* the type: its variant kept */
+            else if (OMK_EDIT_INDEX_OF(arg) == 1 && v >= 0 && v <= OMK_LENS_VARIANTS)
+                cv = (u32)v;                /* the variant of the type shown (a long OK: Off) */
+            else
+                return;
+            if (lt < 0)
+                lt = 0;                     /* its type is gone from core: the first one */
+            copy(p->e.lens, ltypes[lt], LENS_TYPE);   /* an edit names the type: the default no longer applies */
+            p->e.lens_v = (u8)cv;
+            api->log(self, OMK_LOG_INFO, "preset %u: lens %s, variant %u", current + 1, ltypes[lt], cv);
+            save_edits(current);
+            lens_publish();
+            if (base_of == current)
+                exif_text(work);
+            return;
+        }
         if (!edits_on || current >= count || OMK_EDIT_GROUP_OF(arg) != OMK_EDIT_TONE ||
             !edits_event(&presets[current].e, arg))
             return;
@@ -826,6 +916,43 @@ static void grain_init(void)
     if (def[0] && i == ntiles)
         api->log(self, OMK_LOG_WARN, "grain_tile = %s: no such tile, the first one is the default", def);
     api->log(self, OMK_LOG_INFO, "grain: %u tiles, the default %s", ntiles, tiles[tile_default]);
+}
+
+/* The lens types core has (API 21) and the default lens of a preset not edited (lens_default = type,variant) */
+static void lens_init(void)
+{
+    const char *def;
+    char want[OMK_LENS_NAME];
+    u32 i, k;
+
+    if (api->version < 21 || api->size < sizeof(*api) || !api->cfg_bool(self, "lens", 1)) {
+        api->log(self, OMK_LOG_INFO, "lens: %s", api->version < 21 ? "core before API 21" : "off (lens)");
+        return;
+    }
+    ltypes = api->alloc(self, OMK_LENS_TYPES * OMK_LENS_NAME);
+    if (!ltypes)
+        return;
+    nltypes = api->lens_list(self, ltypes, OMK_LENS_TYPES);
+    if (!nltypes) {
+        api->log(self, OMK_LOG_INFO, "lens: no lens types from core");
+        return;
+    }
+    def = api->cfg_str(self, "lens_default", "");
+    for (k = 0; def[k] && def[k] != ',' && k < OMK_LENS_NAME - 1; k++)
+        want[k] = def[k];
+    want[k] = 0;
+    for (i = 0; want[0] && i < nltypes && !same(ltypes[i], want); i++)
+        ;
+    if (want[0] && i < nltypes && def[k] == ',' && def[k + 1] >= '1' && def[k + 1] <= '0' + OMK_LENS_VARIANTS &&
+        !def[k + 2]) {
+        ldef_type = (s32)i;
+        ldef_v = (u32)(def[k + 1] - '0');
+    } else if (def[0]) {
+        api->log(self, OMK_LOG_WARN, "lens_default = %s: not a type of core and a variant 1..%u - Off", def,
+                 OMK_LENS_VARIANTS);
+    }
+    api->log(self, OMK_LOG_INFO, "lens: %u types (the first %s), a preset not edited: %s", nltypes, ltypes[0],
+             ldef_type >= 0 ? ltypes[ldef_type] : "Off");
 }
 
 /* One picture from the module file to core. 1 set, 0 none in the file, -1 refused */
@@ -940,6 +1067,7 @@ int module_init(const omk_api *a, omk_mod *m)
     optics_on = api->version >= 20 && edits_on && api->cfg_bool(self, "optics", 1);
     api->log(self, OMK_LOG_INFO, "optics rows: %s", optics_on ? "on" : api->version < 20 ? "core before API 20" :
              "off (optics or enable_edits)");
+    lens_init();
     load_pictures();
     rc = api->look_name(self, api->cfg_str(self, "name", "Film Look"));
     if (rc)

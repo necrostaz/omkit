@@ -32,6 +32,7 @@
  * A release build has mask = film | flat | off and chroma; the test levels step and list, mask_test with its bisection
  * and chroma_test are a debug build's (BIS_ON) */
 #include "omk_core.h"
+#include "omk_lens.h"
 #include "omk_log.h"
 #include "omk_mod.h"
 #include "omk_isp.h"
@@ -119,11 +120,12 @@ static struct {
     s32 want, loaded, failed;               /* the tile chosen, the one in the slot (-1 none), one that did not load */
     u32 level, gain, large, look;
     u32 optics;                             /* the optics layer's step wanted on stills without grain (given to the driver) */
+    u32 lens;                               /* the grain given to the lens (gain | strength << 16), 0 - none */
     u32 changed_ms, retry_ms;
     u32 entry;
     u32 unready;                            /* the slot is still marked ready with a tile no longer chosen (a fill was
                                                reading it when the choice changed): mark it at the next service */
-} gl = {0, 0, 0, -1, -1, -1, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+} gl = {0, 0, 0, -1, -1, -1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
 
 static u32 rd16(const u8 *p)
 {
@@ -313,11 +315,19 @@ static int grn_load(u32 k, u32 *ms)
 /* The gain the look's stills get now, and the allocator's layout: to the driver when they change */
 static void gl_publish(void)
 {
-    u32 gain = gl.want >= 0 && gl.level ? grn[gl.want].gain[gl.level] : 0;
+    u32 look = gl.want >= 0 && gl.level ? grn[gl.want].gain[gl.level] : 0, lg = lens_grain();
+    /* with the lens and its grain program the grain is the engine's, after the kernel (R22): the route blends none */
+    u32 gain = lg ? 0 : look;
     /* the optics layer on a still without grain: the mask route's list without the blend (its step is in that list) -
      * a tile is still needed (the list's texture is built, not blended) */
     u32 opt = !gain && gl.want >= 0 && optics_route(), large = gl.look && (gain || opt);
 
+    if ((lg ? look | (u32)gl.level << 16 : 0) != gl.lens) {
+        gl.lens = lg ? look | (u32)gl.level << 16 : 0;
+        drv_optics_lens_grain(lg ? look : 0, gl.level);
+        if (lg)
+            log_printf(OMK_LOG_INFO, "grain: the lens's stills get it from the engine after the kernel (gain %u)", look);
+    }
     if (gain != gl.gain) {
         gl.gain = gain;
         drv_grain_look_gain(gain);
@@ -336,6 +346,13 @@ static void gl_publish(void)
             log_printf(OMK_LOG_INFO, "grain: allocator %s (picture mode rebuilt at the next UI read)",
                        large ? "large layout (mode 1): the look's stills have grain" : "back to its own choice");
     }
+}
+
+/* lens.c: the look's lens changed - the grain goes to the engine or back to the route */
+void grain_lens_changed(void)
+{
+    if (gl.on)
+        gl_publish();
 }
 
 /* ---- The tone mask: the level, its route and curve, the bisection over power-ons ---- */

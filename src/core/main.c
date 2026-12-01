@@ -14,6 +14,7 @@
 #include "omk_shoot.h"
 #include "omk_handsfree.h"
 #include "omk_dsp.h"
+#include "omk_lens.h"
 
 #define SERVICE_MS 250
 #define CORE_STORE_SIZE 256
@@ -76,10 +77,10 @@ static const char *const level_names[] = {"off", "error", "warn", "info", "debug
 /* run_logs: a log file per power-on, dropped (a file made at every start); still known, so that an old
  * OMKIT.INI gets no warning, and ignored. The keys of the second list are a debug build's: a release build does not
  * know them ("[core] KEY unknown") and reads none */
-static const char *const core_keys[] = {"log", "log_level", "run_logs", "fw_heap", "fw_heap_limit",
+static const char *const core_keys[] = {"log", "log_level", "run_logs", "fw_heap", "fw_heap_limit", "dsp_service",
 #ifdef OMK_DEBUG
                                          "core_events", "fw_cache_inv", "taskdump", "taskdump_every", "taskdump_base",
-                                         "taskdump_stuck", "power_rescue", "dsp_service",
+                                         "taskdump_stuck", "power_rescue",
 #endif
 };
 static char run_id[9];
@@ -343,8 +344,12 @@ void core_main(void)
     taskdump_setup(omk_ms());               /* before the modules: its buffer is taken from the arena first */
     optics_setup();                         /* [optics] probe: the step's block from the arena, before the modules too */
     dbg_start();                            /* its buffers too; the run before; the USB operations */
-    dsp_start();                            /* debug build: the DSP service's mailbox, event and safe program */
+#ifdef OMK_DEBUG
+    dsp_start();                            /* the DSP service's mailbox, event and safe program (a release build: when the
+                                               lens needs it, lens_setup) */
+#endif
     optics_dsp_setup();                     /* debug build: [optics] dsp_probe - its image and blocks, after the service */
+    lens_setup();                           /* [optics] lens: the lens tables and programs, the DSP service with them */
 #ifdef OMK_EMU
     {
         /* OMK_EMU: a build for running core in an emulator, never for a camera - a check of the thunks to the

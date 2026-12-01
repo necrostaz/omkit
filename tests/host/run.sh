@@ -187,6 +187,13 @@ for what in first again leftlook notnatural gone notlisted format2; do
     if [ "$out" = ok ]; then pass "filmlook start: $what"; else fail "filmlook start: $what"; echo "$out" | sed 's/^/        /'; fi
 done
 
+# FILMLOOK's lens (API 21): the types from core, the default lens, the dials' events, the record (an empty "card")
+for what in lens nolens; do
+    mkdir "$tmp/film$what"
+    out=$("$BIN/test_filmlook" "$tmp/film$what" resources/modules/filmlook/presets "$what" 2>&1)
+    if [ "$out" = ok ]; then pass "filmlook lens: $what"; else fail "filmlook lens: $what"; echo "$out" | sed 's/^/        /'; fi
+done
+
 # FILMLOOK's tables under the editors (the same program, an empty "card"): every preset with a row of curve edits -
 # each block byte for byte the file's with the edits - and the pacing of quick edits
 mkdir "$tmp/filmedits"
@@ -208,6 +215,12 @@ done
 mkdir "$tmp/dspimg"
 out=$("$BIN/test_dspimg" "$tmp/dspimg" 2>&1)
 if [ "$out" = ok ]; then pass "core: DSP images"; else fail "core: DSP images"; echo "$out" | sed 's/^/        /'; fi
+
+# The lens (tests/host/test_lens.c): its table's check, the parameter blocks of the engine's programs, its start with the
+# tables and programs on a card and the look owner's choice
+mkdir "$tmp/lens"
+out=$("$BIN/test_lens" "$tmp/lens" 2>&1)
+if [ "$out" = ok ]; then pass "core: lens"; else fail "core: lens"; echo "$out" | sed 's/^/        /'; fi
 
 if [ -z "$MODS" ] || [ -z "$TC" ]; then
     echo "  skip  module loader and firmware symbol checks: no MN10300 toolchain (docs/build.md)"

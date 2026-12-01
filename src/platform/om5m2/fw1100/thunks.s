@@ -1770,8 +1770,7 @@ _drv_rename:
 	.endif
 
 # ---------------------------------------------------------------------------------------------------------------
-	.ifdef	OMK_DEBUG				# the DSP service: a debug build alone until an effect needs it
-# The DSP service (dspdrv.c). The firmware calls the setter, the end callback and the function of a call on another CPU
+# The DSP service (dspdrv.c), both builds. The firmware calls the setter, the end callback and the function of a call on another CPU
 # with calls, and keeps d2, d3, a2, a3 (the setter's caller also its own (4,sp), the start flag): each entry saves them
 # and gives the C function a frame of its own (the slot call writes its return address to and the spill slots of d0, d1).
 	.global	_drv_tramp_dsp_setter, _drv_tramp_dsp_done, _drv_tramp_dsp_cpu1
@@ -1844,4 +1843,3 @@ _drv_ev_iset:
 	call	f_ev_iset,[d2,d3,a2],28
 	add	4,sp
 	rets
-	.endif
