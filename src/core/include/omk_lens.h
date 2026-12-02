@@ -50,6 +50,9 @@ int lens_table_find(const lens_table *t, u32 n10, u32 width);
  * read, the DSP service started; lens_service - the core loop: the look's choice to the driver, its line in the log */
 void lens_setup(void);
 void lens_service(void);
+/* optics.c, before the layer's buffer is made: the bytes of the lens's containers for the optics pool (omk_drv.h), 0 -
+ * no lens can be made (the buffer as without the lens) */
+u32 lens_pool_bytes(void);
 int lens_active(void);                      /* 1 - the look's stills get a lens now (grain.c: the mask route) */
 struct omk_mod;
 u32 lens_list(struct omk_mod *m, char (*names)[OMK_LENS_NAME], u32 max);   /* API 21 */

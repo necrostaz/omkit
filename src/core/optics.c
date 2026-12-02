@@ -730,6 +730,25 @@ static void layer_keys(drv_optics_layer_cfg *c, const char *sec, const char *nam
 /* The layer's settings; 1 - the layer is on: unless [optics] layer = off. A debug build: also on with a test's strength
  * or a layer substage in the schedule, whatever `layer` says; and off when the INI asks for the probe (probe above 0)
  * and does not name `layer` - the probe's cards of before the layer keep their meaning */
+/* The optics pool (omk_drv.h): the worker's buffer made large enough for the lens's containers too, one of them at a
+ * time */
+static void pool_line(u32 lens)
+{
+    u32 n;
+    u8 *a = drv_optics_pool(&n);
+
+    if (a)
+        log_printf(OMK_LOG_INFO, "optics: the worker's buffer and the lens's containers (%u bytes) share one block of %u "
+                   "bytes: a still with a lens gets no Bloom and Halation", lens, n);
+}
+
+static void pool_fail(int rc, u32 lens)
+{
+    if (rc == 2 && lens)
+        log_printf(OMK_LOG_ERROR, "optics: no room in the arena for the worker's buffer with the lens's containers (%u "
+                   "bytes): no lens either", lens);
+}
+
 static int layer_cfg(drv_optics_layer_cfg *c, const char *schedule)
 {
     u32 sb = 1, sh = 1, fl, i;
@@ -915,10 +934,12 @@ void optics_setup(void)
     if (layer) {
         u32 ws, wb;
 
+        lc.pool = lens_pool_bytes();
         rc = drv_optics_layer(&lc);
         if (rc) {
             log_printf(OMK_LOG_ERROR, "optics: the layer not set up, code %d%s: no Bloom and Halation", rc, rc >= 30 &&
                        rc < 158 ? " (a CPU kernel of the layer does not give what plain C gives)" : "");
+            pool_fail(rc, lc.pool);
             if (!lv && !dsp)
                 return;
             if (!lv)
@@ -931,6 +952,7 @@ void optics_setup(void)
             drv_optics_layer_floor(5184, &ws, &wb);
             log_printf(OMK_LOG_INFO, "optics: layer set up: the size hook in, the worker's buffer %u bytes at %08x; the "
                        "CPU kernels (the extension unit's multiplies, the read's loops) checked against plain C", ws, wb);
+            pool_line(lc.pool);
             if (!run && !sch.n && lv)
                 sub = DRV_OPTICS_L4;        /* a strength with the probe's level: the layer's work */
         }
@@ -1044,10 +1066,12 @@ void optics_setup(void)
         log_printf(OMK_LOG_ERROR, "optics: the step not installed, code %d: no Bloom and Halation", rc);
         return;
     }
+    lc.pool = lens_pool_bytes();
     rc = drv_optics_layer(&lc);
     if (rc) {                               /* 30 + the kernel check's bits (1..256): codes 31..541 */
         log_printf(OMK_LOG_ERROR, "optics: the layer not set up, code %d%s: no Bloom and Halation", rc, rc >= 30 &&
                    rc < 30 + 512 ? " (a CPU kernel of the layer does not give what plain C gives)" : "");
+        pool_fail(rc, lc.pool);
         return;
     }
     op.layer = 1;
@@ -1061,6 +1085,7 @@ void optics_setup(void)
                "gain %u; Halation threshold %u, sigma %u, gain %u", lc.tb, lc.sb & 0xffff, (lc.gb * 100 + 128) / 256, lc.th,
                lc.sh & 0xffff, (lc.gh * 100 + 128) / 256);
     log_printf(OMK_LOG_INFO, "optics: the worker's buffer %u bytes", ws);
+    pool_line(lc.pool);
 }
 #endif
 

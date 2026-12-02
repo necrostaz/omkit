@@ -351,6 +351,9 @@ typedef struct {
     u32 hcode;                              /* the halation's code from which it has the strong colour (0 - one colour) */
     u32 hcore;                              /* 1 - its colour weighted by darkness once more (a white core) */
     u32 bcol;                               /* Bloom's colour: the share of its sources' chromaticity, Q8 (0 - neutral) */
+    u32 pool;                               /* the first set's alone: the bytes of the lens's containers (lens_pool_bytes),
+                                               0 - none: the worker's buffer is made that large at least and becomes the
+                                               optics pool (drv_optics_pool) */
 } drv_optics_layer_cfg;
 #define DRV_OPTICS_WHITE_OFF 0
 #define DRV_OPTICS_WHITE_AUTO 1
@@ -414,6 +417,21 @@ typedef struct {
     char name[DRV_LENS_NAME];               /* for the job's line: "monocle f/7" */
 } drv_lens_set;
 int drv_optics_lens_progs(const drv_lens_progs *p);
+/* The optics pool (opticsdrv.c, optpool.h): with the lens the worker's buffer of the CPU layer is one block for both
+ * users - the layer's planes (Bloom, Halation) and the lens's containers - and holds one of them at a time: a still with
+ * a lens gets no Bloom and Halation, one without gets no engine work, and the arena has no room for both next to the
+ * grain's tile slot. A job is listed with the lens only while the pool holds the containers, with Bloom and Halation
+ * only while it holds the layer's buffer; the worker takes it for a job's work and checks it again. Core task:
+ * drv_optics_pool - the block (uncached) and its bytes, 0 - no pool; drv_optics_pool_release - what it holds given up
+ * (no job gets it from then on): FREE - nobody uses it (the core task may write it), BUSY - jobs listed with it not
+ * ended (rows 1) or the worker on it, ENGINE - a request of the engine pending (the lens's programs may still be read):
+ * asked again later; drv_optics_pool_give - after FREE: what it holds from then on (LENS: the containers written in
+ * again at their places of drv_optics_lens_progs) */
+enum { DRV_POOL_NONE, DRV_POOL_LAYER, DRV_POOL_LENS };
+enum { DRV_POOL_FREE, DRV_POOL_BUSY, DRV_POOL_ENGINE };
+u8 *drv_optics_pool(u32 *bytes);
+u32 drv_optics_pool_release(u32 rows, u32 *was);
+void drv_optics_pool_give(u32 what);
 int drv_optics_lens_set(u32 k, const drv_lens_set *s);
 void drv_optics_lens(u32 k);
 void drv_optics_lens_grain(u32 gain, u32 level);

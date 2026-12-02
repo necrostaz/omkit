@@ -742,6 +742,15 @@ static int put_file(const char *dir, const char *name, const u8 *b, u32 n)
     return fclose(f);
 }
 
+static int pool;                            /* 1 - the run with the optics pool (run.sh's second run, "pool") */
+static u8 pool_mem[65536] __attribute__((aligned(64)));
+static u32 len_c, len_k, len_g;              /* the containers' lengths (LENSL is LENSC's) */
+
+static u32 al64(u32 n)
+{
+    return (n + 63) & ~63u;
+}
+
 static void test_start(void)
 {
     static u8 b[16384];
@@ -767,15 +776,28 @@ static void test_start(void)
         static const t_sec ks[1] = {{LC_TAB_HCA, 1, 57, 12, 0}}, gs[1] = {{LC_TAB_STATIC, 0, 0, 1, 0}};
         static const t_job kj[1] = {{1, 2, T2, 0, 0, 1000}}, gj[1] = {{0, 2, T2, 0, 0, 1000}};
 
-        len = make_cont(b, "LENSC", 2, JOBS, 3, SECS, 7, 57, 1296);
+        len = len_c = make_cont(b, "LENSC", 2, JOBS, 3, SECS, 7, 57, 1296);
         CHECK(put_file("DSP", "LENSC.DSP", b, len) == 0);
         CHECK(put_file("DSP", "LENSL.DSP", b, len) == 0);   /* the same recipe: made once */
-        len = make_cont(b, "LENSK", 2, kj, 1, ks, 1, 69, 0);   /* the kernel: its tables after the layer's */
+        len = len_k = make_cont(b, "LENSK", 2, kj, 1, ks, 1, 69, 0);   /* the kernel: its tables after the layer's */
         CHECK(put_file("DSP", "LENSK.DSP", b, len) == 0);
-        len = make_cont(b, "LENSG", 1, gj, 1, gs, 1, 1, 0);    /* vector 0 again, another recipe: refused */
+        len = len_g = make_cont(b, "LENSG", 1, gj, 1, gs, 1, 1, 0);    /* vector 0 again, another recipe: refused */
         CHECK(put_file("DSP", "LENSG.DSP", b, len) == 0);
     }
+    if (pool) {                             /* optics.c asks before it makes the layer's buffer, then the pool is there */
+        k = lens_pool_bytes();
+        CHECK(k == 2 * al64(len_c) + al64(len_k) + al64(len_g) && k <= sizeof(pool_mem));
+        host_pool = pool_mem;
+        host_pool_bytes = sizeof(pool_mem);
+        host_pool_holds = host_pool_last = DRV_POOL_LAYER;
+    }
     lens_setup();
+    if (pool) {                             /* given up by the layer (no job yet), the containers in, given to the lens */
+        CHECK(host_pool_releases == 1 && host_pool_holds == DRV_POOL_LENS && host_pool_gives == 1);
+        CHECK(strstr(host_logtext(), "lens: the containers (") && strstr(host_logtext(), " bytes) in the optics pool"));
+    } else {
+        CHECK(host_pool_releases == 0 && !strstr(host_logtext(), "optics pool"));
+    }
     CHECK(host_dsp_inits == 1);                         /* the service started by the lens (a release build's way) */
     CHECK(progs_calls == 1 && host_lens_width == 1296);
 #ifdef OMK_DEBUG                            /* [optics] lens_jobs (main's OMKIT.INI): the driver stops after 14 jobs */
@@ -851,9 +873,103 @@ static void test_start(void)
     CHECK(strstr(host_logtext(), "lens: the look's curve falls by 4080/16 of a code below what it reached, not a tone"));
 }
 
+/* The core clock on (both kinds: omk_ms_add is a debug build's) */
+static void wait_ms(u32 ms)
+{
+    host_ticks = (host_ticks + ms * 1000) & 0x3fffffff;
+}
+
+/* The pool's switches (pool run, after test_start: the owner chose no lens for entry 6, the look on) */
+static void test_pool(void)
+{
+    static u8 b[16384];
+    u32 r0, g0, n, i;
+    const char *t;
+    char path[512];
+    FILE *f;
+
+    /* no lens chosen: the pool to Bloom and Halation once the choice held POOL_DELAY_MS */
+    r0 = host_pool_releases;
+    host_pool_rc = DRV_POOL_FREE;
+    lens_service();
+    CHECK(host_pool_releases == r0 && host_pool_holds == DRV_POOL_LENS);   /* the dial may still be turning */
+    wait_ms(600);
+    lens_service();
+    CHECK(host_pool_releases == r0 + 1 && host_pool_rows == 1 && host_pool_holds == DRV_POOL_LAYER);
+    CHECK(strstr(host_logtext(), "lens: the optics pool now Bloom and Halation's (the look's entry has no lens)"));
+    /* a lens chosen: none on the stills until the pool holds the containers; the layer's jobs under way first */
+    CHECK(lens_look(5, 0, 2) == 0 && lens_now_set == 0 && !lens_active() && !lens_grain());
+    memset(pool_mem, 0xaa, sizeof(pool_mem));   /* the layer's planes over the containers */
+    host_pool_rc = DRV_POOL_BUSY;
+    lens_service();
+    wait_ms(600);
+    lens_service();
+    CHECK(host_pool_holds == DRV_POOL_NONE && host_pool_last == DRV_POOL_LAYER && lens_now_set == 0);
+    host_pool_rc = DRV_POOL_FREE;
+    lens_service();
+    CHECK(host_pool_holds == DRV_POOL_LENS && lens_now_set == 2 && lens_active());
+    t = strstr(host_logtext(), "lens: the optics pool now the lens's: its containers read again (");
+    CHECK(t && (u32)strtoul(t + strlen("lens: the optics pool now the lens's: its containers read again ("), 0, 10) ==
+                   2 * len_c + len_k);    /* LENSG left out at start: not read again */
+    CHECK(!strstr(host_logtext(), "until a restart"));
+    lens_service();
+    CHECK(strstr(host_logtext(), "lens: monocle f/6 on the look's stills (entry 6)"));
+    /* back to none while a request of the engine is pending: the programs stay, one warning; the lens chosen again
+     * before the pool was written: given back at once, nothing read */
+    CHECK(lens_look(5, 0, 0) == 0 && lens_now_set == 0);
+    host_pool_rc = DRV_POOL_ENGINE;
+    lens_service();
+    wait_ms(600);
+    lens_service();
+    lens_service();
+    CHECK(host_pool_holds == DRV_POOL_NONE && host_pool_last == DRV_POOL_LENS);
+    t = strstr(host_logtext(), "lens: a request of the image engine pending: the optics pool keeps the lens's programs");
+    CHECK(t && !strstr(t + 1, "lens: a request of the image engine pending"));
+    g0 = host_pool_gives;
+    n = (u32)strlen(host_logtext());
+    CHECK(lens_look(5, 0, 3) == 0);
+    lens_service();
+    CHECK(host_pool_holds == DRV_POOL_LENS && host_pool_gives == g0 + 1 && lens_now_set == 3 &&
+          !strstr(host_logtext() + n, "read again"));
+    /* to none again with a job listed that never ends: after POOL_ROWS_MS the release waits for the worker alone */
+    CHECK(lens_look(5, 0, 0) == 0);
+    host_pool_rc = DRV_POOL_BUSY;
+    lens_service();
+    wait_ms(600);
+    lens_service();
+    CHECK(host_pool_rows == 1);
+    wait_ms(10000);
+    lens_service();
+    CHECK(host_pool_rows == 0 && strstr(host_logtext(), "lens: the optics pool: jobs listed with the lens not ended "
+                                                        "after 10 s; waited for the worker alone now"));
+    host_pool_rc = DRV_POOL_FREE;
+    lens_service();
+    CHECK(host_pool_holds == DRV_POOL_LAYER);
+    /* the cells' container changed on the card since the start: no lens until a restart, the pool the layer's */
+    snprintf(path, sizeof(path), "%s/DSP/LENSC.DSP", host_dir);
+    f = fopen(path, "rb");
+    CHECK(f && fread(b, 1, len_c, f) == len_c);
+    if (f)
+        fclose(f);
+    b[len_c - 1] ^= 1;
+    CHECK(put_file("DSP", "LENSC.DSP", b, len_c) == 0);
+    CHECK(lens_look(5, 0, 1) == 0);
+    lens_service();
+    wait_ms(600);
+    lens_service();
+    CHECK(host_pool_holds == DRV_POOL_LAYER && lens_now_set == 0 &&
+          strstr(host_logtext(), "lens: LENSC.DSP: changed since the start: no lens until a restart"));
+    for (i = 0; i < 3; i++) {               /* it stays so */
+        wait_ms(600);
+        lens_service();
+    }
+    CHECK(host_pool_holds == DRV_POOL_LAYER && lens_now_set == 0 && !lens_active());
+}
+
 int main(int argc, char **argv)
 {
     host_dir = argc > 1 ? argv[1] : ".";
+    pool = argc > 2 && !strcmp(argv[2], "pool");
     test_table();
     test_container();
     test_grain();
@@ -872,6 +988,8 @@ int main(int argc, char **argv)
     omk_dir(LOG_DIR);
     log_setup(1, OMK_LOG_DEBUG);
     test_start();
+    if (pool)
+        test_pool();
     if (!failed)
         puts("ok");
     return failed != 0;

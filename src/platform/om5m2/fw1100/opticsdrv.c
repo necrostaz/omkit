@@ -143,6 +143,7 @@
 #include "omk_mem.h"
 #include "optprobe.h"
 #include "optwork.h"
+#include "optpool.h"
 #include "optlayer.h"
 #include "lensjob.h"
 #include "lenstab.h"
@@ -276,7 +277,7 @@ enum { P_NONE, P_LISTED, P_ENTER, P_WAITED, P_SLOTS, P_SLEPT, P_LOOP, P_BUSY, P_
        P_DOWN, P_DOWN_END, P_LAYER, P_LAYER_END, P_FINAL, P_N };
 
 enum { OE_NONE, OE_WAIT, OE_NOBUF, OE_SLOT, OE_ADDR, OE_MAP, OE_WIN, OE_BUDGET, OE_TASK, OE_WORKER, OE_DOWN, OE_LAYER,
-       OE_STOPPED, OE_BUFFER, OE_BUSY, OE_NOROW, OE_LENS, OE_N };
+       OE_STOPPED, OE_BUFFER, OE_BUSY, OE_NOROW, OE_LENS, OE_POOL, OE_N };
 /* The lens's steps (op_lens): LS_DONE - every request answered, the programs ran to their end; else why not. Before
  * the first job: NOPROG (no container or set), NOWORK (no buffer 0x10A0), PENDING (a request given up earlier), SHAPE
  * (the picture, the layer or the work buffer not what a container was built for: the detail's low byte the group),
@@ -421,6 +422,7 @@ typedef struct {
     u32 jobs;                               /* steps begun: the ring's writer index (drv_lock) */
     u32 listed, noroom;                     /* W: steps put into lists; lists with no room for it */
     u32 seconds;                            /* W: second jobs of RAW+JPEG presses listed without the layer (jobs first) */
+    u32 pooled;                             /* W: jobs listed without Bloom and Halation: the pool not the layer's */
     u32 sub;                                /* the substage of new jobs (core: drv_optics_sub) */
     u32 loop, loop_sleep;                   /* drv_optics_loop: the empty loop's iterations (0 - OPT_LOOP); W1 sleeps this
                                                many ms instead of the loop (0 - no) */
@@ -458,6 +460,9 @@ typedef struct {
     u16 lin[256];                           /* the curves (ol_luts), copied into the work buffer a job */
     u8 enc[OL_ENC];
     u32 wbuf, wsize;                        /* the worker's buffer: its cached address, bytes */
+    opool_t pool;                           /* the pool (optpool.h): the worker's buffer or the lens's containers */
+    u32 pool_base, pool_bytes;              /* its block (uncached, the worker's buffer's start) and bytes */
+    u32 pool_dirty;                         /* 1 - a job's work used the buffer through the cache since the last flush */
     u32 fallbacks, blends[CPUS][2];         /* jobs whose chain was left out; blends made additive by the hook, by case */
     u32 blends_y[CPUS];                     /* ... of them the lens's, with the layer's Y offset -128 (lj_blend_y) */
     op_rec_t ring[RING];
@@ -765,8 +770,23 @@ static void op_work(volatile op_t *o, volatile op_rec_t *r)
     if (sub == DRV_OPTICS_W0)
         goto out;                           /* nothing: the answer at once */
     if (sub >= DRV_OPTICS_L0) {
+        u32 need = r->lens ? OPOOL_LENS : sub == DRV_OPTICS_L2 || sub == DRV_OPTICS_L3 ? OPOOL_NONE : OPOOL_LAYER, st, ok;
+
         p.budget = PACE_NONE;               /* the layer's work is bounded by its size; the picture's read has its own */
+        st = drv_lock();                    /* the core task switches the pool only while no job's work holds it */
+        ok = opool_take(&o->pool, need);
+        if (ok && need == OPOOL_LAYER)
+            o->pool_dirty = 1;              /* the planes through CPU 0's cache: flushed before core writes the pool */
+        drv_unlock(st);
+        if (!ok) {
+            r->err = OE_POOL;               /* listed before the core task gave the pool up: the step as on a failure */
+            r->detail = o->pool.holds;
+            goto out;
+        }
         op_layer_work(o, r, &p);
+        st = drv_lock();
+        opool_drop(&o->pool, need);
+        drv_unlock(st);
         goto out;
     }
 #ifdef OMK_DEBUG                            /* the probe's substages, to the label out */
@@ -2388,6 +2408,62 @@ void drv_optics_lens(u32 k)
         o->lens = k <= DRV_LENS_SETS ? k : 0;
 }
 
+/* Core task: the pool's block (uncached, 64-aligned) and bytes; 0 - no pool (the layer's buffer alone, or no layer) */
+u8 *drv_optics_pool(u32 *bytes)
+{
+    volatile op_t *o = op();
+
+    *bytes = o && o->pool.on ? o->pool_bytes : 0;
+    return *bytes ? (u8 *)o->pool_base : 0;
+}
+
+/* Core task: what the pool holds given up (optpool.h). rows 1 - wait for the jobs listed with it to end too (0 - for
+ * the worker and the engine alone: a job listed with it then goes without its step). DRV_POOL_FREE - the core task may
+ * write it: this CPU's cache written back and dropped when a job's work used the buffer through the cache of CPU 0
+ * (where the core task runs too) since the last time - the kernels' check at the setup writes past the cache; _BUSY,
+ * _ENGINE - asked again later. *was - what it held (DRV_POOL_*) */
+u32 drv_optics_pool_release(u32 rows, u32 *was)
+{
+    volatile op_t *o = op();
+    u32 st, i, n = 0, rc, w;
+
+    *was = DRV_POOL_NONE;
+    if (!o || !o->pool.on)
+        return DRV_POOL_BUSY;
+    st = drv_lock();
+    w = o->pool.holds != OPOOL_NONE ? o->pool.holds : o->pool.last;
+    for (i = 0; rows && i < ROWS; i++)      /* (H3 frees a row on any CPU: a stale "in use" only delays) */
+        if (o->row[i].h && o->row[i].sub != DRV_OPTICS_N &&
+            (w == OPOOL_LENS ? o->row[i].lens != 0 : !o->row[i].lens && (o->row[i].str & 0xffff)))
+            n++;
+    rc = opool_release(&o->pool, n, w == OPOOL_LENS && drv_dsp_pending(), &w);
+    drv_unlock(st);
+    *was = w == OPOOL_LENS ? DRV_POOL_LENS : w == OPOOL_LAYER ? DRV_POOL_LAYER : DRV_POOL_NONE;
+    if (rc != OPOOL_FREE)
+        return rc == OPOOL_ENGINE ? DRV_POOL_ENGINE : DRV_POOL_BUSY;
+    if (o->pool_dirty) {
+        o->pool_dirty = 0;
+        drv_fw_cache_flush();               /* no dirty line of the worker's buffer over what core writes past the cache */
+    }
+    return DRV_POOL_FREE;
+}
+
+/* Core task, after drv_optics_pool_release gave FREE: the pool holds what (DRV_POOL_LAYER, _LENS) from now on. The
+ * lens's: the containers are in again (written by core) - the worker makes its tables' block anew */
+void drv_optics_pool_give(u32 what)
+{
+    volatile op_t *o = op();
+    u32 st;
+
+    if (!o || !o->pool.on || (what != DRV_POOL_LAYER && what != DRV_POOL_LENS))
+        return;
+    st = drv_lock();
+    if (what == DRV_POOL_LENS)
+        o->ltab_set = 0;
+    opool_give(&o->pool, what == DRV_POOL_LENS ? OPOOL_LENS : OPOOL_LAYER);
+    drv_unlock(st);
+}
+
 /* Core task: the look's grain for the lens's jobs listed from now on: gain (0 - none) and strength 1..3 */
 void drv_optics_lens_grain(u32 gain, u32 level)
 {
@@ -2636,7 +2712,12 @@ u32 drv_optics_list(u8 *h, u32 room, u32 *out)
         str |= o->str & (OP_MONO | 0xffu << OP_WHITE_SHIFT);   /* black and white and the white: the tables in force,
                                                                   whoever gave the strengths */
         lens = o->lens <= DRV_LENS_SETS && o->lens && o->lset[o->lens - 1].rec && o->lp.g[LJ_CELLS].cont &&
-               o->lp.g[LJ_LAYER].cont ? o->lens : 0;
+               o->lp.g[LJ_LAYER].cont && opool_can(&o->pool, OPOOL_LENS) ? o->lens : 0;
+        if (!lens && !opool_can(&o->pool, OPOOL_LAYER)) {
+            if (str & 0xffff)
+                o->pooled++;                /* Bloom and Halation left out: the pool not the layer's now (a switch) */
+            str &= ~(0xffffu | OP_TEST);
+        }
         if (!(str & 0xffff) && !lens)
             sub = DRV_OPTICS_N;             /* Bloom and Halation 0, no lens: no step at all (the job as without the layer) */
         else if (cf->jobs == DRV_OPTICS_JOBS_FIRST && op_second(h)) {
@@ -2946,7 +3027,7 @@ int drv_optics_layer(const drv_optics_layer_cfg *c)
     };
     static int rc = -1;
     volatile op_t *o = op();
-    u32 i, k, lw, sz;
+    u32 i, k, lw, sz, n;
     u8 *b;
     ol_t L;
 
@@ -2963,7 +3044,8 @@ int drv_optics_layer(const drv_optics_layer_cfg *c)
         return rc = 3;
     lw = c->width;
     sz = (u32)ol_layout(&L, 0, lw, lw) + 64;   /* the planes of a square picture (the largest) and the tables */
-    b = mem_alloc_for(MEM_OWNER_CORE, sz, MEM_LINES);
+    n = c->pool > sz ? (c->pool + 63) & ~63u : sz; /* with the lens: the pool of both (optpool.h) */
+    b = mem_alloc_for(MEM_OWNER_CORE, n, MEM_LINES);
     if (!b)
         return rc = 2;
     k = op_kcheck(b);                       /* sz is far above KCHECK_BYTES + KCHECK_LAYER */
@@ -2975,6 +3057,10 @@ int drv_optics_layer(const drv_optics_layer_cfg *c)
     o->order = o->order_auto ? 0 | 1u << 8 | 2u << 16 : c->order;
     o->wbuf = (u32)b - DRV_UNCACHED;       /* the cached alias: the worker's alone, on CPU 0 */
     o->wsize = sz;
+    o->pool_base = (u32)b;
+    o->pool_bytes = n;
+    o->pool.on = c->pool != 0;
+    o->pool.holds = o->pool.last = OPOOL_LAYER;   /* (the kernels' check above went through the cache: a release flushes it) */
     k = drv_code_jump(SIZE_SITE, size_site, (void *)drv_tramp_optics_size);
     if (k)
         return rc = 10 + (int)k;
@@ -3320,7 +3406,8 @@ static const char *op_err(u32 e)
                                            "a small frame there already",
                                            "the worker task has not answered a job given up yet",
                                            "the job has no row of the layer's jobs",
-                                           "the lens's program failed on the layer"};
+                                           "the lens's program failed on the layer",
+                                           "the optics pool held for the other user (a switch under way)"};
 
     return e < OE_N ? name[e] : "?";
 }
@@ -3774,6 +3861,15 @@ void drv_optics_service(drv_optics_info *st)
         c.seconds = o->seconds;
         log_diag("optics: layer: %u second jobs of RAW+JPEG presses without the layer (jobs = first: the "
                  "JPEG is the first job's picture, the second makes the ORF's preview)", c.seconds);
+    }
+    {
+        static u32 pooled_seen;
+
+        if (o->pooled != pooled_seen) {
+            pooled_seen = o->pooled;
+            log_printf(OMK_LOG_INFO, "optics: layer: %u stills without Bloom and Halation: the optics pool held the "
+                       "lens's programs or was being switched", pooled_seen);
+        }
     }
     c.armed = o->armed;
     c.listed = o->listed;

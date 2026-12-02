@@ -76,6 +76,9 @@ extern u32 host_lens_progs_have, host_lens_width;
 extern u32 host_lens_grain, host_lens_grains, host_grain_changes;   /* drv_optics_lens_grain, grain_lens_changed */
 extern drv_lens_set host_lens_set[DRV_LENS_SETS];   /* drv_optics_lens_set: the sets given (bits in host_lens_sets) */
 extern u32 host_lens_sets, host_lens_now;           /* drv_optics_lens: the set now (0xffff - never called) */
+extern u8 *host_pool;                               /* the optics pool: the block (0 - none), its bytes, what it */
+extern u32 host_pool_bytes, host_pool_holds, host_pool_last;   /* holds (DRV_POOL_*), the release's answer, the */
+extern u32 host_pool_rc, host_pool_releases, host_pool_rows, host_pool_gives;   /* calls, the last rows flag */
 extern u32 host_lens_tones;                         /* drv_optics_lens_tone: calls, the last block, the answer */
 extern const void *host_lens_tone_block;
 extern int host_lens_tone_rc;

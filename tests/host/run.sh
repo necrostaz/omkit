@@ -206,8 +206,9 @@ if [ "$out" = ok ]; then pass "filmlook edits: the blocks and the pace"; else fa
 # curves, read, Gaussians (their sigma) and words, and the fast code against the first version (the same values); the column's switches;
 # the DSP service's request (post, wait, answer, given up, one caller at a time) and the setter's check of the record;
 # the optics step's probe of the engine (the CPU's sums against the program's model, the band, the states); the
-# two-dial items' steps (the grain item, the lens item)
-for t in test_texfill test_edtrig test_optprobe test_optwork test_dspwork test_dspprobe test_optlayer test_rowsw test_dial2; do
+# two-dial items' steps (the grain item, the lens item); the optics pool's words (the layer's buffer or the lens's
+# containers: take, release, give)
+for t in test_texfill test_edtrig test_optprobe test_optwork test_optpool test_dspwork test_dspprobe test_optlayer test_rowsw test_dial2; do
     if out=$("$BIN/$t" 2>&1) && [ "$out" = ok ]; then pass "driver: ${t#test_}"; else fail "driver: ${t#test_}"; echo "$out" | sed 's/^/        /'; fi
 done
 
@@ -222,6 +223,10 @@ if [ "$out" = ok ]; then pass "core: DSP images"; else fail "core: DSP images"; 
 mkdir "$tmp/lens"
 out=$("$BIN/test_lens" "$tmp/lens" 2>&1)
 if [ "$out" = ok ]; then pass "core: lens"; else fail "core: lens"; echo "$out" | sed 's/^/        /'; fi
+# ... and its start and switches with the optics pool (the containers in the layer's buffer, read again for the lens)
+mkdir "$tmp/lenspool"
+out=$("$BIN/test_lens" "$tmp/lenspool" pool 2>&1)
+if [ "$out" = ok ]; then pass "core: lens (optics pool)"; else fail "core: lens (optics pool)"; echo "$out" | sed 's/^/        /'; fi
 
 if [ -z "$MODS" ] || [ -z "$TC" ]; then
     echo "  skip  module loader and firmware symbol checks: no MN10300 toolchain (docs/build.md)"

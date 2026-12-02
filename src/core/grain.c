@@ -46,8 +46,13 @@
 #include "omk_store.h"
 
 #define TILE_DIR "GRAIN"
-#define ARENA_KEEP (768u * 1024)            /* the largest free piece of the arena left after the slot: the modules that
-                                               load after the owner need room too */
+#define ARENA_KEEP (256u * 1024)            /* the largest free piece of the arena left after the slot: for the modules that
+                                               load after the owner, the owner's own blocks after this call and the blocks
+                                               made at run time. The camera: the bundled modules end with the owner
+                                               (FILMLOOK, 67 KB whole, ~20 KB of it after this call), the run's blocks
+                                               under 16 KB; with the lens the arena keeps ~430 KB after the slot. 768 KB
+                                               (up to core 1.46) was a guess of a grain probe that loaded tiles before
+                                               the modules */
 #define CHUNK 4096
 #define NAME 13                             /* 8.3 and the terminator */
 
@@ -667,7 +672,7 @@ static void bis_service(u32 now)
 u32 grain_list(omk_mod *m, char (*files)[13], u32 max)
 {
     drv_grain_cfg c;
-    u32 i, total, used, largest;
+    u32 i, total, used, largest, after;
     int rc;
 
     if (!m)
@@ -681,9 +686,18 @@ u32 grain_list(omk_mod *m, char (*files)[13], u32 max)
             return 0;
         }
         mem_arena(&total, &used, &largest);
-        if (largest < gl.cap + ARENA_KEEP || !(gl.slot = mem_alloc(gl.cap))) {
-            log_printf(OMK_LOG_ERROR, "grain: no room for the tile slot (%u bytes; arena largest free %u, %u kept)", gl.cap,
-                       largest, ARENA_KEEP);
+        gl.slot = largest >= gl.cap ? mem_alloc(gl.cap) : 0;
+        if (gl.slot) {                      /* the piece left after it, wherever first fit put it */
+            mem_arena(&total, &used, &after);
+            if (after < ARENA_KEEP) {
+                mem_free(gl.slot);          /* (never touched: no line of it in a cache) */
+                gl.slot = 0;
+            }
+        }
+        if (!gl.slot) {
+            log_printf(OMK_LOG_ERROR, "grain: no room for the tile slot (%u bytes; arena largest free %u, %u kept after "
+                       "it): no grain, Bloom and Halation or lens on the look's stills (they take the mask route, which "
+                       "needs a tile)", gl.cap, largest, ARENA_KEEP);
             ngrn = 0;
             return 0;
         }
@@ -704,8 +718,8 @@ u32 grain_list(omk_mod *m, char (*files)[13], u32 max)
         if (rc)
             log_printf(OMK_LOG_WARN, "grain: the grain item has no tiles, code %d", rc);
         gl.on = 1;
-        log_printf(OMK_LOG_INFO, "grain: the look's grain by %s: %u tiles, slot %u bytes, allocator mode %u", m->name, ngrn,
-                   gl.cap, drv_alloc_mode());
+        log_printf(OMK_LOG_INFO, "grain: the look's grain by %s: %u tiles, slot %u bytes (arena largest free %u after "
+                   "it), allocator mode %u", m->name, ngrn, gl.cap, after, drv_alloc_mode());
     }
     if (!gl_owner && m->state == MOD_LOADING)
         gl_owner = m;                       /* also after an owner that failed to start: the hooks and the slot stay */

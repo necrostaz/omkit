@@ -1249,6 +1249,36 @@ int drv_optics_lens_progs(const drv_lens_progs *p)
     return host_lens_progs_rc;
 }
 
+/* The optics pool (opticsdrv.c, optpool.h): the block the test gives (host_pool, 0 - none), what it holds, the answer of
+ * a release (host_pool_rc, DRV_POOL_*), the releases asked and the rows flag of the last */
+u8 *host_pool;
+u32 host_pool_bytes, host_pool_holds = DRV_POOL_LAYER, host_pool_last = DRV_POOL_LAYER, host_pool_rc, host_pool_releases;
+u32 host_pool_rows, host_pool_gives;
+
+u8 *drv_optics_pool(u32 *bytes)
+{
+    *bytes = host_pool ? host_pool_bytes : 0;
+    return host_pool;
+}
+
+u32 drv_optics_pool_release(u32 rows, u32 *was)
+{
+    host_pool_releases++;
+    host_pool_rows = rows;
+    if (host_pool_holds != DRV_POOL_NONE) {
+        host_pool_last = host_pool_holds;
+        host_pool_holds = DRV_POOL_NONE;
+    }
+    *was = host_pool_last;
+    return host_pool_rc;
+}
+
+void drv_optics_pool_give(u32 what)
+{
+    host_pool_gives++;
+    host_pool_holds = host_pool_last = what;
+}
+
 void drv_optics_lens_grain(u32 gain, u32 level)
 {
     host_lens_grains++;
