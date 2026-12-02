@@ -12,11 +12,18 @@
 #define UNCACHED DRV_UNCACHED
 #define ARENA_LO 0xa3470000                 /* resource gap: the arena never starts below this */
 #define ARENA_HI 0xa3780000
+#ifdef OMK_DEBUG
 #define ARENA_TAIL 0x20900                  /* the region's end is not the arena: the DSP service's mailbox 0xa375f700..
                                                0xa375ff00 (dspdrv.c: its setter on CPU 1 takes it as a constant), the
                                                debug service's memory 0xa375ff00..0xa377ff80 (ptp.c, drv_keep_area) and
                                                the optics layer's crumbs 0xa377ff80..0xa3780000; a reset must not find
-                                               them overwritten by a block. Cut in both builds: one layout */
+                                               them overwritten by a block */
+#else
+#define ARENA_TAIL 0x800                    /* a release build has no debug service's memory and no crumbs: the arena
+                                               takes their 128 KB and only the DSP service's mailbox stays out of it, at
+                                               the region's end, 0xa377f800..0xa3780000 (dspdrv.c MBOX). The whole region
+                                               0xa3470000..0xa3780000 was checked word by word on the camera */
+#endif
 #define GUARD_LO 0x60000200                 /* DbgSup protected range */
 #define GUARD_HI 0x60cbe800
 #define JMP_D32 0xdc

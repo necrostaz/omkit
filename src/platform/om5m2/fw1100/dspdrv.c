@@ -33,7 +33,11 @@
 #include "omk_log.h"
 #include "dspwork.h"
 
+#ifdef OMK_DEBUG
 #define MBOX 0xa375f700u                    /* drv.c: ARENA_TAIL, 0xa375f700..0xa375ff00 */
+#else
+#define MBOX 0xa377f800u                    /* drv.c: ARENA_TAIL, the region's last 2 KB (no debug memory after it) */
+#endif
 #define MB ((dsp_shared_t *)MBOX)
 #define IB_AT (MBOX + 0x1c0)                /* the table word's change */
 #define SAFE (MBOX + 0x200)                 /* the safe program, 64-aligned */
