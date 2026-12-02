@@ -92,6 +92,14 @@ argument. The template's word is the value's base, offset or index:
 | 7 | the preset word number (the template's word) of the container's recipe (section 4) |
 | 8 | the look's grain (the grain's jobs): argument 0 - the bus address of the grain texture's row that falls on the picture's row 0, + the template's word; 1 - the tile's gain (1..2047); 2 - 4 x the tile's mean (0..63) |
 
+The template's word of kinds 1..4 is an offset inside its buffer as the container's geometry gives it: below the
+picture's row bytes x its height (kind 1), the layer's row bytes (or 4 x its width) x its height (kind 2), the work
+area's bytes (kind 3), 64 x the tables' vectors (kind 4). `core` refuses a container with an offset at or past that, or
+with a fixup of kind 2 or 3 when the geometry has no layer or no work area. A builder of containers must also give each
+address word the kind of the buffer it belongs to: the engine sees the buffers apart (the work area and the tables'
+block in different memories), so a word of the work area marked as the tables' points into other memory, and no check
+of the offset can tell. Build the jobs twice with every buffer moved by its own amount and compare the blocks.
+
 Words without a fixup are taken as they are. A job of fixup 8 without a texture (or of another group) gets the
 picture's row 0 in place of the texture's, the gain 0 and the mean 0: such a program writes the picture back as it was.
 
