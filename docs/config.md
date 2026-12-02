@@ -195,6 +195,18 @@ by band, the look's grain after the kernel, then the layer itself, which the cam
 needs the optics layer (`layer = on`) and the files below; without them the stills are made as without the lens. Bloom
 and Halation are not made on a still with a lens: the layer is the lens's.
 
+**Memory.** The lens's containers (about 1.3 MB) and the work buffer of Bloom and Halation (about 0.8 MB) share one
+block of the arena: a still with a lens needs only the first, a still without one only the second, and the arena has no
+room for both next to the grain's tile slot, which the optics step needs too (`[grain]`, section 5). The block holds
+what the look's entry in force needs. When the choice changes from an entry with a lens to one without, or back, `core`
+waits half a second (the dial may still be turning) and then gives the block over: to Bloom and Halation as soon as no
+still with the lens is under way and no request of the image engine is pending, to the lens by reading its containers
+from the card again (about a second; each checked against its CRC of the start). Until then the look's stills get
+neither the lens nor Bloom and Halation. The log says `lens: the optics pool now Bloom and Halation's (the look's entry
+has no lens)` or `lens: the optics pool now the lens's: its containers read again (N bytes, T ms)`; a container changed
+on the card since the start gives a warning and no lens until the next start. Without the lens's files on the card the
+work buffer is as in 0.2.0.
+
 | File | What |
 |---|---|
 | `OMKIT\LENS\MONOCLE.LNS`, `KOLOSOV.LNS` | a type's lens table: its variants' records, one f-number at one layer width each; a type is offered when its table is there and passes the checks |
