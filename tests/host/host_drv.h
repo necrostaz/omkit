@@ -5,6 +5,8 @@ extern u32 host_ticks;                  /* microseconds, like drv_ticks on the c
 extern u32 host_cpu;                    /* what drv_cpu returns */
 extern int host_task;                   /* what drv_task_current returns: the "task" the test runs as */
 extern u32 host_region_size;            /* arena size before mem_init, at most 1 MiB */
+extern unsigned char host_heap[1 << 20];   /* the arena's memory (drv_mem_region) */
+extern u32 host_file_opens;                 /* drv_fopen calls */
 extern u32 host_fw_total[3], host_fw_out[3];   /* firmware heap: blocks per class and blocks handed out */
 extern const char *host_dir;
 extern int host_canvas_ok;               /* 0 - no screen */

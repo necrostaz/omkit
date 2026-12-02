@@ -218,6 +218,11 @@ $(TEST)/test_optpool: src/platform/$(PLATFORM)/optpool.h tests/host/test_optpool
 	@mkdir -p $(TEST)
 	$(HOST_CC) $(HOST_CFLAGS) -Isrc/sdk/include -Isrc/platform/$(PLATFORM) tests/host/test_optpool.c -o $@
 
+# The LZ4 block decoder and the packed container's check (core/lens.c's unpack of the lens's containers)
+$(TEST)/test_lz4: src/core/include/omk_lz4.h src/core/include/omk_lensc.h tests/host/test_lz4.c tests/host/lz4_enc.h src/sdk/include/omk_types.h
+	@mkdir -p $(TEST)
+	$(HOST_CC) $(HOST_CFLAGS) -Isrc/sdk/include -Isrc/core/include tests/host/test_lz4.c -o $@
+
 $(TEST)/test_dspwork: src/platform/$(PLATFORM)/dspwork.h tests/host/test_dspwork.c src/sdk/include/omk_types.h
 	@mkdir -p $(TEST)
 	$(HOST_CC) $(HOST_CFLAGS) -Isrc/sdk/include -Isrc/platform/$(PLATFORM) tests/host/test_dspwork.c -o $@
@@ -236,7 +241,7 @@ $(TEST)/test_dspimg: $(HOST_CORE) src/core/dsp.c tests/host/test_dspimg.c $(HOST
 # The lens (both kinds): its table's check, its containers (omk_lensc.h), the jobs' parameter blocks (lensjob.h), the
 # tables' block (lenstab.h), its start and choice (core/lens.c)
 $(TEST)/test_lens: $(HOST_CORE) src/core/lens.c src/platform/$(PLATFORM)/lensjob.h src/platform/$(PLATFORM)/lenstab.h \
-		tests/host/test_lens.c $(HOST_DEPS)
+		tests/host/test_lens.c tests/host/lz4_enc.h $(HOST_DEPS)
 	@mkdir -p $(TEST)
 	$(HOST_CC) $(HOST_CFLAGS) $(HOST_INC) -Isrc/platform/$(PLATFORM) $(HOST_CORE) src/core/lens.c tests/host/host_drv.c \
 		tests/host/test_lens.c -o $@
@@ -267,7 +272,7 @@ test-hello:
 
 HOST_TESTS := $(TEST)/test_core $(TEST)/test_mod $(TEST)/test_ispb $(TEST)/test_ispfile $(TEST)/test_filmlook \
               $(TEST)/test_texfill $(TEST)/test_edtrig $(TEST)/test_optprobe $(TEST)/test_optwork $(TEST)/test_optpool $(TEST)/test_dspwork $(TEST)/test_dspprobe \
-              $(TEST)/test_dspimg $(TEST)/test_lens \
+              $(TEST)/test_dspimg $(TEST)/test_lens $(TEST)/test_lz4 \
               $(TEST)/test_optlayer $(TEST)/test_rowsw $(TEST)/test_dial2 $(if $(filter debug,$(BUILD)),$(TEST)/test_shoot $(TEST)/test_debug)
 
 # One kind's host tests (BUILD)

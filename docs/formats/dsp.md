@@ -6,10 +6,11 @@ from the card as a `.DSP` file in one of two forms, told apart by the first four
 - `OMKD` - **an image of format 1**: one program and one parameter block (the debug build's probes and bench,
   `tools/omkdebug.py dsp image`);
 - `OMKC` - **a container**: several programs and a list of jobs in their order, each job a program and its parameter
-  block's template with fixups (the lens, `OMKIT\DSP\LENSC.DSP`, `LENSK.DSP`, `LENSG.DSP`, `LENSL.DSP`; see
-  [config.md](../config.md) section 6.1).
+  block's template with fixups, packed on the card (format 2, section 3.1) (the lens, `OMKIT\DSP\LENSC.DSP`,
+  `LENSK.DSP`, `LENSG.DSP`, `LENSL.DSP`; see [config.md](../config.md) section 6.1).
 
-The plain C readers: `src/core/dsp.c` (`dsp_image_parse`), `src/core/include/omk_lensc.h` (`lc_check`, `lc_job_at`),
+The plain C readers: `src/core/dsp.c` (`dsp_image_parse`), `src/core/include/omk_lensc.h` (`lc_check`, `lc_job_at`,
+`lc_z_check`), `src/core/include/omk_lz4.h` (the LZ4 block decoder),
 `src/platform/om5m2/fw1100/lensjob.h` (a job's block), `lenstab.h` (the tables' block).
 
 ## 1. Rules
@@ -102,6 +103,43 @@ of the offset can tell. Build the jobs twice with every buffer moved by its own 
 
 Words without a fixup are taken as they are. A job of fixup 8 without a texture (or of another group) gets the
 picture's row 0 in place of the texture's, the gain 0 and the mean 0: such a program writes the picture back as it was.
+
+### 3.1. Packed container (format 2)
+
+On the card a container is packed: `core` takes no container of format 1 from the card (it says so in the log and the
+lens goes without that file). The container of format 1 above is cut into chunks of `chunk` bytes (the last one: the
+rest), and each chunk is an LZ4 block of its own (the block format of the lz4 project, no frame) or is stored as it is.
+`core` keeps the packed file in the arena and unpacks it where the engine reads the container: at start, and whenever
+the block it shares with Bloom and Halation comes back to the lens ([config.md](../config.md) section 6.1). The packed
+lens takes about 0.14 MB for 1.1 MB of containers.
+
+**Head** (64 bytes)
+
+| Offset | Type | Field |
+|---|---|---|
+| 0x00 | u32 | magic `0x434b4d4f` (`OMKC`) |
+| 0x04 | u16, u16 | format 2, head 64 |
+| 0x08 | u32 | the container's bytes (format 1) |
+| 0x0c | u32 | the container's CRC-32 (the value of its own field) |
+| 0x10 | u32 | a chunk's bytes: a multiple of 64, 4096..32768 |
+| 0x14 | u32 | chunks |
+| 0x18 | u32 | the margin, at most 256 (below) |
+| 0x1c | u32 | the file's bytes |
+| 0x20 | u32 | flags, 0 |
+| 0x24 | u32 | CRC-32 of the file |
+| 0x28 | char[16] | the container's name |
+| 0x38 | 8 bytes | 0 |
+
+Then each chunk in order: u32 its packed bytes `p` (bit 31 set: the chunk is stored, `p` is then its own bytes), the
+`p` bytes, zeros up to a multiple of 4.
+
+**In place.** `core` unpacks a chunk in one buffer of `chunk + margin` bytes (its own is 32768 + 256): the packed bytes,
+rounded up to 4, at the buffer's end, the output from its start. LZ4 writes a little ahead of what it has read, so a
+packer must check for every chunk that no byte written lands on an input byte not read yet (the decoder reads a
+literal before it writes it, and a match's offset and length bytes before its first write), and put the margin that
+needs in the head - or store the chunk. A larger buffer only widens the gap. The decoder (`src/core/include/omk_lz4.h`)
+checks every read against the input's end and every write against the output's: a damaged chunk ends with an error, and
+the container's CRC after unpacking catches any other change.
 
 ## 4. The tables' block and the recipe
 

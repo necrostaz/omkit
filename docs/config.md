@@ -195,22 +195,25 @@ by band, the look's grain after the kernel, then the layer itself, which the cam
 needs the optics layer (`layer = on`) and the files below; without them the stills are made as without the lens. Bloom
 and Halation are not made on a still with a lens: the layer is the lens's.
 
-**Memory.** The lens's containers (about 1.3 MB) and the work buffer of Bloom and Halation (about 0.8 MB) share one
-block of the arena: a still with a lens needs only the first, a still without one only the second, and the arena has no
-room for both next to the grain's tile slot, which the optics step needs too (`[grain]`, section 5). The block holds
-what the look's entry in force needs. When the choice changes from an entry with a lens to one without, or back, `core`
-waits half a second (the dial may still be turning) and then gives the block over: to Bloom and Halation as soon as no
-still with the lens is under way and no request of the image engine is pending, to the lens by reading its containers
-from the card again (about a second; each checked against its CRC of the start). Until then the look's stills get
-neither the lens nor Bloom and Halation. The log says `lens: the optics pool now Bloom and Halation's (the look's entry
-has no lens)` or `lens: the optics pool now the lens's: its containers read again (N bytes, T ms)`; a container changed
-on the card since the start gives a warning and no lens until the next start. Without the lens's files on the card the
-work buffer is as in 0.2.0.
+**Memory.** The lens's containers (about 1.1 MB unpacked) and the work buffer of Bloom and Halation (about 0.8 MB)
+share one block of the arena: a still with a lens needs only the first, a still without one only the second, and the
+arena has no room for both next to the grain's tile slot, which the optics step needs too (`[grain]`, section 5). The
+containers are packed on the card (LZ4, about 0.14 MB, [formats/dsp.md](formats/dsp.md) section 3.1); `core` reads them
+once, at start, keeps the packed files in the arena and unpacks them into the block, so the card is not read again. The
+block holds what the look's entry needs - an entry with a lens the containers, an entry without a lens but with Bloom or
+Halation the work buffer; an entry with neither leaves it as it is - also while another picture mode is in use, so that
+it is ready when the look is chosen. When the choice changes, `core` waits 0.3 s (the dial may still be turning) and
+then gives the block over: to Bloom and Halation as soon as no still with the lens is under way and no request of the
+image engine is pending, to the lens by unpacking its containers again (each checked against its CRC of the start).
+Until then the look's stills get neither the lens nor Bloom and Halation. The log says `lens: the optics pool now Bloom
+and Halation's (the look's entry has no lens)` or `lens: the optics pool now the lens's: its containers unpacked again
+(N bytes from P, T us: ...)`; a packed copy found changed in the arena gives an error and no lens until the next start.
+Without the lens's files on the card the work buffer is as in 0.2.0.
 
 | File | What |
 |---|---|
 | `OMKIT\LENS\MONOCLE.LNS`, `KOLOSOV.LNS` | a type's lens table: its variants' records, one f-number at one layer width each; a type is offered when its table is there and passes the checks |
-| `OMKIT\DSP\LENSC.DSP`, `LENSL.DSP` | the image engine's programs of the layer: the cells and the layer itself. Without either no still gets the lens |
+| `OMKIT\DSP\LENSC.DSP`, `LENSL.DSP` | the image engine's programs of the layer: the cells and the layer itself. Without either no still gets the lens. Each `.DSP` of the lens is a packed container (format 2); one of format 1 is refused with a warning |
 | `OMKIT\DSP\LENSK.DSP` | the kernel's programs: without them the layer alone |
 | `OMKIT\DSP\LENSG.DSP` | the grain's programs: with them the stills with a lens take their grain from them, after the kernel (the camera's own grain would be softened by the kernel) - the same tile, strength and texture, weighted by the same `[grain] mask` curve, in Y alone (no colour grain); without them the camera's own grain stays |
 

@@ -3,7 +3,7 @@
  * engine's programs (src/platform/om5m2/fw1100/lensjob.h, lenstab.h), and the lens's start and choice (lens_setup,
  * lens_list, lens_look) with the tables and the containers on a "card" and a stand-in for the driver. The tables and
  * the containers are built here field by field as the computer's tools write them (OLNS: the head of 32 bytes, records
- * of 16; OMKC: docs/formats/dsp.md). The tables' values against the tools' are checked byte for byte elsewhere, with the
+ * of 16; OMKC: docs/formats/dsp.md; on the card packed, format 2, by lz4_enc.h). The tables' values against the tools' are checked byte for byte elsewhere, with the
  * tools themselves; here: their shapes, the edges and a few values worked out by hand.
  * Run as test_lens <dir standing for the card>; prints "ok", or what failed. */
 #include <stdio.h>
@@ -24,6 +24,7 @@
 #include "omk_gmask.h"
 #include "lensjob.h"
 #include "lenstab.h"
+#include "lz4_enc.h"
 
 static int failed;
 
@@ -59,6 +60,8 @@ u32 optics_layer_width(void)
 #define got_set host_lens_set
 #define sets_given host_lens_sets
 #define lens_now_set host_lens_now
+extern u8 host_look_str[2];                 /* the look's strengths (look_optics_now, look_optics_chosen) */
+extern int host_look_str_on;
 
 /* ---- an OLNS table as the computer's tool (tables.py) packs it ---- */
 
@@ -753,6 +756,25 @@ static int put_file(const char *dir, const char *name, const u8 *b, u32 n)
     return fclose(f);
 }
 
+/* A container packed (format 2, chunks of 4 KB: several of them) onto the card; stored - its chunks as they are */
+static int zput(const char *name, const u8 *b, u32 len, int stored)
+{
+    static u8 z[20000];
+
+    return put_file("DSP", name, z, lz4e_container(b, len, z, LC_Z_CHUNK_MIN, LC_Z_MARGIN_MAX, stored));
+}
+
+/* The packed copy of the container named name in the arena (the test's look into core's memory), 0 - none */
+static u8 *zcopy(const char *name)
+{
+    u32 i;
+
+    for (i = 0; i + 64 <= sizeof(host_heap); i += 16)
+        if (!memcmp(host_heap + i, "OMKC\2\0@\0", 8) && !strncmp((const char *)host_heap + i + 0x28, name, 16))
+            return host_heap + i;
+    return 0;
+}
+
 static int pool;                            /* 1 - the run with the optics pool (run.sh's second run, "pool") */
 static u8 pool_mem[65536] __attribute__((aligned(64)));
 static u32 len_c, len_k, len_g;              /* the containers' lengths (LENSL is LENSC's) */
@@ -788,12 +810,15 @@ static void test_start(void)
         static const t_job kj[1] = {{1, 2, T2, 0, 0, 1000}}, gj[1] = {{0, 2, T2, 0, 0, 1000}};
 
         len = len_c = make_cont(b, "LENSC", 2, JOBS, 3, SECS, 7, 57, 1296);
-        CHECK(put_file("DSP", "LENSC.DSP", b, len) == 0);
-        CHECK(put_file("DSP", "LENSL.DSP", b, len) == 0);   /* the same recipe: made once */
+        CHECK(zput("LENSC.DSP", b, len, 0) == 0);
+        CHECK(zput("LENSL.DSP", b, len, 1) == 0);           /* the same recipe: made once; its chunks stored */
         len = len_k = make_cont(b, "LENSK", 2, kj, 1, ks, 1, 69, 0);   /* the kernel: its tables after the layer's */
-        CHECK(put_file("DSP", "LENSK.DSP", b, len) == 0);
+        CHECK(zput("LENSK.DSP", b, len, 0) == 0);
         len = len_g = make_cont(b, "LENSG", 1, gj, 1, gs, 1, 1, 0);    /* vector 0 again, another recipe: refused */
-        CHECK(put_file("DSP", "LENSG.DSP", b, len) == 0);
+        if (pool)
+            CHECK(zput("LENSG.DSP", b, len, 0) == 0);
+        else                                /* not packed: refused as it is (the run without the pool) */
+            CHECK(put_file("DSP", "LENSG.DSP", b, len) == 0);
     }
     if (pool) {                             /* optics.c asks before it makes the layer's buffer, then the pool is there */
         k = lens_pool_bytes();
@@ -829,7 +854,15 @@ static void test_start(void)
           got.g[DRV_LENS_KERNEL].preset_at == 86 && got.presets == 87 && got.tables_vectors == 69);
     CHECK(got.par && !(got.par & 63) && got.par_bytes == LC_PAR_HEAD + 16 && got.tables && got.preset);
     CHECK(strstr(host_logtext(), "lens: LENSC.DSP: 2 programs (7 words), 3 jobs, estimate 4294967295 us"));
-    CHECK(strstr(host_logtext(), "lens: LENSG.DSP: its tables overlap those of LENSC.DSP: not used"));
+    if (pool)
+        CHECK(strstr(host_logtext(), "lens: LENSG.DSP: its tables overlap those of LENSC.DSP: not used"));
+    else
+        CHECK(strstr(host_logtext(), "lens: LENSG.DSP: a container of format 1: core takes them packed (format 2): not "
+                                     "used"));
+    CHECK(strstr(host_logtext(), "lens: LENSC.DSP: ") && strstr(host_logtext(), " bytes packed in "));
+    CHECK(!strstr(host_logtext(), "does not unpack") && !strstr(host_logtext(), "its chunks"));
+    if (pool)                               /* kept for the pool's unpacks; without the pool freed after the start */
+        CHECK(zcopy("LENSC") && zcopy("LENSK"));     /* (LENSL.DSP is LENSC's container: its name) */
     /* monocle's four, kolosov's f/7 (set 1 + 4 + 2 = 7) */
     CHECK(sets_given == (0xfu | 1u << 6));
     CHECK(!strcmp(got_set[2].name, "monocle f/7") && got_set[2].rec_bytes == 304 && !strcmp(got_set[6].name, "kolosov f/7"));
@@ -893,18 +926,24 @@ static void wait_ms(u32 ms)
 /* The pool's switches (pool run, after test_start: the owner chose no lens for entry 6, the look on) */
 static void test_pool(void)
 {
-    static u8 b[16384];
     u32 r0, g0, n, i;
     const char *t;
-    char path[512];
-    FILE *f;
+    u8 *z;
 
-    /* no lens chosen: the pool to Bloom and Halation once the choice held POOL_DELAY_MS */
+    /* no lens and no Bloom or Halation chosen: the pool keeps the containers (nothing to switch for) */
     r0 = host_pool_releases;
     host_pool_rc = DRV_POOL_FREE;
+    host_look_str_on = 1;
+    host_look_str[0] = host_look_str[1] = 0;
+    lens_service();
+    wait_ms(600);
+    lens_service();
+    CHECK(host_pool_releases == r0 && host_pool_holds == DRV_POOL_LENS);
+    /* Bloom chosen: the pool to Bloom and Halation once the choice held POOL_DELAY_MS */
+    host_look_str[0] = 2;
     lens_service();
     CHECK(host_pool_releases == r0 && host_pool_holds == DRV_POOL_LENS);   /* the dial may still be turning */
-    wait_ms(600);
+    wait_ms(350);
     lens_service();
     CHECK(host_pool_releases == r0 + 1 && host_pool_rows == 1 && host_pool_holds == DRV_POOL_LAYER);
     CHECK(strstr(host_logtext(), "lens: the optics pool now Bloom and Halation's (the look's entry has no lens)"));
@@ -917,16 +956,18 @@ static void test_pool(void)
     lens_service();
     CHECK(host_pool_holds == DRV_POOL_NONE && host_pool_last == DRV_POOL_LAYER && lens_now_set == 0);
     host_pool_rc = DRV_POOL_FREE;
+    n = host_file_opens;
     lens_service();
     CHECK(host_pool_holds == DRV_POOL_LENS && lens_now_set == 2 && lens_active());
-    t = strstr(host_logtext(), "lens: the optics pool now the lens's: its containers read again (");
-    CHECK(t && (u32)strtoul(t + strlen("lens: the optics pool now the lens's: its containers read again ("), 0, 10) ==
-                   2 * len_c + len_k);    /* LENSG left out at start: not read again */
+    CHECK(host_file_opens == n);            /* the card is not read: unpacked from the copies in the arena */
+    t = strstr(host_logtext(), "lens: the optics pool now the lens's: its containers unpacked again (");
+    CHECK(t && (u32)strtoul(t + strlen("lens: the optics pool now the lens's: its containers unpacked again ("), 0, 10) ==
+                   2 * len_c + len_k);    /* LENSG left out at start: not unpacked */
     CHECK(!strstr(host_logtext(), "until a restart"));
     lens_service();
     CHECK(strstr(host_logtext(), "lens: monocle f/6 on the look's stills (entry 6)"));
-    /* back to none while a request of the engine is pending: the programs stay, one warning; the lens chosen again
-     * before the pool was written: given back at once, nothing read */
+    /* back to none (Bloom chosen) while a request of the engine is pending: the programs stay, one warning; the lens
+     * chosen again before the pool was written: given back at once, nothing unpacked */
     CHECK(lens_look(5, 0, 0) == 0 && lens_now_set == 0);
     host_pool_rc = DRV_POOL_ENGINE;
     lens_service();
@@ -941,7 +982,7 @@ static void test_pool(void)
     CHECK(lens_look(5, 0, 3) == 0);
     lens_service();
     CHECK(host_pool_holds == DRV_POOL_LENS && host_pool_gives == g0 + 1 && lens_now_set == 3 &&
-          !strstr(host_logtext() + n, "read again"));
+          !strstr(host_logtext() + n, "unpacked again"));
     /* to none again with a job listed that never ends: after POOL_ROWS_MS the release waits for the worker alone */
     CHECK(lens_look(5, 0, 0) == 0);
     host_pool_rc = DRV_POOL_BUSY;
@@ -956,20 +997,35 @@ static void test_pool(void)
     host_pool_rc = DRV_POOL_FREE;
     lens_service();
     CHECK(host_pool_holds == DRV_POOL_LAYER);
-    /* the cells' container changed on the card since the start: no lens until a restart, the pool the layer's */
-    snprintf(path, sizeof(path), "%s/DSP/LENSC.DSP", host_dir);
-    f = fopen(path, "rb");
-    CHECK(f && fread(b, 1, len_c, f) == len_c);
-    if (f)
-        fclose(f);
-    b[len_c - 1] ^= 1;
-    CHECK(put_file("DSP", "LENSC.DSP", b, len_c) == 0);
+    /* the look not active: the pool follows the choice all the same (ready before the look's first still); the stills
+     * get no lens while the look is off */
+    look_on = 0;
+    CHECK(lens_look(5, 0, 1) == 0 && lens_now_set == 0);
+    lens_service();
+    wait_ms(600);
+    lens_service();
+    CHECK(host_pool_holds == DRV_POOL_LENS && lens_now_set == 0 && !lens_active());
+    look_on = 1;
+    lens_service();
+    CHECK(lens_now_set == 1 && lens_active());
+    /* to Bloom and Halation, then a packed copy written over in the arena: no lens until a restart, the pool the
+     * layer's */
+    CHECK(lens_look(5, 0, 0) == 0);
+    lens_service();
+    wait_ms(600);
+    lens_service();
+    CHECK(host_pool_holds == DRV_POOL_LAYER);
+    z = zcopy("LENSC");
+    CHECK(z != 0);
+    if (z)
+        z[64 + 4 + 10] ^= 0x10;             /* a byte of its first chunk */
     CHECK(lens_look(5, 0, 1) == 0);
     lens_service();
     wait_ms(600);
     lens_service();
     CHECK(host_pool_holds == DRV_POOL_LAYER && lens_now_set == 0 &&
-          strstr(host_logtext(), "lens: LENSC.DSP: changed since the start: no lens until a restart"));
+          strstr(host_logtext(), "lens: LENSC.DSP: its packed copy in the arena is not as at the start (written over?): "
+                                 "no lens until a restart"));
     for (i = 0; i < 3; i++) {               /* it stays so */
         wait_ms(600);
         lens_service();

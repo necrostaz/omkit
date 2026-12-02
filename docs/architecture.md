@@ -173,8 +173,10 @@ camera crash loop when the rule was broken). Therefore:
 
 - `core`'s image, `bss` and stack are used through cached addresses and only by the `core` task and CPU 0 hooks;
 - the **arena** (the memory `core` gives to modules, section 7.5) is used through uncached addresses and is the same
-  for every CPU; everything a hook on another CPU reads or writes lives there. The one exception inside it is a
-  module's image;
+  for every CPU; everything a hook on another CPU reads or writes lives there. The exceptions inside it are a module's
+  image, the optics worker's buffer and the lens's unpack buffer: each a block of whole cache lines used through the
+  cached alias by CPU 0 alone (the worker's buffer is written back before the image engine or `core` use the block
+  past the cache; the unpack buffer is never freed);
 - a module's image - its code, constants and its own variables (`data`, `bss`) - is written through the uncached
   address and then used through the cached alias of the same memory: the code executes there, and the module's
   variables go through the data cache of CPU 0, the only CPU module code runs on. They are therefore CPU 0's, like

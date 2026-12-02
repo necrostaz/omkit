@@ -5,9 +5,11 @@
  * programs' format 1 heads are the caller's), the optics worker reads its jobs (lc_job_at; lensjob.h fills the blocks,
  * lenstab.h the tables). The includer defines u8, u16, u32, s32.
  *
- * The file: a head of 64 bytes, the geometry (64 bytes at 0x40), the directory at 0x80 (the programs, 16 bytes each,
- * then the jobs, 48 each), the fixups (4 bytes each), the templates, the tables' recipe (12 bytes a section, at a 64-byte
- * boundary), the static sections' data (64), the programs (each a whole .DSP image of format 1 at a 64-byte boundary). */
+ * The container: a head of 64 bytes, the geometry (64 bytes at 0x40), the directory at 0x80 (the programs, 16 bytes
+ * each, then the jobs, 48 each), the fixups (4 bytes each), the templates, the tables' recipe (12 bytes a section, at a
+ * 64-byte boundary), the static sections' data (64), the programs (each a whole .DSP image of format 1 at a 64-byte
+ * boundary). On the card it is packed: format 2 (lc_z_check, at the end); core takes no container of format 1 from the
+ * card. */
 #ifndef OMK_LENSC_H
 #define OMK_LENSC_H
 
@@ -253,6 +255,80 @@ static inline int lc_check(const u8 *b, u32 len, lc_info *c)
         }
     }
     return LC_OK;
+}
+
+/* ---- format 2: a packed container ----
+ * What is on the card: the container of format 1 above, cut into chunks of LC_Z_CHUNK bytes (the last: the rest), each
+ * packed as an LZ4 block on its own (omk_lz4.h) or stored as it is. Core keeps the packed file in the arena and unpacks
+ * it where the engine reads the container, at start and whenever the optics pool comes back to the lens (lens.c).
+ *
+ * The head (64 bytes): u32 magic OMKC, u16 format 2, u16 64, u32 the container's bytes, u32 the container's CRC-32 (its
+ * own field's value), u32 the chunk's bytes, u32 the chunks, u32 the margin, u32 the file's bytes, u32 flags 0, u32 the
+ * file's CRC-32 (this field as 0), char[16] the container's name, 8 zero bytes. Then each chunk: u32 its packed bytes p
+ * (bit 31: stored, p is then the chunk's own bytes), its p bytes, zeros to a multiple of 4.
+ *
+ * In place: a chunk unpacks in one buffer of chunk + margin bytes with its p bytes (rounded up to 4) at the buffer's end
+ * and the output from its start; the packer checked for each chunk that no byte written reaches an input byte not read
+ * yet (the margin is what that needs: lz4 writes a little ahead of what it reads). A larger buffer only widens the gap */
+#define LC_FORMAT_PACKED 2
+#define LC_Z_BYTES 0x08
+#define LC_Z_CRC 0x0c
+#define LC_Z_CHUNK 0x10
+#define LC_Z_CHUNKS 0x14
+#define LC_Z_MARGIN 0x18
+/* 0x1c the file's bytes (LC_H_SIZE), 0x20 flags (LC_H_FLAGS), 0x24 its CRC (LC_H_CRC), 0x28 the name (LC_H_NAME) */
+#define LC_Z_STORED 0x80000000u
+#define LC_Z_CHUNK_MIN 0x1000u
+#define LC_Z_CHUNK_MAX 0x8000u              /* core's buffer: LC_Z_CHUNK_MAX + LC_Z_MARGIN_MAX */
+#define LC_Z_MARGIN_MAX 0x100u             /* (the packer needs 4 bytes for the lens's containers) */
+
+typedef struct {
+    u32 bytes;                              /* the container's (unpacked) */
+    u32 crc;                                /* its CRC-32 */
+    u32 chunk, chunks, margin;
+    u32 largest;                            /* the largest chunk's packed bytes */
+} lc_zinfo;
+
+/* The bytes chunk k unpacks to */
+static inline u32 lc_z_raw(const lc_zinfo *z, u32 k)
+{
+    return z->bytes - k * z->chunk < z->chunk ? z->bytes - k * z->chunk : z->chunk;
+}
+
+/* Check a packed container's head and its chunks' words over its len bytes (not the CRC, not the chunks' contents: the
+ * decoder bounds each, the container's CRC is checked after unpacking): LC_OK and *z, or LC_E_SHORT (not the length its
+ * head says, a chunk past the end), LC_E_MAGIC (not format 2, a chunk size or margin core has no buffer for) */
+static inline int lc_z_check(const u8 *b, u32 len, lc_zinfo *z)
+{
+    u32 k, at, w, p, raw;
+
+    if (len < LC_HEAD || lc_rd32(b + LC_H_SIZE) != len)
+        return LC_E_SHORT;
+    z->bytes = lc_rd32(b + LC_Z_BYTES);
+    z->crc = lc_rd32(b + LC_Z_CRC);
+    z->chunk = lc_rd32(b + LC_Z_CHUNK);
+    z->chunks = lc_rd32(b + LC_Z_CHUNKS);
+    z->margin = lc_rd32(b + LC_Z_MARGIN);
+    z->largest = 0;
+    if (lc_rd32(b) != LC_MAGIC || lc_rd16(b + 4) != LC_FORMAT_PACKED || lc_rd16(b + 6) != LC_HEAD ||
+        z->chunk < LC_Z_CHUNK_MIN || z->chunk > LC_Z_CHUNK_MAX || (z->chunk & 63) || z->margin > LC_Z_MARGIN_MAX ||
+        z->bytes < LC_DIR || z->chunks != (z->bytes - 1) / z->chunk + 1)
+        return LC_E_MAGIC;
+    for (k = 0, at = LC_HEAD; k < z->chunks; k++) {
+        if (len - at < 4)
+            return LC_E_SHORT;
+        w = lc_rd32(b + at);
+        p = w & ~LC_Z_STORED;
+        raw = lc_z_raw(z, k);
+        at += 4;
+        if (!p || p > len - at || (w & LC_Z_STORED && p != raw) || ((p + 3) & ~3u) > len - at ||
+            ((p + 3) & ~3u) > z->chunk + z->margin)
+            return LC_E_SHORT;              /* (the last: its input would not fit the buffer in place) */
+        if (p > z->largest)
+            z->largest = p;
+        at += (p + 3) & ~3u;
+    }
+    return at == len ? LC_OK : LC_E_SHORT;
 }
 
 #endif

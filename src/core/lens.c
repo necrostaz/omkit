@@ -15,7 +15,9 @@
  *   OMKIT\DSP\LENSG.DSP       the look's grain after the kernel: with it the look's stills with a lens take the route
  *                             without the stock grain (the kernel would soften it) and get the grain from here;
  *                             without it the stock grain stays (under the kernel)
- * Each .DSP of the lens is a container (OMKC, omk_lensc.h): its programs and its jobs in their order, each job a
+ * Each .DSP of the lens is a packed container (OMKC of format 2, omk_lensc.h): a container of format 1 cut into chunks of
+ * 32 KB, each an LZ4 block (omk_lz4.h) or stored; core refuses one of format 1 (said at start). A container: its
+ * programs and its jobs in their order, each job a
  * program, its parameter block's template and the fixups the worker applies (lensjob.h); its tables' recipe, the block
  * the worker makes for a set (lenstab.h). The containers are built for one picture and layer size (their geometry):
  * the worker checks the still's planes against it. Core checks each container once: its CRC, its directory and
@@ -30,17 +32,28 @@
  * the optics pool (omk_drv.h): the CPU layer's work buffer made large enough for them (lens_pool_bytes, at the optics
  * setup), each at the place given to the driver once. The pool holds either the containers or the layer's planes: a
  * still with a lens gets no Bloom and Halation, one without a lens no engine work, and the arena has no room for both
- * next to the grain's tile slot (the camera: 1.26 + 0.83 MB of 2.84). The core loop gives the pool to what the owner's
- * choice needs (pool_service): to the layer as soon as no job with the lens is under way and no request of the engine
- * is pending; to the lens by reading the containers again into their places, each checked against its CRC of the
- * start (~1 s on the camera: until then the look's stills get neither). The choice must hold POOL_DELAY_MS first. Without
- * a pool (no layer's buffer) the containers are DSP blocks as before. The choice is a set number (type x variant), which
- * the jobs take when they are listed. */
+ * next to the grain's tile slot (the camera: 1.11 + 0.83 MB of 2.84). The packed files stay in the arena (DSP blocks,
+ * ~0.14 MB for 1.11): the containers are unpacked from them into the pool, at start and whenever the pool comes back to
+ * the lens - the card is read once. A chunk unpacks in one buffer (zbuf, chunk + margin) in place: its packed bytes
+ * copied to the buffer's end in words, the LZ4 block unpacked from its start and its CRC summed there through the cache
+ * of CPU 0, then copied to the pool in words; uncached memory is never read or written a byte at a time. The buffer is
+ * an arena block used through its cached view by the core task alone and never freed: a dirty line of it may be written
+ * back at any time, and only over its own bytes (MEM_LINES). Every unpack ends with the container's CRC: a packed copy
+ * written over in the arena gives no lens until a restart.
+ * The core loop gives the pool to what the owner's choice needs (pool_service), whether the look is active or not - the
+ * pool is ready before the look's first still: the containers for an entry with a lens; the layer's buffer for one
+ * without a lens with a strength of Bloom or Halation; an entry with neither keeps what the pool holds (no switch for
+ * nothing). To the layer as soon as no job with the lens is under way and no request of the engine is pending; to the
+ * lens by unpacking the containers again into their places (~0.2 s, an estimate: until then the look's stills get
+ * neither). The choice must hold POOL_DELAY_MS first. Without a pool (no layer's buffer) the containers are DSP blocks
+ * and their packed copies are freed after the start. The choice is a set number (type x variant), which the jobs take
+ * when they are listed. */
 #include "omk_core.h"
 #include "omk_log.h"
 #include "omk_dsp.h"
 #include "omk_lens.h"
 #include "omk_lensc.h"
+#include "omk_lz4.h"
 #include "omk_isp.h"
 #include "omk_look.h"
 #include "omk_mod.h"
@@ -51,12 +64,12 @@
 #define LENS_CONT_MAX 0x100000u             /* the largest container read: the kernel's at 1296 is 0.45 MB, the layer's 0.54 */
 #define LENS_LEVELS 7                       /* the pyramid's levels L and the halo's bases J the containers are built for */
 #define LENS_BASES 2
-#define POOL_DELAY_MS 500                   /* the owner's choice held this long before the pool is switched (the dial may
-                                               still be turning; reading the containers takes ~1 s) */
+#define POOL_DELAY_MS 300                   /* the owner's choice held this long before the pool is switched (the dial may
+                                               still be turning): as the grain's tile (grain.c LOAD_DELAY_MS) */
 #define POOL_ROWS_MS 10000                  /* the switch waits for the jobs listed with what the pool holds at most this
                                                long (a job that never ended keeps its row), then for the worker and the
                                                engine alone */
-#define POOL_CHUNK 0x10000u                 /* the containers read again a piece at a time: the power-off gate between */
+#define LENS_ZBUF (LC_Z_CHUNK_MAX + LC_Z_MARGIN_MAX)    /* the buffer a chunk unpacks in (omk_lensc.h's format 2) */
 
 /* The programs, by kind (omk_drv.h's DRV_LENS_*: L1, the kernel, the grain, L2) */
 static const char *const prog_file[DRV_LENS_PROGS] = {"LENSC.DSP", "LENSK.DSP", "LENSG.DSP", "LENSL.DSP"};
@@ -95,6 +108,9 @@ static struct {
     u8 *pool_base;
     u32 pool_need;
     u32 at[DRV_LENS_PROGS], size[DRV_LENS_PROGS], crc[DRV_LENS_PROGS];
+    u8 *z[DRV_LENS_PROGS];                  /* the packed files (DSP blocks, uncached), kept while there is a pool */
+    u32 zsize[DRV_LENS_PROGS];
+    u8 *zbuf;                               /* the unpack buffer: its cached view (never freed) */
     u32 holds;                              /* what is whole in it (DRV_POOL_*; NONE - neither) */
     u32 out;                                /* 1 - given up in the driver, not given to anyone again yet */
     u32 goal, goal_ms;                      /* what it should hold for the owner's choice, since when */
@@ -303,7 +319,7 @@ static const char *const lc_error[] = {"ok", "not the length its head says", "no
                                        "of version 2", "its directory", "a program's place", "a job's block",
                                        "a fixup", "a section of its tables"};
 
-/* The CRC-32 of a container with zero in its field */
+/* The CRC-32 of a container (or of a packed one) with zero in its field */
 static u32 cont_crc(const u8 *b, u32 n)
 {
     static const u8 zero[4];
@@ -325,15 +341,60 @@ static void cont_free(u8 *b)
         mem_free(b);
 }
 
-/* Container of kind k: read into the arena and checked (its head, CRC, directory, programs), its geometry against the
- * cells' container (c0, 0 for the cells' own). Its block - 0 none; *g for the driver */
+/* Packed container z (checked: zi) unpacked into dst (zi->bytes, uncached), a chunk at a time through zbuf (its cached
+ * view): the chunk's packed bytes copied to the buffer's end, unpacked in place from its start (omk_lensc.h: the packer
+ * checked the layout), its CRC summed there with the container's own field as 0, then copied to dst. *crc - the
+ * container's CRC; *us_unpack and *us_copy add the time of the cached part and of the copy to dst. gate - a power-off or
+ * a sleep stops it between chunks. 0; -1 a chunk not as its word says; 1 stopped by the gate */
+static int unpack(const u8 *z, const lc_zinfo *zi, u8 *dst, int gate, u32 *crc, u32 *us_unpack, u32 *us_copy)
+{
+    static const u8 zero[4];
+    u8 *s = ls.zbuf, *in;
+    u32 k, at = LC_HEAD, w, p, p4, raw, got, o = 0, c = 0, t;
+
+    for (k = 0; k < zi->chunks; k++, o += raw, at += 4 + p4) {
+        if (gate && !power_running())
+            return 1;
+        w = lc_rd32(z + at);
+        p = w & ~LC_Z_STORED;
+        p4 = (p + 3) & ~3u;
+        raw = lc_z_raw(zi, k);
+        if (!p || p4 > LENS_ZBUF || raw > LENS_ZBUF || (!k && raw < LC_DIR))  /* (lc_z_check holds them) */
+            return -1;
+        t = drv_ticks();
+        in = s + LENS_ZBUF - p4;
+        mem_copy(in, z + at + 4, p4);       /* words from uncached memory: z and its chunks are 4-aligned */
+        if (w & LC_Z_STORED)
+            mem_copy(s, in, raw);           /* (forward: the copy's end never passes its start) */
+        else if (lz4_unpack(in, p, s, raw, &got) != LZ4_OK || got != raw)
+            return -1;
+        if (!k) {
+            c = crc32_update(0, s, LC_H_CRC);
+            c = crc32_update(c, zero, 4);
+            c = crc32_update(c, s + LC_H_CRC + 4, raw - LC_H_CRC - 4);
+        } else {
+            c = crc32_update(c, s, raw);
+        }
+        *us_unpack += drv_ticks_since(t);
+        t = drv_ticks();
+        mem_copy(dst + o, s, raw);          /* words into uncached memory */
+        *us_copy += drv_ticks_since(t);
+    }
+    *crc = c;
+    return 0;
+}
+
+/* Container of kind k: its packed file read into the arena and checked (its head, chunks, CRC), unpacked (its place in
+ * the pool or a DSP block) and checked (the container's CRC, directory, programs), its geometry against the cells'
+ * container (c0, 0 for the cells' own). Its block - 0 none; *g for the driver */
 static u8 *load_cont(u32 k, const lc_info *c0, drv_lens_prog *g)
 {
     char path[OMK_PATH_MAX];
-    u8 head[LC_DIR], *b = 0;
+    u8 head[LC_HEAD], *b = 0, *z = 0;
     void *fp;
-    u32 size, n = 0, got, i;
+    u32 size = 0, bytes = 0, n = 0, got, i, crc = 0, us_u = 0, us_c = 0, fmt = 0;
     dsp_image im;
+    lc_zinfo zi;
     const char *why = 0;
     int e;
 
@@ -342,29 +403,43 @@ static u8 *load_cont(u32 k, const lc_info *c0, drv_lens_prog *g)
         log_printf(OMK_LOG_INFO, "lens: no %s on the card", prog_file[k]);
         return 0;
     }
-    /* the head first: the size it says, then one block of that size for the whole file */
-    while (n < LC_DIR && (got = drv_fread(head + n, 1, LC_DIR - n, fp)) != 0)
+    /* the head first: the sizes it says, then one block of the file's size for the packed copy */
+    while (n < LC_HEAD && (got = drv_fread(head + n, 1, LC_HEAD - n, fp)) != 0)
         n += got;
-    size = n == LC_DIR ? lc_rd32(head + LC_H_SIZE) : 0;
-    if (n < LC_DIR || lc_rd32(head) != LC_MAGIC)
+    if (n == LC_HEAD) {
+        size = lc_rd32(head + LC_H_SIZE);
+        bytes = lc_rd32(head + LC_Z_BYTES);
+        fmt = lc_rd16(head + 4);
+    }
+    if (n < LC_HEAD || lc_rd32(head) != LC_MAGIC)
         why = "not a container of the lens (OMKC)";
-    else if (size < LC_DIR || size > LENS_CONT_MAX)
+    else if (fmt == LC_FORMAT)
+        why = "a container of format 1: core takes them packed (format 2)";
+    else if (fmt != LC_FORMAT_PACKED)
+        why = "not a container of format 2";
+    else if (size < LC_HEAD || size > LENS_CONT_MAX || bytes < LC_DIR || bytes > LENS_CONT_MAX)
         why = "its size";
-    else if (ls.pool && size != ls.size[k])
+    else if (ls.pool && bytes != ls.size[k])
         why = "its size changed since the start";
-    else if (!(b = cont_block(k, size)))
-        why = "no memory";
+    else if (!(z = dsp_block(size)))
+        why = "no memory for its packed copy";
     if (!why) {
-        mem_copy(b, head, LC_DIR);
-        while (n < size && (got = drv_fread(b + n, 1, size - n, fp)) != 0)
+        mem_copy(z, head, LC_HEAD);
+        while (n < size && (got = drv_fread(z + n, 1, size - n, fp)) != 0)
             n += got;
         if (n != size)
             why = "shorter than its head says";
-        else if (cont_crc(b, size) != lc_rd32(b + LC_H_CRC))
+        else if (lc_z_check(z, size, &zi) != LC_OK || zi.bytes != bytes)
+            why = "its chunks";
+        else if (cont_crc(z, size) != lc_rd32(z + LC_H_CRC))
             why = "CRC";
+        else if (!(b = cont_block(k, bytes)))
+            why = "no memory";
     }
     drv_fclose(fp);
-    if (!why && (e = lc_check(b, size, &g->info)) != LC_OK)
+    if (!why && (unpack(z, &zi, b, 0, &crc, &us_u, &us_c) || crc != zi.crc || lc_rd32(b + LC_H_CRC) != zi.crc))
+        why = "does not unpack to its CRC";
+    if (!why && (e = lc_check(b, bytes, &g->info)) != LC_OK)
         why = lc_error[e];
     for (i = 0; !why && i < g->info.programs; i++) {
         const u8 *p = b + g->info.dir + LC_PROG * i;
@@ -383,16 +458,26 @@ static u8 *load_cont(u32 k, const lc_info *c0, drv_lens_prog *g)
         why = "built for another picture than the cells' container";
     if (why) {
         log_printf(OMK_LOG_WARN, "lens: %s: %s: not used", prog_file[k], why);
-        cont_free(b);
+        if (b)
+            cont_free(b);
+        mem_free(z);                        /* (read past the cache only: no line of it in a cache) */
         return 0;
     }
+    if (ls.pool) {
+        ls.z[k] = z;                        /* the pool's unpacks later come from it */
+        ls.zsize[k] = size;
+    } else {
+        mem_free(z);
+    }
     g->cont = (u32)(uptr)b;                 /* (the camera's addresses are 32 bits) */
-    g->cont_bytes = size;
-    ls.crc[k] = lc_rd32(b + LC_H_CRC);      /* the pool's reads later are checked against it */
+    g->cont_bytes = bytes;
+    ls.crc[k] = zi.crc;                     /* each unpack later is checked against it */
     log_printf(OMK_LOG_INFO, "lens: %s: %u programs (%u words), %u jobs, estimate %u us, blocks up to %u bytes, tables "
                "%u vectors, picture %ux%u, layer %ux%u, work %u bytes", prog_file[k], g->info.programs, g->info.words,
                g->info.jobs, g->info.est_us, g->info.par_max, g->info.tables_vectors, g->info.frame_w,
                g->info.frame_h, g->info.layer_w, g->info.layer_h, g->info.work_bytes);
+    log_printf(OMK_LOG_INFO, "lens: %s: %u bytes packed in %u, unpacked in %u us, copied in %u us", prog_file[k], bytes,
+               size, us_u, us_c);
     return b;
 }
 
@@ -464,6 +549,9 @@ static int load_conts(u32 off, drv_lens_progs *p)
                            prog_file[i]);
                 cont_free(cb[k]);
                 cb[k] = 0;
+                mem_free(ls.z[k]);          /* (its packed copy: read past the cache only) */
+                ls.z[k] = 0;
+                ls.zsize[k] = 0;
                 mem_set(g, 0, sizeof(*g));
                 break;
             }
@@ -509,12 +597,13 @@ static u32 lens_off(void)
 }
 
 /* The optics setup, before the layer's buffer is made (optics.c): the bytes the lens's containers on the card take in
- * the optics pool, each at a 64-byte place (their heads read alone; lens_setup checks them whole); 0 - no lens can be
+ * the optics pool unpacked, each at a 64-byte place (their heads read alone; lens_setup checks them whole, a container
+ * of format 1 is not counted: lens_setup refuses it); 0 - no lens can be
  * made ([optics] lens off, no table, no container of the cells or of the layer): the buffer as without the lens */
 u32 lens_pool_bytes(void)
 {
     char path[OMK_PATH_MAX];
-    u8 head[LC_DIR];
+    u8 head[LC_HEAD];
     void *fp;
     u32 k, n, got, size, sum = 0, ti, off = lens_off(), tables = 0;
 
@@ -529,10 +618,11 @@ u32 lens_pool_bytes(void)
         ls.at[k] = ls.size[k] = 0;
         if (off >> k & 1 || omk_path(path, "DSP", prog_file[k]) || !(fp = drv_fopen(path, "r")))
             continue;
-        for (n = 0; n < LC_DIR && (got = drv_fread(head + n, 1, LC_DIR - n, fp)) != 0; n += got)
+        for (n = 0; n < LC_HEAD && (got = drv_fread(head + n, 1, LC_HEAD - n, fp)) != 0; n += got)
             ;
         drv_fclose(fp);
-        size = n == LC_DIR && lc_rd32(head) == LC_MAGIC ? lc_rd32(head + LC_H_SIZE) : 0;
+        size = n == LC_HEAD && lc_rd32(head) == LC_MAGIC && lc_rd16(head + 4) == LC_FORMAT_PACKED ?
+               lc_rd32(head + LC_Z_BYTES) : 0;
         if (size < LC_DIR || size > LENS_CONT_MAX)
             continue;                       /* not counted: lens_setup says why */
         ls.at[k] = sum;
@@ -627,6 +717,16 @@ void lens_setup(void)
         ls.n = 0;
         return;
     }
+    if (!ls.zbuf) {
+        u8 *zb = dsp_block(LENS_ZBUF);      /* 64-aligned at both ends: its lines are its own */
+
+        ls.zbuf = zb ? drv_exec_addr(zb) : 0;
+    }
+    if (!ls.zbuf) {
+        log_printf(OMK_LOG_WARN, "lens: no memory to unpack the containers (%u bytes): no lenses", LENS_ZBUF);
+        ls.n = 0;
+        return;
+    }
     mem_set(&pg, 0, sizeof(pg));
     pg.width = ls.width;
     pg.stop = stop;
@@ -638,6 +738,10 @@ void lens_setup(void)
         if (ls.pool)
             pool_give(DRV_POOL_LAYER);      /* Bloom and Halation keep the whole pool */
         ls.pool = 0;
+        for (ti = 0; ti < DRV_LENS_PROGS; ti++) {
+            mem_free(ls.z[ti]);
+            ls.z[ti] = 0;
+        }
         return;
     }
     ls.on = 1;
@@ -645,8 +749,9 @@ void lens_setup(void)
         pool_give(DRV_POOL_LENS);
         ls.goal = DRV_POOL_LENS;
         ls.goal_ms = omk_ms();
-        log_printf(OMK_LOG_INFO, "lens: the containers (%u bytes) in the optics pool; it goes to Bloom and Halation "
-                   "while the look's entry has no lens", ls.pool_need);
+        log_printf(OMK_LOG_INFO, "lens: the containers (%u bytes) in the optics pool, packed %u; it goes to Bloom and "
+                   "Halation for a look's entry without a lens", ls.pool_need, ls.zsize[0] + ls.zsize[1] + ls.zsize[2] +
+                   ls.zsize[3]);
     }
     if (!lens_progs_ok())
         log_printf(OMK_LOG_WARN, "lens: %u types; no %s on the card: the stills go without the lens", ls.n,
@@ -771,68 +876,59 @@ static void lens_tone_line(void)
                    "the sRGB tone", (w + 8) >> 4, (b + 8) >> 4);
 }
 
-/* The switch to the lens: the containers read again into their places of the pool, each checked against its CRC of the
- * start. 0; 1 - a power-off or a sleep began (read again later); -1 - not as at the start (logged) */
-static int pool_reload(u32 *bytes)
+/* The switch to the lens: the containers unpacked again into their places of the pool from their packed copies, each
+ * checked against its CRC of the start. *bytes, *packed - what was unpacked from what; *us_u, *us_c - the time of the
+ * cached part and of the copy into the pool. 0; 1 - a power-off or a sleep began (unpacked again later); -1 - a packed
+ * copy not as at the start (logged) */
+static int pool_unpack(u32 *bytes, u32 *packed, u32 *us_u, u32 *us_c)
 {
-    char path[OMK_PATH_MAX];
-    void *fp;
-    u32 k, n, got, i;
-    u8 *b;
-    const char *why;
+    u32 k, crc;
+    lc_zinfo zi;
+    int e;
 
-    *bytes = 0;
+    *bytes = *packed = *us_u = *us_c = 0;
     for (k = 0; k < DRV_LENS_PROGS; k++) {
         if (!(ls.progs >> k & 1))
             continue;
-        b = ls.pool_base + ls.at[k];
-        why = 0;
-        if (omk_path(path, "DSP", prog_file[k]) || !(fp = drv_fopen(path, "r"))) {
-            why = "not on the card";
-        } else {
-            for (n = 0; n < ls.size[k]; n += got) {
-                if (!power_running()) {
-                    drv_fclose(fp);
-                    return 1;
-                }
-                i = ls.size[k] - n < POOL_CHUNK ? ls.size[k] - n : POOL_CHUNK;
-                got = drv_fread(b + n, 1, i, fp);
-                if (!got)
-                    break;
-            }
-            drv_fclose(fp);
-            if (n != ls.size[k])
-                why = "shorter than at the start";
-            else if (lc_rd32(b + LC_H_SIZE) != n || lc_rd32(b + LC_H_CRC) != ls.crc[k] || cont_crc(b, n) != ls.crc[k])
-                why = "changed since the start";
-        }
-        if (why) {
-            log_printf(OMK_LOG_WARN, "lens: %s: %s: no lens until a restart (the optics pool stays Bloom and "
-                       "Halation's)", prog_file[k], why);
+        e = !ls.z[k] || lc_z_check(ls.z[k], ls.zsize[k], &zi) != LC_OK || zi.bytes != ls.size[k] ? -1 :
+            unpack(ls.z[k], &zi, ls.pool_base + ls.at[k], 1, &crc, us_u, us_c);
+        if (e > 0)
+            return 1;
+        if (e || crc != ls.crc[k]) {
+            log_printf(OMK_LOG_ERROR, "lens: %s: its packed copy in the arena is not as at the start (written over?): no "
+                       "lens until a restart (the optics pool stays Bloom and Halation's)", prog_file[k]);
             return -1;
         }
-        *bytes += n;
+        *bytes += zi.bytes;
+        *packed += ls.zsize[k];
     }
     return 0;
 }
 
-/* What the pool should hold: the containers for the owner's choice of a lens with its set, else the layer's buffer;
- * while the look is not active - what it holds (nothing to switch for) */
+/* What the pool should hold, whether the look is active or not (ready before its first still): the containers for the
+ * owner's choice of a lens with its set; the layer's buffer for an entry without a lens with Bloom or Halation; with
+ * neither, or no choice given yet - what it holds (nothing to switch for) */
 static u32 pool_want(void)
 {
-    if (!drv_look_active())
-        return ls.holds != DRV_POOL_NONE ? ls.holds : ls.goal;
-    return !ls.dead && lens_set_chosen() ? DRV_POOL_LENS : DRV_POOL_LAYER;
+    u8 v[OMK_OPTICS_ROWS];
+
+    if (ls.known && !ls.dead && lens_set_chosen())
+        return DRV_POOL_LENS;
+    if (ls.known && look_optics_chosen(v) && (v[OMK_OPTICS_BLOOM] || v[OMK_OPTICS_HALATION]))
+        return DRV_POOL_LAYER;
+    if (ls.dead)
+        return DRV_POOL_LAYER;
+    return ls.holds != DRV_POOL_NONE ? ls.holds : ls.goal;
 }
 
 /* The core loop: the pool to what the owner's choice needs. Away from the lens: the lens off for the stills listed from
  * now on (and the look's grain back to the route), the pool given up, then given to the layer as soon as no job with
  * the lens is under way and no request of the engine is pending. To the lens: given up by the layer (no job with Bloom
- * and Halation under way), the containers read again, then given to the lens. Back to what it held before anything was
- * written: given at once */
+ * and Halation under way), the containers unpacked again, then given to the lens. Back to what it held before anything
+ * was written: given at once */
 static void pool_service(void)
 {
-    u32 now = omk_ms(), want = pool_want(), rc, was, bytes, t0;
+    u32 now = omk_ms(), want = pool_want(), rc, was, bytes, packed, us_u, us_c, t0;
     int e;
 
     if (!ls.pool)
@@ -856,7 +952,7 @@ static void pool_service(void)
         ls.rel_ms = now;
         lens_now();
         log_printf(OMK_LOG_DEBUG, "lens: the optics pool goes to %s", ls.goal == DRV_POOL_LENS ? "the lens (its "
-                   "containers read again)" : "Bloom and Halation");
+                   "containers unpacked again)" : "Bloom and Halation");
     }
     rc = drv_optics_pool_release(now - ls.rel_ms < POOL_ROWS_MS, &was);
     if (rc == DRV_POOL_BUSY) {
@@ -882,14 +978,14 @@ static void pool_service(void)
         return;
     }
     ls.holds = DRV_POOL_NONE;               /* written over from here on */
-    t0 = omk_ms();
-    e = pool_reload(&bytes);
+    t0 = drv_ticks();
+    e = pool_unpack(&bytes, &packed, &us_u, &us_c);
     if (e) {
         if (e < 0)
             ls.dead = 1;
         else
-            log_printf(OMK_LOG_DEBUG, "lens: a power-off or a sleep began while the containers were read: read again "
-                       "later");
+            log_printf(OMK_LOG_DEBUG, "lens: a power-off or a sleep began while the containers were unpacked: unpacked "
+                       "again later");
         ls.goal = DRV_POOL_LAYER;           /* (a power-off: the owner's choice asks for the lens again after the delay) */
         ls.goal_ms = omk_ms();
         pool_give(DRV_POOL_LAYER);
@@ -897,8 +993,8 @@ static void pool_service(void)
     }
     pool_give(DRV_POOL_LENS);
     lens_now();
-    log_printf(OMK_LOG_INFO, "lens: the optics pool now the lens's: its containers read again (%u bytes, %u ms)", bytes,
-               omk_ms() - t0);
+    log_printf(OMK_LOG_INFO, "lens: the optics pool now the lens's: its containers unpacked again (%u bytes from %u, %u "
+               "us: unpacked in %u us, copied in %u us)", bytes, packed, drv_ticks_since(t0), us_u, us_c);
 }
 
 /* The core loop: the pool to what the choice needs, the choice to the driver (the look may have been left or chosen
@@ -925,7 +1021,7 @@ void lens_service(void)
         ti = ls.type[ls.ltype];
         log_printf(OMK_LOG_WARN, "lens: %s %s chosen, the stills go without it: %s", types[ti].name,
                    types[ti].vname[ls.variant - 1], !lens_progs_ok() ? "no program of L1 or L2 on the card" :
-                   ls.dead ? "its containers changed on the card" : "no record of it at the layer's width");
+                   ls.dead ? "its containers' packed copies changed in the arena" : "no record of it at the layer's width");
     } else {
         log_printf(OMK_LOG_INFO, "lens: none on the look's stills");
     }

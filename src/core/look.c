@@ -223,6 +223,16 @@ int look_lens(omk_mod *m, u32 entry, u32 type, u32 variant)
     return 0;
 }
 
+int look_optics_chosen(u8 *out)
+{
+    u32 i;
+    int on = owner && optics_known;
+
+    for (i = 0; i < OMK_OPTICS_ROWS; i++)
+        out[i] = on ? optics_val[i] : 0;
+    return on;
+}
+
 int look_optics_now(u8 *out)
 {
     u32 i;

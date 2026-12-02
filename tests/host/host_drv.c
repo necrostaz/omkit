@@ -19,7 +19,7 @@ u32 host_ticks;
 u32 host_cpu;
 u32 host_region_size = 1 << 20;
 const char *host_dir = ".";
-static unsigned char heap[1 << 20] __attribute__((aligned(16)));
+unsigned char host_heap[1 << 20] __attribute__((aligned(16)));   /* the arena (tests may look into it) */
 
 static const u32 fw_block[3] = {128, 2048, 16384};
 u32 host_fw_total[3] = {8, 4, 4};
@@ -90,8 +90,11 @@ void host_files_stale(void)
 
 static FILE *host_fopen(const char *path, const char *mode);
 
+u32 host_file_opens;                        /* drv_fopen calls (a test sees whether the card was read) */
+
 void *drv_fopen(const char *path, const char *mode)
 {
+    host_file_opens++;
     return opened(host_fopen(path, mode));
 }
 
@@ -228,7 +231,7 @@ int drv_mem_region(u32 i, void **base, u32 *size)
 {
     if (i)
         return 0;
-    *base = heap + 8;                       /* unaligned start: core aligns it itself */
+    *base = host_heap + 8;                       /* unaligned start: core aligns it itself */
     *size = host_region_size - 8;
     return 1;
 }
@@ -936,6 +939,13 @@ u32 host_opt_str = 0xffffffffu, host_opt_strs;
 int host_look_rows;
 
 int look_optics_now(u8 *out)
+{
+    out[0] = host_look_str_on ? host_look_str[0] : 0;
+    out[1] = host_look_str_on ? host_look_str[1] : 0;
+    return host_look_str_on;
+}
+
+int look_optics_chosen(u8 *out)            /* (the look active or not) */
 {
     out[0] = host_look_str_on ? host_look_str[0] : 0;
     out[1] = host_look_str_on ? host_look_str[1] : 0;
