@@ -26,7 +26,7 @@ trap 'rm -rf "$tmp"' EXIT INT TERM
 
 # core parts (tests/host/test_core.c): the default group, then cfg, mem, power, the lever off without a power-off, the
 # hold of card writes in a half-press and the build's kind, each on its own empty "card"
-for group in all cfg mem power lever uihold kind; do
+for group in all cfg mem w1 power lever uihold kind; do
     mkdir "$tmp/$group"
     arg=$group
     [ "$group" = all ] && arg=
@@ -46,6 +46,11 @@ for phase in 1 2 3 4; do
 done
 
 if [ "$KIND" = debug ]; then
+# The memory probe ([debug] mem_probe): read and sample over a part of the stand-in W1, the next run's count, refusals
+mkdir "$tmp/memprobe"
+out=$("$BIN/test_core" "$tmp/memprobe" memprobe 2>&1)
+if [ "$out" = ok ]; then pass "core: memory probe"; else fail "core: memory probe"; echo "$out" | sed 's/^/        /'; fi
+
 # The optics probe's cached read (core/optics.c): three power-ons in one folder - armed only with the log and the state on
 # the card, a reset while armed stops it, another run number starts again
 mkdir "$tmp/optics"
@@ -227,6 +232,10 @@ if [ "$out" = ok ]; then pass "core: lens"; else fail "core: lens"; echo "$out" 
 mkdir "$tmp/lenspool"
 out=$("$BIN/test_lens" "$tmp/lenspool" pool 2>&1)
 if [ "$out" = ok ]; then pass "core: lens (optics pool)"; else fail "core: lens (optics pool)"; echo "$out" | sed 's/^/        /'; fi
+# ... and with W1 ([core] w1): the containers and blocks there for good, no pool; W1 given up - no lens
+mkdir "$tmp/lensw1"
+out=$("$BIN/test_lens" "$tmp/lensw1" w1 2>&1)
+if [ "$out" = ok ]; then pass "core: lens (W1)"; else fail "core: lens (W1)"; echo "$out" | sed 's/^/        /'; fi
 
 if [ -z "$MODS" ] || [ -z "$TC" ]; then
     echo "  skip  module loader and firmware symbol checks: no MN10300 toolchain (docs/build.md)"

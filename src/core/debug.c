@@ -1331,7 +1331,8 @@ static u8 *alloc_aligned(u32 size)
 void dbg_start(void)
 {
     static const char *const keys[] = {"enabled", "write", "card_writes", "ring_level", "tasks", "window_ms",
-                                       "window_every", "stuck_ms", "stuck_mem", "emu_restart"};
+                                       "window_every", "stuck_ms", "stuck_mem", "emu_restart", "mem_probe",
+                                       "mem_probe_lo", "mem_probe_hi", "mem_probe_pages", "dsp_w1"};
     const char *sec, *key, *val;
     u32 i, k, n;
     int rc = -1;

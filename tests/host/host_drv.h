@@ -6,6 +6,10 @@ extern u32 host_cpu;                    /* what drv_cpu returns */
 extern int host_task;                   /* what drv_task_current returns: the "task" the test runs as */
 extern u32 host_region_size;            /* arena size before mem_init, at most 1 MiB */
 extern unsigned char host_heap[1 << 20];   /* the arena's memory (drv_mem_region) */
+extern unsigned char host_w1[1 << 20];     /* W1's memory (drv_mem_w1; the memory probe's window too) */
+extern u32 host_w1_size;                    /* W1's size (0 - none on this "platform") */
+extern u32 host_probe_crumb[4];             /* drv_probe_crumb */
+extern int host_dsp_w1;                     /* drv_dsp_w1's last word (-1 never called) */
 extern u32 host_file_opens;                 /* drv_fopen calls */
 extern u32 host_fw_total[3], host_fw_out[3];   /* firmware heap: blocks per class and blocks handed out */
 extern const char *host_dir;

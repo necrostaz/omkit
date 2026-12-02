@@ -33,7 +33,7 @@ PYTHON ?= python3
 CFLAGS := -Os -ffreestanding -fno-builtin -fno-tree-loop-distribute-patterns -fno-strict-aliasing -nostdlib -Wall -Wextra -Isrc/core/include -Isrc/sdk/include $(KIND_CFLAGS) $(EXTRA)
 # The parts of a debug build alone: the task dump, the debug service with its RAM ring, the test scenario and its run
 # without hands. The other files keep their debug parts under #ifdef OMK_DEBUG
-DEBUG_OBJS := taskdump.o dring.o debug.o shoot.o handsfree.o
+DEBUG_OBJS := taskdump.o dring.o debug.o shoot.o handsfree.o memprobe.o
 OBJS := $(addprefix $(OUT)/,main.o clock.o mem.o cfg.o log.o store.o util.o module.o event.o api.o power.o prof.o look.o isp.o grain.o optics.o dsp.o lens.o $(if $(filter debug,$(BUILD)),$(DEBUG_OBJS)) drv.o pictprof.o editor.o import.o ptp.o ispdrv.o graindrv.o opticsdrv.o dspdrv.o kernel.o thunks.o)
 LD_SCRIPTS := src/core/core.ld src/platform/$(PLATFORM)/fw.ld
 
@@ -167,7 +167,7 @@ HOST_CC ?= gcc
 TEST := $(OUT)/test
 HOST_CFLAGS := -std=gnu99 -Wall -Wextra -Werror $(KIND_CFLAGS)
 HOST_INC := -Isrc/core/include -Isrc/sdk/include -Itests/host
-HOST_CORE := $(addprefix src/core/,clock.c mem.c cfg.c log.c store.c util.c power.c prof.c isp.c dsp.c $(if $(filter debug,$(BUILD)),dring.c debug.c shoot.c handsfree.c))
+HOST_CORE := $(addprefix src/core/,clock.c mem.c cfg.c log.c store.c util.c power.c prof.c isp.c dsp.c $(if $(filter debug,$(BUILD)),dring.c debug.c shoot.c handsfree.c memprobe.c))
 HOST_DEPS := src/core/include/*.h src/sdk/include/*.h tests/host/host_drv.h tests/host/host_drv.c
 HAVE_TC = $(shell command -v $(TC)gcc 2>/dev/null)
 HAVE_NUMPY = $(shell $(PYTHON) -c "import numpy" 2>/dev/null && echo yes)

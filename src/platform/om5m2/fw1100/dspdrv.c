@@ -42,6 +42,8 @@
 #define IB_AT (MBOX + 0x1c0)                /* the table word's change */
 #define SAFE (MBOX + 0x200)                 /* the safe program, 64-aligned */
 #define ARENA_LO 0xa3470000u                /* drv.c: the arena never starts below; it ends at the mailbox */
+#define W1_LO 0xa16a5000u                   /* drv.c: W1, the second area core may take ([core] w1): the setter takes */
+#define W1_HI 0xa19e0000u                   /* blocks there only while the mailbox's word w1 says core uses it */
 
 #define TABLE13 0x61e3aee0u                 /* the setter of job 13 in the firmware's table 0x61e3aeac (.data, out of
                                                the range DbgSup guards) */
@@ -107,6 +109,18 @@ static int claim(void)
 
 /* ---- CPU 1 and the interrupt: constants and the mailbox only ---- */
 
+/* The areas a record's blocks may be in (dspwork.h): the arena up to the mailbox; W1 too while core uses it (its word in
+ * the mailbox, written by the core task past the cache: a setter that reads the old value refuses a W1 block, which
+ * ends in the safe program - the job fails, nothing runs out of place). The bounds are constants either way */
+static u32 areas(const dsp_shared_t *s, u32 *a)
+{
+    a[0] = ARENA_LO;
+    a[1] = MBOX;
+    a[2] = W1_LO;
+    a[3] = W1_HI;
+    return s->w1 == DSP_W1_ON ? 2 : 1;
+}
+
 static void win_copy(volatile u32 *w, u32 off, u32 src, u32 n)
 {
     const volatile u32 *p = (const volatile u32 *)(uptr)src;
@@ -124,7 +138,8 @@ void drv_dsp_setter(const volatile u32 *r)
     dsp_shared_t *s = MB;
     u32 slot = ((const volatile u8 *)r)[71] & 15;
     volatile u32 *w = (volatile u32 *)(uptr)(WINDOW + (slot << 24));
-    u32 why = dsp_rec_check(r, s->posted, ARENA_LO, MBOX);
+    u32 a[2 * DSP_AREAS], na = areas(s, a);
+    u32 why = dsp_rec_check(r, s->posted, a, na);
     u32 prog = SAFE;
 #ifdef OMK_DEBUG
     u32 t, n;
@@ -408,7 +423,11 @@ static int run(const drv_dsp_req *q, drv_dsp_res *o)
     s->win_n = q->res_words;
     /* the setter's own check, here first: a record it would refuse is not posted at all - but for prog 0, which asks
      * for the safe program by the setter's refusal (the bench's first step: the harness alone, no program of ours) */
-    rc = dsp_rec_check(&r[DSP_R_MAGIC], seq, ARENA_LO, MBOX);
+    {
+        u32 a[2 * DSP_AREAS], n = areas(s, a);
+
+        rc = dsp_rec_check(&r[DSP_R_MAGIC], seq, a, n);
+    }
     if (q->prog ? rc != DSP_REJ_NONE : rc != DSP_REJ_PROG) {
         dsp_post_failed(s, 0);
         return -4;
@@ -454,6 +473,18 @@ int drv_dsp_run(const drv_dsp_req *q, drv_dsp_res *o)
     rc = run(q, o);
     dsp_release(&claimed);
     return rc;
+}
+
+/* Core task: the setter takes the records' blocks in W1 too (on), or in the arena alone (off: also when core gives W1 up
+ * at run time). The mailbox is cleared by drv_dsp_init: called after it */
+int drv_dsp_w1(int on)
+{
+    if (drv_cpu())
+        return -1;
+    if (state == ST_OFF)
+        return -2;
+    MB->w1 = on ? DSP_W1_ON : 0;
+    return 0;
 }
 
 /* The mailbox is cleared by drv_dsp_init: before it, or with the service off, nothing was posted */

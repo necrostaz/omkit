@@ -81,6 +81,13 @@ void drv_unlock(u32 state);
 
 /* Memory regions for core and modules: uncached addresses, visible to all CPUs, owned by nobody. 0 - no more regions */
 int drv_mem_region(u32 i, void **base, u32 *size);
+/* The second area, W1 (uncached): owned by nobody as far as the firmware's code tells, not proven on the camera yet - core
+ * takes it only when OMKIT.INI asks. 0 - none on this platform */
+int drv_mem_w1(void **base, u32 *size);
+/* A debug build's memory probe: the windows it may read and write ([lo, hi), uncached; 0 - no more), and its 4 crumb
+ * words (outlive a reset, uncached) */
+int drv_probe_window(u32 i, u8 **lo, u8 **hi);
+volatile u32 *drv_probe_crumb(void);
 /* Firmware heap, classes in ascending block size: block size, block count, currently free. 0 - no more classes.
  * Allocation and release only from CPU 0; the memory is visible to all CPUs. core keeps the reserve for the firmware */
 int drv_fwheap_class(u32 i, u32 *block, u32 *total, u32 *free);
@@ -675,7 +682,7 @@ int drv_ok_key(int down);                   /* the OK key, by the keys' own path
  * stub, -7 the last request has no answer yet, or another task of CPU 0 is inside the service (one caller at a time).
  * drv_dsp_init - once: the mailbox, the event, the safe program; drv_dsp_install - our setter in place (drv_dsp_run does
  * it too); drv_dsp_restore - the stock setter back, before a sleep or the power off; drv_dsp_run - post one request and
- * wait for it. Every address is the arena's, uncached; prog at a 64-byte boundary */
+ * wait for it. Every address is the arena's (or W1's, after drv_dsp_w1(1)), uncached; prog at a 64-byte boundary */
 typedef struct {
     u32 prog;                               /* the program's rows (an image's block + its head); 0 - the safe program
                                                (job 13's stock one, it only stops): the setter is meant to refuse */
@@ -709,6 +716,7 @@ int drv_dsp_install(void);
 int drv_dsp_restore(void);
 int drv_dsp_run(const drv_dsp_req *q, drv_dsp_res *o);
 int drv_dsp_pending(void);                  /* 1 - a posted request has no answer yet (one given up too): its blocks stay */
+int drv_dsp_w1(int on);                     /* the setter takes blocks in W1 too (1) or in the arena alone (0); after init */
 #ifdef OMK_EMU
 int drv_dsp_emu_set(void);                   /* an emulator build alone: the table word from CPU 0, no check on CPU 1 */
 int drv_dsp_emu_reset(void);                 /* an emulator build alone: the setter's reset on stand-in registers: 0 ok */

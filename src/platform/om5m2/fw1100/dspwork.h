@@ -57,8 +57,8 @@ enum {
     DSP_REJ_NONE = 0,
     DSP_REJ_NOT_RUN = 1,                    /* the service's mark before a post: the setter has not run yet */
     DSP_REJ_MAGIC = 2,
-    DSP_REJ_PROG = 3,                       /* the program out of the arena or not at a 64-byte boundary */
-    DSP_REJ_PAR = 4,                        /* the parameters out of the arena or of the window, or not in words */
+    DSP_REJ_PROG = 3,                       /* the program out of the areas or not at a 64-byte boundary */
+    DSP_REJ_PAR = 4,                        /* the parameters out of the areas or of the window, or not in words */
     DSP_REJ_SEQ = 5,                        /* not the request the service posted */
     DSP_REJ_CONST = 6,                      /* the constants: as the parameters */
     DSP_REJ_FLAGS = 7,                      /* a flag the setter does not know */
@@ -94,7 +94,11 @@ typedef struct {
     volatile u32 win_at;                    /* the debug bench: where in the window the callback copies from, bytes */
     volatile u32 win_n;                     /* ... and how many words (<= DSP_WIN_COPY) */
     volatile u32 win[DSP_WIN_COPY];
+    volatile u32 w1;                        /* the service: DSP_W1_ON - the setter takes blocks in the second area (W1)
+                                               too; anything else - the arena alone */
 } dsp_shared_t;
+
+#define DSP_W1_ON 0x4e4f3157u               /* "W1ON" */
 
 typedef struct {
     void (*wait_done)(void *ctx, u32 ms);   /* the wait on the callback's event, at most ms, the event cleared */
@@ -188,9 +192,23 @@ static inline dsp_outcome_t dsp_outcome(const dsp_shared_t *s)
     return DSP_OK;
 }
 
-/* One block for the window: src in the arena [lo, hi), n bytes to the window's offset off; all in words, inside the
+/* The memory the engine's blocks may come from: pairs [lo, hi) - the arena, and the second area (W1) while core uses
+ * it. A block must lie whole in one pair */
+#define DSP_AREAS 2
+
+static inline int dsp_in_area(u32 src, u32 n, const u32 *area, u32 areas)
+{
+    u32 i;
+
+    for (i = 0; i < areas; i++)
+        if (src >= area[2 * i] && src < area[2 * i + 1] && area[2 * i + 1] - src >= n)
+            return 1;
+    return 0;
+}
+
+/* One block for the window: src in one of the areas, n bytes to the window's offset off; all in words, inside the
  * window's part DSP_WIN_MAX. n = 0 - nothing to copy, always good */
-static inline int dsp_block_ok(u32 src, u32 n, u32 off, u32 lo, u32 hi)
+static inline int dsp_block_ok(u32 src, u32 n, u32 off, const u32 *area, u32 areas)
 {
     if (!n)
         return 1;
@@ -198,13 +216,13 @@ static inline int dsp_block_ok(u32 src, u32 n, u32 off, u32 lo, u32 hi)
         return 0;
     if (off > DSP_WIN_MAX || n > DSP_WIN_MAX - off)
         return 0;
-    return src >= lo && src < hi && hi - src >= n;
+    return dsp_in_area(src, n, area, areas);
 }
 
-/* The setter: check the record (r - its words as the setter sees them, word 2 first) against the arena [lo, hi) and the
- * posted number. DSP_REJ_NONE - copy the blocks into the window and start the program at r[DSP_R_PROG - 2]; otherwise
- * start the safe program. Reads only the record; no calls. */
-static inline u32 dsp_rec_check(const volatile u32 *r, u32 posted, u32 lo, u32 hi)
+/* The setter: check the record (r - its words as the setter sees them, word 2 first) against the areas (pairs [lo, hi),
+ * areas of them) and the posted number. DSP_REJ_NONE - copy the blocks into the window and start the program at
+ * r[DSP_R_PROG - 2]; otherwise start the safe program. Reads only the record; no calls. */
+static inline u32 dsp_rec_check(const volatile u32 *r, u32 posted, const u32 *area, u32 areas)
 {
 #define DSP_RW(i) (r[(i) - DSP_R_MAGIC])
     u32 prog = DSP_RW(DSP_R_PROG);
@@ -213,11 +231,11 @@ static inline u32 dsp_rec_check(const volatile u32 *r, u32 posted, u32 lo, u32 h
         return DSP_REJ_MAGIC;
     if (DSP_RW(DSP_R_SEQ) != posted || posted == 0)
         return DSP_REJ_SEQ;
-    if (prog < lo || prog >= hi || (prog & (DSP_PROG_ALIGN - 1)))
+    if (!dsp_in_area(prog, 1, area, areas) || (prog & (DSP_PROG_ALIGN - 1)))
         return DSP_REJ_PROG;
-    if (!dsp_block_ok(DSP_RW(DSP_R_PAR), DSP_RW(DSP_R_PAR_BYTES), DSP_RW(DSP_R_PAR_LOCAL), lo, hi))
+    if (!dsp_block_ok(DSP_RW(DSP_R_PAR), DSP_RW(DSP_R_PAR_BYTES), DSP_RW(DSP_R_PAR_LOCAL), area, areas))
         return DSP_REJ_PAR;
-    if (!dsp_block_ok(DSP_RW(DSP_R_CONST), DSP_RW(DSP_R_CONST_BYTES), DSP_RW(DSP_R_CONST_LOCAL), lo, hi))
+    if (!dsp_block_ok(DSP_RW(DSP_R_CONST), DSP_RW(DSP_R_CONST_BYTES), DSP_RW(DSP_R_CONST_LOCAL), area, areas))
         return DSP_REJ_CONST;
     if (DSP_RW(DSP_R_FLAGS) & ~DSP_F_ALL)
         return DSP_REJ_FLAGS;

@@ -12,6 +12,10 @@
 #define GIVE_UP_US 1000000
 #define LO 0xa3470000u
 #define HI 0xa375f700u
+#define W1LO 0xa16a5000u
+#define W1HI 0xa19e0000u
+
+static const u32 AREA[2 * DSP_AREAS] = {LO, HI, W1LO, W1HI};
 
 static int failed;
 
@@ -148,47 +152,66 @@ int main(void)
     /* the setter's check */
     seq = dsp_post(&s, 0);
     rec_set(s.rec, seq, LO + 0x1000, LO + 0x2000, 0x100);
-    check(dsp_rec_check(r, s.posted, LO, HI) == DSP_REJ_NONE, "check: a good record");
+    check(dsp_rec_check(r, s.posted, AREA, 1) == DSP_REJ_NONE, "check: a good record");
     rec_set(s.rec, seq, LO + 0x1000, 0, 0);
-    check(dsp_rec_check(r, s.posted, LO, HI) == DSP_REJ_NONE, "check: no parameters");
+    check(dsp_rec_check(r, s.posted, AREA, 1) == DSP_REJ_NONE, "check: no parameters");
     s.rec[DSP_R_MAGIC] = 0;
-    check(dsp_rec_check(r, s.posted, LO, HI) == DSP_REJ_MAGIC, "check: the magic");
+    check(dsp_rec_check(r, s.posted, AREA, 1) == DSP_REJ_MAGIC, "check: the magic");
     rec_set(s.rec, seq + 1, LO + 0x1000, 0, 0);
-    check(dsp_rec_check(r, s.posted, LO, HI) == DSP_REJ_SEQ, "check: another number");
+    check(dsp_rec_check(r, s.posted, AREA, 1) == DSP_REJ_SEQ, "check: another number");
     rec_set(s.rec, 0, LO + 0x1000, 0, 0);
-    check(dsp_rec_check(r, 0, LO, HI) == DSP_REJ_SEQ, "check: nothing posted");
+    check(dsp_rec_check(r, 0, AREA, 1) == DSP_REJ_SEQ, "check: nothing posted");
     rec_set(s.rec, seq, LO + 0x1020, 0, 0);
-    check(dsp_rec_check(r, s.posted, LO, HI) == DSP_REJ_PROG, "check: a program off the 64-byte boundary");
+    check(dsp_rec_check(r, s.posted, AREA, 1) == DSP_REJ_PROG, "check: a program off the 64-byte boundary");
     rec_set(s.rec, seq, LO - 0x40, 0, 0);
-    check(dsp_rec_check(r, s.posted, LO, HI) == DSP_REJ_PROG, "check: a program below the arena");
+    check(dsp_rec_check(r, s.posted, AREA, 1) == DSP_REJ_PROG, "check: a program below the arena");
     rec_set(s.rec, seq, HI, 0, 0);
-    check(dsp_rec_check(r, s.posted, LO, HI) == DSP_REJ_PROG, "check: a program at the arena's end");
+    check(dsp_rec_check(r, s.posted, AREA, 1) == DSP_REJ_PROG, "check: a program at the arena's end");
     rec_set(s.rec, seq, LO, LO, DSP_WIN_MAX + 4);
-    check(dsp_rec_check(r, s.posted, LO, HI) == DSP_REJ_PAR, "check: parameters longer than the window");
+    check(dsp_rec_check(r, s.posted, AREA, 1) == DSP_REJ_PAR, "check: parameters longer than the window");
     rec_set(s.rec, seq, LO, LO, 6);
-    check(dsp_rec_check(r, s.posted, LO, HI) == DSP_REJ_PAR, "check: parameters not in words");
+    check(dsp_rec_check(r, s.posted, AREA, 1) == DSP_REJ_PAR, "check: parameters not in words");
     rec_set(s.rec, seq, LO, LO + 2, 8);
-    check(dsp_rec_check(r, s.posted, LO, HI) == DSP_REJ_PAR, "check: parameters off a word");
+    check(dsp_rec_check(r, s.posted, AREA, 1) == DSP_REJ_PAR, "check: parameters off a word");
     rec_set(s.rec, seq, LO, HI - 8, 16);
-    check(dsp_rec_check(r, s.posted, LO, HI) == DSP_REJ_PAR, "check: parameters past the arena's end");
+    check(dsp_rec_check(r, s.posted, AREA, 1) == DSP_REJ_PAR, "check: parameters past the arena's end");
     rec_set(s.rec, seq, LO, HI - 16, 16);
-    check(dsp_rec_check(r, s.posted, LO, HI) == DSP_REJ_NONE, "check: parameters to the arena's very end");
+    check(dsp_rec_check(r, s.posted, AREA, 1) == DSP_REJ_NONE, "check: parameters to the arena's very end");
     rec_set(s.rec, seq, LO, LO, 16);
     s.rec[DSP_R_PAR_LOCAL] = DSP_WIN_MAX - 16;
-    check(dsp_rec_check(r, s.posted, LO, HI) == DSP_REJ_NONE, "check: parameters to the window's end");
+    check(dsp_rec_check(r, s.posted, AREA, 1) == DSP_REJ_NONE, "check: parameters to the window's end");
     s.rec[DSP_R_PAR_LOCAL] = DSP_WIN_MAX - 12;
-    check(dsp_rec_check(r, s.posted, LO, HI) == DSP_REJ_PAR, "check: parameters past the window's end");
+    check(dsp_rec_check(r, s.posted, AREA, 1) == DSP_REJ_PAR, "check: parameters past the window's end");
     s.rec[DSP_R_PAR_LOCAL] = 0xfffffff0u;
-    check(dsp_rec_check(r, s.posted, LO, HI) == DSP_REJ_PAR, "check: a window offset that wraps");
+    check(dsp_rec_check(r, s.posted, AREA, 1) == DSP_REJ_PAR, "check: a window offset that wraps");
     s.rec[DSP_R_PAR_LOCAL] = 2;
-    check(dsp_rec_check(r, s.posted, LO, HI) == DSP_REJ_PAR, "check: a window offset off a word");
+    check(dsp_rec_check(r, s.posted, AREA, 1) == DSP_REJ_PAR, "check: a window offset off a word");
     rec_set(s.rec, seq, LO, 0, 0);
     s.rec[DSP_R_CONST] = LO + 0x40;
     s.rec[DSP_R_CONST_BYTES] = 0x100;
     s.rec[DSP_R_CONST_LOCAL] = 0x1000;
-    check(dsp_rec_check(r, s.posted, LO, HI) == DSP_REJ_NONE, "check: constants");
+    check(dsp_rec_check(r, s.posted, AREA, 1) == DSP_REJ_NONE, "check: constants");
     s.rec[DSP_R_CONST] = HI;
-    check(dsp_rec_check(r, s.posted, LO, HI) == DSP_REJ_CONST, "check: constants out of the arena");
+    check(dsp_rec_check(r, s.posted, AREA, 1) == DSP_REJ_CONST, "check: constants out of the arena");
+    /* W1, the second area: refused while the setter takes the arena alone, taken with it; a block across the areas'
+     * gap or past W1's end refused either way */
+    rec_set(s.rec, seq, W1LO + 0x1000, W1LO + 0x2000, 0x100);
+    check(dsp_rec_check(r, s.posted, AREA, 1) == DSP_REJ_PROG, "W1: a program there refused with the arena alone");
+    check(dsp_rec_check(r, s.posted, AREA, 2) == DSP_REJ_NONE, "W1: program and parameters there taken with it");
+    rec_set(s.rec, seq, LO + 0x1000, W1LO + 0x2000, 0x100);
+    check(dsp_rec_check(r, s.posted, AREA, 1) == DSP_REJ_PAR, "W1: parameters there refused with the arena alone");
+    check(dsp_rec_check(r, s.posted, AREA, 2) == DSP_REJ_NONE, "W1: a program in the arena, parameters in W1");
+    rec_set(s.rec, seq, W1HI - 0x40, W1HI - 8, 16);
+    check(dsp_rec_check(r, s.posted, AREA, 2) == DSP_REJ_PAR, "W1: parameters past its end");
+    rec_set(s.rec, seq, W1HI, 0, 0);
+    check(dsp_rec_check(r, s.posted, AREA, 2) == DSP_REJ_PROG, "W1: a program at its end");
+    rec_set(s.rec, seq, W1LO - 0x40, 0, 0);
+    check(dsp_rec_check(r, s.posted, AREA, 2) == DSP_REJ_PROG, "W1: a program below it");
+    rec_set(s.rec, seq, LO, 0, 0);
+    s.rec[DSP_R_CONST] = W1HI - 0x80;
+    s.rec[DSP_R_CONST_BYTES] = 0x100;
+    s.rec[DSP_R_CONST_LOCAL] = 0x1000;
+    check(dsp_rec_check(r, s.posted, AREA, 2) == DSP_REJ_CONST, "W1: constants past its end");
     dsp_answer(&s, DSP_FW_DONE, 0);
 
     /* one caller at a time (the driver claims under drv_lock): a second claim is refused and changes nothing; given
@@ -220,9 +243,9 @@ int main(void)
         seq = dsp_post(&s, 0);
         rec_set(s.rec, seq, LO, 0, 0);
         s.rec[DSP_R_FLAGS] = DSP_F_RESET;
-        check(dsp_rec_check(r, s.posted, LO, HI) == DSP_REJ_NONE, "flags: the reset accepted");
+        check(dsp_rec_check(r, s.posted, AREA, 1) == DSP_REJ_NONE, "flags: the reset accepted");
         s.rec[DSP_R_FLAGS] = 2;
-        check(dsp_rec_check(r, s.posted, LO, HI) == DSP_REJ_FLAGS, "flags: an unknown bit refused");
+        check(dsp_rec_check(r, s.posted, AREA, 1) == DSP_REJ_FLAGS, "flags: an unknown bit refused");
         s.rec[DSP_R_FLAGS] = 0;
         dsp_answer(&s, DSP_FW_DONE, 0);
         s.reset = 7;

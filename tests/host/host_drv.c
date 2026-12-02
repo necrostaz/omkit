@@ -236,6 +236,34 @@ int drv_mem_region(u32 i, void **base, u32 *size)
     return 1;
 }
 
+unsigned char host_w1[1 << 20] __attribute__((aligned(4096)));   /* whole pages: the memory probe's range */
+u32 host_w1_size = 1 << 20;
+u32 host_probe_crumb[4];
+int host_dsp_w1 = -1;
+
+int drv_mem_w1(void **base, u32 *size)
+{
+    if (!host_w1_size)
+        return 0;
+    *base = host_w1;
+    *size = host_w1_size;
+    return 1;
+}
+
+int drv_probe_window(u32 i, u8 **lo, u8 **hi)
+{
+    if (i)
+        return 0;
+    *lo = host_w1;
+    *hi = host_w1 + sizeof(host_w1);
+    return 1;
+}
+
+volatile u32 *drv_probe_crumb(void)
+{
+    return host_probe_crumb;
+}
+
 int drv_fwheap_class(u32 i, u32 *block, u32 *total, u32 *free)
 {
     if (i >= 3)
@@ -1401,6 +1429,12 @@ int drv_dsp_run(const drv_dsp_req *q, drv_dsp_res *o)
 int drv_dsp_pending(void)
 {
     return host_dsp_pending;
+}
+
+int drv_dsp_w1(int on)
+{
+    host_dsp_w1 = on;
+    return 0;
 }
 
 #ifdef OMK_DEBUG

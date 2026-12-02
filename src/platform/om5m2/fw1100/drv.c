@@ -133,6 +133,44 @@ int drv_mem_region(u32 i, void **base, u32 *size)
     return 1;
 }
 
+/* W1: the window past the last section the firmware loads from the flash, uncached view. Section 10 ends at 0x6169d000,
+ * the CPUs' local page block 0x616a3000..0x616a4800 and the image check's 32 bytes at 0x616a4e00 lie below; the firmware's
+ * first initialised data at 0x619e1fe0, 8 KB above. Read from firmware 1.100: nothing loads there from the flash, no
+ * literal of the firmware points into it in any of its views (cached, uncached, physical), no stack, heap, pool or BSS
+ * lies in it, DbgSup never guards it; a census of the camera while shooting (76 passes) saw none of its 64 KB blocks
+ * change. Not proven on the camera with a sample yet: core takes it only when OMKIT.INI asks ([core] w1) */
+#define W1_LO 0xa16a5000u                   /* dspdrv.c's setter has the same bounds */
+#define W1_HI 0xa19e0000u
+
+int drv_mem_w1(void **base, u32 *size)
+{
+    *base = (void *)W1_LO;
+    *size = W1_HI - W1_LO;
+    return 1;
+}
+
+#ifdef OMK_DEBUG
+/* The memory probe ([debug] mem_probe): the windows it may read and write - W1 alone */
+int drv_probe_window(u32 i, u8 **lo, u8 **hi)
+{
+    if (i)
+        return 0;
+    *lo = (u8 *)W1_LO;
+    *hi = (u8 *)W1_HI;
+    return 1;
+}
+
+/* The memory probe's crumbs: the optics crumbs' last 4 words, which they leave unused (0xa377ff80 + 4 * 28; opticsdrv.c's
+ * drv_optics_crumb clears its 28 words alone). Out of the arena (ARENA_TAIL), outlive a reset */
+#define PROBE_CRUMB 0xa377fff0u
+typedef char probe_crumb_after_the_optics_ones[0xa377ff80u + 4 * DRV_OPTICS_CRUMB <= PROBE_CRUMB ? 1 : -1];
+
+volatile u32 *drv_probe_crumb(void)
+{
+    return (volatile u32 *)PROBE_CRUMB;
+}
+#endif
+
 #ifdef OMK_DEBUG
 /* Only the NMI handler writes task, it is the task number. Vector 0x60030020 updates sp, psw, pc of CPU 0 on every interrupt.
  * RAM is lost at power-off: the block is almost all ones with random flipped bits, so the value matters, not the difference from ffffffff */

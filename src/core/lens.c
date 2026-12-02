@@ -47,7 +47,11 @@
  * lens by unpacking the containers again into their places (~0.2 s, an estimate: until then the look's stills get
  * neither). The choice must hold POOL_DELAY_MS first. Without a pool (no layer's buffer) the containers are DSP blocks
  * and their packed copies are freed after the start. The choice is a set number (type x variant), which the jobs take
- * when they are listed. */
+ * when they are listed.
+ * With W1 ([core] w1, omk_mem.h) the containers, the variants' records and the jobs' and tables' blocks are W1's DSP
+ * blocks for good: no pool (the layer's buffer is Bloom and Halation's alone, the arena keeps room for it next to the
+ * lens), no switch, the packed copies freed after the start. W1 given up at run time (its marks or headers not as
+ * written) - no lens until a restart. */
 #include "omk_core.h"
 #include "omk_log.h"
 #include "omk_dsp.h"
@@ -117,9 +121,16 @@ static struct {
     u32 rel_ms;                             /* the release asked first at (while out) */
     u32 waited;                             /* a line said: 1 the rows not waited for any more, 2 the engine pending */
     int dead;                               /* the containers not as at the start: no lens until a restart */
+    int w1;                                 /* the lens's blocks in W1 (mem_w1_state at the optics setup) */
 } ls = {.pushed = ~0u, .told = ~0u, .tone_told = ~0u};
 
 /* ---- the table (plain C) ---- */
+
+/* A DSP block of the lens: W1's with W1, else the arena's */
+static void *lens_block(u32 size)
+{
+    return ls.w1 ? dsp_block_w1(size) : dsp_block(size);
+}
 
 static u32 rd16(const u8 *p)
 {
@@ -265,7 +276,7 @@ static int load_type(u32 ti, u8 *buf, lens_table *t)
                        ty->name, ty->vname[v - 1], t->rec[i].levels, t->rec[i].bases, LENS_LEVELS, LENS_BASES);
             continue;
         }
-        rec = dsp_block(t->rec[i].bytes);
+        rec = lens_block(t->rec[i].bytes);
         if (!rec) {
             log_printf(OMK_LOG_WARN, "lens: %s %s: no memory for its record", ty->name, ty->vname[v - 1]);
             continue;
@@ -332,7 +343,7 @@ static u32 cont_crc(const u8 *b, u32 n)
 /* The block of container k: its place in the pool, or a DSP block without the pool; cont_free - only a DSP block */
 static u8 *cont_block(u32 k, u32 size)
 {
-    return !ls.pool ? dsp_block(size) : size == ls.size[k] ? ls.pool_base + ls.at[k] : 0;
+    return !ls.pool ? lens_block(size) : size == ls.size[k] ? ls.pool_base + ls.at[k] : 0;
 }
 
 static void cont_free(u8 *b)
@@ -573,10 +584,10 @@ static int load_conts(u32 off, drv_lens_progs *p)
     give_sets(rec_need);
     if (!par)
         return 0;
-    p->par = (u32)(uptr)dsp_block(par);
+    p->par = (u32)(uptr)lens_block(par);
     p->par_bytes = par;
-    p->tables = p->tables_vectors ? (u32)(uptr)dsp_block(LC_VEC * p->tables_vectors) : 0;
-    p->preset = p->presets ? (u32)(uptr)dsp_block(4 * p->presets) : 0;
+    p->tables = p->tables_vectors ? (u32)(uptr)lens_block(LC_VEC * p->tables_vectors) : 0;
+    p->preset = p->presets ? (u32)(uptr)lens_block(4 * p->presets) : 0;
     if (!p->par || (p->tables_vectors && !p->tables) || (p->presets && !p->preset)) {
         log_printf(OMK_LOG_WARN, "lens: no memory for the jobs' blocks (%u bytes) and tables (%u vectors)", par,
                    p->tables_vectors);
@@ -599,7 +610,8 @@ static u32 lens_off(void)
 /* The optics setup, before the layer's buffer is made (optics.c): the bytes the lens's containers on the card take in
  * the optics pool unpacked, each at a 64-byte place (their heads read alone; lens_setup checks them whole, a container
  * of format 1 is not counted: lens_setup refuses it); 0 - no lens can be
- * made ([optics] lens off, no table, no container of the cells or of the layer): the buffer as without the lens */
+ * made ([optics] lens off, no table, no container of the cells or of the layer) or the containers go to W1: the buffer
+ * as without the lens */
 u32 lens_pool_bytes(void)
 {
     char path[OMK_PATH_MAX];
@@ -607,7 +619,8 @@ u32 lens_pool_bytes(void)
     void *fp;
     u32 k, n, got, size, sum = 0, ti, off = lens_off(), tables = 0;
 
-    if (!cfg_bool("optics", "lens", 1))
+    ls.w1 = mem_w1_state() == MEM_W1_ON;
+    if (!cfg_bool("optics", "lens", 1) || ls.w1)
         return 0;
     for (ti = 0; ti < TYPES && !tables; ti++)
         if (!omk_path(path, LENS_DIR, types[ti].file) && (fp = drv_fopen(path, "r")) != 0) {
@@ -673,6 +686,11 @@ void lens_setup(void)
         log_printf(OMK_LOG_INFO, "lens: off ([optics] lens)");
         return;
     }
+    if (ls.w1 && mem_w1_state() != MEM_W1_ON) {
+        log_printf(OMK_LOG_ERROR, "lens: W1 given up since the optics setup: no lenses");
+        return;
+    }
+    ls.w1 = mem_w1_state() == MEM_W1_ON;    /* (also without the optics setup's call: it cannot turn on after it) */
     if (!optics_layer_width()) {
         log_printf(OMK_LOG_INFO, "lens: no optics layer ([optics] layer): no lenses");
         return;
@@ -745,6 +763,13 @@ void lens_setup(void)
         return;
     }
     ls.on = 1;
+    if (ls.w1) {
+        u32 total, used, largest;
+
+        mem_w1(&total, &used, &largest);
+        log_printf(OMK_LOG_INFO, "lens: the containers and their blocks in W1 for good (W1 %u of %u used): no optics pool "
+                   "- Bloom and Halation keep their buffer, nothing is unpacked again", used, total);
+    }
     if (ls.pool) {
         pool_give(DRV_POOL_LENS);
         ls.goal = DRV_POOL_LENS;
@@ -810,7 +835,7 @@ static u32 lens_set_chosen(void)
  * path runs) */
 static u32 lens_set_now(void)
 {
-    if (!drv_look_active() || (ls.pool && (ls.holds != DRV_POOL_LENS || ls.out)))
+    if (!drv_look_active() || ls.dead || (ls.pool && (ls.holds != DRV_POOL_LENS || ls.out)))
         return 0;
     return lens_set_chosen();
 }
@@ -1005,6 +1030,11 @@ void lens_service(void)
 
     if (!ls.on)
         return;
+    if (ls.w1 && !ls.dead && mem_w1_state() == MEM_W1_LOST) {
+        ls.dead = 1;                        /* the next still goes without (lens_now below) */
+        log_printf(OMK_LOG_ERROR, "lens: W1 given up: its containers and tables there are not trusted any more - no lens "
+                   "until a restart");
+    }
     if (lens_progs_ok())
         lens_tone_line();
     pool_service();
@@ -1021,7 +1051,8 @@ void lens_service(void)
         ti = ls.type[ls.ltype];
         log_printf(OMK_LOG_WARN, "lens: %s %s chosen, the stills go without it: %s", types[ti].name,
                    types[ti].vname[ls.variant - 1], !lens_progs_ok() ? "no program of L1 or L2 on the card" :
-                   ls.dead ? "its containers' packed copies changed in the arena" : "no record of it at the layer's width");
+                   ls.dead ? (ls.w1 ? "W1, where its containers live, given up" : "its containers' packed copies "
+                   "changed in the arena") : "no record of it at the layer's width");
     } else {
         log_printf(OMK_LOG_INFO, "lens: none on the look's stills");
     }

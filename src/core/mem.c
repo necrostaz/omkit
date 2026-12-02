@@ -1,7 +1,15 @@
 /* Memory manager: first fit in the driver regions, neighbours are merged on free.
  * Block: 16-byte header {size including header, size of the previous block, owner, flags, tag}, then data.
  * A region ends with a stub header. Blocks from the firmware heap have the same header and the FW flag.
- * The driver lock only works on its own CPU, so calls from CPUs 1 and 2 are rejected */
+ * The driver lock only works on its own CPU, so calls from CPUs 1 and 2 are rejected.
+ *
+ * Two kinds of region: the arena (drv_mem_region: everything) and W1 (drv_mem_w1, [core] w1: data alone, MEM_W1 blocks
+ * and nothing else - the arena's callers never land there). W1 is memory the firmware's code does not name, not memory
+ * it gave us, so it is watched as a typical guard area is: marks at both ends (MARK bytes each, a value of their
+ * address) and every W1 block's header, checked every W1_CHECK_MS. A mark or a header not as written gives W1 up for the
+ * rest of the run: nothing more is made there, the DSP setter stops taking blocks there, and its users see
+ * mem_w1_state() < 0 and stop using what they keep there (their blocks stay: whoever else writes W1 may still be
+ * there) */
 #include "omk_core.h"
 #include "omk_log.h"
 #include "omk_mem.h"
@@ -11,6 +19,9 @@
 #define SPLIT_MIN 64
 #define LINE MEM_LINE                       /* MEM_LINES: the block's data owns whole lines of this size */
 #define REGIONS 4
+#define MARK 64                             /* W1's marks at either end: bytes */
+#define MARK_SEED 0x4b4d3157u               /* "W1MK": a mark word is this ^ its address */
+#define W1_CHECK_MS 10000
 #define MAGIC 0x424b4d4f                    /* 'OMKB' */
 #define F_USED 1
 #define F_END 2
@@ -46,8 +57,14 @@ typedef struct {
 static struct {
     u8 *base;
     u32 size;
+    int w1;                                 /* 1 - W1 (MEM_W1 blocks alone) */
 } regions[REGIONS];
 static u32 nregions, arena_total, arena_used, warned_pct, next_tick, next_summary;
+static struct {
+    u8 *lo, *hi;                            /* the whole window, marks included */
+    u32 total, used, next_check;
+    int state;                              /* MEM_W1_OFF, _ON, _LOST */
+} w1;
 static owner_t owners[MEM_OWNERS];
 static u32 nowners;
 static int fw_on;
@@ -69,36 +86,42 @@ static int valid(const blk *b)
     return b->magic == MAGIC && !(b->size & (ALIGN - 1)) && b->owner < nowners;
 }
 
+/* A region [lo, hi) (16-aligned, at least 4 headers): one free block and the end's stub. Its free bytes */
+static u32 region_add(u8 *lo, u8 *hi, int is_w1)
+{
+    blk *b = (blk *)lo, *end = (blk *)(hi - HEAD);
+
+    b->size = (u8 *)end - lo;
+    b->prev = 0;
+    b->owner = 0;
+    b->flags = 0;
+    b->magic = MAGIC;
+    end->size = 0;
+    end->prev = b->size;
+    end->owner = 0;
+    end->flags = F_USED | F_END;
+    end->magic = MAGIC;
+    regions[nregions].base = lo;
+    regions[nregions].size = hi - lo;
+    regions[nregions++].w1 = is_w1;
+    return b->size;
+}
+
 void mem_init(void)
 {
     void *base;
     u32 size, i;
-    blk *b, *end;
 
     nregions = arena_total = arena_used = warned_pct = next_tick = next_summary = nowners = 0;
+    mem_set(&w1, 0, sizeof(w1));
     fw_on = 0;
     fw_used = 0;
     mem_owner("CORE", 0);
     for (i = 0; nregions < REGIONS && drv_mem_region(i, &base, &size); i++) {
         u8 *lo = (u8 *)(((uptr)base + ALIGN - 1) & ~(uptr)(ALIGN - 1)), *hi = (u8 *)(((uptr)base + size) & ~(uptr)(ALIGN - 1));
 
-        if (hi - lo < 4 * HEAD)
-            continue;
-        b = (blk *)lo;
-        end = (blk *)(hi - HEAD);
-        b->size = (u8 *)end - lo;
-        b->prev = 0;
-        b->owner = 0;
-        b->flags = 0;
-        b->magic = MAGIC;
-        end->size = 0;
-        end->prev = b->size;
-        end->owner = 0;
-        end->flags = F_USED | F_END;
-        end->magic = MAGIC;
-        regions[nregions].base = lo;
-        regions[nregions++].size = hi - lo;
-        arena_total += b->size;
+        if (hi - lo >= 4 * HEAD)
+            arena_total += region_add(lo, hi, 0);
     }
     for (nclasses = 0; nclasses < FW_CLASSES &&
          drv_fwheap_class(nclasses, &fw[nclasses].block, &fw[nclasses].total, &fw[nclasses].free); nclasses++) {
@@ -134,14 +157,14 @@ const char *mem_owner_name(int owner)
     return owner >= 0 && (u32)owner < nowners ? owners[owner].name : "?";
 }
 
-/* Under the lock. Largest free block, for the log */
-static u32 largest_free(void)
+/* Under the lock. Largest free block of the arena (is_w1 0) or of W1, for the log */
+static u32 largest_free(int is_w1)
 {
     u32 r, best = 0;
     blk *b;
 
     for (r = 0; r < nregions; r++)
-        for (b = (blk *)regions[r].base; !(b->flags & F_END); b = next_blk(b))
+        for (b = (blk *)regions[r].base; regions[r].w1 == is_w1 && !(b->flags & F_END); b = next_blk(b))
             if (!(b->flags & F_USED) && b->size - HEAD > best)
                 best = b->size - HEAD;
     return best;
@@ -159,13 +182,13 @@ static u32 line_pad(const blk *b)
 
 /* Under the lock. lines: the data starts on a LINE boundary (need is HEAD + a multiple of LINE then, so the data ends on
  * one too, and whatever follows - the next block's header - starts in a line of its own) */
-static blk *take_arena(u32 need, int lines)
+static blk *take_arena(u32 need, int lines, int is_w1)
 {
     u32 r, pad;
     blk *b, *rest, *after;
 
     for (r = 0; r < nregions; r++)
-        for (b = (blk *)regions[r].base; !(b->flags & F_END); b = next_blk(b)) {
+        for (b = (blk *)regions[r].base; regions[r].w1 == is_w1 && !(b->flags & F_END); b = next_blk(b)) {
             if ((b->flags & F_USED) || b->size < need)
                 continue;
             pad = lines ? line_pad(b) : 0;
@@ -195,7 +218,10 @@ static blk *take_arena(u32 need, int lines)
                 b->size = need;
             }
             b->flags = F_USED;
-            arena_used += b->size;
+            if (is_w1)
+                w1.used += b->size;
+            else
+                arena_used += b->size;
             return b;
         }
     return 0;
@@ -223,7 +249,7 @@ static void account(owner_t *o, u32 size)
 static void fail(int owner, u32 size, const char *why)
 {
     owner_t *o = &owners[owner];
-    u32 st = drv_lock(), largest = largest_free();
+    u32 st = drv_lock(), largest = largest_free(0);
     int first = !o->fail_seen;
 
     o->i.fails++;
@@ -255,6 +281,13 @@ void *mem_alloc_for(int owner, u32 size, u32 flags)
         fail(owner, size, ", size out of range");
         return 0;
     }
+    if (flags & MEM_W1) {
+        if (w1.state != MEM_W1_ON || (flags & MEM_IMAGE)) {
+            fail(owner, size, w1.state == MEM_W1_LOST ? " in W1, given up" : (flags & MEM_IMAGE) ? " in W1 for an image" :
+                 " in W1, not in use");
+            return 0;
+        }
+    }
     /* MEM_LINES (arena only, see omk_mem.h): the size up to whole lines; the place is chosen in take_arena */
     need = (flags & MEM_LINES ? (size + LINE - 1) & ~(u32)(LINE - 1) : align(size)) + HEAD;
     if (o->i.limit && o->i.used + need > o->i.limit) {
@@ -262,14 +295,14 @@ void *mem_alloc_for(int owner, u32 size, u32 flags)
         return 0;
     }
     st = drv_lock();
-    b = take_arena(need, (flags & MEM_LINES) != 0);
+    b = take_arena(need, (flags & MEM_LINES) != 0, (flags & MEM_W1) != 0);
     if (b) {
         b->owner = owner;
         account(o, b->size);
         drv_unlock(st);
         return (u8 *)b + HEAD;
     }
-    c = !(flags & (MEM_IMAGE | MEM_LINES)) && fw_on && fw_used + need <= fw_limit ? fw_pick(need) : -1;
+    c = !(flags & (MEM_IMAGE | MEM_LINES | MEM_W1)) && fw_on && fw_used + need <= fw_limit ? fw_pick(need) : -1;
     drv_unlock(st);
     if (c >= 0 && (b = drv_fwheap_alloc(need)) != 0) {
         st = drv_lock();
@@ -326,7 +359,10 @@ void mem_free(void *p)
         drv_fwheap_free(b);
         return;
     }
-    arena_used -= b->size;
+    if (w1.lo && (u8 *)b >= w1.lo && (u8 *)b < w1.hi)
+        w1.used -= b->size;
+    else
+        arena_used -= b->size;
     b->flags = 0;
     b->owner = 0;
     n = next_blk(b);
@@ -413,8 +449,124 @@ void mem_arena(u32 *total, u32 *used, u32 *largest)
 
     *total = arena_total;
     *used = arena_used;
-    *largest = largest_free();
+    *largest = largest_free(0);
     drv_unlock(st);
+}
+
+/* ---- W1 ---- */
+
+static u32 mark_word(const volatile u32 *p)
+{
+    return MARK_SEED ^ (u32)(uptr)p;
+}
+
+/* Both marks as written: 1. *at, *got - the first word that is not */
+static int marks_ok(u32 *at, u32 *got)
+{
+    volatile u32 *p[2] = {(volatile u32 *)w1.lo, (volatile u32 *)(w1.hi - MARK)};
+    u32 k, i;
+
+    for (k = 0; k < 2; k++)
+        for (i = 0; i < MARK / 4; i++)
+            if (p[k][i] != mark_word(&p[k][i])) {
+                *at = (u32)(uptr)&p[k][i];
+                *got = p[k][i];
+                return 0;
+            }
+    return 1;
+}
+
+int mem_w1_add(u32 *kept)
+{
+    void *base;
+    u32 size, i, at, got;
+    volatile u32 *p[2];
+
+    *kept = 0;
+    if (w1.state != MEM_W1_OFF || nregions == REGIONS || drv_cpu() != 0 || !drv_mem_w1(&base, &size))
+        return -1;
+    w1.lo = (u8 *)(((uptr)base + MEM_LINE - 1) & ~(uptr)(MEM_LINE - 1));
+    w1.hi = (u8 *)(((uptr)base + size) & ~(uptr)(MEM_LINE - 1));
+    if (w1.hi - w1.lo < 2 * MARK + 4 * HEAD) {
+        w1.lo = w1.hi = 0;
+        return -1;
+    }
+    *kept = marks_ok(&at, &got);            /* the run before's (the memory outlives a restart, not a power-off) */
+    p[0] = (volatile u32 *)w1.lo;
+    p[1] = (volatile u32 *)(w1.hi - MARK);
+    for (i = 0; i < MARK / 4; i++) {
+        p[0][i] = mark_word(&p[0][i]);
+        p[1][i] = mark_word(&p[1][i]);
+    }
+    w1.total = region_add(w1.lo + MARK, w1.hi - MARK, 1);
+    w1.used = 0;
+    w1.state = MEM_W1_ON;
+    w1.next_check = omk_ms() + W1_CHECK_MS;
+    return 0;
+}
+
+int mem_w1_state(void)
+{
+    return w1.state;
+}
+
+int mem_w1(u32 *total, u32 *used, u32 *largest)
+{
+    u32 st = drv_lock();
+
+    *total = w1.total;
+    *used = w1.used;
+    *largest = w1.state == MEM_W1_ON ? largest_free(1) : 0;
+    drv_unlock(st);
+    return w1.state;
+}
+
+/* Under the lock: every block header of W1 as made (the magic, a size in its place, the chain ends at the stub at the
+ * region's end). 0 - good; else the header's address */
+static u32 w1_headers(void)
+{
+    u32 r, prev;
+    blk *b;
+
+    for (r = 0; r < nregions; r++) {
+        if (!regions[r].w1)
+            continue;
+        prev = 0;
+        for (b = (blk *)regions[r].base;; b = next_blk(b)) {
+            if ((u8 *)b < regions[r].base || (u8 *)b + HEAD > regions[r].base + regions[r].size ||
+                b->magic != MAGIC || (b->size & (ALIGN - 1)) || b->prev != prev ||
+                (!(b->flags & F_END) && (b->size < HEAD || b->owner >= nowners)))
+                return (u32)(uptr)b;
+            if (b->flags & F_END)
+                return (u8 *)b + HEAD == regions[r].base + regions[r].size ? 0 : (u32)(uptr)b;
+            prev = b->size;
+        }
+    }
+    return 0;
+}
+
+/* The watch: the marks and the headers. 0 - good, else W1 given up (logged) */
+int mem_w1_check(void)
+{
+    u32 st, at, got, bad;
+
+    if (w1.state != MEM_W1_ON)
+        return w1.state == MEM_W1_LOST ? -1 : 0;
+    if (marks_ok(&at, &got)) {
+        st = drv_lock();
+        bad = w1_headers();
+        drv_unlock(st);
+        if (!bad)
+            return 0;
+        log_printf(OMK_LOG_ERROR, "memory: W1: the block header at %x is not as made: W1 given up for this run (someone "
+                   "else writes it: [core] w1 = off)", bad);
+    } else {
+        log_printf(OMK_LOG_ERROR, "memory: W1: its mark at %x is %08x, not %08x: W1 given up for this run (someone else "
+                   "writes it: [core] w1 = off)", at, got, MARK_SEED ^ at);
+    }
+    w1.state = MEM_W1_LOST;
+    drv_dsp_w1(0);                          /* the engine's setter: the arena alone from now on */
+    return -1;
 }
 
 static void watch_fw_heap(void)
@@ -446,6 +598,9 @@ static void summary(void)
     mem_arena(&total, &used, &largest);
     log_printf(OMK_LOG_DEBUG, "memory: arena %u of %u used, largest free %u; firmware heap ours %u of %u", used, total, largest,
                fw_used, fw_on ? fw_limit : 0);
+    if (mem_w1(&total, &used, &largest) != MEM_W1_OFF)
+        log_printf(OMK_LOG_DEBUG, "memory: W1 %u of %u used, largest free %u%s", used, total, largest,
+                   w1.state == MEM_W1_LOST ? " (given up)" : "");
     for (i = 0; i < nclasses; i++)
         log_printf(OMK_LOG_DEBUG, "memory: firmware heap %u: %u of %u free, lowest %u, ours %u", fw[i].block, fw[i].free,
                    fw[i].total, fw[i].min_free, fw[i].ours);
@@ -462,6 +617,10 @@ void mem_service(u32 now)
     if ((int)(now - next_tick) < 0)
         return;
     next_tick = now + TICK_MS;
+    if (w1.state == MEM_W1_ON && (int)(now - w1.next_check) >= 0) {
+        w1.next_check = now + W1_CHECK_MS;
+        mem_w1_check();
+    }
     for (i = 0; i < nowners; i++) {
         owner_t *o = &owners[i];
 

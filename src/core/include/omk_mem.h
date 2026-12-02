@@ -16,6 +16,9 @@
  * same reason. Costs up to 112 bytes in front (left as a free block) and 63 at the end */
 #define MEM_LINES 2
 #define MEM_LINE 64
+/* The block in W1 alone (mem_w1_add): engine data and the like, used past the cache; never code. Without W1 (not added,
+ * or given up) the call fails: the caller decides whether the arena does */
+#define MEM_W1 4
 
 void mem_init(void);
 void mem_setup(int fw_heap, u32 fw_limit);  /* from [core]: firmware heap and its limit */
@@ -33,6 +36,17 @@ void mem_service(u32 now);                  /* service loop: failure log, fill l
 void mem_copy(void *dst, const void *src, u32 n);   /* the regions may overlap */
 void mem_set(void *dst, int c, u32 n);
 int mem_block_owner(void *p);            /* block owner or -1 */
+
+/* W1, the second area ([core] w1; omk_drv.h drv_mem_w1). mem_w1_add - once, early (core task): its marks and its region;
+ * 0 - in use (*kept: the run before's marks were found whole), -1 - none. mem_w1_state - MEM_W1_*; mem_w1 - its bytes
+ * and the state; mem_w1_check - the marks and headers now (mem_service does it every 10 s): 0 good, -1 given up */
+#define MEM_W1_OFF 0
+#define MEM_W1_ON 1
+#define MEM_W1_LOST (-1)
+int mem_w1_add(u32 *kept);
+int mem_w1_state(void);
+int mem_w1(u32 *total, u32 *used, u32 *largest);
+int mem_w1_check(void);
 void mem_free_owner(int owner, void *keep);   /* all blocks of the owner in the arena except keep: for a module that failed to start */
 
 #endif

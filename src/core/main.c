@@ -15,6 +15,7 @@
 #include "omk_handsfree.h"
 #include "omk_dsp.h"
 #include "omk_lens.h"
+#include "omk_memprobe.h"
 
 #define SERVICE_MS 250
 #define CORE_STORE_SIZE 256
@@ -77,7 +78,7 @@ static const char *const level_names[] = {"off", "error", "warn", "info", "debug
 /* run_logs: a log file per power-on, dropped (a file made at every start); still known, so that an old
  * OMKIT.INI gets no warning, and ignored. The keys of the second list are a debug build's: a release build does not
  * know them ("[core] KEY unknown") and reads none */
-static const char *const core_keys[] = {"log", "log_level", "run_logs", "fw_heap", "fw_heap_limit", "dsp_service",
+static const char *const core_keys[] = {"log", "log_level", "run_logs", "fw_heap", "fw_heap_limit", "dsp_service", "w1",
 #ifdef OMK_DEBUG
                                          "core_events", "fw_cache_inv", "taskdump", "taskdump_every", "taskdump_base",
                                          "taskdump_stuck", "power_rescue",
@@ -198,6 +199,21 @@ static void setup_memory(void)
     mem_setup(on, limit);
     if (on)
         log_printf(OMK_LOG_INFO, "memory: firmware heap allowed, limit %u", limit);
+    /* W1 (omk_drv.h drv_mem_w1): the lens's containers and tables and the grain's tile there for good, so that the
+     * arena keeps room for Bloom and Halation's buffer next to the lens. Off by default until the camera has proven it:
+     * without it everything stays in the arena as before */
+    if (cfg_bool("core", "w1", 0)) {
+        u32 kept, total, used, largest;
+
+        if (mem_w1_add(&kept)) {
+            log_printf(OMK_LOG_WARN, "memory: [core] w1 = on, but there is no W1 here: the arena alone");
+        } else {
+            mem_w1(&total, &used, &largest);
+            log_printf(OMK_LOG_INFO, "memory: W1 in use (a test, not proven on the camera yet): %u bytes for the "
+                       "engine's data and the grain's tile; its marks of the run before %s", total,
+                       kept ? "found whole" : "not there");
+        }
+    }
 }
 
 #ifdef OMK_DEBUG
@@ -326,6 +342,7 @@ void core_main(void)
     setup_memory();
 #ifdef OMK_DEBUG
     log_diagnostics();
+    mem_probe_setup();                      /* [debug] mem_probe: after W1's setup (it refuses a range core uses) */
 #endif
     count_boot(store_open("CORE", CORE_STORE_SIZE));
     log_checkpoint("boot: config, log and store ready");
@@ -418,6 +435,9 @@ void core_main(void)
             store_service(now);
         dbg_where(DBG_W_MEM);
         mem_service(now);
+#ifdef OMK_DEBUG
+        mem_probe_service(now);
+#endif
         dbg_where(DBG_W_STACK);
         stack_service(now);
         dbg_where(DBG_W_EV);

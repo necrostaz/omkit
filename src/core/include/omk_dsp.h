@@ -77,6 +77,7 @@ void dsp_power(u32 state);                  /* core task, at a sleep or the powe
 /* A block of the arena for the engine's parameters or data: 64-aligned at both ends, uncached, of the service's owner
  * "dsp"; 0 - no memory. Core task only */
 void *dsp_block(u32 size);
+void *dsp_block_w1(u32 size);                /* the same in W1 (mem_w1_add): 0 without it */
 
 #ifdef OMK_DEBUG
 

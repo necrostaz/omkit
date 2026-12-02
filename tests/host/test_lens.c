@@ -776,6 +776,7 @@ static u8 *zcopy(const char *name)
 }
 
 static int pool;                            /* 1 - the run with the optics pool (run.sh's second run, "pool") */
+static int w1;                              /* 1 - the run with W1 ([core] w1; run.sh's third run, "w1") */
 static u8 pool_mem[65536] __attribute__((aligned(64)));
 static u32 len_c, len_k, len_g;              /* the containers' lengths (LENSL is LENSC's) */
 
@@ -815,11 +816,13 @@ static void test_start(void)
         len = len_k = make_cont(b, "LENSK", 2, kj, 1, ks, 1, 69, 0);   /* the kernel: its tables after the layer's */
         CHECK(zput("LENSK.DSP", b, len, 0) == 0);
         len = len_g = make_cont(b, "LENSG", 1, gj, 1, gs, 1, 1, 0);    /* vector 0 again, another recipe: refused */
-        if (pool)
+        if (pool || w1)
             CHECK(zput("LENSG.DSP", b, len, 0) == 0);
         else                                /* not packed: refused as it is (the run without the pool) */
             CHECK(put_file("DSP", "LENSG.DSP", b, len) == 0);
     }
+    if (w1)                                 /* the containers go to W1: the layer's buffer as without the lens */
+        CHECK(lens_pool_bytes() == 0);
     if (pool) {                             /* optics.c asks before it makes the layer's buffer, then the pool is there */
         k = lens_pool_bytes();
         CHECK(k == 2 * al64(len_c) + al64(len_k) + al64(len_g) && k <= sizeof(pool_mem));
@@ -831,6 +834,16 @@ static void test_start(void)
     if (pool) {                             /* given up by the layer (no job yet), the containers in, given to the lens */
         CHECK(host_pool_releases == 1 && host_pool_holds == DRV_POOL_LENS && host_pool_gives == 1);
         CHECK(strstr(host_logtext(), "lens: the containers (") && strstr(host_logtext(), " bytes) in the optics pool"));
+    } else if (w1) {                        /* the containers, the records and the blocks in W1; no pool, no switch */
+        u32 lo = (u32)(uptr)host_w1, n = sizeof(host_w1);
+
+        CHECK(host_pool_releases == 0 && !strstr(host_logtext(), "in the optics pool"));
+        CHECK(strstr(host_logtext(), "lens: the containers and their blocks in W1 for good (W1 ") &&
+              strstr(host_logtext(), "used): no optics pool - Bloom and Halation keep their buffer"));
+        for (k = 0; k < DRV_LENS_PROGS; k++)
+            if (progs_have >> k & 1)
+                CHECK(got.g[k].cont - lo < n);
+        CHECK(got.par - lo < n && got.tables - lo < n && got.preset - lo < n);
     } else {
         CHECK(host_pool_releases == 0 && !strstr(host_logtext(), "optics pool"));
     }
@@ -854,7 +867,7 @@ static void test_start(void)
           got.g[DRV_LENS_KERNEL].preset_at == 86 && got.presets == 87 && got.tables_vectors == 69);
     CHECK(got.par && !(got.par & 63) && got.par_bytes == LC_PAR_HEAD + 16 && got.tables && got.preset);
     CHECK(strstr(host_logtext(), "lens: LENSC.DSP: 2 programs (7 words), 3 jobs, estimate 4294967295 us"));
-    if (pool)
+    if (pool || w1)
         CHECK(strstr(host_logtext(), "lens: LENSG.DSP: its tables overlap those of LENSC.DSP: not used"));
     else
         CHECK(strstr(host_logtext(), "lens: LENSG.DSP: a container of format 1: core takes them packed (format 2): not "
@@ -867,6 +880,8 @@ static void test_start(void)
     CHECK(sets_given == (0xfu | 1u << 6));
     CHECK(!strcmp(got_set[2].name, "monocle f/7") && got_set[2].rec_bytes == 304 && !strcmp(got_set[6].name, "kolosov f/7"));
     CHECK(got_set[2].rec && got_set[2].rec != got_set[3].rec);    /* (a u32 on the camera: not read back on a 64-bit host) */
+    if (w1)
+        CHECK(got_set[2].rec - (u32)(uptr)host_w1 < sizeof(host_w1));
     CHECK(strstr(host_logtext(), "lens: kolosov (KOLOSOV.LNS, 'kolosov', 2 records) read"));
     CHECK(strstr(host_logtext(), "lens: kolosov: 1 of 4 variants"));
     CHECK(strstr(host_logtext(), "lens: 2 types, layer 1296 wide; the kernel on, the grain the stock one (under the "
@@ -1033,10 +1048,27 @@ static void test_pool(void)
     CHECK(host_pool_holds == DRV_POOL_LAYER && lens_now_set == 0 && !lens_active());
 }
 
+/* W1 given up at run time (w1 run, after test_start): no lens until a restart, the line said once */
+static void test_w1_lost(void)
+{
+    CHECK(lens_look(5, 0, 1) == 0 && lens_now_set == 1);
+    lens_service();
+    ((u32 *)host_w1)[3] ^= 1;                /* a word of W1's front mark */
+    CHECK(mem_w1_check() == -1);
+    lens_service();
+    CHECK(lens_now_set == 0 && !lens_active());
+    CHECK(strstr(host_logtext(), "lens: W1 given up: its containers and tables there are not trusted any more - no lens "
+                                 "until a restart"));
+    CHECK(strstr(host_logtext(), "lens: monocle f/5.6 chosen, the stills go without it: W1, where its containers live, "
+                                 "given up"));
+    CHECK(lens_look(5, 0, 2) == 0 && lens_now_set == 0);
+}
+
 int main(int argc, char **argv)
 {
     host_dir = argc > 1 ? argv[1] : ".";
     pool = argc > 2 && !strcmp(argv[2], "pool");
+    w1 = argc > 2 && !strcmp(argv[2], "w1");
     test_table();
     test_container();
     test_grain();
@@ -1054,9 +1086,16 @@ int main(int argc, char **argv)
     cfg_load();
     omk_dir(LOG_DIR);
     log_setup(1, OMK_LOG_DEBUG);
+    if (w1) {
+        u32 kept;
+
+        CHECK(mem_w1_add(&kept) == 0);
+    }
     test_start();
     if (pool)
         test_pool();
+    if (w1)
+        test_w1_lost();
     if (!failed)
         puts("ok");
     return failed != 0;
