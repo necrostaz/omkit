@@ -363,6 +363,17 @@ static void test_container(void)
     BAD(lc_rd32(b + LC_H_FIXUPS) + 2, LC_FIX_END, LC_E_FIX);      /* no such kind */
     BAD(lc_rd32(b + LC_H_FIXUPS) + 4 * 5 + 2, LC_FIX_TONE | 1 << 8, LC_E_FIX);   /* a tone value not known */
     BAD(lc_rd32(b + LC_H_TEMPLATES) + 2 * LC_PAR_HEAD + 16 + 8, 86, LC_E_FIX);   /* job 1: preset word 86 of 86 */
+    BAD(lc_rd32(b + LC_H_TEMPLATES) + LC_PAR_HEAD + 8, 4096, LC_E_FIX);   /* the work area's byte 4096 of 4096 */
+    BAD(lc_rd32(b + LC_H_TEMPLATES) + LC_PAR_HEAD + 12, 57 * 64, LC_E_FIX);   /* the tables' byte 3648 of 3648 */
+    BAD(lc_rd32(b + LC_H_TEMPLATES) + LC_PAR_HEAD + 8, 4095, LC_OK);      /* the work area's last byte */
+    BAD(0x54, 0, LC_E_FIX);                                      /* a work fixup with no work area */
+    BAD(0x44, 0, LC_E_FIX);                                      /* a layer fixup with no layer */
+#define BAD32(at, v, code) do { memcpy(c, b, n); put32(c + (at), (v)); CHECK(lc_check(c, n, &ci) == (code)); } while (0)
+    BAD32(lc_rd32(b + LC_H_TEMPLATES) + LC_PAR_HEAD, 10368 * 3888, LC_E_FIX);   /* the picture's byte past its last row */
+    BAD32(lc_rd32(b + LC_H_TEMPLATES) + LC_PAR_HEAD, 10368 * 3888 - 1, LC_OK);
+    BAD32(lc_rd32(b + LC_H_TEMPLATES) + LC_PAR_HEAD + 4, 5184 * 972, LC_E_FIX);  /* the layer's byte past its last row */
+    BAD32(lc_rd32(b + LC_H_TEMPLATES) + LC_PAR_HEAD, 0xffffffc0u, LC_E_FIX);   /* 64 bytes before the picture */
+#undef BAD32
     BAD(lc_rd32(b + LC_H_TABLES) + 4, 58, LC_E_TAB);             /* a static section past the block */
     BAD(lc_rd32(b + LC_H_TABLES) + LC_TAB + 4, 3, LC_E_TAB);     /* lin of 3 vectors */
     BAD(lc_rd32(b + LC_H_TABLES) + 4 * LC_TAB + 4, 11, LC_E_TAB); /* a ribbon of 11 */

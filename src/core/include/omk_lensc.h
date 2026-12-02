@@ -136,10 +136,26 @@ static inline u32 lc_tab_vectors(u32 kind)
     return n[kind];
 }
 
+/* The bytes of the buffer a fixup of kind adds the address of (LC_FIX_FRAME..LC_FIX_TABLES), as the container's geometry
+ * gives it; lj_fits holds the planes and the work area to that geometry. 0 - the container does not say (no layer, no
+ * work area): such a fixup has nothing to point into. An offset past it would make the engine address memory outside the
+ * buffer: the arena or the firmware's own */
+static inline u32 lc_fix_span(const lc_info *c, u32 kind)
+{
+    if (kind == LC_FIX_FRAME)
+        return c->frame_pitch * c->frame_h;
+    if (kind == LC_FIX_LAYER)
+        return c->layer_w ? (c->layer_pitch ? c->layer_pitch : 4 * c->layer_w) * c->layer_h : 0;
+    if (kind == LC_FIX_WORK)
+        return c->work_bytes;
+    return LC_VEC * c->tables_vectors;
+}
+
 /* Check a container of len bytes (its CRC already checked): LC_OK and *c, or LC_E_* - the directory, the programs'
  * places, every job's block (in the window, past its head), every fixup (a word of its block past the head, a kind
- * known, its template in range: a record's u16, a preset word; a tone's or the grain's value known), the recipe (sections in the block, their sizes, the
- * static data in the file) */
+ * known, its template in range: a buffer's offset inside the buffer as the geometry gives it, a record's u16, a preset
+ * word; a tone's or the grain's value known), the recipe (sections in the block, their sizes, the static data in the
+ * file) */
 static inline int lc_check(const u8 *b, u32 len, lc_info *c)
 {
     u32 i, k, n, at, prog_end, t, e;
@@ -228,6 +244,8 @@ static inline int lc_check(const u8 *b, u32 len, lc_info *c)
                     return LC_E_FIX;
                 if (e > c->rec_need)
                     c->rec_need = e;
+            } else if (kind <= LC_FIX_TABLES && t >= lc_fix_span(c, kind)) {
+                return LC_E_FIX;            /* past its buffer (or a buffer the geometry has not) */
             } else if ((kind == LC_FIX_TONE && f[3]) || (kind == LC_FIX_PRESET && t >= c->presets) ||
                        (kind == LC_FIX_GRAIN && f[3] > 2)) {
                 return LC_E_FIX;
