@@ -713,74 +713,98 @@ static void test_mem(void)
     CHECK(used == 0 && largest == full);
 }
 
-/* W1, the second area (both kinds): its blocks apart from the arena's, its marks and headers watched, given up for the
- * run when one is not as written; a new start finds the run before's marks */
-static void test_w1(void)
+/* Spare memory (both kinds): the driver's spare region apart from the arena, MEM_SPARE blocks there first, its marks and
+ * headers watched, given up for the run when one is not as written (the driver told); a new start finds the run before's
+ * marks; a range kept out (a memory probe's) leaves the region alone */
+static void test_spare(void)
 {
-    u32 total, used, largest, w_total, w_used, w_largest, kept, *mark;
-    void *a, *w, *w2;
+    u32 total, used, largest, w_total, w_used, w_largest, *mark;
+    void *a, *w, *w2, *e, *f;
     char *t;
 
     host_region_size = 64 * 1024;
     host_w1_size = 256 * 1024;
     memset(host_w1, 0, sizeof(host_w1));
+    host_mem_use[0] = host_mem_use[1] = -1;
     mem_init();
     log_setup(1, OMK_LOG_DEBUG);
+    CHECK(host_mem_use[0] == 1 && host_mem_use[1] == -1);                    /* the arena at once, spare memory not yet */
     mem_arena(&total, &used, &largest);
-    CHECK(mem_w1_state() == MEM_W1_OFF && mem_w1(&w_total, &w_used, &w_largest) == MEM_W1_OFF && w_total == 0);
-    CHECK(!mem_alloc_for(MEM_OWNER_CORE, 100, MEM_W1));                        /* no W1 yet: refused */
-    CHECK(mem_w1_add(&kept) == 0 && kept == 0 && mem_w1_state() == MEM_W1_ON);
-    CHECK(mem_w1_add(&kept) == -1);                                            /* once */
-    mem_w1(&w_total, &w_used, &w_largest);
+    CHECK(mem_spare(&w_total, &w_used, &w_largest) == MEM_SPARE_NONE && w_total == 0);
+    w = mem_alloc_for(MEM_OWNER_CORE, 100, MEM_SPARE);                       /* none yet: the arena */
+    CHECK(w && (u8 *)w >= host_heap && (u8 *)w < host_heap + sizeof(host_heap) && mem_spare_block(w) == 0);
+    mem_free(w);
+    CHECK(mem_spare_add() == 1 && host_mem_use[1] == 1);
+    CHECK(mem_spare(&w_total, &w_used, &w_largest) == MEM_SPARE_ON);
     CHECK(w_total == 256 * 1024 - 2 * 64 - 16 && w_used == 0 && w_largest == w_total - 16);
     mem_arena(&w_total, &w_used, &w_largest);
-    CHECK(w_total == total && w_used == used && w_largest == largest);         /* the arena's figures: W1 apart */
+    CHECK(w_total == total && w_used == used && w_largest == largest);         /* the arena's figures: spare apart */
     a = mem_alloc_for(MEM_OWNER_CORE, 1000, MEM_LINES);
-    w = mem_alloc_for(MEM_OWNER_CORE, 1000, MEM_LINES | MEM_W1);
-    w2 = mem_alloc_for(MEM_OWNER_CORE, 200000, MEM_W1);                        /* larger than the arena */
-    CHECK(a && (u8 *)a >= host_heap && (u8 *)a < host_heap + sizeof(host_heap));
+    e = mem_alloc_for(MEM_OWNER_CORE, 1000, MEM_LINES | MEM_ENGINE);           /* the engine's, not spare: the arena */
+    w = mem_alloc_for(MEM_OWNER_CORE, 1000, MEM_LINES | MEM_ENGINE | MEM_SPARE);
+    w2 = mem_alloc_for(MEM_OWNER_CORE, 200000, MEM_SPARE);                     /* larger than the arena */
+    CHECK(a && (u8 *)a >= host_heap && (u8 *)a < host_heap + sizeof(host_heap) && mem_spare_block(a) == 0);
+    CHECK(e && (u8 *)e >= host_heap && (u8 *)e < host_heap + sizeof(host_heap));
     CHECK(w && (u8 *)w >= host_w1 + 64 && (u8 *)w < host_w1 + 256 * 1024 - 64 && !((uptr)w & 63));
     CHECK(w2 && (u8 *)w2 > (u8 *)w && (u8 *)w2 + 200000 <= host_w1 + 256 * 1024 - 64);
-    CHECK(!mem_alloc_for(MEM_OWNER_CORE, 100, MEM_W1 | MEM_IMAGE));            /* no image in W1 */
-    mem_w1(&w_total, &w_used, &w_largest);
+    CHECK(mem_spare_block(w) == 1 && !strcmp(mem_where(w), "W1") && !strcmp(mem_where(a), "arena"));
+    f = mem_alloc_for(MEM_OWNER_CORE, 100, MEM_SPARE | MEM_IMAGE);             /* no image in spare memory: the arena */
+    CHECK(f && mem_spare_block(f) == 0);
+    mem_free(f);
+    f = mem_alloc_for(MEM_OWNER_CORE, 100000, MEM_SPARE);                      /* spare memory full: the arena is smaller */
+    CHECK(!f);
+    mem_spare(&w_total, &w_used, &w_largest);
     CHECK(w_used == 1024 + 16 + 200000 + 16);
     mem_arena(&total, &used, &largest);
-    CHECK(used == 1024 + 16);
+    CHECK(used == 2 * (1024 + 16));
     mark = (u32 *)host_w1;
-    CHECK(mark[0] == (0x4b4d3157u ^ (u32)(uptr)mark) && mem_w1_check() == 0);
+    CHECK(mark[0] == (0x4b4d3157u ^ (u32)(uptr)mark) && mem_spare_check() == 0);
     mem_free(w);
-    mem_w1(&w_total, &w_used, &w_largest);
-    CHECK(w_used == 200000 + 16 && mem_w1_check() == 0);
-    /* a header written over: given up, the DSP setter told, nothing more made there; the arena goes on */
+    mem_spare(&w_total, &w_used, &w_largest);
+    CHECK(w_used == 200000 + 16 && mem_spare_check() == 0);
+    /* a header written over: given up, the driver told, nothing more made there; the arena goes on */
     ((u32 *)w2)[-1] ^= 1;                                                      /* its magic */
-    host_dsp_w1 = -1;
-    CHECK(mem_w1_check() == -1 && mem_w1_state() == MEM_W1_LOST && host_dsp_w1 == 0);
-    CHECK(mem_w1(&w_total, &w_used, &w_largest) == MEM_W1_LOST && w_largest == 0);
-    CHECK(!mem_alloc_for(MEM_OWNER_CORE, 100, MEM_W1) && mem_alloc_for(MEM_OWNER_CORE, 100, 0));
+    CHECK(mem_spare_check() == -1 && host_mem_use[1] == 0 && mem_spare_block(w2) == -1);
+    CHECK(mem_spare(&w_total, &w_used, &w_largest) == MEM_SPARE_LOST && w_largest == 0);
+    w = mem_alloc_for(MEM_OWNER_CORE, 100, MEM_SPARE);
+    CHECK(w && mem_spare_block(w) == 0);                                       /* the arena now */
     ((u32 *)w2)[-1] ^= 1;
     t = log_text();
     CHECK(t && strstr(t, " E memory: W1: the block header at ") && strstr(t, "is not as made: W1 given up for this run"));
-    CHECK(t && strstr(t, " W memory: CORE wants 100 bytes in W1, not in use"));   /* the first failure alone logged */
+    CHECK(t && strstr(t, " I memory: W1, spare memory for the image engine too: 262000 bytes"));
     free(t);
     /* a new start (a restart: RAM kept): the run before's marks found; a mark written over is found by mem_service's
      * check every 10 s */
     mem_init();
-    CHECK(mem_w1_add(&kept) == 0 && kept == 1 && mem_w1_state() == MEM_W1_ON);
+    CHECK(mem_spare_add() == 1);
+    t = log_text();
+    CHECK(t && strstr(t, "its marks of the run before found whole"));
+    free(t);
     mem_service(omk_ms() + 5000);
-    CHECK(mem_w1_state() == MEM_W1_ON);
+    CHECK(mem_spare(&w_total, &w_used, &w_largest) == MEM_SPARE_ON);
     mark[16 * 1024 * 4 - 1] = 0;                                               /* the last word of the end's mark */
     mem_service(omk_ms() + 9000);
-    CHECK(mem_w1_state() == MEM_W1_ON);                                        /* not yet: 10 s */
+    CHECK(mem_spare(&w_total, &w_used, &w_largest) == MEM_SPARE_ON);           /* not yet: 10 s */
     mem_service(omk_ms() + 11000);
-    CHECK(mem_w1_state() == MEM_W1_LOST);
+    CHECK(mem_spare(&w_total, &w_used, &w_largest) == MEM_SPARE_LOST);
     t = log_text();
     CHECK(t && strstr(t, " E memory: W1: its mark at ") && strstr(t, " is 00000000, not "));
     free(t);
     mem_init();
-    CHECK(mem_w1_add(&kept) == 0 && kept == 0);                               /* a mark not whole: not "kept" */
-    host_w1_size = 0;                                                          /* a platform without W1 */
+    CHECK(mem_spare_add() == 1);
+    t = log_text();
+    CHECK(t && strstr(t, "its marks of the run before not there"));            /* a mark not whole: not "kept" */
+    free(t);
+    /* a range kept out (a memory probe's): the region left alone */
     mem_init();
-    CHECK(mem_w1_add(&kept) == -1 && mem_w1_state() == MEM_W1_OFF);
+    mem_keep_out((u32)(uptr)host_w1 + 0x1000, (u32)(uptr)host_w1 + 0x2000);
+    CHECK(mem_spare_add() == 0 && mem_spare(&w_total, &w_used, &w_largest) == MEM_SPARE_NONE);
+    t = log_text();
+    CHECK(t && strstr(t, " W memory: W1 (262144 bytes) left alone for this run: a memory probe's range"));
+    free(t);
+    host_w1_size = 0;                                                          /* a platform without spare memory */
+    mem_init();
+    CHECK(mem_spare_add() == 0 && mem_spare(&w_total, &w_used, &w_largest) == MEM_SPARE_NONE);
     host_w1_size = 1 << 20;
 }
 
@@ -812,7 +836,7 @@ static void probe_sweeps(u32 n)                /* n chunks: a chunk every 250 ms
 
 static void test_memprobe(void)
 {
-    u32 lo = (u32)(uptr)host_w1 + 0x1000, i, kept;
+    u32 lo = (u32)(uptr)host_w1 + 0x1000, i;
     u32 *w = (u32 *)(host_w1 + 0x1000);
     char *t;
 
@@ -883,21 +907,21 @@ static void test_memprobe(void)
     t = log_text();
     CHECK(t && strstr(t, "the sample written, 7 of 8 pages held it from the run before"));
     free(t);
-    /* refused: a range out of the window, not whole pages, and one core uses as W1 */
+    /* refused: a range out of the window, not whole pages; a probe keeps its range out of core's spare memory */
     mem_init();
     probe_ini("sample", lo - 0x2000, lo);
     mem_probe_setup();
     probe_ini("read", lo + 4, lo + 0x1000);
     mem_probe_setup();
-    CHECK(mem_w1_add(&kept) == 0);
-    probe_ini("sample", lo, lo + 0x1000);
-    memset(w, 0x77, 0x1000);
-    mem_probe_setup();
-    probe_sweeps(3);
-    CHECK(w[0] == 0x77777777u);
     t = log_text();
     CHECK(t && strstr(t, "is not whole pages inside a window the driver allows (at most 1024 pages): no probe"));
-    CHECK(t && strstr(t, "is core's W1 ([core] w1 = on): no probe"));
+    free(t);
+    mem_init();
+    probe_ini("read", lo, lo + 0x1000);
+    mem_probe_setup();
+    CHECK(mem_spare_add() == 0);
+    t = log_text();
+    CHECK(t && strstr(t, "memory: W1 (262144 bytes) left alone for this run: a memory probe's range"));
     free(t);
     host_w1_size = 1 << 20;
 }
@@ -1959,8 +1983,8 @@ int main(int argc, char **argv)
         test_cfg_parse();
     else if (argc > 2 && !strcmp(argv[2], "mem"))
         test_mem();
-    else if (argc > 2 && !strcmp(argv[2], "w1"))
-        test_w1();
+    else if (argc > 2 && !strcmp(argv[2], "spare"))
+        test_spare();
     else if (argc > 2 && !strcmp(argv[2], "power"))
         test_power();
     else if (argc > 3 && !strcmp(argv[2], "optics"))

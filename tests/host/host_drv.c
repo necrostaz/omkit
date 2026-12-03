@@ -227,27 +227,36 @@ void drv_unlock(u32 state)
         fprintf(stderr, "unlock with a foreign state\n");
 }
 
-int drv_mem_region(u32 i, void **base, u32 *size)
-{
-    if (i)
-        return 0;
-    *base = host_heap + 8;                       /* unaligned start: core aligns it itself */
-    *size = host_region_size - 8;
-    return 1;
-}
-
 unsigned char host_w1[1 << 20] __attribute__((aligned(4096)));   /* whole pages: the memory probe's range */
 u32 host_w1_size = 1 << 20;
 u32 host_probe_crumb[4];
-int host_dsp_w1 = -1;
+int host_mem_use[4] = {-1, -1, -1, -1};
 
-int drv_mem_w1(void **base, u32 *size)
+/* Region 0: the arena (anything, the engine); region 1: the stand-in of the spare region (spare, the engine), while
+ * host_w1_size is not 0 */
+int drv_mem_region(u32 i, drv_mem_area *a)
 {
-    if (!host_w1_size)
-        return 0;
-    *base = host_w1;
-    *size = host_w1_size;
-    return 1;
+    if (i == 0) {
+        a->base = host_heap + 8;                 /* unaligned start: core aligns it itself */
+        a->size = host_region_size - 8;
+        a->attr = DRV_MEM_ANY | DRV_MEM_ENGINE;
+        a->name = "arena";
+        return 1;
+    }
+    if (i == 1 && host_w1_size) {
+        a->base = host_w1;
+        a->size = host_w1_size;
+        a->attr = DRV_MEM_SPARE | DRV_MEM_ENGINE;
+        a->name = "W1";
+        return 1;
+    }
+    return 0;
+}
+
+void drv_mem_use(u32 i, int on)
+{
+    if (i < 4)
+        host_mem_use[i] = on;
 }
 
 int drv_probe_window(u32 i, u8 **lo, u8 **hi)
@@ -1431,11 +1440,6 @@ int drv_dsp_pending(void)
     return host_dsp_pending;
 }
 
-int drv_dsp_w1(int on)
-{
-    host_dsp_w1 = on;
-    return 0;
-}
 
 #ifdef OMK_DEBUG
 /* The optics step's probe of the image engine: the settings core gives, for the test to look at; answers host_optdsp_rc */

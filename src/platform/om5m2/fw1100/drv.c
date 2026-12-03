@@ -114,43 +114,62 @@ int drv_check(void)
     return 0;
 }
 
-/* One region: the arena in the resource gap, verified with a sample on the camera. The second gap 0xa3cb88f8..0xa3f25540 after verification.
- * Start: past the end of the core image with its stack (__image_end, cached address), rounded up to 4 KB: the core image and stack
- * are written through the cache, the arena's blocks through the uncached address, and a shared cache line would corrupt a
- * module (core 0.53 on the camera). Inside the arena only module images are used through the cache; each has its own lines */
+/* The map of memory of firmware 1.100 - core asks for memory by what it is for, the regions are named here alone.
+ *
+ * Region 0, the arena (anything, the engine too): in the resource gap, verified with a sample on the camera. The second
+ * gap 0xa3cb88f8..0xa3f25540 after verification. Start: past the end of the core image with its stack (__image_end,
+ * cached address), rounded up to 4 KB: the core image and stack are written through the cache, the arena's blocks
+ * through the uncached address, and a shared cache line would corrupt a module (core 0.53 on the camera). Inside the
+ * arena only module images are used through the cache; each has its own lines.
+ *
+ * Region 1, W1 (spare, the engine too): the window past the last section the firmware loads from the flash, uncached
+ * view. Section 10 ends at 0x6169d000, the CPUs' local page block 0x616a3000..0x616a4800 and the image check's 32 bytes
+ * at 0x616a4e00 lie below; the firmware's first initialised data at 0x619e1fe0, 8 KB above. Read from firmware 1.100:
+ * nothing loads there from the flash, no literal of the firmware points into it in any of its views (cached, uncached,
+ * physical), no stack, heap, pool or BSS lies in it, DbgSup never guards it; a census of the camera while shooting (76
+ * passes) saw none of its 64 KB blocks change. Lent, not given: core watches it (marks, headers) and gives it up at the
+ * first sign of another user */
 extern u32 __image_end[];
 
-int drv_mem_region(u32 i, void **base, u32 *size)
+#define W1_LO 0xa16a5000u                   /* dspdrv.c's setter has the same bounds */
+#define W1_HI 0xa19e0000u
+#define REGION_ARENA 0
+#define REGION_W1 1
+
+int drv_mem_region(u32 i, drv_mem_area *a)
 {
     u32 lo = ((u32)(uptr)__image_end + UNCACHED + 0xfff) & ~0xfffu;
 
-    if (i)
-        return 0;
-    if (lo < ARENA_LO)
-        lo = ARENA_LO;
-    *base = (void *)lo;
-    *size = ARENA_HI - ARENA_TAIL - lo;
-    return 1;
+    if (i == REGION_ARENA) {
+        if (lo < ARENA_LO)
+            lo = ARENA_LO;
+        a->base = (void *)lo;
+        a->size = ARENA_HI - ARENA_TAIL - lo;
+        a->attr = DRV_MEM_ANY | DRV_MEM_ENGINE;
+        a->name = "arena";
+        return 1;
+    }
+    if (i == REGION_W1) {
+        a->base = (void *)W1_LO;
+        a->size = W1_HI - W1_LO;
+        a->attr = DRV_MEM_SPARE | DRV_MEM_ENGINE;
+        a->name = "W1";
+        return 1;
+    }
+    return 0;
 }
 
-/* W1: the window past the last section the firmware loads from the flash, uncached view. Section 10 ends at 0x6169d000,
- * the CPUs' local page block 0x616a3000..0x616a4800 and the image check's 32 bytes at 0x616a4e00 lie below; the firmware's
- * first initialised data at 0x619e1fe0, 8 KB above. Read from firmware 1.100: nothing loads there from the flash, no
- * literal of the firmware points into it in any of its views (cached, uncached, physical), no stack, heap, pool or BSS
- * lies in it, DbgSup never guards it; a census of the camera while shooting (76 passes) saw none of its 64 KB blocks
- * change. Not proven on the camera with a sample yet: core takes it only when OMKIT.INI asks ([core] w1) */
-#define W1_LO 0xa16a5000u                   /* dspdrv.c's setter has the same bounds */
-#define W1_HI 0xa19e0000u
+void dsp_w1_use(int on);                    /* dspdrv.c: the engine's setter takes blocks in W1 too */
 
-int drv_mem_w1(void **base, u32 *size)
+/* The arena is always the setter's; W1 only while core uses it */
+void drv_mem_use(u32 i, int on)
 {
-    *base = (void *)W1_LO;
-    *size = W1_HI - W1_LO;
-    return 1;
+    if (i == REGION_W1)
+        dsp_w1_use(on);
 }
 
 #ifdef OMK_DEBUG
-/* The memory probe ([debug] mem_probe): the windows it may read and write - W1 alone */
+/* The memory probe ([debug] mem_probe): the windows it may read and write - W1 alone (core keeps out of it then) */
 int drv_probe_window(u32 i, u8 **lo, u8 **hi)
 {
     if (i)

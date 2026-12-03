@@ -79,13 +79,30 @@ u32 drv_cpu(void);
 u32 drv_lock(void);
 void drv_unlock(u32 state);
 
-/* Memory regions for core and modules: uncached addresses, visible to all CPUs, owned by nobody. 0 - no more regions */
-int drv_mem_region(u32 i, void **base, u32 *size);
-/* The second area, W1 (uncached): owned by nobody as far as the firmware's code tells, not proven on the camera yet - core
- * takes it only when OMKIT.INI asks. 0 - none on this platform */
-int drv_mem_w1(void **base, u32 *size);
+/* The memory core hands out (core/mem.c): regions at uncached addresses, visible to all CPUs, owned by nobody. The map of
+ * memory is the platform's and the firmware's alone - another firmware has its own - so core and the modules never name
+ * a region or an address: they ask for memory by what it is for (omk_mem.h's MEM_*), and the region's attributes here
+ * tell where that may be.
+ * DRV_MEM_ANY - anything: code (written here, run at drv_exec_addr), core's and the modules' data;
+ * DRV_MEM_ENGINE - the image engine may read and write it (the DSP service's setter takes a request's blocks there);
+ * DRV_MEM_SPARE - lent, not given: memory the firmware's code does not name, for large data blocks whose owner can do
+ *   without them (MEM_SPARE). Core marks both its ends and checks the marks and its own block headers now and then; at
+ *   the first sign of another user it gives the region up for the run (drv_mem_use(i, 0)).
+ * drv_mem_region: region i (0, 1, ...), name for the log (a few letters); 0 - no more regions.
+ * drv_mem_use: core uses region i from now on (on 1), or gave it up (on 0) - for the driver's own users of the memory (the
+ * DSP setter's areas). Core task, also before drv_dsp_init */
+#define DRV_MEM_ANY 1
+#define DRV_MEM_ENGINE 2
+#define DRV_MEM_SPARE 4
+typedef struct {
+    void *base;
+    u32 size, attr;                         /* attr: DRV_MEM_* */
+    const char *name;
+} drv_mem_area;
+int drv_mem_region(u32 i, drv_mem_area *a);
+void drv_mem_use(u32 i, int on);
 /* A debug build's memory probe: the windows it may read and write ([lo, hi), uncached; 0 - no more), and its 4 crumb
- * words (outlive a reset, uncached) */
+ * words (outlive a reset, uncached). A probe's range is kept out of core's regions for the run (mem_keep_out) */
 int drv_probe_window(u32 i, u8 **lo, u8 **hi);
 volatile u32 *drv_probe_crumb(void);
 /* Firmware heap, classes in ascending block size: block size, block count, currently free. 0 - no more classes.
@@ -691,7 +708,8 @@ int drv_ok_key(int down);                   /* the OK key, by the keys' own path
  * stub, -7 the last request has no answer yet, or another task of CPU 0 is inside the service (one caller at a time).
  * drv_dsp_init - once: the mailbox, the event, the safe program; drv_dsp_install - our setter in place (drv_dsp_run does
  * it too); drv_dsp_restore - the stock setter back, before a sleep or the power off; drv_dsp_run - post one request and
- * wait for it. Every address is the arena's (or W1's, after drv_dsp_w1(1)), uncached; prog at a 64-byte boundary */
+ * wait for it. Every address is in a region of DRV_MEM_ENGINE that core uses (drv_mem_use), uncached; prog at a 64-byte
+ * boundary */
 typedef struct {
     u32 prog;                               /* the program's rows (an image's block + its head); 0 - the safe program
                                                (job 13's stock one, it only stops): the setter is meant to refuse */
@@ -725,7 +743,6 @@ int drv_dsp_install(void);
 int drv_dsp_restore(void);
 int drv_dsp_run(const drv_dsp_req *q, drv_dsp_res *o);
 int drv_dsp_pending(void);                  /* 1 - a posted request has no answer yet (one given up too): its blocks stay */
-int drv_dsp_w1(int on);                     /* the setter takes blocks in W1 too (1) or in the arena alone (0); after init */
 #ifdef OMK_EMU
 int drv_dsp_emu_set(void);                   /* an emulator build alone: the table word from CPU 0, no check on CPU 1 */
 int drv_dsp_emu_reset(void);                 /* an emulator build alone: the setter's reset on stand-in registers: 0 ok */

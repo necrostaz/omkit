@@ -260,6 +260,13 @@ job's creation, after the development (the optics step, with `[optics] layer = o
 step of its own before the mask's development; `fx_nodes` (1..16, `16`) - the heap's nodes read at most, `fx_idle_ms`
 (`5000`, `0` - never) - the heap's state in the log while no still is made. Lines `fx: ...`; not with `mem_probe` on.
 
+The memory probe (debug build only, off by default): `mem_probe = read` (page hashes; the pages that change are logged)
+or `sample` (a value of each word's address written, the pages not as written are logged) over `mem_probe_lo` ..
+`mem_probe_hi` - whole 4 KB pages inside a window the platform allows (default: its first window whole), `mem_probe_pages`
+(1..256, `16`) a chunk every 250 ms at most. Lines `mem probe: ...`. The range is kept out of `core`'s spare memory for
+that run: a probe of the spare region leaves it to the probe, and its users (the lens, the grain's tile) go without it
+or to the arena.
+
 ## 8. Keys `core` reads in every module's section
 
 A module's section is named after the module: `[CREATPRF]`, `[FILMLOOK]`. Besides the module's own keys, `core` reads two

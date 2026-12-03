@@ -42,8 +42,8 @@
 #define IB_AT (MBOX + 0x1c0)                /* the table word's change */
 #define SAFE (MBOX + 0x200)                 /* the safe program, 64-aligned */
 #define ARENA_LO 0xa3470000u                /* drv.c: the arena never starts below; it ends at the mailbox */
-#define W1_LO 0xa16a5000u                   /* drv.c: W1, the second area core may take ([core] w1): the setter takes */
-#define W1_HI 0xa19e0000u                   /* blocks there only while the mailbox's word w1 says core uses it */
+#define W1_LO 0xa16a5000u                   /* drv.c: W1, the spare region core takes: the setter takes blocks there */
+#define W1_HI 0xa19e0000u                   /* only while the mailbox's word w1 says core uses it (drv_mem_use) */
 
 #define TABLE13 0x61e3aee0u                 /* the setter of job 13 in the firmware's table 0x61e3aeac (.data, out of
                                                the range DbgSup guards) */
@@ -93,6 +93,7 @@ int drv_ev_wait(int id, u32 ms);
 int drv_ev_clear(int id);
 
 static u32 state;                           /* CPU 0 only */
+static u32 w1_word;                         /* DSP_W1_ON while core uses W1 (dsp_w1_use), CPU 0 only */
 static u32 attempts;
 static volatile u32 claimed;                /* a caller inside install, restore or run (dsp_claim, under drv_lock): the
                                                callers are tasks of CPU 0 - core's bench over USB and the optics worker */
@@ -270,6 +271,7 @@ int drv_dsp_init(void)
         return state == ST_BROKEN ? -5 : 0;
     for (p = (u32 *)(uptr)MBOX; p < (u32 *)(uptr)SAFE; p++)
         *(volatile u32 *)p = 0;
+    MB->w1 = w1_word;                       /* W1 in core's use since before the service (drv_mem_use) */
     state = ST_BROKEN;
     ev = drv_ev_create("OMK_DSPD");
     if (ev < 0) {
@@ -475,16 +477,13 @@ int drv_dsp_run(const drv_dsp_req *q, drv_dsp_res *o)
     return rc;
 }
 
-/* Core task: the setter takes the records' blocks in W1 too (on), or in the arena alone (off: also when core gives W1 up
- * at run time). The mailbox is cleared by drv_dsp_init: called after it */
-int drv_dsp_w1(int on)
+/* Core task (drv.c's drv_mem_use for W1): the setter takes the records' blocks in W1 too (on), or in the arena alone
+ * (off: also when core gives W1 up at run time). Before drv_dsp_init the word is kept for it (it clears the mailbox) */
+void dsp_w1_use(int on)
 {
-    if (drv_cpu())
-        return -1;
-    if (state == ST_OFF)
-        return -2;
-    MB->w1 = on ? DSP_W1_ON : 0;
-    return 0;
+    w1_word = on ? DSP_W1_ON : 0;
+    if (state != ST_OFF && !drv_cpu())
+        MB->w1 = w1_word;
 }
 
 /* The mailbox is cleared by drv_dsp_init: before it, or with the service off, nothing was posted */

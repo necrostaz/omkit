@@ -306,7 +306,8 @@ number and CRC-32.
 
 | Source | Use | Access |
 |---|---|---|
-| Arena: memory regions the driver reports as unused by the firmware (a few MB on the first platform) | module images, resources, `core` buffers, module allocations | uncached addresses, all CPUs; a module's image through the cached alias, CPU 0 (section 5) |
+| Arena: the general memory regions the driver reports as unused by the firmware (a few MB on the first platform) | module images, resources, `core` buffers, module allocations | uncached addresses, all CPUs; a module's image through the cached alias, CPU 0 (section 5) |
+| Spare memory: regions the driver lends - memory the firmware's code does not name (about 3.2 MB on the first platform) | large `core` data kept for good whose owner can do without it: the lens's programs and tables, the grain's tile slot | uncached addresses, all CPUs; data only, never code or module memory; watched (below) |
 | Firmware heap, only with `fw_heap = on` and `fw_heap_limit` | small module data blocks, when the arena is full | CPU 0 only; never code or resources; `core` leaves at least a quarter of each heap class to the firmware |
 
 - Modules never allocate memory themselves: `api->alloc` and `api->free`. Each module is an owner with counters (used,
@@ -315,6 +316,13 @@ number and CRC-32.
   owner. It runs under the firmware lock and only on CPU 0. A module's image block is the exception in alignment: its
   data start and end on 64-byte boundaries (whole cache lines, section 5), which costs up to 112 bytes left free in
   front of it and up to 63 at its end.
+- The memory map is the driver's alone (`drv_mem_region`): each region comes with what may live there - anything, the
+  image engine's data, spare memory. `core` and the modules never name a region or an address; `core` asks for memory by
+  what it is for (code, data, the image engine's blocks, spare data), and another firmware's driver gives its own map.
+- Spare memory is watched as a guard area is: marks at both ends and every block header in it are checked every 10 s. A
+  mark or a header not as written gives the region up for the run (an error in the log): nothing more is made there, the
+  driver stops the image engine's use of it, and its owners go without what they kept there (no lens until a restart;
+  the grain's tile slot moves to the arena). A debug build's memory probe keeps its range out of spare memory for the run.
 - `core` takes its own buffers first, so modules cannot starve the log and the stores.
 - The log shows the first failure of an owner and then a count every 10 s, a warning when the arena is more than 90 %
   used, and at `debug` level a summary every 30 s.
@@ -417,7 +425,8 @@ set it.
    must be memory the firmware does not use.
 2. `src/platform/<platform>/<firmware>/`: an implementation of every function of `omk_drv.h`. The minimum for `core` and
    modules to run: `drv_name`, `drv_root`, `drv_sep`, `drv_check`, the file functions, `drv_sleep`, `drv_ticks`,
-   `drv_cpu`, `drv_lock`/`drv_unlock`, `drv_mem_region`, `drv_exec_addr`, `drv_code_sync`, `drv_code_jump`. Features
+   `drv_cpu`, `drv_lock`/`drv_unlock`, `drv_mem_region` (the firmware's memory map: regions with their attributes) and
+   `drv_mem_use`, `drv_exec_addr`, `drv_code_sync`, `drv_code_jump`. Features
    the firmware does not support return "not supported" (no events, `drv_prof_count` 0, a failing `drv_isp_install`, ...):
    the API then refuses them and modules carry on without them.
 3. A linker script `fw.ld` with the firmware symbols, and `PLATFORM` in the top `Makefile`.

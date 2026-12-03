@@ -133,7 +133,9 @@ it. After the answer, the `XFER` record gives the buffer's address and size; `GE
 the next probe, which frees the image, the parameters and the buffer. While a request has no answer (a probe given up
 by our wait) they all stay, and every new probe is refused with -7: the engine may still read or write them. Codes of a
 refused probe: -8 the parameters (not the image's size, or a relocated word past them), -9 the buffer (its size, fill
-or seed; a relocation without a buffer; parameters or a buffer for the safe program), -10 no memory.
+or seed; a relocation without a buffer; parameters or a buffer for the safe program), -10 no memory. With
+`[debug] dsp_spare = on` the image, the parameters and the buffer are made in the platform's spare memory alone (the
+engine's first programs and data there); no room there - -10.
 
 The formats of the RAM banks, records and snapshots are described in `src/core/include/omk_dring.h` and `omk_debug.h`;
 `tools/omkdebug.py` reads them all. Since ring version 2 every record carries a CRC-32: a reader skips a damaged place

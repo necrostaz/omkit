@@ -66,7 +66,7 @@ static inline int mp_range_ok(u32 lo, u32 hi, u32 wlo, u32 whi)
 }
 
 #ifdef OMK_DEBUG
-void mem_probe_setup(void);                 /* core task at start, after the memory's setup ([debug] mem_probe) */
+void mem_probe_setup(void);                 /* core task at start, before the spare memory is added ([debug] mem_probe) */
 void mem_probe_service(u32 now);            /* core loop: one chunk of the sweep */
 #endif
 

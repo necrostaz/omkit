@@ -136,7 +136,7 @@ static struct {
     u32 entry;
     u32 unready;                            /* the slot is still marked ready with a tile no longer chosen (a fill was
                                                reading it when the choice changed): mark it at the next service */
-    u32 w1;                                 /* the slot in W1 ([core] w1); 2 - W1 given up since: the slot moved */
+    u32 spare;                              /* the slot in spare memory; 2 - its region given up since: the slot moved */
 } gl = {0, 0, 0, -1, -1, -1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
 
 static u32 rd16(const u8 *p)
@@ -687,13 +687,18 @@ u32 grain_list(omk_mod *m, char (*files)[13], u32 max)
             return 0;
         }
         mem_arena(&total, &used, &largest);
-        /* W1 first (the arena keeps its room for the lens and Bloom and Halation); read past the cache, as in the arena */
-        gl.slot = mem_w1_state() == MEM_W1_ON ? mem_alloc_for(MEM_OWNER_CORE, gl.cap, MEM_W1) : 0;
-        gl.w1 = gl.slot != 0;
+        /* Spare memory first (the arena keeps its room for the lens and Bloom and Halation); read past the cache, as in
+         * the arena */
+        gl.slot = mem_alloc_for(MEM_OWNER_CORE, gl.cap, MEM_SPARE);
+        if (gl.slot && mem_spare_block(gl.slot) <= 0) {
+            mem_free(gl.slot);              /* in the arena: below, with its room kept (never touched: no cache line) */
+            gl.slot = 0;
+        }
+        gl.spare = gl.slot != 0;
         after = largest;
         if (!gl.slot)
             gl.slot = largest >= gl.cap ? mem_alloc(gl.cap) : 0;
-        if (gl.slot && !gl.w1) {            /* the piece left after it, wherever first fit put it */
+        if (gl.slot && !gl.spare) {         /* the piece left after it, wherever first fit put it */
             mem_arena(&total, &used, &after);
             if (after < ARENA_KEEP) {
                 mem_free(gl.slot);          /* (never touched: no line of it in a cache) */
@@ -725,7 +730,7 @@ u32 grain_list(omk_mod *m, char (*files)[13], u32 max)
             log_printf(OMK_LOG_WARN, "grain: the grain item has no tiles, code %d", rc);
         gl.on = 1;
         log_printf(OMK_LOG_INFO, "grain: the look's grain by %s: %u tiles, slot %u bytes%s (arena largest free %u after "
-                   "it), allocator mode %u", m->name, ngrn, gl.cap, gl.w1 ? " in W1" : "", after, drv_alloc_mode());
+                   "it), allocator mode %u", m->name, ngrn, gl.cap, gl.spare ? " in spare memory" : "", after, drv_alloc_mode());
     }
     if (!gl_owner && m->state == MOD_LOADING)
         gl_owner = m;                       /* also after an owner that failed to start: the hooks and the slot stay */
@@ -793,13 +798,13 @@ int grain_look(u32 entry, s32 tile, u32 level)
     return 0;
 }
 
-/* W1 given up with the slot there: the slot not ready from now on, a new one from the arena (the tile loaded again into
- * it), or no grain if the arena has no room. The W1 block stays: whoever writes W1 now may use it */
-static void slot_from_w1(void)
+/* The spare region of the slot given up: the slot not ready from now on, a new one from the arena (the tile loaded again
+ * into it), or no grain if the arena has no room. The old block stays: whoever writes the region now may use it */
+static void slot_from_spare(void)
 {
     u32 gen, total, used, largest;
 
-    gl.w1 = 2;
+    gl.spare = 2;
     if (gl.loaded >= 0) {
         gl.unready = drv_grain_slot_begin(&gen) == -1;
         gl.loaded = -1;
@@ -808,9 +813,10 @@ static void slot_from_w1(void)
     mem_arena(&total, &used, &largest);
     gl.slot = largest >= gl.cap ? mem_alloc(gl.cap) : 0;
     if (gl.slot)
-        log_printf(OMK_LOG_ERROR, "grain: W1 given up: the tile slot moved to the arena, the tile is loaded again");
+        log_printf(OMK_LOG_ERROR, "grain: spare memory given up: the tile slot moved to the arena, the tile is loaded "
+                   "again");
     else
-        log_printf(OMK_LOG_ERROR, "grain: W1 given up and no room for the tile slot in the arena (%u bytes, largest "
+        log_printf(OMK_LOG_ERROR, "grain: spare memory given up and no room for the tile slot in the arena (%u bytes, largest "
                    "free %u): no grain until a restart", gl.cap, largest);
 }
 
@@ -822,8 +828,8 @@ static void gl_service(u32 now)
 
     if (!gl.on)
         return;
-    if (gl.w1 == 1 && mem_w1_state() == MEM_W1_LOST)
-        slot_from_w1();
+    if (gl.spare == 1 && mem_spare_block(gl.slot) < 0)
+        slot_from_spare();
     gl.look = drv_look_active() != 0;
     gl_publish();
     if (gl.unready) {

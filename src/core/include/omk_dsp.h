@@ -74,10 +74,10 @@ int dsp_image_load(const char *path, dsp_image *im, void **block);
 void dsp_start(void);                       /* core task, at start: the driver's mailbox, event and safe program */
 int dsp_ready(void);                        /* 1 - started */
 void dsp_power(u32 state);                  /* core task, at a sleep or the power-off: the stock setter back */
-/* A block of the arena for the engine's parameters or data: 64-aligned at both ends, uncached, of the service's owner
+/* A block for the engine's parameters or data: 64-aligned at both ends, uncached, of the service's owner
  * "dsp"; 0 - no memory. Core task only */
 void *dsp_block(u32 size);
-void *dsp_block_w1(u32 size);                /* the same in W1 (mem_w1_add): 0 without it */
+void *dsp_block_spare(u32 size);             /* the same, spare memory first (MEM_SPARE: the owner watches mem_spare_block) */
 
 #ifdef OMK_DEBUG
 

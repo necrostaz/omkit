@@ -2,10 +2,11 @@
  *
  *   [debug]
  *   mem_probe = read          ; off (default), read - page hashes, sample - a sample written and checked
- *   mem_probe_lo = 0xa16a5000 ; the range, whole 4 KB pages inside a window the driver allows (drv_probe_window);
- *   mem_probe_hi = 0xa19e0000 ; default: that window whole. The cached view (0x6...) is taken as the uncached one
+ *   mem_probe_lo = <address>  ; the range, whole 4 KB pages inside a window the driver allows (drv_probe_window);
+ *   mem_probe_hi = <address>  ; default: the first window whole. A cached view is taken as the uncached one
+ *                             ; (drv_mem_readable)
  *   mem_probe_pages = 16      ; pages a chunk (1..256), a chunk every 250 ms at most: 16 - 64 KB, ~11 ms past the
- *                             ; cache; W1 whole (827 pages) in ~13 s
+ *                             ; cache; a window of 827 pages in ~13 s
  *
  * read: the first sweep takes each page's hash (FNV-1a of its words), each sweep after it compares and logs the pages
  * that changed (the first time a page changes, and how many changes in all). Nothing is written.
@@ -17,8 +18,9 @@
  * runs more often while the test scenario presses keys: the camera's tasks get their time), past the cache: the
  * memory is never read or written through a cache, so no line of it is in any CPU's cache. Crumbs (drv_probe_crumb,
  * 4 words that outlive a reset): the magic, the mode and the sweep's number, the last whole sweep's digest (read) or the
- * bad pages (sample), the page being read or written - after a hang the next start logs them. Refused while core uses
- * the range ([core] w1 = on and the range inside W1). The risk of sample is the probe's point: if the firmware reads the
+ * bad pages (sample), the page being read or written - after a hang the next start logs them. The range is kept out of
+ * core's spare memory for the run (mem_keep_out, before mem_spare_add): a probe of a spare region leaves it to the probe
+ * and its users go without it. The risk of sample is the probe's point: if the firmware reads the
  * memory it writes, the firmware may fail - the probe is for a session that expects it. */
 #include "omk_core.h"
 #include "omk_log.h"
@@ -170,9 +172,13 @@ void mem_probe_setup(void)
     }
     lo = (u32)cfg_int("debug", "mem_probe_lo", (int)wlo);
     hi = (u32)cfg_int("debug", "mem_probe_hi", (int)whi);
-    if (!window(lo, hi, &wb, &wlo) && lo >= 0x60000000u && hi <= 0x70000000u) {
-        lo += 0x40000000u;                  /* the cached view given: the same memory past the cache */
-        hi += 0x40000000u;
+    if (!window(lo, hi, &wb, &wlo) && hi > lo) {
+        const volatile u8 *m = drv_mem_readable(lo, hi - lo);   /* a cached view given: the same memory past the cache */
+
+        if (m) {
+            hi = (u32)(uptr)m + (hi - lo);
+            lo = (u32)(uptr)m;
+        }
     }
     if (!window(lo, hi, &wb, &wlo)) {
         log_printf(OMK_LOG_WARN, "mem probe: %08x..%08x is not whole pages inside a window the driver allows (at most "
@@ -180,16 +186,7 @@ void mem_probe_setup(void)
         mp.mode = 0;
         return;
     }
-    if (mem_w1_state() != MEM_W1_OFF) {
-        void *b;
-        u32 sz;
-
-        if (drv_mem_w1(&b, &sz) && lo < (u32)(uptr)b + sz && hi > (u32)(uptr)b) {
-            log_printf(OMK_LOG_WARN, "mem probe: %08x..%08x is core's W1 ([core] w1 = on): no probe", lo, hi);
-            mp.mode = 0;
-            return;
-        }
-    }
+    mem_keep_out(lo, hi);                   /* before core's spare memory is added: none of it here this run */
     per = cfg_int("debug", "mem_probe_pages", DEFAULT_PAGES);
     mp.per = per < 1 ? 1 : per > 256 ? 256 : (u32)per;
     mp.lo = lo;

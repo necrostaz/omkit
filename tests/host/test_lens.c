@@ -776,7 +776,7 @@ static u8 *zcopy(const char *name)
 }
 
 static int pool;                            /* 1 - the run with the optics pool (run.sh's second run, "pool") */
-static int w1;                              /* 1 - the run with W1 ([core] w1; run.sh's third run, "w1") */
+static int w1;                              /* 1 - the run with spare memory (W1; run.sh's third run, "spare") */
 static u8 pool_mem[65536] __attribute__((aligned(64)));
 static u32 len_c, len_k, len_g;              /* the containers' lengths (LENSL is LENSC's) */
 
@@ -821,7 +821,7 @@ static void test_start(void)
         else                                /* not packed: refused as it is (the run without the pool) */
             CHECK(put_file("DSP", "LENSG.DSP", b, len) == 0);
     }
-    if (w1)                                 /* the containers go to W1: the layer's buffer as without the lens */
+    if (w1)                                 /* the containers go to spare memory: the layer's buffer as without the lens */
         CHECK(lens_pool_bytes() == 0);
     if (pool) {                             /* optics.c asks before it makes the layer's buffer, then the pool is there */
         k = lens_pool_bytes();
@@ -834,11 +834,11 @@ static void test_start(void)
     if (pool) {                             /* given up by the layer (no job yet), the containers in, given to the lens */
         CHECK(host_pool_releases == 1 && host_pool_holds == DRV_POOL_LENS && host_pool_gives == 1);
         CHECK(strstr(host_logtext(), "lens: the containers (") && strstr(host_logtext(), " bytes) in the optics pool"));
-    } else if (w1) {                        /* the containers, the records and the blocks in W1; no pool, no switch */
+    } else if (w1) {                        /* the containers, the records and the blocks in spare memory; no pool */
         u32 lo = (u32)(uptr)host_w1, n = sizeof(host_w1);
 
         CHECK(host_pool_releases == 0 && !strstr(host_logtext(), "in the optics pool"));
-        CHECK(strstr(host_logtext(), "lens: the containers and their blocks in W1 for good (W1 ") &&
+        CHECK(strstr(host_logtext(), "lens: the containers and their blocks in spare memory for good (") &&
               strstr(host_logtext(), "used): no optics pool - Bloom and Halation keep their buffer"));
         for (k = 0; k < DRV_LENS_PROGS; k++)
             if (progs_have >> k & 1)
@@ -1048,19 +1048,19 @@ static void test_pool(void)
     CHECK(host_pool_holds == DRV_POOL_LAYER && lens_now_set == 0 && !lens_active());
 }
 
-/* W1 given up at run time (w1 run, after test_start): no lens until a restart, the line said once */
+/* Spare memory given up at run time (w1 run, after test_start): no lens until a restart, the line said once */
 static void test_w1_lost(void)
 {
     CHECK(lens_look(5, 0, 1) == 0 && lens_now_set == 1);
     lens_service();
     ((u32 *)host_w1)[3] ^= 1;                /* a word of W1's front mark */
-    CHECK(mem_w1_check() == -1);
+    CHECK(mem_spare_check() == -1);
     lens_service();
     CHECK(lens_now_set == 0 && !lens_active());
-    CHECK(strstr(host_logtext(), "lens: W1 given up: its containers and tables there are not trusted any more - no lens "
-                                 "until a restart"));
-    CHECK(strstr(host_logtext(), "lens: monocle f/5.6 chosen, the stills go without it: W1, where its containers live, "
-                                 "given up"));
+    CHECK(strstr(host_logtext(), "lens: spare memory given up: its containers and tables there are not trusted any more "
+                                 "- no lens until a restart"));
+    CHECK(strstr(host_logtext(), "lens: monocle f/5.6 chosen, the stills go without it: spare memory, where its "
+                                 "containers live, given up"));
     CHECK(lens_look(5, 0, 2) == 0 && lens_now_set == 0);
 }
 
@@ -1068,7 +1068,7 @@ int main(int argc, char **argv)
 {
     host_dir = argc > 1 ? argv[1] : ".";
     pool = argc > 2 && !strcmp(argv[2], "pool");
-    w1 = argc > 2 && !strcmp(argv[2], "w1");
+    w1 = argc > 2 && !strcmp(argv[2], "spare");
     test_table();
     test_container();
     test_grain();
@@ -1086,11 +1086,8 @@ int main(int argc, char **argv)
     cfg_load();
     omk_dir(LOG_DIR);
     log_setup(1, OMK_LOG_DEBUG);
-    if (w1) {
-        u32 kept;
-
-        CHECK(mem_w1_add(&kept) == 0);
-    }
+    if (w1)
+        CHECK(mem_spare_add() == 1);
     test_start();
     if (pool)
         test_pool();

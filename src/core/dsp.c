@@ -104,12 +104,20 @@ const char *dsp_image_error(int e)
 static int started;                         /* drv_dsp_init answered 0 */
 static int owner = -1;                      /* the arena's owner of the images and the blocks: one, made at start */
 
-/* A block for the engine: 64-aligned at both ends (MEM_LINES), uncached; in the arena, or in W1 (in_w1) */
-static void *engine_block_in(u32 size, int in_w1)
+/* A block for the engine: 64-aligned at both ends (MEM_LINES), uncached, in a region the engine may use. spare: 1 - spare
+ * memory first (MEM_SPARE), 2 - spare memory alone (the debug bench's dsp_spare: the block is not kept elsewhere) */
+static void *engine_block_in(u32 size, int spare)
 {
+    void *p;
+
     if (owner < 0)
         owner = mem_owner("dsp", 0);
-    return owner < 0 ? 0 : mem_alloc_for(owner, size, MEM_LINES | (in_w1 ? MEM_W1 : 0));
+    p = owner < 0 ? 0 : mem_alloc_for(owner, size, MEM_LINES | MEM_ENGINE | (spare ? MEM_SPARE : 0));
+    if (p && spare == 2 && mem_spare_block(p) <= 0) {
+        mem_free(p);                        /* (never touched: no line of it in a cache) */
+        p = 0;
+    }
+    return p;
 }
 
 static void *engine_block(u32 size)
@@ -122,12 +130,12 @@ void *dsp_block(u32 size)
     return engine_block(size);
 }
 
-void *dsp_block_w1(u32 size)
+void *dsp_block_spare(u32 size)
 {
     return engine_block_in(size, 1);
 }
 
-static int image_load(const char *path, dsp_image *im, void **block, int in_w1)
+static int image_load(const char *path, dsp_image *im, void **block, int spare)
 {
     void *fp;
     u8 *b;
@@ -142,7 +150,7 @@ static int image_load(const char *path, dsp_image *im, void **block, int in_w1)
         return -1;
     }
     /* the size by a seek to the end would be a second request; read up to the limit and see what came */
-    b = engine_block_in(DSP_IMG_LOAD_MAX, in_w1);
+    b = engine_block_in(DSP_IMG_LOAD_MAX, spare);
     if (!b) {
         drv_fclose(fp);
         log_printf(OMK_LOG_WARN, "dsp: %s: no memory", path);
@@ -297,11 +305,11 @@ static int bench_refuse(const dsp_bench_req *b, int code, const char *why)
     return code;
 }
 
-/* [debug] dsp_w1 = on: the bench's image, parameters and buffer in W1 ([core] w1 = on) - the engine's first programs
+/* [debug] dsp_spare = on: the bench's image, parameters and buffer in spare memory alone - the engine's first programs
  * and data there (probe M4) */
-static int bench_w1(void)
+static int bench_spare(void)
 {
-    return cfg_bool("debug", "dsp_w1", 0);
+    return cfg_bool("debug", "dsp_spare", 0) ? 2 : 0;
 }
 
 int dsp_bench(const dsp_bench_req *b, drv_dsp_res *o, dsp_bench_out *x)
@@ -310,7 +318,7 @@ int dsp_bench(const dsp_bench_req *b, drv_dsp_res *o, dsp_bench_out *x)
     dsp_image im;
     void *img = 0;
     u8 *par = 0, *buf = 0;
-    int rc, in_w1 = bench_w1();
+    int rc, spare = bench_spare();
 
     mem_set(o, 0, sizeof(*o));
     mem_set(x, 0, sizeof(*x));
@@ -326,9 +334,9 @@ int dsp_bench(const dsp_bench_req *b, drv_dsp_res *o, dsp_bench_out *x)
     q.wait_ms = b->wait_ms;
     q.reset = b->reset ? 1 : 0;
     if (b->path) {
-        rc = image_load(b->path, &im, &img, in_w1);
+        rc = image_load(b->path, &im, &img, spare);
         if (rc)
-            return in_w1 && rc == -2 ? bench_refuse(b, -10, "no memory in W1 ([debug] dsp_w1; [core] w1 on?)") : rc;
+            return spare && rc == -2 ? bench_refuse(b, -10, "no room in spare memory ([debug] dsp_spare)") : rc;
         if (im.h.param_bytes != b->par_len) {
             mem_free(img);
             log_printf(OMK_LOG_WARN, "dsp: probe %u: %u bytes of parameters given, the image takes %u: nothing posted",
@@ -336,7 +344,7 @@ int dsp_bench(const dsp_bench_req *b, drv_dsp_res *o, dsp_bench_out *x)
             return -8;
         }
         if (b->buf_bytes) {
-            buf = engine_block_in(b->buf_bytes, in_w1);
+            buf = engine_block_in(b->buf_bytes, spare);
             if (!buf) {
                 mem_free(img);
                 return bench_refuse(b, -10, "no memory for the buffer");
@@ -344,7 +352,7 @@ int dsp_bench(const dsp_bench_req *b, drv_dsp_res *o, dsp_bench_out *x)
             bench_fill(buf, b->buf_bytes, b->fill, b->seed);
         }
         if (b->par_len) {
-            par = engine_block_in(b->par_len, in_w1);
+            par = engine_block_in(b->par_len, spare);
             if (par) {
                 mem_copy(par, b->par, b->par_len);
                 if (dsp_relocate(par, b->par_len, b->reloc, (u32)(uptr)buf)) {
@@ -548,8 +556,6 @@ void dsp_start(void)
     started = !rc;
     if (rc)
         log_printf(OMK_LOG_WARN, "dsp: the service did not start (%d)", rc);
-    else if (mem_w1_state() == MEM_W1_ON && !drv_dsp_w1(1))
-        log_printf(OMK_LOG_INFO, "dsp: the setter takes the engine's blocks in W1 too");
 #ifdef OMK_EMU
     else if (!emu_reset() && !emu_bench())
         emu_probe();

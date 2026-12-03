@@ -26,7 +26,7 @@ trap 'rm -rf "$tmp"' EXIT INT TERM
 
 # core parts (tests/host/test_core.c): the default group, then cfg, mem, power, the lever off without a power-off, the
 # hold of card writes in a half-press and the build's kind, each on its own empty "card"
-for group in all cfg mem w1 power lever uihold kind; do
+for group in all cfg mem spare power lever uihold kind; do
     mkdir "$tmp/$group"
     arg=$group
     [ "$group" = all ] && arg=
@@ -232,10 +232,10 @@ if [ "$out" = ok ]; then pass "core: lens"; else fail "core: lens"; echo "$out" 
 mkdir "$tmp/lenspool"
 out=$("$BIN/test_lens" "$tmp/lenspool" pool 2>&1)
 if [ "$out" = ok ]; then pass "core: lens (optics pool)"; else fail "core: lens (optics pool)"; echo "$out" | sed 's/^/        /'; fi
-# ... and with W1 ([core] w1): the containers and blocks there for good, no pool; W1 given up - no lens
-mkdir "$tmp/lensw1"
-out=$("$BIN/test_lens" "$tmp/lensw1" w1 2>&1)
-if [ "$out" = ok ]; then pass "core: lens (W1)"; else fail "core: lens (W1)"; echo "$out" | sed 's/^/        /'; fi
+# ... and with spare memory: the containers and blocks there for good, no pool; spare memory given up - no lens
+mkdir "$tmp/lensspare"
+out=$("$BIN/test_lens" "$tmp/lensspare" spare 2>&1)
+if [ "$out" = ok ]; then pass "core: lens (spare memory)"; else fail "core: lens (spare memory)"; echo "$out" | sed 's/^/        /'; fi
 
 if [ -z "$MODS" ] || [ -z "$TC" ]; then
     echo "  skip  module loader and firmware symbol checks: no MN10300 toolchain (docs/build.md)"
