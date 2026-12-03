@@ -174,61 +174,122 @@ static u32 free_blocks(void)
     return rd(HEAP_ART + 4 * FX_HEAP_FREE) & 0xffff;
 }
 
+/* The lease of `bytes` of the heap of mode 1 (the job's task, CPU 0; B1 here, the phase `raw` in fxraw.c): the checks
+ * before the call, the call (flags FX_LEASE_FLAGS: the top end, no wait), the address checked against the heap. l: [1]
+ * the address, [2] the free blocks before, [3] with the lease, [5] the call's us; the result L_OK (l[1] the lease, to give
+ * back) or why not (l[1] 0 - nothing to give back, but L_ADDRESS: the heap's answer, given back by the caller all the
+ * same). route: the effects' reserve of the still's route (omk_fx.h fx_reserve) */
+static u32 lease_take(volatile u32 *l, u32 bytes, u32 route, u32 kind, u32 job, const u8 *h)
+{
+    static const char name[16] = "OMKIT_FX_LEASE_";
+    u32 hp[FX_HEAP_WORDS], i, n, t, addr;
+
+    for (i = 0; i < FX_HEAP_WORDS; i++)
+        hp[i] = rd(HEAP_ART + 4 * i);
+    n = fx_lease_blocks(bytes, hp[2]);
+    l[1] = 0;
+    l[2] = free_blocks();
+    if ((rd(ALLOC_MODE) & 0xffff) != 1 || (rd(ALLOC_MODE) >> 16) != 1 || (rd(ALLOC_FLAGS) & 0xffff) != 1)
+        return L_ALLOC;
+    if (hp[0] != HEAP_BASE || hp[2] != FX_HEAP_BLOCK || (hp[FX_HEAP_BLOCKS] & 0xffff) != 4096)
+        return L_HEAP;
+    if (!fx_heap_ok(l[2], n, route))
+        return L_RESERVE;
+    for (i = 0; (*(const volatile u8 *)LOCK_513 & 1) || (*(const volatile u8 *)LOCK_HEAP & 0x80); i++) {
+        if (i == 3)
+            return L_LOCK;
+        drv_sleep(1);
+    }
+    crumb(kind, 3, job, h);
+    t = drv_ticks();
+    addr = drv_fw_iw_alloc(bytes, FX_LEASE_FLAGS, name, FX_LEASE_TAG);
+    l[5] = drv_ticks_since(t);
+    l[1] = addr;
+    l[3] = free_blocks();
+    if (!addr)
+        return L_REFUSED;
+    crumb(kind, 4, job, h);
+    return fx_lease_ok(hp, addr, bytes) ? L_OK : L_ADDRESS;
+}
+
+/* ... and its return: l[4] the free blocks after it, l[6] the call's us */
+static void lease_give(volatile u32 *l, u32 addr, u32 kind, u32 job, const u8 *h)
+{
+    u32 t = drv_ticks();
+
+    drv_fw_iw_free(addr);
+    l[6] = drv_ticks_since(t);
+    l[4] = free_blocks();
+    crumb(kind, 5, job, h);
+}
+
 /* B1 at the step B (the job's task, CPU 0): take a block of r->lease[0] bytes and give it back. The owner's name: 15
  * bytes are copied into the heap's node */
 static void lease(volatile fx_rec_t *r, const u8 *h)
 {
-    static const char name[16] = "OMKIT_FX_LEASE_";
     volatile u32 *l = r->lease;
-    u32 hp[FX_HEAP_WORDS], i, n, t, addr, c = *(const u32 *)(h + H_REQ);
+    u32 n, c = *(const u32 *)(h + H_REQ);
 
-    for (i = 0; i < FX_HEAP_WORDS; i++)
-        hp[i] = rd(HEAP_ART + 4 * i);
-    n = fx_lease_blocks(l[0], hp[2]);
+    n = fx_lease_blocks(l[0], FX_HEAP_BLOCK);
     l[2] = free_blocks();
     if (!fx_dram(c, C_FILETYPE + 1) || *(const u8 *)(c + C_FILETYPE) != FILE_JPEG || h[H_P22]) {
         l[7] = L_JOB;
         return;
     }
-    if ((rd(ALLOC_MODE) & 0xffff) != 1 || (rd(ALLOC_MODE) >> 16) != 1 || (rd(ALLOC_FLAGS) & 0xffff) != 1) {
-        l[7] = L_ALLOC;
+    l[7] = lease_take(l, l[0], FX_ROUTE_MASK, FX_B, r->job, h);
+    if (!l[1])
         return;
-    }
-    if (hp[0] != HEAP_BASE || hp[2] != FX_HEAP_BLOCK || (hp[FX_HEAP_BLOCKS] & 0xffff) != 4096) {
-        l[7] = L_HEAP;
-        return;
-    }
-    if (!fx_heap_ok(l[2], n, FX_ROUTE_MASK)) {
-        l[7] = L_RESERVE;
-        return;
-    }
-    for (i = 0; (*(const volatile u8 *)LOCK_513 & 1) || (*(const volatile u8 *)LOCK_HEAP & 0x80); i++) {
-        if (i == 3) {
-            l[7] = L_LOCK;
-            return;
-        }
-        drv_sleep(1);
-    }
-    crumb(FX_B, 3, r->job, h);
-    t = drv_ticks();
-    addr = drv_fw_iw_alloc(l[0], FX_LEASE_FLAGS, name, FX_LEASE_TAG);
-    l[5] = drv_ticks_since(t);
-    l[1] = addr;
-    l[3] = free_blocks();
-    if (!addr) {
-        l[7] = L_REFUSED;
-        return;
-    }
-    crumb(FX_B, 4, r->job, h);
-    if (!fx_lease_ok(hp, addr, l[0]))
-        l[7] = L_ADDRESS;                   /* (given back all the same: it is the heap's answer to our call) */
-    t = drv_ticks();
-    drv_fw_iw_free(addr);
-    l[6] = drv_ticks_since(t);
-    l[4] = free_blocks();
+    lease_give(l, l[1], FX_B, r->job, h);   /* (L_ADDRESS: given back all the same - it is the heap's answer to our call) */
     if (!l[7] && (l[4] != l[2] || l[2] - l[3] != n))
         l[7] = L_COUNT;
-    crumb(FX_B, 5, r->job, h);
+}
+
+/* The phase `raw` (fxraw.c, the job's task, CPU 0): the same lease and its return. 0 - leased (*addr), else why not
+ * (the text by drv_fx_lease_why); kind: the crumbs' (phases 3 to 5 as B1's); w: [0] free before, [1] with it, [2] the
+ * call's us */
+u32 drv_fx_lease_take(u32 bytes, u32 route, u32 kind, u32 job, const u8 *h, u32 *addr, u32 *w)
+{
+    u32 l[8], why;
+
+    l[1] = l[2] = l[3] = l[5] = 0;          /* (set one by one: an initializer would be a call of memset) */
+    why = lease_take(l, bytes, route, kind, job, h);
+
+    w[0] = l[2];
+    w[1] = l[3];
+    w[2] = l[5];
+    if (why == L_ADDRESS && l[1]) {         /* not where the heap's blocks are: back at once */
+        lease_give(l, l[1], kind, job, h);
+        l[1] = 0;
+    }
+    *addr = why ? 0 : l[1];
+    return why;
+}
+
+/* w: [0] free after, [1] the call's us */
+void drv_fx_lease_give(u32 addr, u32 kind, u32 job, const u8 *h, u32 *w)
+{
+    u32 l[8];
+
+    lease_give(l, addr, kind, job, h);
+    w[0] = l[4];
+    w[1] = l[6];
+}
+
+const char *drv_fx_lease_why(u32 why)
+{
+    return why < L_COUNT + 1 ? lease_why[why] : "?";
+}
+
+u32 drv_fx_heap_free(void)
+{
+    return free_blocks();
+}
+
+/* The heap of mode 1 as known (its object's base, its blocks of FX_HEAP_BLOCK): [lo, hi) */
+void drv_fx_heap_span(u32 *lo, u32 *hi)
+{
+    *lo = HEAP_BASE;
+    *hi = HEAP_BASE + 4096u * FX_HEAP_BLOCK;
 }
 
 /* graindrv.c's W after the planner, the mask route (the creator's task, CPU 0): the list's record; 1 - put the

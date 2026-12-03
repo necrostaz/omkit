@@ -361,6 +361,7 @@ void core_main(void)
                                                lens needs it, lens_setup) */
 #endif
     optics_dsp_setup();                     /* debug build: [optics] dsp_probe - its image and blocks, after the service */
+    fxphase_setup();                        /* debug build: [debug] fx_raw - the copy's program and the driver, after it */
     lens_setup();                           /* [optics] lens: the lens tables and programs, the DSP service with them */
 #ifdef OMK_EMU
     {
@@ -432,6 +433,7 @@ void core_main(void)
         mem_service(now);
 #ifdef OMK_DEBUG
         mem_probe_service(now);
+        fxphase_service(now);
 #endif
         dbg_where(DBG_W_STACK);
         stack_service(now);

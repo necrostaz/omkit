@@ -212,8 +212,9 @@ if [ "$out" = ok ]; then pass "filmlook edits: the blocks and the pace"; else fa
 # the DSP service's request (post, wait, answer, given up, one caller at a time) and the setter's check of the record;
 # the optics step's probe of the engine (the CPU's sums against the program's model, the band, the states); the
 # two-dial items' steps (the grain item, the lens item); the optics pool's words (the layer's buffer or the lens's
-# containers: take, release, give); the read-only probe's walk of a heap's list
-for t in test_texfill test_edtrig test_optprobe test_optwork test_optpool test_dspwork test_dspprobe test_fxprobe test_lz4 test_optlayer test_rowsw test_dial2; do
+# containers: take, release, give); the read-only probe's walk of a heap's list; the phase `raw`'s descriptor, requests, mark,
+# guards and dump header
+for t in test_texfill test_edtrig test_optprobe test_optwork test_optpool test_dspwork test_dspprobe test_fxprobe test_fxraw test_lz4 test_optlayer test_rowsw test_dial2; do
     if out=$("$BIN/$t" 2>&1) && [ "$out" = ok ]; then pass "driver: ${t#test_}"; else fail "driver: ${t#test_}"; echo "$out" | sed 's/^/        /'; fi
 done
 

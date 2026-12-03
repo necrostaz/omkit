@@ -531,6 +531,29 @@ int drv_fx_setup(u32 before, u32 max, u32 idle_ms, void *mem, u32 bytes);
  * plain still takes a block of `bytes` of the image work heap without a wait and gives it back there. 0, or -2 */
 int drv_fx_lease(u32 bytes);
 void drv_fx_service(u32 now);
+/* The phase `raw` of the effects' pipeline (fxraw.c; core/fxphase.c, [debug] fx_raw): the executor of omk_fx.h in the
+ * JPEG's job of a plain still of the look - a step before the first development leases a block of the image work heap,
+ * runs the stages into a copy of the RAW there and gives the developments the copy for their input; a step after the
+ * last development (or the job's cleanup gate) gives the input and the lease back. stages: FX_BIT of the stages asked
+ * for, ready: of those the phase can run (FX_MIX_STAGE - the copy's program below, FX_MARK); swap 0 - the copy is made
+ * but the development keeps the RAW; hold - bytes of a lease alone held through the developments, no stage (0 - the
+ * stages); plain - the stills of the look with no grain and no optics layer take the stock plain route with the phase;
+ * dump - stills whose copy the core task writes to the card (OMKIT\FX\FXnnnnnn.BIN) before its return, through the
+ * block dump_buf of dump_chunk bytes (arena, uncached). The copy's program: its blocks (dsp_probe_load), 16 bytes of
+ * parameters (source, destination, row step, rows - 1), 4 words of result (magic, rows, two sums), at most `lines`
+ * rows a request. The source's program (FX_CELLS, the probe R7) the same way: 20 bytes of parameters (the band's first
+ * RAW row, the plane p00's row, the plane's row pitch, the plane stride, rows of cells - 1), 6 words of result (magic,
+ * rows of cells, the planes' lane sums), at most `klines` rows of cells a request. drv_fxr_setup - core task, at start, mem an arena block of drv_fxr_size() bytes: 0, or -2;
+ * drv_fxr_service - core loop: the dump asked for, the records to the log */
+typedef struct {
+    u32 stages, ready, swap, hold, plain, dump;
+    u32 prog, cst, cst_bytes, cst_local, par, par_local, res_local, lines, wait_ms, magic;
+    u32 kprog, kcst, kcst_bytes, kcst_local, kpar, kpar_local, kres_local, klines, kmagic;
+    u32 dump_buf, dump_chunk;
+} drv_fxr_cfg;
+u32 drv_fxr_size(void);
+int drv_fxr_setup(const drv_fxr_cfg *c, void *mem, u32 bytes);
+void drv_fxr_service(u32 now);
 #ifdef OMK_EMU
 /* An emulator build alone (the emulator runs no still's development, so no step of ours): the step's hand-over and the
  * worker's probe on a picture of `rows` + 8 rows made in the arena, its record into the ring as a job's. 0, or -1 */

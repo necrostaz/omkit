@@ -265,6 +265,20 @@ once (`fx: job N lease ...`: the address, the heap's free blocks before, with it
 taken only when the allocator is in its mode with its reserve, the heap is the one known, neither of its locks is held,
 and the heap keeps after it what the still's own buffers and the playback take later.
 
+The RAW phase of the effects' pipeline (debug build only, off by default; not with `fx_probe` or `mem_probe` on): the
+JPEG's job of a plain still of the look gets a step before its first development and one after its last. The first
+leases a block of the image work heap (under the same conditions as `fx_lease`), runs the phase's stages into a copy of
+the still's RAW there and gives the developments the copy for their input; the second gives the input and the lease
+back (the job's end does it too, if that step did not run). The RAW file is never written. `fx_raw = lease` - a lease
+alone of `fx_hold` bytes (default the copy's size, about 32.8 MB), held through the developments; `copy` - the image
+engine copies the RAW into the lease (the program `OMKIT\DSP\FXC.DSP`) and the developments read the copy (`fx_swap =
+off`: the copy is made but not given to them); `mark` - the copy and a band of 16 rows across its middle raised, so the
+JPEG shows it and the RAW file does not; `cells` - the sums of the RAW's 4 x 4 cells per colour of the mosaic by the
+engine (the program `OMKIT\DSP\FXK.DSP`), no copy. `fx_plain = on` - the stills of the look with no grain and no optics
+layer take the firmware's plain route (no mask's development) with the phase. `fx_dump` (0..8, `0`) - the first N
+stills' copy is written to `OMKIT\FX\FXnnnnnn.BIN` before its return (a header of 128 bytes, then the copy as the
+development read it); `fx_lines` - rows a request of the engine. Lines `fx: raw ...`.
+
 The memory probe (debug build only, off by default): `mem_probe = read` (page hashes; the pages that change are logged)
 or `sample` (a value of each word's address written, the pages not as written are logged) over `mem_probe_lo` ..
 `mem_probe_hi` - whole 4 KB pages inside a window the platform allows (default: its first window whole), `mem_probe_pages`

@@ -111,6 +111,7 @@ grain_wl_back = 0x6038a537;             /* the planner selector 0x6038a4f0 past 
 grain_wl_after = 0x6038a549;            /* ... after its planner call: d0 the planner's result, a2 h, a3 P */
 grain_det_back = 0x6036fbc0;            /* the pass setup's check 0x6036fbbb past mov (24,a0),a1; mov 1,d2 */
 fw_art_plan = 0x6038c072;               /* the ART planner (-> 0x6038d263), called as 0x6038a53a does: call ...,[],4, a0 h */
+fw_plain_plan = 0x6039ef2d;             /* the stock planner of a still not of key 12 (-> 0x603a1708), called as 0x6038a542 does */
 fw_tex_build = 0x603a3bdb;              /* texture builder: a0 P, a1 parameters -> a0 record; [d2,d3,a2,a3],28 */
 fw_tex_release = 0x603a452a;            /* texture release: a0 P, a1 record; [a2,a3],12 */
 /* the optics layer's probe, opticsdrv.c */

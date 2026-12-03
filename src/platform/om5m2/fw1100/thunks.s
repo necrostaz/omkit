@@ -1286,6 +1286,10 @@ _drv_tramp_grain_wl:
 	cmp	12,d0
 	jmp	grain_wl_back
 1:
+	.ifdef	OMK_DEBUG
+	cmp	2,d0
+	beq	2f
+	.endif
 	mov	a2,a0
 	add	-4,sp
 	call	fw_art_plan,[],4
@@ -1300,6 +1304,26 @@ _drv_tramp_grain_wl:
 	mov	(sp),d0
 	add	4,sp
 	jmp	grain_wl_after
+	.ifdef	OMK_DEBUG
+# 2 - the phase `raw` on the plain route ([debug] fx_plain, fxraw.c): the stock planner 0x6039ef2d as 0x6038a542 calls it
+# (the key is the job's own, not changed), then drv_fxr_plain_after(h) puts the phase's steps into its list, and the
+# selector goes on at 0x6038a549 with the planner's result in d0, as after its own call
+2:
+	mov	a2,a0
+	add	-4,sp
+	call	fw_plain_plan,[],4
+	add	4,sp
+	mov	d0,(sp)
+	movm	[d2,d3,a2,a3,other],(sp)
+	add	-12,sp
+	mov	a2,d0
+	call	_drv_fxr_plain_after,[],0
+	add	12,sp
+	movm	(sp),[d2,d3,a2,a3,other]
+	mov	(sp),d0
+	add	4,sp
+	jmp	grain_wl_after
+	.endif
 
 # D, the pass setup's check 0x6036fbbb (its caller 0x6036f7a1 made the frame: call ...,[d2],4; a0 = ctx; the answer in
 # d0, retf [d2],4): drv_grain_detail(ctx) 0 - the stock check (the displaced mov (24,a0),a1; mov 1,d2, then the rest of
@@ -1387,6 +1411,26 @@ _drv_tramp_fx_step:
 	add	-12,sp
 	mov	a0,d0
 	call	_drv_fx_step,[],0
+	add	12,sp
+	movm	(sp),[d2,d3,a2,a3,other]
+	clr	d0
+	rets
+# The phase `raw`'s steps (fxraw.c), as _drv_tramp_optics_step: R before the first development, F after the last
+	.global	_drv_tramp_fxr_raw, _drv_tramp_fxr_frame
+_drv_tramp_fxr_raw:
+	movm	[d2,d3,a2,a3,other],(sp)
+	add	-12,sp
+	mov	a0,d0
+	call	_drv_fxr_raw,[],0
+	add	12,sp
+	movm	(sp),[d2,d3,a2,a3,other]
+	clr	d0
+	rets
+_drv_tramp_fxr_frame:
+	movm	[d2,d3,a2,a3,other],(sp)
+	add	-12,sp
+	mov	a0,d0
+	call	_drv_fxr_frame,[],0
 	add	12,sp
 	movm	(sp),[d2,d3,a2,a3,other]
 	clr	d0

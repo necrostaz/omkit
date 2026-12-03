@@ -81,6 +81,18 @@ void optics_dsp_setup(void);                /* after dsp_start: the probe of the
 #else
 #define optics_dsp_setup() ((void)0)
 #endif
+/* fxphase.c: the phase `raw` of the effects' pipeline ([debug] fx_raw; a debug build alone for now): its setup after
+ * the DSP service, its service in the core loop; fxphase_plain - 1: the stills of the look with no grain take the plain
+ * route with the phase (grain.c keeps the allocator's large layout for them) */
+#ifdef OMK_DEBUG
+void fxphase_setup(void);
+void fxphase_service(u32 now);
+int fxphase_plain(void);
+#else
+#define fxphase_setup() ((void)0)
+#define fxphase_service(now) ((void)0)
+#define fxphase_plain() 0
+#endif
 /* 1 - the optics layer is on and the stills of the look get a strength (the rows', or a test's): grain.c gives them the
  * mask route's list even without grain */
 int optics_route(void);
