@@ -867,16 +867,17 @@ static void layer_sets(const drv_optics_layer_cfg *base)
 #endif
 
 #ifdef OMK_DEBUG
-/* [optics] dsp_probe = 0 | copy | frame, dsp_rows (1..256, copy 1..64; 16), dsp_y (the band's first row, or middle - the
+/* [optics] dsp_probe = 0 | copy | frame | raw (the job's RAW, the developments' input), dsp_rows (1..256, copy 1..64; 16), dsp_y (the band's first row, or middle - the
  * default): the step's probe of the image engine (opticsdrv.c, docs: config.md). The kind (DRV_OPTICS_DSP_*), 0 - none */
 static u32 dsp_keys(void)
 {
     const char *t = cfg_str("optics", "dsp_probe", "0");
-    u32 m = str_ieq(t, "copy") ? DRV_OPTICS_DSP_COPY : str_ieq(t, "frame") ? DRV_OPTICS_DSP_FRAME : 0;
+    u32 m = str_ieq(t, "copy") ? DRV_OPTICS_DSP_COPY : str_ieq(t, "frame") ? DRV_OPTICS_DSP_FRAME :
+            str_ieq(t, "raw") ? DRV_OPTICS_DSP_RAW : 0;
 
     if (!m) {
         if (!str_ieq(t, "0") && !str_ieq(t, "off"))
-            log_printf(OMK_LOG_WARN, "optics: dsp_probe = %s unknown (0, copy, frame): no probe", t);
+            log_printf(OMK_LOG_WARN, "optics: dsp_probe = %s unknown (0, copy, frame, raw): no probe", t);
         return 0;
     }
     op.dsp_rows = (u32)opt_int("dsp_rows", DSP_ROWS, 1, m == DRV_OPTICS_DSP_COPY ? DSP_COPY_ROWS_MAX : DSP_ROWS_MAX);
@@ -886,11 +887,49 @@ static u32 dsp_keys(void)
     return m;
 }
 
+/* [debug] fx_probe = off | read, fx_before = off | on, fx_nodes (1..16; 16), fx_idle_ms (0..600000; 5000): the read-only
+ * probes for the effects' pipeline (fxprobe.c; docs: config.md). Off with [debug] mem_probe on: both keep their crumbs in
+ * the same 4 words. 1 - on: the stills of the mask route get the optics step (substage A with [optics] layer off), whose
+ * wait for the development the probe's record follows */
+static u32 fx_on;                           /* the probe set up: the step stays when the engine's probe fails */
+
+static u32 fx_keys(void)
+{
+    const char *t = cfg_str("debug", "fx_probe", "off");
+    int before = cfg_bool("debug", "fx_before", 0), nodes = cfg_int("debug", "fx_nodes", 16),
+        idle = cfg_int("debug", "fx_idle_ms", 5000), rc = -1;
+    void *m;
+
+    if (str_ieq(t, "off"))
+        return 0;
+    if (!str_ieq(t, "read")) {
+        log_printf(OMK_LOG_WARN, "fx: fx_probe = %s unknown: off", t);
+        return 0;
+    }
+    if (!str_ieq(cfg_str("debug", "mem_probe", "off"), "off")) {
+        log_printf(OMK_LOG_WARN, "fx: off (mem_probe on)");
+        return 0;
+    }
+    nodes = nodes < 1 ? 1 : nodes > 16 ? 16 : nodes;
+    idle = idle < 0 ? 0 : idle > 600000 ? 600000 : idle;
+    m = mem_alloc(drv_fx_size());
+    if (m)
+        rc = drv_fx_setup((u32)before, (u32)nodes, (u32)idle, m, drv_fx_size());
+    if (rc) {
+        log_printf(OMK_LOG_ERROR, "fx: not set up (%d, %u bytes): off", rc, drv_fx_size());
+        return 0;
+    }
+    log_printf(OMK_LOG_WARN, "fx: read only probe: W, %s02a0; %u nodes, idle %u ms", before ? "0190, " : "",
+               (u32)nodes, (u32)idle);
+    fx_on = 1;
+    return 1;
+}
+
 /* Boot, after the store and before the modules: the level, the bisection and the store of level 2, the driver's step */
 void optics_setup(void)
 {
     int lv = cfg_int("optics", "probe", 0), rc, run = cfg_int("optics", "bisect", 0), layer;
-    u32 sub = DRV_OPTICS_FULL, dsp;
+    u32 sub = DRV_OPTICS_FULL, dsp, fx;
     drv_optics_layer_cfg lc;
 
     if (lv < 0 || lv > LEVEL_MAX) {
@@ -899,7 +938,8 @@ void optics_setup(void)
     }
     layer = layer_cfg(&lc, cfg_str("optics", "schedule", ""));
     dsp = dsp_keys();
-    if (!lv && !layer && !dsp)
+    fx = fx_keys();
+    if (!lv && !layer && !dsp && !fx)
         return;
     if (!lv)
         sub = layer ? DRV_OPTICS_L4 : DRV_OPTICS_A;    /* the probe of the engine alone: substage A, the step waits for
@@ -965,7 +1005,7 @@ void optics_setup(void)
     if (dsp)
         log_printf(OMK_LOG_INFO, "optics: dsp probe %s: %u rows from row %d (-1: the middle) of the stills' picture, one "
                    "request a still (the image %s after the DSP service starts)", dsp == DRV_OPTICS_DSP_COPY ? "copy" :
-                   "frame", op.dsp_rows, (int)op.dsp_y, DSP_PROBE_FILE);
+                   dsp == DRV_OPTICS_DSP_RAW ? "raw" : "frame", op.dsp_rows, (int)op.dsp_y, DSP_PROBE_FILE);
 }
 
 /* Boot, after the DSP service's start (core task): the probe's image and blocks, kept for good, to the driver; the
@@ -1001,9 +1041,9 @@ void optics_dsp_setup(void)
     }
     if (rc) {
         op.dsp_mode = 0;
-        log_printf(OMK_LOG_WARN, "optics: dsp probe off (code %d)%s", rc, !op.level && !op.layer ?
+        log_printf(OMK_LOG_WARN, "optics: dsp probe off (code %d)%s", rc, !op.level && !op.layer && !fx_on ?
                    ": the stills get no step of ours" : "");
-        if (!op.level && !op.layer) {
+        if (!op.level && !op.layer && !fx_on) {
             drv_optics_sub(DRV_OPTICS_N);
             op.on = 0;
         }
@@ -1369,6 +1409,7 @@ void optics_service(u32 now)
         opt_strength();
         lens_service();
     }
+    drv_fx_service(now);
     drv_optics_beat(now);
     drv_optics_service(&st);
     for (ended = k = 0; k < DRV_OPTICS_SUBS; k++)

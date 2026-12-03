@@ -1746,7 +1746,7 @@ static void test_dsp_probe(int phase)
         CHECK(strstr(t, "optics: dsp probe off (code -8)") && host_optdsps == 0 && host_opt_sub == DRV_OPTICS_N);
         break;
     case 4:
-        CHECK(strstr(t, "optics: dsp_probe = both unknown (0, copy, frame): no probe"));
+        CHECK(strstr(t, "optics: dsp_probe = both unknown (0, copy, frame, raw): no probe"));
         CHECK(!strstr(t, "optics: dsp probe ") && host_optdsps == 0);
         break;
     case 5:

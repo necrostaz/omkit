@@ -491,6 +491,7 @@ const char *drv_optics_phase(u32 phase);
  * setting */
 #define DRV_OPTICS_DSP_COPY 1
 #define DRV_OPTICS_DSP_FRAME 2
+#define DRV_OPTICS_DSP_RAW 3                /* the job's RAW by the developments' input (h+36), not the picture */
 #define DRV_OPTICS_DSP_MIDDLE 0xffffffffu  /* y: the picture's middle */
 typedef struct {
     u32 mode;                               /* DRV_OPTICS_DSP_* */
@@ -502,6 +503,14 @@ typedef struct {
     u32 wait_ms;                            /* the wait for the engine's answer */
 } drv_optics_dsp_cfg;
 int drv_optics_dsp(const drv_optics_dsp_cfg *c);
+/* A debug build's read-only probes for the effects' pipeline ([debug] fx_probe; fxprobe.c): the still job's image work
+ * heap and RAW descriptor at W, at a step of its own before the mask's development (before: 1) and after the
+ * development (the optics step), and the heap in the core loop every idle_ms (0 - never); the walk of the heap's nodes
+ * reads at most max (1..16) of them. drv_fx_setup - core task at start, mem an arena block of drv_fx_size() bytes:
+ * 0, or -2 a bad setting; drv_fx_service - core loop: the records to the log */
+u32 drv_fx_size(void);
+int drv_fx_setup(u32 before, u32 max, u32 idle_ms, void *mem, u32 bytes);
+void drv_fx_service(u32 now);
 #ifdef OMK_EMU
 /* An emulator build alone (the emulator runs no still's development, so no step of ours): the step's hand-over and the
  * worker's probe on a picture of `rows` + 8 rows made in the arena, its record into the ring as a job's. 0, or -1 */

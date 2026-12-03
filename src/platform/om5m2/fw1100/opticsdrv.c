@@ -187,6 +187,7 @@
 #define LAYER_MAX 400                       /* 400 x 400 x 4 bytes: within the allocator's "small" buffers (0x233000,
                                                0x604265ef) */
 #define H_B 11364                           /* request B = R of the passes (0x6038b214) */
+#define H_RAW 36                            /* the developments' input: the RAW's descriptor, 64 bytes (dspprobe.h) */
 #define R_STAGE 12
 #define R_KIND 16
 #define R_CODE 656                          /* u16 the effect code of kind 3 (0x402 / 0x403 by the callbacks) */
@@ -405,11 +406,13 @@ typedef struct {
     u32 dp_cpu_us, dp_start_us, dp_done_us, dp_waited_us, dp_us;    /* the sums (and the copy); since the post: the
                                                setter, the callback, the end of the wait; the worker's whole probe */
     u32 dp_wait, dp_wstate;                 /* the step's wait for the worker, us; its OW_* */
+    u32 dp_head[DP_HEAD_WORDS];             /* the band's first words (the CPU's read; RAW: the packing on the PC) */
 #endif
 } op_rec_t;
 #ifdef OMK_DEBUG
 enum { DPR_NONE, DPR_HANDED, DPR_DONE };
 typedef char op_dsp_kinds_are_the_api[DP_COPY == DRV_OPTICS_DSP_COPY && DP_FRAME == DRV_OPTICS_DSP_FRAME &&
+    DP_RAW == DRV_OPTICS_DSP_RAW &&
     DP_Y_MIDDLE == DRV_OPTICS_DSP_MIDDLE && (int)DP_RUN_OK == (int)DRV_DSP_OK &&
     (int)DP_RUN_REJECTED == (int)DRV_DSP_REJECTED && (int)DP_RUN_LATE == (int)DRV_DSP_ENGINE_LATE &&
     (int)DP_RUN_REFUSED == (int)DRV_DSP_FW_REFUSED && (int)DP_RUN_GIVEN_UP == (int)DRV_DSP_GIVEN_UP ? 1 : -1];
@@ -594,6 +597,9 @@ int drv_ev_wait(int id, u32 ms);
 int drv_ev_set(int id);
 int drv_ev_clear(int id);
 u32 drv_fw_job_wait(u8 *h);                 /* thunks.s: 0x6038a70c, the result (0 - the pass ended well) */
+#ifdef OMK_DEBUG
+void drv_fx_after(u8 *h, u32 rc, u32 wait_us);  /* fxprobe.c */
+#endif
 u32 drv_fw_job_buf(u8 *h, u32 type);        /* thunks.s: 0x603868ea, the slot's index, 48 - none */
 u32 drv_fw_win_map(u32 bus, u32 flags);     /* thunks.s: 0x60411572, the window's address, 0 - none */
 u32 drv_fw_win_unmap(u32 win);              /* thunks.s: 0x604116a1, 0 - not released */
@@ -1396,6 +1402,31 @@ static int op_dsp_prep(volatile op_t *o, volatile op_rec_t *r, const u8 *s)
     return 1;
 }
 
+/* RAW (DP_RAW): the band of the job's RAW by its descriptor at h+36, checked and put into r; as op_dsp_prep */
+static int op_dsp_prep_raw(volatile op_t *o, volatile op_rec_t *r, const u8 *d)
+{
+    dp_pic_t p;
+    u32 y0, bus, span, e;
+
+    p.fmt = *(const u16 *)(d + SL_FORMAT);
+    p.pitch = *(const u16 *)(d + SL_PITCH);
+    p.w = *(const u16 *)(d + SL_W);
+    p.h = *(const u16 *)(d + SL_H);
+    p.bus = *(const u32 *)(d + SL_BUS);
+    e = dp_band_raw(&p, o->dsp.y, o->dsp.rows, &y0, &bus, &span);
+    if (e) {
+        r->dp_skip = e;
+        r->dp_detail = e == DPS_FORMAT ? p.fmt : e == DPS_WIDTH ? p.w | p.pitch << 16 : e == DPS_ROWS ? p.h : p.bus;
+        return 0;
+    }
+    r->dp_y = y0;
+    r->dp_bus = bus;
+    r->dp_step = p.pitch / DP_RAW_PACK * 16;
+    r->dp_span = span;
+    r->dp_state = DPR_HANDED;
+    return 1;
+}
+
 /* The step's side (the job task, after the wait for the development's pass): the band to the worker, whose answer the
  * step waits for as for the layer (op_delegate: the job's cancel, late, abandon). Whatever the delegation leaves in the
  * job's own words (err, the worker's state and wait) is the probe's, so it moves into the probe's words */
@@ -1421,14 +1452,19 @@ static void op_dsp_step(volatile op_t *o, volatile op_rec_t *r, u8 *h, u32 wait_
         r->dp_skip = DPS_SECOND;
         return;
     }
-    i = drv_fw_job_buf(h, BUF_FRAME) & 0xffff;
-    if (i >= SLOTS) {
-        r->dp_skip = DPS_NOBUF;
-        r->dp_detail = i;
-        return;
+    if (o->dsp.mode == DP_RAW) {
+        if (!op_dsp_prep_raw(o, r, h + H_RAW))
+            return;
+    } else {
+        i = drv_fw_job_buf(h, BUF_FRAME) & 0xffff;
+        if (i >= SLOTS) {
+            r->dp_skip = DPS_NOBUF;
+            r->dp_detail = i;
+            return;
+        }
+        if (!op_dsp_prep(o, r, h + H_SLOTS + SLOT_SIZE * i))
+            return;
     }
-    if (!op_dsp_prep(o, r, h + H_SLOTS + SLOT_SIZE * i))
-        return;
     op_low(r);
     op_delegate(o, r, h);
     if (r->err) {                           /* no worker, or busy with a job given up: not handed */
@@ -1456,7 +1492,7 @@ static void op_dsp_work(volatile op_t *o, volatile op_rec_t *r)
     drv_dsp_res res;
     pace_t p;
     volatile u32 *cp = 0;
-    u32 base, win, i, rows = r->dp_rows, t0 = drv_ticks(), res_w[DP_RES_WORDS];
+    u32 base, win, i, j, rows = r->dp_rows, t0 = drv_ticks(), res_w[DP_RES_WORDS];
     int rc;
 
     r->dp_state = DPR_DONE;
@@ -1478,6 +1514,8 @@ static void op_dsp_work(volatile op_t *o, volatile op_rec_t *r)
         cp = (volatile u32 *)c->copy;
     for (i = 0; i < rows && !op_pace(&p); i++)
         dp_row(&cs, (const volatile u32 *)(base + i * r->dp_step), cp ? cp + i * (DP_ROW / 4) : 0);
+    for (j = 0; j < DP_HEAD_WORDS; j++)
+        r->dp_head[j] = ((const volatile u32 *)base)[j];
     op_unmap(r, win);
     r->dp_cpu_us = drv_ticks_since(t0) - p.slept;
     r->dp_cpu[0] = cs.a;
@@ -2619,6 +2657,9 @@ u32 drv_optics_step(u8 *h)
     rc = drv_fw_job_wait(h);                /* the development 0x901's pass: the picture is complete after it */
     t = drv_ticks_since(t);
     op_crumb(job, sub, P_WAITED);
+#ifdef OMK_DEBUG
+    drv_fx_after(h, rc, t);                 /* fxprobe.c: [debug] fx_probe's record after the development */
+#endif
     if (o) {
         st = drv_lock();
         seq = o->jobs++;
@@ -3285,7 +3326,7 @@ int drv_optics_dsp(const drv_optics_dsp_cfg *c)
 
     if (!o)
         return -1;
-    if ((!copy && c->mode != DRV_OPTICS_DSP_FRAME) || !c->rows || c->rows > (copy ? DP_COPY_ROWS_MAX : DP_ROWS_MAX) ||
+    if ((!copy && c->mode != DRV_OPTICS_DSP_FRAME && c->mode != DRV_OPTICS_DSP_RAW) || !c->rows || c->rows > (copy ? DP_COPY_ROWS_MAX : DP_ROWS_MAX) ||
         !c->prog || (c->prog & 63) || !c->par || (c->par & 63) || (c->par_local & 3) || (c->res_local & 3) ||
         !c->wait_ms || (copy && (!c->copy || (c->copy & 63) || c->copy_bytes < c->rows * DP_ROW)))
         return -2;
@@ -3663,7 +3704,7 @@ static const char *op_dsp_skip(u32 e)
 
 static void op_report_dsp(volatile op_rec_t *r, u32 n)
 {
-    const char *k = r->dp_mode == DP_COPY ? "copy" : "frame";
+    const char *k = r->dp_mode == DP_COPY ? "copy" : r->dp_mode == DP_RAW ? "raw" : "frame";
     u32 v = r->dp_verdict, lv = v == DPV_MATCH ? OMK_LOG_INFO : OMK_LOG_WARN;
     u32 eng = r->dp_start_us ? r->dp_done_us - r->dp_start_us : r->dp_done_us;
 
@@ -3688,6 +3729,10 @@ static void op_report_dsp(volatile op_rec_t *r, u32 n)
     log_printf(lv, "optics: dsp probe (job %u): mark %08x, from %08x step %u, request %u: set up %u, answered %u, waited %u "
                "us; probe %u, step %u us", n, r->dp_res[0], r->dp_src, r->dp_mode == DP_COPY ? DP_ROW : r->dp_step,
                r->dp_seq, r->dp_start_us, r->dp_done_us, r->dp_waited_us, r->dp_us, r->dp_wait);
+    if (r->dp_cpu[2])
+        log_printf(lv, "optics: dsp probe (job %u): bus %08x, the first words %08x %08x %08x %08x %08x %08x %08x %08x", n,
+                   r->dp_bus, r->dp_head[0], r->dp_head[1], r->dp_head[2], r->dp_head[3], r->dp_head[4], r->dp_head[5],
+                   r->dp_head[6], r->dp_head[7]);
 }
 
 /* Core task: a job's block in the log */

@@ -23,8 +23,17 @@
 #define DP_PAR_BYTES 12
 #define DP_RES_WORDS 4
 
-enum { DP_OFF, DP_COPY, DP_FRAME };         /* the probe's kind: none; the CPU copies the band into the arena and the
-                                               engine reads the copy; the engine reads the picture by its bus address */
+enum { DP_OFF, DP_COPY, DP_FRAME, DP_RAW };  /* the probe's kind: none; the CPU copies the band into the arena and the
+                                               engine reads the copy; the engine reads the picture by its bus address;
+                                               the engine reads the job's RAW (the developments' input) by its address */
+
+/* The job's RAW as the developments' input descriptor at h+36 gives it (firmware code: the node 0x6039f787 copies it
+ * into B+20 before each development's pass; a still of the plain kind: format 0x107, a row of 5240 pixels packed 10 to
+ * 16 bytes, 5208 x 3912 read). The band's rows step by the RAW's row, and each row's DP_ROW bytes run into the next one:
+ * the sums are of bytes, the PC adds the same bytes of the ORF's data packed the same way */
+#define DP_RAW_FMT 0x107
+#define DP_RAW_PACK 10                      /* pixels a 16-byte unit */
+#define DP_HEAD_WORDS 8                     /* the band's first words, read by the CPU (the packing seen on the PC) */
 
 /* Why a probe was not posted (the record's skip; DPS_NONE - posted) */
 enum {
@@ -94,6 +103,35 @@ static inline u32 dp_band(const dp_pic_t *p, u32 y, u32 rows, u32 *y0, u32 *bus,
         return DPS_BANK;
     *y0 = y;
     *bus = p->bus + at;
+    *span = sp;
+    return DPS_NONE;
+}
+
+/* The band of rows of the RAW r (fmt, pitch in pixels, w, h of the read rows, bus) as dp_band does it for a picture;
+ * the allocation is taken as the rows the descriptor names (the RAW's buffer is not a slot of the job) */
+static inline u32 dp_band_raw(const dp_pic_t *r, u32 y, u32 rows, u32 *y0, u32 *bus, u32 *span)
+{
+    u32 step, at, sp;
+
+    if (r->fmt != DP_RAW_FMT)
+        return DPS_FORMAT;
+    if (!r->pitch || r->pitch % DP_RAW_PACK || r->pitch < r->w || r->pitch > 0xffff || (r->bus & 31))
+        return DPS_WIDTH;
+    step = r->pitch / DP_RAW_PACK * 16;
+    if (!rows || rows > DP_ROWS_MAX || rows > r->h || !r->h || r->h > 0xffff)
+        return DPS_ROWS;
+    if (y == DP_Y_MIDDLE)
+        y = (r->h - rows) / 2;
+    if (y > r->h - rows)
+        return DPS_ROWS;
+    at = y * step;                          /* no overflow: h, pitch < 2^16 */
+    sp = (rows - 1) * step + DP_ROW;
+    if (at + sp > r->h * step)
+        return DPS_ALLOC;                   /* the last row's read past the RAW's last row */
+    if (op_bus_kind(r->bus + at, sp) != OP_BUS_WINDOW)
+        return DPS_BANK;
+    *y0 = y;
+    *bus = r->bus + at;
     *span = sp;
     return DPS_NONE;
 }

@@ -299,6 +299,10 @@ void drv_tramp_grain_h3(void);
 void drv_tramp_grain_wl(void);
 void drv_tramp_grain_det(void);
 u32 drv_optics_list(u8 *h, u32 room, u32 *out);    /* opticsdrv.c: the optics layer's steps for a list (at most 3) */
+#ifdef OMK_DEBUG
+u32 drv_fx_w(u8 *h, u32 n);                 /* fxprobe.c: the list's record; 1 - the probe's step at entry 1 */
+void drv_tramp_fx_step(void);               /* thunks.s: the probe's step */
+#endif
 void drv_optics_blend(u8 *ctx, u32 kase);   /* opticsdrv.c: the layer's blend made additive (cases 11, 12) */
 void drv_optics_ended(u8 *h);               /* opticsdrv.c: our job ended (its substage counted) */
 u32 drv_fw_tex_build(u8 *p, const u16 *params);    /* thunks.s: 0x603a3bdb, the record or 0 */
@@ -721,6 +725,20 @@ void drv_grain_wl_after(u8 *h)
             *(const u32 *)(h + H_STEPS + 12 * k) == STEP_SF_OUT)
             list |= LIST_OUT;
     }
+#ifdef OMK_DEBUG
+    /* [debug] fx_before (fxprobe.c): the read-only probe's step after the first step 0x6038d248 and before the mask's
+     * development - the place of a RAW phase. The entries from 1 on move one down, their words as they are (the planner
+     * wrote +4 and +8 0 for them) */
+    if (t->live[i].route != DRV_GRAIN_GF && drv_fx_w(h, n)) {
+        for (k = n; k > 1; k--) {
+            *(u32 *)(h + H_STEPS + 12 * k) = *(const u32 *)(h + H_STEPS + 12 * (k - 1));
+            *(u32 *)(h + H_STEPS + 12 * k + 4) = *(const u32 *)(h + H_STEPS + 12 * (k - 1) + 4);
+            *(u32 *)(h + H_STEPS + 12 * k + 8) = *(const u32 *)(h + H_STEPS + 12 * (k - 1) + 8);
+        }
+        put_step(h, 1, (u32)drv_tramp_fx_step);
+        *(u16 *)(h + H_NSTEPS) = ++n;
+    }
+#endif
     /* The monochrome list ends in the buffer 0x1000: both developments get their output from the step (0x6039f787 with
      * an output list of its own writes none of the job's outputs), and the pass from 0x1000 to the outputs is a step the
      * planner adds for the job flag 0x80000 only (0x6038e0a2). The creator gives that flag to key 12 (0x60389926), not

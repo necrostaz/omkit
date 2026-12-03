@@ -1448,4 +1448,22 @@ int drv_optics_dsp(const drv_optics_dsp_cfg *c)
     host_optdsp = *c;
     return host_optdsp_rc;
 }
+
+/* The read-only probes for the effects' pipeline (fxprobe.c): set up as asked, the service does nothing on the host */
+u32 drv_fx_size(void)
+{
+    return 4096;
+}
+
+int drv_fx_setup(u32 before, u32 max, u32 idle_ms, void *mem, u32 bytes)
+{
+    (void)before;
+    (void)idle_ms;
+    return mem && bytes >= drv_fx_size() && max && max <= 16 ? 0 : -2;
+}
+
+void drv_fx_service(u32 now)
+{
+    (void)now;
+}
 #endif

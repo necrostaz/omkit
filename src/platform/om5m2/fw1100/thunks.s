@@ -1365,6 +1365,20 @@ _drv_tramp_optics_step:
 	clr	d0
 	rets
 
+	.ifdef	OMK_DEBUG				# the read-only probe's step before the mask's development (fxprobe.c)
+	.global	_drv_tramp_fx_step
+# As _drv_tramp_optics_step, for drv_fx_step(h)
+_drv_tramp_fx_step:
+	movm	[d2,d3,a2,a3,other],(sp)
+	add	-12,sp
+	mov	a0,d0
+	call	_drv_fx_step,[],0
+	add	12,sp
+	movm	(sp),[d2,d3,a2,a3,other]
+	clr	d0
+	rets
+	.endif
+
 # The wait for the pass of the step before, as 0x6038c850 calls it: a0 = h -> d0 (u16; 0 - the pass ended well). d0 h
 _drv_fw_job_wait:
 	mov	d0,a0

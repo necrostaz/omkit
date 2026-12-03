@@ -159,10 +159,42 @@ static void test_states(void)
     check(dp_gate(&st, 0) == DPS_STOPPED && dp_gate(&st, 1) == DPS_STOPPED, "stopped until a restart");
 }
 
+/* The band of a job's RAW (dp_band_raw): the plain still's descriptor (format 0x107, 5240 pixels a row - 8384 bytes -
+ * 5208 x 3912 read), the middle, the last row's read inside the RAW, the refusals */
+static void test_band_raw(void)
+{
+    dp_pic_t r = {DP_RAW_FMT, 5240, 5208, 3912, 0xc4000000u, 0, 0};
+    u32 y = 0, bus = 0, span = 0, e;
+
+    e = dp_band_raw(&r, DP_Y_MIDDLE, 125, &y, &bus, &span);
+    check(e == DPS_NONE && y == (3912 - 125) / 2 && bus == 0xc4000000u + y * 8384 && span == 124 * 8384 + DP_ROW,
+          "raw: the middle band");
+    e = dp_band_raw(&r, 3912 - 2, 2, &y, &bus, &span);
+    check(e == DPS_ALLOC, "raw: the last row's read past the RAW");
+    e = dp_band_raw(&r, 3912 - 3, 2, &y, &bus, &span);
+    check(e == DPS_NONE && span == 8384 + DP_ROW, "raw: the last band that fits");
+    r.fmt = DP_FMT;
+    check(dp_band_raw(&r, 0, 16, &y, &bus, &span) == DPS_FORMAT, "raw: a picture's format");
+    r.fmt = DP_RAW_FMT;
+    r.pitch = 5241;
+    check(dp_band_raw(&r, 0, 16, &y, &bus, &span) == DPS_WIDTH, "raw: a row not of whole units");
+    r.pitch = 5240;
+    r.bus = 0xc4000010u;
+    check(dp_band_raw(&r, 0, 16, &y, &bus, &span) == DPS_WIDTH, "raw: an address not 32-aligned");
+    r.bus = 0xc0000000u;
+    check(dp_band_raw(&r, 0, 16, &y, &bus, &span) == DPS_BANK, "raw: the other processor's region");
+    r.bus = 0xc7fe0000u;
+    check(dp_band_raw(&r, 0, 16, &y, &bus, &span) == DPS_BANK, "raw: across a bank of the window");
+    r.bus = 0xc4000000u;
+    check(dp_band_raw(&r, 0, 0, &y, &bus, &span) == DPS_ROWS && dp_band_raw(&r, 0, 257, &y, &bus, &span) == DPS_ROWS,
+          "raw: rows out of 1..256");
+}
+
 int main(void)
 {
     test_sums();
     test_band();
+    test_band_raw();
     test_par();
     test_states();
     if (!failed)
