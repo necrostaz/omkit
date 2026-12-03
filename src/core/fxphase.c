@@ -9,8 +9,10 @@
  *           swapped to it (fx_swap = off: the copy made, the input not swapped);
  *   mark  - copy, then the debug mark: a band of 16 rows of the copy raised (in the JPEG, not in the ORF).
  * fx_plain = off | on - the stills of the look with no grain and no optics layer take the stock plain route with the
- * phase (no mask's development); fx_dump = 0..8 - stills whose copy is written to OMKIT\FX before its return (the PC's
- * model compares it with the ORF); fx_lines - rows a request of the engine (default the program's; `cells`: rows of
+ * phase (no mask's development); fx_dump = 0..8 - stills whose bands are written to OMKIT\FX (fx_dump_rows rows of the
+ * copy at a quarter, the middle and three quarters of the area, default 8, and the cells' rows under them in M0 and M:
+ * copied into an arena block before the lease's return, written when the camera does not use the card; the PC's model
+ * compares them with the ORF); fx_lines - rows a request of the engine (default the program's; `cells`: rows of
  * cells).
  *   cells - the sums of the RAW's 4 x 4 cells per colour by the engine (OMKIT\DSP\FXK.DSP) into the lease, held to the
  *           step after the development for the dump; no copy, no swap (the probe R7: the engine's time).
@@ -36,7 +38,7 @@
 #define FXK_MAGIC 0x46584b01u
 #define FXK_LINES 486                       /* rows of cells a request: two for the area (upper 23.9 us a row: 12 ms) */
 #define FXC_WAIT_MS 300                     /* our wait for an answer: the engine's own deadline is 100 ms */
-#define DUMP_CHUNK (64u * 1024)
+#define DUMP_ROWS 8                         /* rows of the copy a band (fxraw.h: 3 bands): ~260 KB of arena */
 #define DUMP_MAX 8
 
 static u32 on, plain;
@@ -114,10 +116,15 @@ void fxphase_setup(void)
         c.kmagic = FXK_MAGIC;
     }
     if (c.dump) {
-        c.dump_buf = (u32)(uptr)mem_alloc(DUMP_CHUNK);
-        c.dump_chunk = DUMP_CHUNK;
+        c.dump_rows = (u32)cfg_int("debug", "fx_dump_rows", DUMP_ROWS) & ~1u;
+        if (c.dump_rows < 2 || c.dump_rows > 64)
+            c.dump_rows = DUMP_ROWS;
+        /* the most a dump takes (fxraw.h: the header FXR_DUMP_HEAD 512, fxr_dump_max - the copy's bands, planes' rows) */
+        c.dump_cap = 512u + 3u * (c.dump_rows * g.pitch + 8u * (c.dump_rows / FX_CELL ? c.dump_rows / FX_CELL : 1u) *
+                                  fx_plane_row(&g));
+        c.dump_buf = (u32)(uptr)mem_alloc(c.dump_cap);
         if (!c.dump_buf) {
-            log_printf(OMK_LOG_WARN, "fx: no memory for the dump's chunk: no dump");
+            log_printf(OMK_LOG_WARN, "fx: no memory for the dump's block (%u bytes): no dump", c.dump_cap);
             c.dump = 0;
         }
     }
@@ -145,10 +152,10 @@ void fxphase_setup(void)
                    c.plain ? "; the plain route" : "");
 }
 
-void fxphase_service(u32 now)
+void fxphase_service(u32 now, int busy)
 {
     if (on)
-        drv_fxr_service(now);
+        drv_fxr_service(now, busy);
 }
 
 int fxphase_plain(void)

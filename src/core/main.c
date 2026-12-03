@@ -433,7 +433,7 @@ void core_main(void)
         mem_service(now);
 #ifdef OMK_DEBUG
         mem_probe_service(now);
-        fxphase_service(now);
+        fxphase_service(now, busy);
 #endif
         dbg_where(DBG_W_STACK);
         stack_service(now);

@@ -176,20 +176,30 @@ static u32 free_blocks(void)
 
 /* The lease of `bytes` of the heap of mode 1 (the job's task, CPU 0; B1 here, the phase `raw` in fxraw.c): the checks
  * before the call, the call (flags FX_LEASE_FLAGS: the top end, no wait), the address checked against the heap. l: [1]
- * the address, [2] the free blocks before, [3] with the lease, [5] the call's us; the result L_OK (l[1] the lease, to give
+ * the address, [2] the free blocks before, [3] with the lease, [5] the call's us, [7] the allocator's mode, the last
+ * allocation's mode and its flags (a byte each, low first); the result L_OK (l[1] the lease, to give
  * back) or why not (l[1] 0 - nothing to give back, but L_ADDRESS: the heap's answer, given back by the caller all the
  * same). route: the effects' reserve of the still's route (omk_fx.h fx_reserve) */
 static u32 lease_take(volatile u32 *l, u32 bytes, u32 route, u32 kind, u32 job, const u8 *h)
 {
     static const char name[16] = "OMKIT_FX_LEASE_";
-    u32 hp[FX_HEAP_WORDS], i, n, t, addr;
+    u32 hp[FX_HEAP_WORDS], i, n, t, addr, mode, flags;
 
     for (i = 0; i < FX_HEAP_WORDS; i++)
         hp[i] = rd(HEAP_ART + 4 * i);
     n = fx_lease_blocks(bytes, hp[2]);
     l[1] = 0;
     l[2] = free_blocks();
-    if ((rd(ALLOC_MODE) & 0xffff) != 1 || (rd(ALLOC_MODE) >> 16) != 1 || (rd(ALLOC_FLAGS) & 0xffff) != 1)
+    mode = rd(ALLOC_MODE);
+    flags = rd(ALLOC_FLAGS) & 0xffff;
+    l[7] = (mode & 0xff) | (mode >> 16 & 0xff) << 8 | (flags & 0xff) << 16;
+    /* Mode 1, no bar (flags bit 1: a mode change while the heap was in use). The reserve (flags bit 0: the 9 blocks of
+     * the PRIM pool the heap of mode 1 lies on) is taken by the heap's first allocation and given back when the heap
+     * empties (0x60413441, 0x60412f91): with it the last allocation's mode (the high half) is 1; without it the heap
+     * is empty - the plain route at its first step, no texture and no mask taken yet - and our call takes the reserve
+     * itself as any first allocation does (0x60412f66: a bitmap search of the pool, no wait loop; with our flag 2 a
+     * pool without the blocks is a refusal, not a wait) */
+    if ((mode & 0xffff) != 1 || (flags & 2) || ((flags & 1) ? (mode >> 16) != 1 : l[2] != 4096))
         return L_ALLOC;
     if (hp[0] != HEAP_BASE || hp[2] != FX_HEAP_BLOCK || (hp[FX_HEAP_BLOCKS] & 0xffff) != 4096)
         return L_HEAP;
@@ -251,12 +261,13 @@ u32 drv_fx_lease_take(u32 bytes, u32 route, u32 kind, u32 job, const u8 *h, u32 
 {
     u32 l[8], why;
 
-    l[1] = l[2] = l[3] = l[5] = 0;          /* (set one by one: an initializer would be a call of memset) */
+    l[1] = l[2] = l[3] = l[5] = l[7] = 0;   /* (set one by one: an initializer would be a call of memset) */
     why = lease_take(l, bytes, route, kind, job, h);
 
     w[0] = l[2];
     w[1] = l[3];
     w[2] = l[5];
+    w[3] = l[7];
     if (why == L_ADDRESS && l[1]) {         /* not where the heap's blocks are: back at once */
         lease_give(l, l[1], kind, job, h);
         l[1] = 0;

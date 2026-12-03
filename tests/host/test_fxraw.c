@@ -166,10 +166,42 @@ static void test_guard_head(void)
     desc(d);
     fxr_geom(d, 0, 0, &geo);
     fxr_dump_head(hd, &geo, d, 7, 0x60, 0x60, 1, 0xd9640000u, 0xd9641000u);
-    check(hd[FXR_H_MAGIC] == FXR_DUMP_MAGIC && hd[FXR_H_HEAD] == 128 && hd[FXR_H_BYTES] == 32798208u &&
+    check(hd[FXR_H_MAGIC] == FXR_DUMP_MAGIC && hd[FXR_H_VERSION] == 2 && hd[FXR_H_HEAD] == 512 &&
           hd[FXR_H_PITCH] == 8384 && hd[FXR_H_ROWS] == 3912 && hd[FXR_H_JOB] == 7 && hd[FXR_H_BASE] == 0xd9641000u &&
           hd[FXR_H_DESC] == 0xb0000000u && hd[FXR_H_DESC + 2] == 0x14780107u && hd[FXR_H_X] == 12 &&
-          FXR_H_DESC + 16 == FXR_H_WORDS && FXR_H_WORDS * 4 == FXR_DUMP_HEAD, "dump: the header");
+          hd[FXR_H_PROW] == 2624 && FXR_H_DESC + 16 == FXR_H_NSEG && FXR_H_SEG + 2 * FXR_SEGS <= FXR_H_WORDS &&
+          FXR_H_WORDS * 4 == FXR_DUMP_HEAD, "dump: the header");
+}
+
+/* The dump's bands: the copy's 3 bands (the middle one from the mark's first row), the cells' rows under them in each
+ * plane, the sources' offsets, the bytes within fxr_dump_max */
+static void test_dump_segs(void)
+{
+    u32 hd[FXR_H_WORDS], i, n, b, off, y;
+    u8 d[64];
+    fx_geom geo;
+
+    desc(d);
+    fxr_geom(d, 0, 0, &geo);
+    fxr_dump_head(hd, &geo, d, 1, 0, 0, 0, 0, 0);
+    n = fxr_dump_segs(hd, &geo, 8, 1, 1, 1);
+    check(hd[FXR_H_NSEG] == 27 && n == hd[FXR_H_BYTES] && n == 3u * (8u * 8384u + 8u * 2u * 2624u) &&
+          n == fxr_dump_max(&geo, 8), "dump: bands of the copy, M0 and M");
+    check((hd[FXR_H_SEG] >> 24) == FXR_A_COPY && (hd[FXR_H_SEG] & 0xffffff) == 12 + 972 && hd[FXR_H_SEG + 1] == 8 &&
+          (hd[FXR_H_SEG + 18] & 0xffffff) == 12 + 1944 && (hd[FXR_H_SEG + 36] & 0xffffff) == 12 + 2916,
+          "dump: the copy's bands at a quarter, the middle (the mark's first row), three quarters");
+    check((hd[FXR_H_SEG + 2] >> 24) == FXR_A_M0 && (hd[FXR_H_SEG + 2] & 0xffffff) == 243 && hd[FXR_H_SEG + 3] == 2 &&
+          (hd[FXR_H_SEG + 16] >> 24) == FXR_A_M + 3, "dump: the cells' rows under the band, M0 then M");
+    off = fxr_seg_src(hd, 0, 0x1000, 0x2000000, 0x3000000, 2550528u, &b);
+    check(off == 0x1000 + (12 + 972) * 8384u && b == 8 * 8384u, "dump: the copy's source");
+    off = fxr_seg_src(hd, 8, 0x1000, 0x2000000, 0x3000000, 2550528u, &b);
+    check(off == 0x3000000 + 3u * 2550528u + 243u * 2624u && b == 2 * 2624u, "dump: a plane's source");
+    n = fxr_dump_segs(hd, &geo, 8, 0, 1, 0);
+    check(hd[FXR_H_NSEG] == 12 && n == 3u * 4u * 2u * 2624u, "dump: the cells alone");
+    n = fxr_dump_segs(hd, &geo, 64, 1, 0, 0);
+    for (i = 0, y = 0; i < 3; i++)
+        y |= (hd[FXR_H_SEG + 2 * i] & 0xffffff) + 64 > 12 + 3888;
+    check(hd[FXR_H_NSEG] == 3 && !y, "dump: bands inside the area");
 }
 
 int main(void)
@@ -178,6 +210,7 @@ int main(void)
     test_band();
     test_mark();
     test_guard_head();
+    test_dump_segs();
     if (!failed)
         printf("ok\n");
     return failed;

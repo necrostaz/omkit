@@ -160,14 +160,26 @@ static inline u32 fxr_guard_bad(const volatile u32 *at, u32 lease)
     return n;
 }
 
-/* The dump file (a debug build's [debug] fx_dump): FXR_DUMP_HEAD bytes of header, then the copy as the development read
- * it - rows x pitch bytes from fx_base(lease). The header's words (little-endian) */
+/* The dump file (a debug build's [debug] fx_dump): FXR_DUMP_HEAD bytes of header, then bands of the lease's areas as
+ * the stages left them - not the whole copy: F copies the bands into an arena block (a few hundred KB, through the
+ * firmware's window) and gives the lease back at once, and the core task writes the block to the card later, when the
+ * camera does not use it (a lease kept for the card's sake would break the heap's reserve rule, and the core task's
+ * writes wait while the camera shoots or writes - a series held behind its own still). The bands: FXR_BANDS of `rows`
+ * rows of the copy at a quarter, the middle (the debug mark's first row) and three quarters of the area, and the cells'
+ * rows under them (rows / 4, at least 1) of each plane of M0 and of M, each kept only if its stage ran. A segment:
+ * {area << 24 | first row, rows}; a row of the copy is `pitch` bytes from the copy's offset, a row of a plane
+ * `plane_row` bytes from the plane's (rows of cells of the area, the planes p00, p01, p10, p11). The header's words
+ * (little-endian) */
 #define FXR_DUMP_MAGIC 0x52584d4fu          /* "OMXR" */
-#define FXR_DUMP_VERSION 1u
-#define FXR_DUMP_HEAD 128u
+#define FXR_DUMP_VERSION 2u
+#define FXR_DUMP_HEAD 512u
+#define FXR_BANDS 3u
+#define FXR_SEGS (FXR_BANDS * 9u)            /* the copy's band and 4 planes of M0 and of M, a band each */
+enum { FXR_A_COPY, FXR_A_M0 = 1, FXR_A_M = 5 }; /* + the plane */
 enum {
     FXR_H_MAGIC, FXR_H_VERSION, FXR_H_HEAD, FXR_H_BYTES, FXR_H_PITCH, FXR_H_ROWS, FXR_H_JOB, FXR_H_PLANNED, FXR_H_DONE,
-    FXR_H_SWAPPED, FXR_H_LEASE, FXR_H_BASE, FXR_H_X, FXR_H_Y, FXR_H_W, FXR_H_H, FXR_H_DESC, FXR_H_WORDS = 32
+    FXR_H_SWAPPED, FXR_H_LEASE, FXR_H_BASE, FXR_H_X, FXR_H_Y, FXR_H_W, FXR_H_H, FXR_H_DESC, FXR_H_NSEG = 32,
+    FXR_H_PROW, FXR_H_SEG, FXR_H_WORDS = 128
 };
 
 static inline void fxr_dump_head(u32 *hd, const fx_geom *g, const u8 *d, u32 job, u32 planned, u32 done, u32 swapped,
@@ -180,7 +192,6 @@ static inline void fxr_dump_head(u32 *hd, const fx_geom *g, const u8 *d, u32 job
     hd[FXR_H_MAGIC] = FXR_DUMP_MAGIC;
     hd[FXR_H_VERSION] = FXR_DUMP_VERSION;
     hd[FXR_H_HEAD] = FXR_DUMP_HEAD;
-    hd[FXR_H_BYTES] = g->pitch * g->rows;
     hd[FXR_H_PITCH] = g->pitch;
     hd[FXR_H_ROWS] = g->rows;
     hd[FXR_H_JOB] = job;
@@ -193,8 +204,71 @@ static inline void fxr_dump_head(u32 *hd, const fx_geom *g, const u8 *d, u32 job
     hd[FXR_H_Y] = g->y;
     hd[FXR_H_W] = g->w;
     hd[FXR_H_H] = g->h;
+    hd[FXR_H_PROW] = fx_plane_row(g);
     for (i = 0; i < 16; i++)
         hd[FXR_H_DESC + i] = fxr_u32(d + 4 * i);
+}
+
+/* The first row of band b (of FXR_BANDS) of `rows` rows of the copy: even, inside the area */
+static inline u32 fxr_band_row(const fx_geom *g, u32 b, u32 rows)
+{
+    u32 y = b == 1 ? g->h / 2 & ~1u : (b ? 3u * g->h / 4 : g->h / 4) & ~1u;
+
+    if (y + rows > g->h)
+        y = (g->h - rows) & ~1u;
+    return g->y + y;
+}
+
+/* The segments of a dump into hd (FXR_H_NSEG, FXR_H_SEG...) and their bytes: the copy's bands if the copy is made
+ * (`copy`), the planes' of M0 if the cells are (`m0`), of M if a layer added to it (`m`). Each segment's source: the
+ * offset from the base, fxr_seg_src */
+static inline u32 fxr_dump_segs(u32 *hd, const fx_geom *g, u32 rows, int copy, int m0, int m)
+{
+    u32 b, p, n = 0, bytes = 0, y, cr = rows / FX_CELL ? rows / FX_CELL : 1u, prow = fx_plane_row(g);
+
+    for (b = 0; b < FXR_BANDS; b++) {
+        y = fxr_band_row(g, b, rows);
+        if (copy) {
+            hd[FXR_H_SEG + 2 * n] = (u32)FXR_A_COPY << 24 | y;
+            hd[FXR_H_SEG + 2 * n++ + 1] = rows;
+            bytes += rows * g->pitch;
+        }
+        y = (y - g->y) / FX_CELL;
+        if (y + cr > g->h / FX_CELL)
+            y = g->h / FX_CELL - cr;
+        for (p = 0; p < 8; p++) {
+            if (p < 4 ? !m0 : !m)
+                continue;
+            hd[FXR_H_SEG + 2 * n] = (u32)(FXR_A_M0 + p) << 24 | y;
+            hd[FXR_H_SEG + 2 * n++ + 1] = cr;
+            bytes += cr * prow;
+        }
+    }
+    hd[FXR_H_NSEG] = n;
+    hd[FXR_H_BYTES] = bytes;
+    return bytes;
+}
+
+/* Segment k's source: the offset from the base and the bytes (the areas' offsets: the plan's copy, m0, m; a plane's
+ * stride plane_bytes) */
+static inline u32 fxr_seg_src(const u32 *hd, u32 k, u32 copy, u32 m0, u32 m, u32 plane_bytes, u32 *bytes)
+{
+    u32 a = hd[FXR_H_SEG + 2 * k] >> 24, y = hd[FXR_H_SEG + 2 * k] & 0xffffffu, n = hd[FXR_H_SEG + 2 * k + 1];
+
+    if (a == FXR_A_COPY) {
+        *bytes = n * hd[FXR_H_PITCH];
+        return copy + y * hd[FXR_H_PITCH];
+    }
+    *bytes = n * hd[FXR_H_PROW];
+    return (a < FXR_A_M ? m0 + (a - FXR_A_M0) * plane_bytes : m + (a - FXR_A_M) * plane_bytes) + y * hd[FXR_H_PROW];
+}
+
+/* The most a dump of `rows` rows a band can take (its arena block) */
+static inline u32 fxr_dump_max(const fx_geom *g, u32 rows)
+{
+    u32 cr = rows / FX_CELL ? rows / FX_CELL : 1u;
+
+    return FXR_BANDS * (rows * g->pitch + 8u * cr * fx_plane_row(g));
 }
 
 #endif

@@ -62,10 +62,9 @@
 #define CRUMB_MAGIC 0x42505846u             /* fxprobe.c's "FXPB" */
 #define RING 8
 #define OWN 2
-#define DUMP_WAIT_MS 60000                  /* F's wait for the core task's dump; then it gives up (the core task only
-                                               reads the lease: a late read after the return is harmless) */
-#define DUMP_ACK_MS 2000
-#define DUMP_CHUNK_MAX (256u * 1024)
+#define DUMP_PIECE (64u * 1024)             /* F maps the window for at most this much of a segment at a time */
+#define DUMP_MAX_BYTES (1024u * 1024)       /* the dump's arena block at most (fxr_dump_max of the rows asked) */
+#define DUMP_ROWS_MAX 64u
 
 enum { K_W = 0, K_R = 4, K_F = 5, K_H3 = 6 };   /* the records' kinds (the crumbs' too) */
 /* Why a job's phase did not run or ended early (the record's why) */
@@ -83,7 +82,8 @@ static const char *const stage_text[FX_STAGES] = {"cells", "lensk", "lensl", "bl
 
 typedef struct {
     u32 h, lease, base, orig, swapped, blocks, bytes, job, t0, planned, done;
-    u32 dbytes, dpitch;                     /* what a dump writes from the base: the copy, or the cells' planes */
+    u32 dwhat, dcopy, dm0, dm, dplane;      /* what a dump may take (1 the copy, 2 M0, 4 M) and the areas' offsets from
+                                               the base, a plane's bytes */
 } fxr_own_t;
 
 typedef struct {
@@ -95,8 +95,9 @@ typedef struct {
     u32 want, planned, left, done, failed, skipped, swapped;
     u32 blocks, bytes, lease, base, orig;
     u32 free0, free1, free2, take_us, give_us;
+    u32 alloc;                              /* the allocator's mode, last allocation's mode, flags (a byte each) */
     u32 st_us[FX_STAGES], reqs, dsp_rc, dsp_out, dsp_res[4];
-    u32 guards, dump, dump_ms, dump_crc, held_us, total_us;
+    u32 guards, dump, dump_us, dump_bytes, held_us, total_us;
     u8 why_s[FX_STAGES];
 } fxr_rec_t;
 
@@ -107,8 +108,9 @@ typedef struct {
     u32 kprog, kcst, kcst_bytes, kcst_local, kpar, kpar_local, kres_local, klines, kmagic;   /* the cells' (FXK) */
     u32 jobs, logged, lost;
     fxr_own_t own[OWN];
-    /* the dump: F asks (state 1), the core task writes (2 done, 3 failed), F may give up (abort) */
-    u32 d_state, d_abort, d_bus, d_bytes, d_job, d_ms, d_crc, d_err, d_buf, d_chunk, d_head[FXR_H_WORDS];
+    /* the dump: F fills the block and hands it over (state 1), the core task writes it (4 while writing) and frees it
+     * (0); F skips a still while the block is not free */
+    u32 d_state, d_buf, d_cap, d_rows, d_head[FXR_H_WORDS];
     drv_dsp_res res;                        /* the engine's answers (here, not on the job task's stack) */
     fx_plan plan;                           /* R's plan (one job in the steps at a time: the job task) */
     fxr_rec_t ring[RING];
@@ -527,7 +529,7 @@ u32 drv_fxr_raw(u8 *h)
     fx_have hv;
     fx_out out;
     fx_ops ops;
-    u32 k, t, rc, lo, hi, w[3], addr, why, t0 = drv_ticks();
+    u32 k, t, rc, lo, hi, w[4], addr, why, t0 = drv_ticks();
 
     if (!h)
         return 0;
@@ -583,6 +585,7 @@ u32 drv_fxr_raw(u8 *h)
         r->free0 = w[0];
         r->free1 = w[1];
         r->take_us = w[2];
+        r->alloc = w[3];
         if (why) {
             r->why = W_LEASE;
             r->detail = why;
@@ -606,7 +609,7 @@ u32 drv_fxr_raw(u8 *h)
         o->bytes = p->bytes;
         o->job = r->job;
         o->t0 = drv_ticks();
-        o->planned = o->done = o->dbytes = o->dpitch = 0;
+        o->planned = o->done = o->dwhat = 0;
         if (guards(addr, r->base, p->bytes, 1)) {
             r->why = W_BANK;
             fxr_give(r, o, h, K_R);
@@ -628,8 +631,13 @@ u32 drv_fxr_raw(u8 *h)
             r->swapped = out.swapped;
             o->planned = r->planned;
             o->done = out.done;
-            o->dbytes = p->writer < FX_STAGES ? p->copy_bytes : 4 * p->plane_bytes;
-            o->dpitch = p->writer < FX_STAGES ? x.g.pitch : fx_plane_row(&x.g);
+            /* what a dump may take: the copy if its writer made it, M0 if the cells were summed, M if a layer added */
+            o->dwhat = (p->writer < FX_STAGES && (out.done & FX_BIT(p->writer)) ? 1u : 0u) |
+                       (out.done & FX_BIT(FX_CELLS) ? 2u : 0u) | (out.done & FX_LAYERS ? 4u : 0u);
+            o->dcopy = p->copy;
+            o->dm0 = p->m0;
+            o->dm = p->m;
+            o->dplane = p->plane_bytes;
             if (p->writer == FX_STAGES ? !(out.done & FX_BIT(FX_CELLS)) : !(out.done & FX_BIT(p->writer))) {
                 r->why = W_WRITER;          /* nothing for the development: the lease back now */
                 k = fxr_give(r, o, h, K_R);
@@ -651,14 +659,23 @@ out:
 
 /* ---- F and H3 ---- */
 
-/* F's dump: the core task writes the copy while F waits (the job's task, CPU 0; drv_wake wakes the core task) */
+/* F's dump (the job's task, CPU 0): the bands of the lease (fxraw.h) copied through the window into the arena block -
+ * a few hundred KB, tens of ms - and handed over to the core task, which writes them to the card later, when the camera
+ * does not use it. The lease is not held for the card. r->dump: 1 handed over, 2 skipped (the block still not written),
+ * 3 failed (the window, or more than the block) */
 static void dump(volatile fxr_t *f, volatile fxr_rec_t *r, volatile fxr_own_t *o, const u8 *h)
 {
-    u32 t, hd[FXR_H_WORDS], i;
+    u32 t, hd[FXR_H_WORDS], i, k, n, off, src, w, got = 0, bytes;
+    volatile u32 *to = (volatile u32 *)f->d_buf;
     fx_geom g;
 
-    if (!f->dump_left || !f->d_buf || f->d_state == 1 || f->d_state == 4 || !o->dbytes || !o->dpitch)
+    if (!f->dump_left || !f->d_buf || !o->dwhat)
         return;
+    if (f->d_state) {
+        r->dump = 2;
+        return;
+    }
+    t = drv_ticks();
     g.pitch = FXR_PITCH_PX / FXR_PACK * 16u;    /* the one shape R takes (fxraw.h) */
     g.width = FXR_PITCH_PX;
     g.rows = FXR_H;
@@ -667,37 +684,38 @@ static void dump(volatile fxr_t *f, volatile fxr_rec_t *r, volatile fxr_own_t *o
     g.x = (FXR_W - FXR_AW) / 2u;
     g.y = (FXR_H - FXR_AH) / 2u;
     fxr_dump_head(hd, &g, h + H_RAW, o->job, o->planned, o->done, o->swapped, o->lease, o->base);
-    hd[FXR_H_BYTES] = o->dbytes;            /* the copy, or the cells' planes (rows of dpitch bytes) */
-    hd[FXR_H_PITCH] = o->dpitch;
-    hd[FXR_H_ROWS] = o->dbytes / o->dpitch;
+    hd[FXR_H_DESC] = o->orig;               /* the RAW's address, not the copy's */
+    if (fxr_dump_segs(hd, &g, f->d_rows, o->dwhat & 1, o->dwhat >> 1 & 1, o->dwhat >> 2 & 1) + FXR_DUMP_HEAD > f->d_cap) {
+        r->dump = 3;
+        return;
+    }
+    crumb(K_F, 8, r->job, h);
+    for (i = 0; i < FXR_H_WORDS; i++)
+        to[i] = hd[i];
+    to += FXR_H_WORDS;
+    for (k = 0; k < hd[FXR_H_NSEG]; k++) {
+        src = o->base + fxr_seg_src(hd, k, o->dcopy, o->dm0, o->dm, o->dplane, &bytes);
+        for (off = 0; off < bytes; off += n) {
+            n = bytes - off < DUMP_PIECE ? bytes - off : DUMP_PIECE;
+            for (i = 0; !(w = win_map(src + off, n)) && i < 5; i++)
+                drv_sleep(1);
+            if (!w) {
+                r->dump = 3;
+                return;
+            }
+            for (i = 0; i < n / 4; i++)
+                *to++ = ((const volatile u32 *)w)[i];
+            drv_fw_win_unmap(w);
+            got += n;
+        }
+    }
     for (i = 0; i < FXR_H_WORDS; i++)
         f->d_head[i] = hd[i];
-    f->d_head[FXR_H_DESC] = o->orig;        /* the RAW's address, not the copy's */
-    f->d_bus = o->base;
-    f->d_bytes = hd[FXR_H_BYTES];
-    f->d_job = o->job;
-    f->d_abort = 0;
-    f->d_err = 0;
     f->dump_left--;
-    f->d_state = 1;
-    crumb(K_F, 8, r->job, h);
-    drv_wake();
-    t = drv_ticks();
-    while (f->d_state == 1 || f->d_state == 4) {    /* 4: being written */
-        if (drv_ticks_since(t) >= DUMP_WAIT_MS * 1000u) {
-            f->d_abort = 1;
-            break;
-        }
-        drv_sleep(20);
-    }
-    if (f->d_abort) {                       /* given up: the core task stops at its next chunk */
-        t = drv_ticks();
-        while ((f->d_state == 1 || f->d_state == 4) && drv_ticks_since(t) < DUMP_ACK_MS * 1000u)
-            drv_sleep(20);
-    }
-    r->dump = f->d_state | f->d_abort << 4 | f->d_err << 8;
-    r->dump_ms = f->d_ms;
-    r->dump_crc = f->d_crc;
+    f->d_state = 1;                         /* the core task's from here */
+    r->dump = 1;
+    r->dump_bytes = got;
+    r->dump_us = drv_ticks_since(t);
 }
 
 /* F (thunks.s: drv_tramp_fxr_frame; the job's task, after the last development) */
@@ -791,7 +809,8 @@ int drv_fxr_setup(const drv_fxr_cfg *c, void *mem, u32 bytes)
     if (!mem || bytes < sizeof(fxr_t) || (c->hold && (c->hold < FX_LEAD + 2 * FX_GUARD || c->hold > 256u << 20)) ||
         (!c->hold && (!c->stages || ((c->ready & FX_BIT(FX_MIX_STAGE)) && (!c->prog || !c->lines || !c->par)) ||
                       ((c->ready & FX_BIT(FX_CELLS)) && (!c->kprog || !c->klines || !c->kpar)))) ||
-        (c->dump && (!c->dump_buf || c->dump_chunk < 4096 || c->dump_chunk > DUMP_CHUNK_MAX)))
+        (c->dump && (!c->dump_buf || c->dump_rows < 2 || c->dump_rows > DUMP_ROWS_MAX || c->dump_cap > DUMP_MAX_BYTES ||
+                     c->dump_cap < FXR_DUMP_HEAD + 4096)))
         return -2;
     for (i = 0; i < sizeof(fxr_t) / 4; i++)
         ((volatile u32 *)f)[i] = 0;
@@ -821,7 +840,8 @@ int drv_fxr_setup(const drv_fxr_cfg *c, void *mem, u32 bytes)
     f->klines = c->klines;
     f->kmagic = c->kmagic;
     f->d_buf = c->dump_buf;
-    f->d_chunk = c->dump_chunk;
+    f->d_cap = c->dump_cap;
+    f->d_rows = c->dump_rows;
     cr[1] = cr[2] = cr[3] = 0;
     cr[0] = CRUMB_MAGIC;
     f->on = 1;
@@ -850,9 +870,38 @@ static void stage_list(char *s, u32 n, u32 bits)
     }
 }
 
+/* "name us" of each stage done, in the plan's order ('-' none) */
+static void stage_times(char *s, u32 n, volatile fxr_rec_t *r)
+{
+    u32 i, j, k = 0, v;
+    char d[10];
+    const char *t;
+
+    for (i = 0; i < FX_STAGES && k + 24 < n; i++) {
+        if (!(r->done >> i & 1))
+            continue;
+        if (k) {
+            s[k++] = ',';
+            s[k++] = ' ';
+        }
+        for (t = stage_text[i]; *t && k + 13 < n; t++)
+            s[k++] = *t;
+        s[k++] = ' ';
+        for (v = r->st_us[i], j = 0; !j || v; v /= 10)
+            d[j++] = (char)('0' + v % 10);
+        while (j && k + 1 < n)
+            s[k++] = d[--j];
+    }
+    if (!k) {
+        s[0] = '-';
+        k = 1;
+    }
+    s[k] = 0;
+}
+
 static void report(volatile fxr_rec_t *r)
 {
-    char a[48], b[48], c[48];
+    char a[48], b[120], c[48];
     u32 j = r->job, lv = r->why ? OMK_LOG_WARN : OMK_LOG_INFO, s;
     const char *why = r->why < W_COUNT ? why_text[r->why] : "?";
 
@@ -869,17 +918,21 @@ static void report(volatile fxr_rec_t *r)
                    "asked %s, planned %s%s%s (%u)", j, r->h, r->cpu, r->route == FX_ROUTE_PLAIN ? "plain" : "mask",
                    r->wait_us, r->wait_rc, r->desc[0], r->desc[1], r->desc[2], r->desc[3], r->desc[4], a, b,
                    r->why ? ": " : "", r->why == W_LEASE ? drv_fx_lease_why(r->detail) : why, r->detail);
+        if (r->why == W_LEASE)
+            log_printf(OMK_LOG_WARN, "fx: raw R job %u allocator: mode %u, the last allocation's %u, flags %x; free %u", j,
+                       r->alloc & 0xff, r->alloc >> 8 & 0xff, r->alloc >> 16 & 0xff, r->free0);
         for (s = 0; s < FX_STAGES; s++)
             if (r->left >> s & 1)
                 log_printf(OMK_LOG_WARN, "fx: raw R job %u: %s left out (why %u)", j, stage_text[s], r->why_s[s]);
-        if (r->lease || r->free0) {
-            stage_list(a, sizeof(a), r->done);
-            stage_list(c, sizeof(c), r->failed | r->skipped);
+        if (r->lease) {
+            /* two lines: the log cuts a line at 192 bytes ('~' at the end) */
             log_printf(OMK_LOG_INFO, "fx: raw R job %u lease %u bytes (%u blocks) at %08x, base %08x, free %u -> %u, "
-                       "take %u us; done %s, failed %s; copy %u us in %u requests, mark %u us, cells %u us; %s %08x -> %08x; "
-                       "%u us", j, r->bytes, r->blocks, r->lease, r->base, r->free0, r->free1, r->take_us, a, c,
-                       r->st_us[FX_MIX_STAGE], r->reqs, r->st_us[FX_MARK], r->st_us[FX_CELLS], r->swapped ? "swapped" : "not swapped",
-                       r->orig, r->swapped ? r->base : r->orig, r->total_us);
+                       "take %u us; %s %08x -> %08x; %u us", j, r->bytes, r->blocks, r->lease, r->base, r->free0, r->free1,
+                       r->take_us, r->swapped ? "swapped" : "not swapped", r->orig, r->swapped ? r->base : r->orig,
+                       r->total_us);
+            stage_list(c, sizeof(c), r->failed | r->skipped);
+            stage_times(b, sizeof(b), r);
+            log_printf(OMK_LOG_INFO, "fx: raw R job %u stages (us): %s in %u requests; failed %s", j, b, r->reqs, c);
         }
         if (r->done & FX_BIT(FX_CELLS))
             log_printf(OMK_LOG_INFO, "fx: raw R job %u cells: the last request's lane sums %08x %08x %08x %08x", j,
@@ -897,69 +950,45 @@ static void report(volatile fxr_rec_t *r)
                r->wait_us, r->wait_rc, r->lease, r->blocks, r->swapped ? "swapped" : "not swapped", r->orig,
                r->guards == 0x10000 ? "not read" : r->guards ? "OVERWRITTEN" : "whole", r->free2, r->give_us,
                r->held_us / 1000, r->total_us, r->why ? ": " : "", why);
-    if (r->dump)
-        log_printf((r->dump & 0xff) == 2 ? OMK_LOG_INFO : OMK_LOG_WARN, "fx: raw F job %u dump: state %u, %u ms, "
-                   "crc %08x%s (error %u)", j, r->dump & 15, r->dump_ms, r->dump_crc, r->dump & 0xf0 ? ", given up" : "",
-                   r->dump >> 8);
+    if (r->dump == 1)
+        log_printf(OMK_LOG_INFO, "fx: raw F job %u dump: %u bytes of bands copied in %u us, to the card when it is free", j,
+                   r->dump_bytes, r->dump_us);
+    else if (r->dump)
+        log_printf(OMK_LOG_WARN, "fx: raw F job %u dump: %s", j, r->dump == 2 ? "skipped (the last one not written yet)" :
+                   "failed (the window, or more than the block)");
 }
 
-/* The dump (core task): the copy, chunk by chunk through the window into the arena block, then to the card */
+/* The dump (core task, while the camera does not use the card): the block F filled, to OMKIT\FX\FX<job>.BIN, then the
+ * block is free again */
 static void dump_write(volatile fxr_t *f)
 {
     char path[OMK_PATH_MAX], name[16] = "FX000000.BIN";
-    u32 t0 = drv_ticks(), done_b = 0, n, w, i, crc = 0, job = f->d_job, err = 0;
-    u8 *buf = (u8 *)f->d_buf;
+    u32 t0 = drv_ticks(), n = FXR_DUMP_HEAD + f->d_head[FXR_H_BYTES], i, crc, job = f->d_head[FXR_H_JOB], err = 0, ms;
+    const u8 *buf = (const u8 *)f->d_buf;
     void *fp;
 
     f->d_state = 4;
     for (i = 7; i >= 2; i--, job /= 10)
         name[i] = (char)('0' + job % 10);
+    crc = crc32_update(0, buf, n);
     if (omk_dir("FX") || omk_path(path, "FX", name)) {
         err = 1;
-        goto out;
-    }
-    fp = drv_fopen(path, "wb");
-    if (!fp) {
+    } else if (!(fp = drv_fopen(path, "wb"))) {
         err = 2;
-        goto out;
-    }
-    for (i = 0; i < FXR_H_WORDS; i++)
-        ((u32 *)buf)[i] = f->d_head[i];
-    if (drv_fwrite(buf, 1, FXR_DUMP_HEAD, fp) != FXR_DUMP_HEAD)
-        err = 3;
-    while (!err && done_b < f->d_bytes) {
-        if (f->d_abort) {
-            err = 4;
-            break;
-        }
-        n = f->d_bytes - done_b < f->d_chunk ? f->d_bytes - done_b : f->d_chunk;
-        for (i = 0; !(w = win_map(f->d_bus + done_b, n)) && i < 50; i++)
-            drv_sleep(2);
-        if (!w) {
-            err = 5;
-            break;
-        }
-        for (i = 0; i < n / 4; i++)
-            ((u32 *)buf)[i] = ((const volatile u32 *)w)[i];
-        drv_fw_win_unmap(w);
-        crc = crc32_update(crc, buf, n);
+    } else {
         if (drv_fwrite(buf, 1, n, fp) != n)
-            err = 6;
-        done_b += n;
+            err = 3;
+        if (drv_fclose(fp) && !err)
+            err = 4;
     }
-    if (drv_fclose(fp) && !err)
-        err = 7;
-out:
-    f->d_crc = crc;
-    f->d_err = err;
-    f->d_ms = drv_ticks_since(t0) / 1000;
-    log_printf(err ? OMK_LOG_WARN : OMK_LOG_INFO, "fx: raw dump %s: %u of %u bytes in %u ms, crc %08x%s", name, done_b,
-               f->d_bytes, f->d_ms, crc, err ? " - failed" : "");
-    f->d_state = err ? 3 : 2;
+    ms = drv_ticks_since(t0) / 1000;
+    log_printf(err ? OMK_LOG_WARN : OMK_LOG_INFO, "fx: raw dump %s: %u bytes (%u segments) in %u ms, crc %08x%s", name, n,
+               f->d_head[FXR_H_NSEG], ms, crc, err ? " - failed" : "");
+    f->d_state = 0;
 }
 
 /* Core task: the dump F asks for, then the records to the log */
-void drv_fxr_service(u32 now)
+void drv_fxr_service(u32 now, int busy)
 {
     volatile fxr_t *f = fxr();
     volatile fxr_rec_t *r;
@@ -968,7 +997,7 @@ void drv_fxr_service(u32 now)
     (void)now;
     if (!f || !f->on)
         return;
-    if (f->d_state == 1)
+    if (f->d_state == 1 && !busy)
         dump_write(f);
     while (f->logged != f->jobs) {
         seq = f->logged;

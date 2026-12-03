@@ -86,11 +86,11 @@ void optics_dsp_setup(void);                /* after dsp_start: the probe of the
  * route with the phase (grain.c keeps the allocator's large layout for them) */
 #ifdef OMK_DEBUG
 void fxphase_setup(void);
-void fxphase_service(u32 now);
+void fxphase_service(u32 now, int busy);   /* busy: core's card writes wait (power_writes_wait) */
 int fxphase_plain(void);
 #else
 #define fxphase_setup() ((void)0)
-#define fxphase_service(now) ((void)0)
+#define fxphase_service(now, busy) ((void)0)
 #define fxphase_plain() 0
 #endif
 /* 1 - the optics layer is on and the stills of the look get a strength (the rows', or a test's): grain.c gives them the
