@@ -87,7 +87,7 @@ static void test_plans(void)
     CHECK(plan(FX_BIT(FX_BLOOM), ALL, 4096, &p) == 3 && p.st[0] == FX_CELLS && p.st[1] == FX_BLOOM &&
           p.st[2] == FX_MIX_STAGE && p.writer == FX_MIX_STAGE && p.effects == FX_BIT(FX_BLOOM) && !p.force);
     CHECK(plan(FX_BIT(FX_HALATION) | FX_BIT(FX_BLOOM), ALL, 4096, &p) == 4 && p.st[1] == FX_BLOOM && p.st[2] == FX_HALATION);
-    CHECK(p.scratch == 0 && p.m0 == 4 * plane && p.m == p.m0 + 4 * plane && p.copy == p.m + 4 * plane);
+    CHECK(p.scratch == 0 && p.m0 == 4 * plane && p.m == p.m0 + 4 * plane && p.copy == (p.m + 4 * plane + 4095) / 4096 * 4096);
     CHECK(p.scratch_bytes == 4 * plane && p.bytes == FX_LEAD + p.copy + p.copy_bytes + FX_GUARD && p.blocks == 880);
     /* the lens's kernel alone writes the copy itself; it reads the cells */
     CHECK(plan(FX_BIT(FX_LENSK), ALL, 4096, &p) == 2 && p.st[0] == FX_CELLS && p.st[1] == FX_LENSK && p.writer == FX_LENSK);
@@ -166,7 +166,7 @@ static void test_subsets(void)
             for (k = 0; k < n; k++)
                 CHECK(p.st[k] <= FX_MARK);
         /* the areas inside the lease, apart from each other */
-        CHECK(p.copy % 64 == 0 && p.m0 % 64 == 0 && p.m % 64 == 0 && p.scratch % 64 == 0);
+        CHECK((!p.copy_bytes || p.copy % 4096 == 0) && p.m0 % 64 == 0 && p.m % 64 == 0 && p.scratch % 64 == 0);
         CHECK(p.bytes <= p.blocks * FX_HEAP_BLOCK && p.blocks * FX_HEAP_BLOCK - p.bytes < FX_HEAP_BLOCK);
         CHECK(!p.scratch_bytes || p.scratch == 0);
         CHECK(!p.m0 || p.m0 >= p.scratch_bytes);

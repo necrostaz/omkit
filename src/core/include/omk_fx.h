@@ -291,6 +291,8 @@ layout:
         p->m = k;
         k += 4u * p->plane_bytes;
     }
+    if (p->copy_bytes)
+        k = (k + FX_ALIGN - 1u) & ~(FX_ALIGN - 1u);   /* the developments' input on a 4 KB boundary, as fx_base */
     p->copy = k;
     k += p->copy_bytes;
     p->bytes = FX_LEAD + k + FX_GUARD;
