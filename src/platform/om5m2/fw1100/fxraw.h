@@ -181,10 +181,14 @@ enum {
     FXR_H_SWAPPED, FXR_H_LEASE, FXR_H_BASE, FXR_H_X, FXR_H_Y, FXR_H_W, FXR_H_H, FXR_H_DESC, FXR_H_NSEG = 32,
     FXR_H_PROW, FXR_H_SEG,
     /* the layers' inputs, so the PC's model computes the same plan (omk_fxbh.h): the job's strengths (Bloom | Halation
-     * << 8), the shot (black, white, white balance R, B), the settings (fxbh_set: its 15 half-words, low first, in 8
-     * words each); the frame's black as the descriptor holds it (D+240..246: R | Gr << 16, Gb | B << 16, quarters of a
-     * code) and where the shot's black came from (FXR_BS_* | the check's FXR_BLACK_* << 8); 0 in a header without them */
-    FXR_H_LOOK = 90, FXR_H_SHOT, FXR_H_SETS = FXR_H_SHOT + 4, FXR_H_OB = FXR_H_SETS + 16, FXR_H_BSRC = FXR_H_OB + 2,
+     * << 8), the shot (the black's mean in codes, white, white balance R, B), the settings (fxbh_set: its 23
+     * half-words, low first, in FXR_SET_WORDS words each); the frame's black as the descriptor holds it (D+240..246: R |
+     * Gr << 16, Gb | B << 16, quarters of a code) and where the shot's black came from (FXR_BS_* | the check's
+     * FXR_BLACK_* << 8: from the frame - the layers took these 4, else 4 x the mean for every plane); 0 in a header
+     * without them */
+    FXR_SET_WORDS = 12,
+    FXR_H_LOOK = 90, FXR_H_SHOT, FXR_H_SETS = FXR_H_SHOT + 4, FXR_H_OB = FXR_H_SETS + 2 * FXR_SET_WORDS,
+    FXR_H_BSRC = FXR_H_OB + 2,
     FXR_H_WORDS = 128
 };
 

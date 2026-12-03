@@ -22,10 +22,13 @@
  *           input swapped. The strengths are the look's optics rows (0..5, W's snapshot of the job); a strength 0 -
  *           that layer does not run, both 0 - no phase at all. The stills of the look without grain take the plain
  *           route. Needs [optics] layer = off (the CPU's layer of the release would add them a second time).
- *           The layers' settings (omk_fxbh.h; the scale v1 by default): fx_bloom = thr, cap, margin, E, sigma, sigma2,
- *           tail (permille of the range, codes, px, permille), fx_bloom_gain = 5 gains (1/10000, strengths 1..5);
- *           fx_halation = thr, margin, E, sigma, R, G, B (permille), fx_halation_gain = 5 gains; fx_black (256; auto -
- *           the frame's own from the RAW's descriptor, 256 when not plausible), fx_white (4095); fx_mark = on - the
+ *           The layers' settings (omk_fxbh.h; the scale v2 by default): fx_bloom = thr, cap, margin, E, sigma1,
+ *           sigma2, w1, w2 (permille of the range, codes, px of the pyramid's levels 1 and 2, their weights in
+ *           permille), fx_bloom_sigma = 5 sigmas of level 0 (px, strengths 1..5), fx_bloom_gain = 5 gains (1/10000);
+ *           fx_halation = thr, margin, E, ring, depth, R, G, B (the ring's inner sigma and depth in permille of the
+ *           outer, the colour in permille), fx_halation_sigma = 5 outer sigmas, fx_halation_gain = 5 gains; fx_black
+ *           (256; auto - the frame's own per channel from the RAW's descriptor, 256 when not plausible), fx_white
+ *           (4095); fx_mark = on - the
  *           debug mark too (after the mix). Every job's step R logs the frame's black (`black R Gr Gb B`) whatever the
  *           mode: the probe of it against the ORF's BlackLevel2.
  * Not with [debug] fx_probe or mem_probe (the same crumb words; the probe's step and the phase's take the same place). */
@@ -65,9 +68,9 @@
 
 static u32 on, plain, effects;
 
-/* The layers' defaults: the scale v1 (omk_fxbh.h FXBH_*_V1: the stage F1's model on the PC, its sheets against 0.2.0) */
-static const fxbh_set bloom_v1 = FXBH_BLOOM_V1;
-static const fxbh_set halation_v1 = FXBH_HALATION_V1;
+/* The layers' defaults: the scale v2 (omk_fxbh.h FXBH_*_V2: the stage F1's model on the PC, its sheets against 0.2.0) */
+static const fxbh_set bloom_v2 = FXBH_BLOOM_V2;
+static const fxbh_set halation_v2 = FXBH_HALATION_V2;
 
 /* Up to n numbers of a key, comma separated, into v (the rest kept): the count read, -1 a bad one */
 static int list_u16(const char *key, u16 *v, u32 n)
@@ -98,24 +101,27 @@ static int list_u16(const char *key, u16 *v, u32 n)
 /* The layers' settings from their keys over the scale v1 */
 static int layer_keys(drv_fxr_cfg *c)
 {
-    u16 v[7];
+    fxbh_set *b = &c->bloom, *h = &c->halation;
+    u16 v[8];
     int n;
 
-    mem_copy(&c->bloom, &bloom_v1, sizeof(bloom_v1));
-    mem_copy(&c->halation, &halation_v1, sizeof(halation_v1));
-    v[0] = c->bloom.thr, v[1] = c->bloom.cap, v[2] = c->bloom.margin, v[3] = c->bloom.e, v[4] = c->bloom.sigma;
-    v[5] = c->bloom.sigma2, v[6] = c->bloom.tail;
-    if ((n = list_u16("fx_bloom", v, 7)) < 0)
+    mem_copy(b, &bloom_v2, sizeof(bloom_v2));
+    mem_copy(h, &halation_v2, sizeof(halation_v2));
+    v[0] = b->thr, v[1] = b->cap, v[2] = b->margin, v[3] = b->e, v[4] = b->sigma1, v[5] = b->sigma2, v[6] = b->w1;
+    v[7] = b->w2;
+    if (list_u16("fx_bloom", v, 8) < 0)
         return -1;
-    c->bloom.thr = v[0], c->bloom.cap = v[1], c->bloom.margin = v[2], c->bloom.e = v[3], c->bloom.sigma = v[4];
-    c->bloom.sigma2 = v[5], c->bloom.tail = v[6];
-    v[0] = c->halation.thr, v[1] = c->halation.margin, v[2] = c->halation.e, v[3] = c->halation.sigma;
-    v[4] = c->halation.col[0], v[5] = c->halation.col[1], v[6] = c->halation.col[2];
-    if ((n = list_u16("fx_halation", v, 7)) < 0)
+    b->thr = v[0], b->cap = v[1], b->margin = v[2], b->e = v[3], b->sigma1 = v[4], b->sigma2 = v[5], b->w1 = v[6];
+    b->w2 = v[7];
+    v[0] = h->thr, v[1] = h->margin, v[2] = h->e, v[3] = h->ring, v[4] = h->depth, v[5] = h->col[0], v[6] = h->col[1];
+    v[7] = h->col[2];
+    if (list_u16("fx_halation", v, 8) < 0)
         return -1;
-    c->halation.thr = v[0], c->halation.margin = v[1], c->halation.e = v[2], c->halation.sigma = v[3];
-    c->halation.col[0] = v[4], c->halation.col[1] = v[5], c->halation.col[2] = v[6];
-    if (list_u16("fx_bloom_gain", c->bloom.gain, 5) < 0 || list_u16("fx_halation_gain", c->halation.gain, 5) < 0)
+    h->thr = v[0], h->margin = v[1], h->e = v[2], h->ring = v[3], h->depth = v[4], h->col[0] = v[5], h->col[1] = v[6];
+    h->col[2] = v[7];
+    n = list_u16("fx_bloom_sigma", b->sigma, 5) | list_u16("fx_bloom_gain", b->gain, 5) |
+        list_u16("fx_halation_sigma", h->sigma, 5) | list_u16("fx_halation_gain", h->gain, 5);
+    if (n < 0)
         return -1;
     if (str_ieq(cfg_str("debug", "fx_black", "256"), "auto")) {
         c->black = DRV_FXR_BLACK_AUTO;      /* the frame's own (the RAW's descriptor), 256 when it is not plausible */
@@ -211,7 +217,7 @@ void fxphase_setup(void)
                 c.ready |= FX_BIT(FX_MIX_STAGE);
             if (!prog_load(&c.pg[FXR_P_L0 + FXBH_FXD], FXD_FILE, 136, 8, FXD_MAGIC, 1) &&
                 !prog_load(&c.pg[FXR_P_L0 + FXBH_FXG], FXG_FILE, 104, 8, FXG_MAGIC, 1) &&
-                !prog_load(&c.pg[FXR_P_L0 + FXBH_FXU], FXU_FILE, 112, 8, FXU_MAGIC, 1))
+                !prog_load(&c.pg[FXR_P_L0 + FXBH_FXU], FXU_FILE, 116, 8, FXU_MAGIC, 1))
                 c.ready |= FX_BIT(FX_BLOOM) | FX_BIT(FX_HALATION);
         }
         c.wait_ms = FXC_WAIT_MS;
@@ -262,14 +268,18 @@ void fxphase_setup(void)
                    "the plain route for the stills without grain; dump %u stills", (c.ready & (FX_BIT(FX_BLOOM) |
                    FX_BIT(FX_MIX_STAGE) | FX_BIT(FX_CELLS))) == (FX_BIT(FX_BLOOM) | FX_BIT(FX_MIX_STAGE) | FX_BIT(FX_CELLS))
                    ? "" : " - NO PROGRAM: nothing runs", c.dump);
-        log_printf(OMK_LOG_INFO, "fx: Bloom: threshold %u, ceiling %u, margin %u, E %u, sigma %u, tail %u with sigma %u; "
-                   "gains %u %u %u %u %u", c.bloom.thr, c.bloom.cap, c.bloom.margin, c.bloom.e, c.bloom.sigma, c.bloom.tail,
-                   c.bloom.sigma2, c.bloom.gain[0], c.bloom.gain[1], c.bloom.gain[2], c.bloom.gain[3], c.bloom.gain[4]);
-        log_printf(OMK_LOG_INFO, "fx: Halation: threshold %u, margin %u, E %u, sigma %u, colour %u/%u/%u; gains %u %u %u "
-                   "%u %u; black %u%s, white %u", c.halation.thr, c.halation.margin, c.halation.e, c.halation.sigma,
-                   c.halation.col[0], c.halation.col[1], c.halation.col[2], c.halation.gain[0], c.halation.gain[1],
-                   c.halation.gain[2], c.halation.gain[3], c.halation.gain[4], c.black == DRV_FXR_BLACK_AUTO ? 256u : c.black,
-                   c.black == DRV_FXR_BLACK_AUTO ? " (auto: the frame's own)" : "", c.white);
+        log_printf(OMK_LOG_INFO, "fx: Bloom: threshold %u, ceiling %u, margin %u, E %u, sigma %u %u %u %u %u, pyramid "
+                   "%u/%u with sigma %u/%u; gains %u %u %u %u %u", c.bloom.thr, c.bloom.cap, c.bloom.margin, c.bloom.e,
+                   c.bloom.sigma[0], c.bloom.sigma[1], c.bloom.sigma[2], c.bloom.sigma[3], c.bloom.sigma[4], c.bloom.w1,
+                   c.bloom.w2, c.bloom.sigma1, c.bloom.sigma2, c.bloom.gain[0], c.bloom.gain[1], c.bloom.gain[2],
+                   c.bloom.gain[3], c.bloom.gain[4]);
+        log_printf(OMK_LOG_INFO, "fx: Halation: threshold %u, margin %u, E %u, sigma %u %u %u %u %u, ring %u depth %u, "
+                   "colour %u/%u/%u; gains %u %u %u %u %u", c.halation.thr, c.halation.margin, c.halation.e,
+                   c.halation.sigma[0], c.halation.sigma[1], c.halation.sigma[2], c.halation.sigma[3], c.halation.sigma[4],
+                   c.halation.ring, c.halation.depth, c.halation.col[0], c.halation.col[1], c.halation.col[2],
+                   c.halation.gain[0], c.halation.gain[1], c.halation.gain[2], c.halation.gain[3], c.halation.gain[4]);
+        log_printf(OMK_LOG_INFO, "fx: black %u%s, white %u", c.black == DRV_FXR_BLACK_AUTO ? 256u : c.black,
+                   c.black == DRV_FXR_BLACK_AUTO ? " (auto: the frame's own per channel, if plausible)" : "", c.white);
         return;
     }
     if (mode == 1)

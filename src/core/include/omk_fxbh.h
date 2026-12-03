@@ -7,59 +7,77 @@
  * programs of the engine do it, each one request:
  *   FXD  the source and the 4x reduction: per plane p, s = min(sat(min(x, C'p) - T'p) + E min(sat(x - K'p), Xp), 65535)
  *        (T' the threshold, C' the source's ceiling, K' the knee, X the excess above it, all in the plane's own units,
- *        the white balance and 4 black included), then the mean of 4 x 4 cells scaled by 2^f -> the grid D (3 planes R,
- *        G, B: 244 rows of 384 cells, 328 x 243 with data). The same program reduces D to Bloom's tail grid T (61 rows of
- *        96 cells, 82 x 61 with data) with no threshold.
+ *        the white balance and the plane's black included), then the mean of 4 x 4 cells scaled by 2^f -> the grid D
+ *        (3 planes R, G, B: 244 rows of 384 cells, 328 x 243 with data). The same program reduces D to the grid T (64
+ *        rows of 96 cells, 82 x 61 with data, the rows 61..63 copies of 60) and T to the grid U (16 rows of 32 cells,
+ *        20 x 16 with data) with no threshold.
  *   FXG  the separable gaussian of 31 taps in place (weights w0..w15 Q15, w0 + 2 sum = 32768), `passes` times.
- *   FXU  the 4x bilinear enlargement, the gain g / 2^sh and the saturating addition to a target.
- * Bloom: FXD M -> D, FXD D -> T (the tail), FXG T, FXG D, FXU T -> D (D += up(T) w / (1 - w)), FXU D -> M (M = M_in +
- * up(D) gain (1 - w) / 2^f); with no tail FXD, FXG D, FXU. Halation (its source G alone): FXD, FXG D, FXU with a gain per
- * plane (the colour, the white balance taken off). A request's parameters are the words fxbh_reqs.w, laid out as the
- * programs read them (FXD 34 words, FXG 26, FXU 28).
+ *   FXU  the 4x bilinear enlargement, the gain g / 2^sh and the saturating addition to a target; a source of one vector
+ *        (U) too; with `ring` (d Q16) the source is first sat0(A - (B d) >> 16) of two planes (Halation's ring).
+ * Bloom - the sum of gaussians on the octaves of a pyramid, B = w0 G0(D) + w1 G1(T) + w2 G2(U), w0 = 1 - w1 - w2, from
+ * the bottom up: FXD M -> D, FXD D -> T, FXD T -> U, FXG U, FXG T, FXG D, FXU U -> T (T += up(U) w2 / w1), FXU T -> D
+ * (D += up(T) w1 / w0), FXU D -> M (M = M_in + up(D) gain w0 / 2^f): 9 requests; with w2 0 no U (6), with w1 0 no tail
+ * (3). The kernel's size of D grows with the strength (sigma[strength]). Halation - a ring, the difference of two
+ * gaussians of one source G: FXD (slot R the source of p01 alone, slot G the mean of p01 and p10), FXG R (the inner
+ * sigma, ring permille of the outer), FXG G (the outer sigma), FXU D -> M with the ring max(0, G - d R) and a gain per
+ * plane (the colour, the white balance taken off, divided by 1 - d: the gain is the whole ring's): 4 requests, with depth
+ * 0 no ring (3). A request's parameters are the words fxbh_reqs.w, laid out as the programs read them (FXD 34 words, FXG
+ * 26, FXU 29).
  *
  * Addresses are the engine's (bus addresses): m_in and m_out row 0 of the plane p00 of M (the others follow at
- * FXBH_M_STRIDE; m_out may be m_in - in place), scratch the stage's working memory (fxbh_scratch_bytes: D, then T), all
- * 64-aligned.
+ * FXBH_M_STRIDE; m_out may be m_in - in place), scratch the stage's working memory (fxbh_scratch_bytes: D, then T, then
+ * U), all 64-aligned.
  *
- * The integer formulas (rounding: half up unless said; range = white - black; wb_p the plane's white balance Q7 - R, 128,
- * 128, B):
- *   T = (thr range + 500) / 1000; T'p = 4 black + ceil(512 T / wb_p)
- *   C'p = 4 black + round(64 cap range / (125 wb_p))  (cap 0: 65535 - no ceiling)
- *   K'p = 4 black + round(512 (range - margin) / wb_p); Xp = round(512 margin / wb_p); T', C', K' at most 65535
- *   s_max = the largest source at M <= 4 white; f = the largest 0..3 with s_max 2^f <= 65535 (the tail's f: of
- *   min(s_max 2^f, 65535)); the reduction's Q and shift by f
- *   the gaussian of sigma px on a grid of k px a cell (D 16, T 64): passes n = ceil(sigma^2 / (36 k^2)) (at most 4),
- *   the pass's sigma^2 = sigma^2 / (n k^2) (at least 0.4 cell); the weights fxbh_gauss
- *   gains: g = round(num 2^sh / (den 2^f)) at the largest sh <= 15 with every g <= 32767 - Bloom num/den = gain (1000 -
- *   tail) / 10^7, the tail tail / (1000 - tail) at the tail's f; Halation gain col_c / (78125 wb_c) (= gain/10^4 col/10^3
- *   128/wb) */
+ * The integer formulas (rounding: half up unless said; bq_p the plane's black in quarter codes - a cell of M's black;
+ * r4_p = 4 white - bq_p the plane's range in quarter codes; wb_p the plane's white balance Q7 - R, 128, 128, B):
+ *   T4_p = (thr r4_p + 500) / 1000; T'p = bq_p + ceil(128 T4_p / wb_p)
+ *   C'p = bq_p + round(16 cap r4_p / (125 wb_p))  (cap 0: 65535 - no ceiling)
+ *   K'p = bq_p + round(128 (r4_p - 4 margin) / wb_p); Xp = round(512 margin / wb_p); T', C', K' at most 65535
+ *   s_max = the largest source at M <= 4 white; scale(v) = the largest 0..3 with v 2^f <= 65535; the scales leave room
+ *   for the levels' sums: f = scale(ceil(s_max 1000 / w0)), D_max = min(s_max 2^f, 65535), the tail's f_t =
+ *   scale(ceil(D_max (w1 + w2) / w1)), U's f_u = scale(D_max 2^f_t); the reduction's Q and shift by its f
+ *   the gaussian of sigma px on a grid of k px a cell (D 16, T 64, U 256): passes n = ceil(sigma^2 / (36 k^2)) (at most
+ *   4), the pass's sigma^2 = sigma^2 / (n k^2) (at least 0.4 cell); the weights fxbh_gauss
+ *   gains: g = round(num 2^sh / (den 2^f)) at the largest sh <= 15 with every g <= 32767 - U -> T w2 / w1 (f_u), T -> D
+ *   w1 / w0 (f_t), D -> M gain w0 / 10^7 (f); Halation gain_eff col_c / (78125 wb_c) (= gain_eff/10^4 col/10^3 128/wb),
+ *   gain_eff = round(gain 1000 / (1000 - depth)); the ring's d = round(depth 65536 / 1000), its inner sigma round(ring
+ *   sigma / 1000) */
 #ifndef OMK_FXBH_H
 #define OMK_FXBH_H
 
 #include "omk_types.h"
 
-/* A layer's settings, integers (core takes them from the INI) */
+/* A layer's settings, integers (core takes them from the INI): one type for both layers, 23 half-words; a layer does not
+ * read the other's fields */
 typedef struct {
     u16 thr, cap;                           /* permille of the range white - black, balanced light (cap 0: no ceiling) */
     u16 margin, e;                          /* the knee: range - margin (codes); the emission above it, 0..15 */
-    u16 sigma, sigma2;                      /* the kernel's sigma, px of the frame (sigma2: Bloom's tail) */
-    u16 tail;                               /* Bloom: the tail's share, permille (0: none) */
+    u16 sigma[5];                           /* per strength 1..5, px of the frame: Bloom's level 0 (D), Halation's outer */
+    u16 sigma1, sigma2;                     /* Bloom: the levels 1 (T) and 2 (U), px */
+    u16 w1, w2;                             /* Bloom: the levels' weights, permille (w0 = 1000 - w1 - w2; w1 0: no tail,
+                                               w2 0: no level 2) */
+    u16 ring, depth;                        /* Halation: the inner sigma, permille of the outer; the ring's depth,
+                                               permille (0: no ring, one gaussian) */
     u16 col[3];                             /* Halation: R, G, B, permille, in balanced linear light */
     u16 gain[5];                            /* the strength's gain for strengths 1..5, in 1/10000 */
 } fxbh_set;
 
-/* The still: black and white of the RAW, the white balance's R and B gains, Q7 (128 = 1), as the RAW's descriptor holds
- * them */
+/* The still: the black of the planes p00 (R), p01 (Gr), p10 (Gb), p11 (B) in quarter codes of the RAW (the RAW's
+ * descriptor's half-words at +240..246 as they are; 4 x the black in codes - the black of a cell of M), the white in
+ * codes, the white balance's R and B gains, Q7 (128 = 1), as the RAW's descriptor holds them */
 typedef struct {
-    u32 black, white, wb_r, wb_b;
+    u32 black_q[4];
+    u32 white, wb_r, wb_b;
 } fxbh_shot;
 
-/* The defaults (the scale of strengths v1): Bloom and Halation */
-#define FXBH_BLOOM_V1 {120, 350, 256, 4, 120, 600, 750, {0, 0, 0}, {1600, 2300, 3300, 4400, 5800}}
-#define FXBH_HALATION_V1 {600, 0, 256, 8, 45, 0, 0, {1000, 600, 350}, {190, 540, 970, 2000, 3400}}
+/* The defaults (the scale of strengths v2, the shapes v2): Bloom and Halation */
+#define FXBH_BLOOM_V2 \
+    {120, 350, 256, 4, {80, 110, 140, 165, 192}, 500, 1200, 400, 300, 0, 0, {0, 0, 0}, {1723, 2568, 3600, 4569, 5800}}
+#define FXBH_HALATION_V2 \
+    {600, 0, 256, 8, {40, 45, 52, 60, 70}, 0, 0, 0, 0, 500, 700, {1000, 600, 350}, {83, 220, 376, 727, 1000}}
 
 enum { FXBH_FXD, FXBH_FXG, FXBH_FXU };      /* programs */
-#define FXBH_REQS 6
+#define FXBH_REQS 9
 #define FXBH_WORDS 34                       /* the most words of a request (FXD) */
 typedef struct {
     u32 n;                                  /* requests, in order */
@@ -72,23 +90,25 @@ typedef struct {
 enum {
     FXBH_OK = 0,
     FXBH_E_STRENGTH = -1,                   /* strength not 1..5 */
-    FXBH_E_SHOT = -2,                       /* black >= white, white > 16383, a white balance not 64..2047 (Q7) */
+    FXBH_E_SHOT = -2,                       /* a black >= 4 white, white > 16383, a white balance not 64..2047 (Q7) */
     FXBH_E_LEVEL = -3,                      /* thr or cap above 1000 */
-    FXBH_E_KNEE = -4,                       /* margin >= range, E > 15, X > 65535 or E X > 65535 */
-    FXBH_E_SIGMA = -5,                      /* a pass's sigma below 0.4 cell, or more than 4 passes (D: 7..192 px, T: 26..768) */
-    FXBH_E_TAIL = -6,                       /* tail above 950 permille */
+    FXBH_E_KNEE = -4,                       /* 4 margin >= a plane's r4, E > 15, X > 65535 or E X > 65535 */
+    FXBH_E_SIGMA = -5,                      /* a pass's sigma below 0.4 cell, or more than 4 passes (D: 7..192 px, T:
+                                               26..768, U: 103..3072) */
+    FXBH_E_TAIL = -6,                       /* Bloom: w1 + w2 above 950 permille, or w2 with no w1 */
     FXBH_E_GAIN = -7,                       /* gain above 20000, a colour above 2000, a gain not in 15 bits even at sh 0 */
-    FXBH_E_ADDR = -8                        /* an address not 64-aligned, the scratch over M, past 4 GB */
+    FXBH_E_ADDR = -8,                       /* an address not 64-aligned, the scratch over M, past 4 GB */
+    FXBH_E_RING = -9                        /* Halation: depth above 950 permille, ring above 1000 */
 };
 
 static inline const char *fxbh_why(int code)
 {
-    static const char *const why[] = {"ok", "strength", "shot", "level", "knee", "sigma", "tail", "gain", "addr"};
+    static const char *const why[] = {"ok", "strength", "shot", "level", "knee", "sigma", "tail", "gain", "addr", "ring"};
 
-    return code <= 0 && code >= FXBH_E_ADDR ? why[-code] : "?";
+    return code <= 0 && code >= FXBH_E_RING ? why[-code] : "?";
 }
 
-/* The layout: M (the cells' program's) and the grids D and T in the scratch */
+/* The layout: M (the cells' program's) and the grids D, T and U in the scratch */
 #define FXBH_M_ROWS 972u
 #define FXBH_M_VEC 41u                      /* vectors of 32 cells in a row of M */
 #define FXBH_M_PITCH 2624u
@@ -98,18 +118,26 @@ static inline const char *fxbh_why(int code)
 #define FXBH_D_PITCH 768u
 #define FXBH_D_STRIDE 187392u               /* (243 + 1) x 768, 64-aligned */
 #define FXBH_D_LAST 8u                      /* D's cells in its last vector of 11 (328 = 10 x 32 + 8) */
-#define FXBH_T_H 61u
+#define FXBH_T_H 61u                        /* T: rows with data (bands of 4 rows of D) */
+#define FXBH_T_ROWS 64u                     /* T's rows: 4 U_H, the rows 61..63 copies of 60 (U's last band) */
 #define FXBH_T_VEC 3u
 #define FXBH_T_PITCH 192u
-#define FXBH_T_STRIDE 11712u                /* 61 x 192, 64-aligned */
+#define FXBH_T_STRIDE 12288u                /* 64 x 192 */
 #define FXBH_T_LAST 18u                     /* 82 = 2 x 32 + 18 */
-#define FXBH_SCRATCH (3u * FXBH_D_STRIDE + 3u * FXBH_T_STRIDE)
+#define FXBH_U_H 16u                        /* U: rows (the last of T's rows 60..63) */
+#define FXBH_U_VEC 1u
+#define FXBH_U_PITCH 64u
+#define FXBH_U_STRIDE 1024u                 /* 16 x 64 */
+#define FXBH_U_LAST 20u                     /* U's cells with data: 82 / 4 whole cells (the cell 20 half out: a copy of 19) */
+#define FXBH_SCRATCH (3u * FXBH_D_STRIDE + 3u * FXBH_T_STRIDE + 3u * FXBH_U_STRIDE)
 
 /* Limits */
 #define FXBH_WHITE_MAX 16383u               /* 4 white in 16 bits (a cell of M sums 4 pixels) */
 #define FXBH_WB_MIN 64u
 #define FXBH_WB_MAX 2047u
-#define FXBH_TAIL_MAX 950u                  /* w / (1 - w) at most 19 */
+#define FXBH_TAIL_MAX 950u                  /* w1 + w2: w0 at least 50 (w1 / w0 at most 19) */
+#define FXBH_DEPTH_MAX 950u                 /* 1 / (1 - d) at most 20 */
+#define FXBH_RING_MAX 1000u
 #define FXBH_GAIN_MAX 20000u
 #define FXBH_COL_MAX 2000u
 #define FXBH_PASSES_MAX 4u
@@ -256,28 +284,40 @@ typedef struct {
 
 static inline int fxbh_source(const fxbh_set *s, const fxbh_shot *shot, u32 halation, fxbh_src *c)
 {
-    u32 b4 = 4u * shot->black, rng = shot->white - shot->black, wb[4], t, p, xmax = 0, m = 4u * shot->white;
+    u32 r4[4], wb[4], t, p, xmax = 0, m = 4u * shot->white;
 
-    if (s->thr > 1000u || s->cap > 1000u)
-        return FXBH_E_LEVEL;
-    if (s->margin >= rng || s->e > 15u)
-        return FXBH_E_KNEE;
     wb[0] = shot->wb_r;
     wb[1] = wb[2] = 128u;
     wb[3] = shot->wb_b;
-    t = (s->thr * rng + 500u) / 1000u;
+    for (p = 0; p < 4; p++)
+        r4[p] = m - shot->black_q[p];                          /* the plane's range in quarter codes */
+    if (s->thr > 1000u || s->cap > 1000u)
+        return FXBH_E_LEVEL;
+    if (s->e > 15u)
+        return FXBH_E_KNEE;
+    for (p = 0; p < 4; p++)
+        if (4u * s->margin >= r4[p])
+            return FXBH_E_KNEE;
     for (p = 0; p < 4; p++) {
-        c->tp[p] = fxbh_min(b4 + (512u * t + wb[p] - 1u) / wb[p], 0xffffu);
-        c->cp[p] = s->cap ? fxbh_min(b4 + fxbh_rdiv(64u * s->cap * rng, 125u * wb[p]), 0xffffu) : 0xffffu;
-        c->kp[p] = fxbh_min(b4 + fxbh_rdiv(512u * (rng - s->margin), wb[p]), 0xffffu);
+        u32 b = shot->black_q[p];
+
+        t = (s->thr * r4[p] + 500u) / 1000u;
+        c->tp[p] = fxbh_min(b + (128u * t + wb[p] - 1u) / wb[p], 0xffffu);
+        c->cp[p] = s->cap ? fxbh_min(b + fxbh_rdiv(16u * s->cap * r4[p], 125u * wb[p]), 0xffffu) : 0xffffu;
+        c->kp[p] = fxbh_min(b + fxbh_rdiv(128u * (r4[p] - 4u * s->margin), wb[p]), 0xffffu);
         c->xp[p] = fxbh_rdiv(512u * s->margin, wb[p]);
         if (c->xp[p] > xmax)
             xmax = c->xp[p];
     }
     if (xmax > 0xffffu || s->e * xmax > 0xffffu)
         return FXBH_E_KNEE;
-    if (halation)
-        c->tp[0] = c->tp[3] = 0xffffu;                         /* Halation's source is G alone: R and B give 0 */
+    if (halation) {                                            /* slot R: the source of p01 (in0 = p01), B gives 0 */
+        c->tp[0] = c->tp[1];
+        c->cp[0] = c->cp[1];
+        c->kp[0] = c->kp[1];
+        c->xp[0] = c->xp[1];
+        c->tp[3] = 0xffffu;
+    }
     c->e = s->e;
     c->s_max = 0;
     for (p = 0; p < 4; p++) {
@@ -296,7 +336,7 @@ static inline int fxbh_source(const fxbh_set *s, const fxbh_shot *shot, u32 hala
 
 static inline u32 *fxbh_next(fxbh_reqs *out, u32 prog)
 {
-    static const u8 words[3] = {34, 26, 28};
+    static const u8 words[3] = {34, 26, 29};
     u32 n = out->n++;
 
     out->prog[n] = (u8)prog;
@@ -351,10 +391,12 @@ static inline void fxbh_fxg(fxbh_reqs *out, const u32 *planes, u32 cnt, u32 pitc
         w[10 + i] = wt[i];
 }
 
-/* FXU: the target planes (in and out, row 0), the sources, the gains and shift; the source's pitch, rows, vectors and
- * cells of the last; the target's vectors and pitch. The whole source in one request */
+/* FXU: the target planes (in and out, row 0), the sources, the gains and shift; the source's pitch, rows, vectors (1, or
+ * 3..11) and cells of the last; the target's vectors and pitch; the ring's d Q16 (0: none) and the second source's offset
+ * from the first (bytes, modulo 2^32). The whole source in one request */
 static inline void fxbh_fxu(fxbh_reqs *out, const u32 *tin, const u32 *tout, const u32 *src, u32 cnt, const u32 *g,
-                            u32 sh, u32 src_pitch, u32 src_rows, u32 src_vec, u32 src_last, u32 tgt_vec, u32 tgt_pitch)
+                            u32 sh, u32 src_pitch, u32 src_rows, u32 src_vec, u32 src_last, u32 tgt_vec, u32 tgt_pitch,
+                            u32 ring, u32 ring_off)
 {
     u32 *w = fxbh_next(out, FXBH_FXU), p;
 
@@ -369,13 +411,14 @@ static inline void fxbh_fxu(fxbh_reqs *out, const u32 *tin, const u32 *tout, con
     w[8] = tgt_pitch;
     w[9] = 0;
     w[10] = ~(1u << (src_last - 1u));
-    w[11] = 0;
+    w[11] = ring;
     for (p = 0; p < 4; p++) {
         w[12 + 4 * p] = p < cnt ? tin[p] : 0u;
         w[13 + 4 * p] = p < cnt ? tout[p] : 0u;
         w[14 + 4 * p] = p < cnt ? src[p] : 0u;
         w[15 + 4 * p] = p < cnt ? g[p] : 0u;
     }
+    w[28] = ring_off;
 }
 
 static inline int fxbh_addr_ok(u32 m_in, u32 m_out, u32 scratch)
@@ -397,8 +440,9 @@ static inline int fxbh_stage(const fxbh_set *s, u32 halation, u32 strength, cons
                              u32 scratch, fxbh_reqs *out)
 {
     fxbh_src c;
-    u32 gain, tail, f, f_tail = 0, i, rc, mi[4], mo[4], d[4], t[3], src[4];
-    u32 n_t = 0, w_t[FXBH_RMAX + 1], g_t[3], sh_t = 0, n_d, w_d[FXBH_RMAX + 1], g[4], sh, num[4], den[4];
+    u32 gain, sigma, w0, w1, w2, f, f_t = 0, f_u = 0, d_max, i, rc, mi[4], mo[4], d[3], t[3], u[3], in[4], src[4];
+    u32 n_u = 0, w_u[FXBH_RMAX + 1], g_u[3], sh_u = 0, n_t = 0, w_t[FXBH_RMAX + 1], g_t[3], sh_t = 0;
+    u32 n_r = 0, w_r[FXBH_RMAX + 1], n_d, w_d[FXBH_RMAX + 1], g[4], sh, num[4], den[4], ring = 0;
     int e;
 
     for (out->n = 0, i = 0; i < FXBH_REQS; i++) {
@@ -409,41 +453,69 @@ static inline int fxbh_stage(const fxbh_set *s, u32 halation, u32 strength, cons
     }
     if (strength < 1u || strength > 5u)
         return FXBH_E_STRENGTH;
-    if (shot->black >= shot->white || shot->white > FXBH_WHITE_MAX || shot->wb_r < FXBH_WB_MIN ||
-        shot->wb_r > FXBH_WB_MAX || shot->wb_b < FXBH_WB_MIN || shot->wb_b > FXBH_WB_MAX)
+    if (shot->white > FXBH_WHITE_MAX || shot->wb_r < FXBH_WB_MIN || shot->wb_r > FXBH_WB_MAX ||
+        shot->wb_b < FXBH_WB_MIN || shot->wb_b > FXBH_WB_MAX)
         return FXBH_E_SHOT;
+    for (i = 0; i < 4; i++)
+        if (shot->black_q[i] >= 4u * shot->white)
+            return FXBH_E_SHOT;
     gain = s->gain[strength - 1u];
+    sigma = s->sigma[strength - 1u];
     if (gain > FXBH_GAIN_MAX || s->col[0] > FXBH_COL_MAX || s->col[1] > FXBH_COL_MAX || s->col[2] > FXBH_COL_MAX)
         return FXBH_E_GAIN;
-    tail = halation ? 0u : s->tail;
-    if (tail > FXBH_TAIL_MAX)
-        return FXBH_E_TAIL;
+    if (halation) {
+        w1 = w2 = 0;
+        if (s->depth > FXBH_DEPTH_MAX || s->ring > FXBH_RING_MAX)
+            return FXBH_E_RING;
+    } else {
+        w1 = s->w1;
+        w2 = s->w2;
+        if (w1 + w2 > FXBH_TAIL_MAX || (w2 && !w1))
+            return FXBH_E_TAIL;
+    }
+    w0 = 1000u - w1 - w2;
     if ((e = fxbh_source(s, shot, halation, &c)) != FXBH_OK)
         return e;
-    f = fxbh_scale(c.s_max);
-    if (tail) {
-        f_tail = fxbh_scale(fxbh_min(c.s_max << f, 0xffffu));
-        if ((e = fxbh_gauss(s->sigma2, 64u, &n_t, w_t)) != FXBH_OK)
+    f = fxbh_scale(fxbh_min((c.s_max * 1000u + w0 - 1u) / w0, 0xffffu));   /* room for the levels' sum: D / w0 */
+    if (w1) {
+        d_max = fxbh_min(c.s_max << f, 0xffffu);
+        f_t = fxbh_scale(fxbh_min((d_max * (w1 + w2) + w1 - 1u) / w1, 0xffffu));
+        if (w2) {
+            f_u = fxbh_scale(fxbh_min(d_max << f_t, 0xffffu));
+            if ((e = fxbh_gauss(s->sigma2, 256u, &n_u, w_u)) != FXBH_OK)
+                return e;
+            num[0] = w2;
+            den[0] = w1;
+            if ((e = fxbh_gains(num, den, 1u, f_u, g_u, &sh_u)) != FXBH_OK)
+                return e;
+            g_u[1] = g_u[2] = g_u[0];
+        }
+        if ((e = fxbh_gauss(s->sigma1, 64u, &n_t, w_t)) != FXBH_OK)
             return e;
-        num[0] = tail;
-        den[0] = 1000u - tail;
-        if ((e = fxbh_gains(num, den, 1u, f_tail, g_t, &sh_t)) != FXBH_OK)
+        num[0] = w1;
+        den[0] = w0;
+        if ((e = fxbh_gains(num, den, 1u, f_t, g_t, &sh_t)) != FXBH_OK)
             return e;
         g_t[1] = g_t[2] = g_t[0];
     }
-    if ((e = fxbh_gauss(s->sigma, 16u, &n_d, w_d)) != FXBH_OK)
+    if (halation && s->depth &&
+        (e = fxbh_gauss((s->ring * sigma + 500u) / 1000u, 16u, &n_r, w_r)) != FXBH_OK)
+        return e;
+    if ((e = fxbh_gauss(sigma, 16u, &n_d, w_d)) != FXBH_OK)
         return e;
     if (halation) {
         static const u8 ch[4] = {0, 1, 1, 2};
+        u32 geff = fxbh_rdiv(gain * 1000u, 1000u - s->depth);  /* the whole ring's gain: its energy is 1 - d */
 
         for (i = 0; i < 4; i++) {
-            num[i] = gain * s->col[ch[i]];
+            num[i] = geff * s->col[ch[i]];
             den[i] = 78125u * (i == 0 ? shot->wb_r : i == 3 ? shot->wb_b : 128u);   /* 10^7 / 128 */
         }
         if ((e = fxbh_gains(num, den, 4u, f, g, &sh)) != FXBH_OK)
             return e;
+        ring = (s->depth * 65536u + 500u) / 1000u;
     } else {
-        num[0] = gain * (1000u - tail);
+        num[0] = gain * w0;
         den[0] = 10000000u;
         if ((e = fxbh_gains(num, den, 1u, f, g, &sh)) != FXBH_OK)
             return e;
@@ -459,43 +531,59 @@ static inline int fxbh_stage(const fxbh_set *s, u32 halation, u32 strength, cons
     for (i = 0; i < 3; i++) {
         d[i] = scratch + i * FXBH_D_STRIDE;
         t[i] = scratch + 3u * FXBH_D_STRIDE + i * FXBH_T_STRIDE;
+        u[i] = scratch + 3u * FXBH_D_STRIDE + 3u * FXBH_T_STRIDE + i * FXBH_U_STRIDE;
     }
-    fxbh_fxd(out, mi, FXBH_M_PITCH, FXBH_D_H, FXBH_M_VEC, FXBH_D_VEC, d[0], FXBH_D_STRIDE, FXBH_D_PITCH, FXBH_D_H + 1u,
+    in[0] = halation ? mi[1] : mi[0];                          /* Halation: slot R the source of p01 */
+    in[1] = mi[1];
+    in[2] = mi[2];
+    in[3] = mi[3];
+    fxbh_fxd(out, in, FXBH_M_PITCH, FXBH_D_H, FXBH_M_VEC, FXBH_D_VEC, d[0], FXBH_D_STRIDE, FXBH_D_PITCH, FXBH_D_H + 1u,
              &c, f);
     if (halation) {
+        if (s->depth)
+            fxbh_fxg(out, &d[0], 1u, FXBH_D_PITCH, FXBH_D_H, FXBH_D_VEC - 1u, FXBH_D_LAST, n_r, w_r);
         fxbh_fxg(out, &d[1], 1u, FXBH_D_PITCH, FXBH_D_H, FXBH_D_VEC - 1u, FXBH_D_LAST, n_d, w_d);
         src[0] = src[1] = src[2] = src[3] = d[1];
     } else {
-        if (tail) {
-            src[0] = d[0];
-            src[1] = src[2] = d[1];
-            src[3] = d[2];
-            fxbh_fxd(out, src, FXBH_D_PITCH, FXBH_T_H, FXBH_D_VEC, FXBH_T_VEC, t[0], FXBH_T_STRIDE, FXBH_T_PITCH,
-                     FXBH_T_H, 0, f_tail);
-            fxbh_fxg(out, t, 3u, FXBH_T_PITCH, FXBH_T_H, FXBH_T_VEC, FXBH_T_LAST, n_t, w_t);
-        }
-        fxbh_fxg(out, d, 3u, FXBH_D_PITCH, FXBH_D_H, FXBH_D_VEC - 1u, FXBH_D_LAST, n_d, w_d);
-        if (tail)
-            fxbh_fxu(out, d, d, t, 3u, g_t, sh_t, FXBH_T_PITCH, FXBH_T_H, FXBH_T_VEC, FXBH_T_LAST, FXBH_D_VEC - 1u,
-                     FXBH_D_PITCH);
         src[0] = d[0];
         src[1] = src[2] = d[1];
         src[3] = d[2];
+        if (w1)
+            fxbh_fxd(out, src, FXBH_D_PITCH, FXBH_T_H, FXBH_D_VEC, FXBH_T_VEC, t[0], FXBH_T_STRIDE, FXBH_T_PITCH,
+                     FXBH_T_ROWS, 0, f_t);
+        if (w2) {
+            in[0] = t[0];
+            in[1] = in[2] = t[1];
+            in[3] = t[2];
+            fxbh_fxd(out, in, FXBH_T_PITCH, FXBH_U_H, FXBH_T_VEC, FXBH_U_VEC, u[0], FXBH_U_STRIDE, FXBH_U_PITCH,
+                     FXBH_U_H, 0, f_u);
+            fxbh_fxg(out, u, 3u, FXBH_U_PITCH, FXBH_U_H, FXBH_U_VEC, FXBH_U_LAST, n_u, w_u);
+        }
+        if (w1)
+            fxbh_fxg(out, t, 3u, FXBH_T_PITCH, FXBH_T_H, FXBH_T_VEC, FXBH_T_LAST, n_t, w_t);
+        fxbh_fxg(out, d, 3u, FXBH_D_PITCH, FXBH_D_H, FXBH_D_VEC - 1u, FXBH_D_LAST, n_d, w_d);
+        if (w2)
+            fxbh_fxu(out, t, t, u, 3u, g_u, sh_u, FXBH_U_PITCH, FXBH_U_H, FXBH_U_VEC, FXBH_U_LAST, FXBH_T_VEC,
+                     FXBH_T_PITCH, 0, 0);
+        if (w1)
+            fxbh_fxu(out, d, d, t, 3u, g_t, sh_t, FXBH_T_PITCH, FXBH_T_H, FXBH_T_VEC, FXBH_T_LAST, FXBH_D_VEC - 1u,
+                     FXBH_D_PITCH, 0, 0);
     }
     fxbh_fxu(out, mi, mo, src, 4u, g, sh, FXBH_D_PITCH, FXBH_D_H, FXBH_D_VEC - 1u, FXBH_D_LAST, FXBH_M_VEC,
-             FXBH_M_PITCH);
+             FXBH_M_PITCH, ring, ring ? d[0] - d[1] : 0u);
     return FXBH_OK;
 }
 
-/* Bloom's requests: 6 (FXD, FXD of the tail, FXG T, FXG D, FXU of the tail, FXU), 3 with no tail. 0, or FXBH_E_* (no
- * request) */
+/* Bloom's requests: 9 (FXD M -> D, D -> T, T -> U, FXG U, T, D, FXU U -> T, T -> D, D -> M), 6 with w2 0, 3 with w1 0.
+ * 0, or FXBH_E_* (no request) */
 static inline int fxbh_bloom(const fxbh_set *s, u32 strength, const fxbh_shot *shot, u32 m_in, u32 m_out, u32 scratch,
                              fxbh_reqs *out)
 {
     return fxbh_stage(s, 0u, strength, shot, m_in, m_out, scratch, out);
 }
 
-/* Halation's requests: 3 (FXD, FXG D, FXU); its source G alone, the gain per plane */
+/* Halation's requests: 4 (FXD, FXG R - the inner sigma, FXG G - the outer, FXU with the ring), 3 with depth 0; the gain
+ * per plane */
 static inline int fxbh_halation(const fxbh_set *s, u32 strength, const fxbh_shot *shot, u32 m_in, u32 m_out,
                                 u32 scratch, fxbh_reqs *out)
 {

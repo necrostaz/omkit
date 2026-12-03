@@ -171,7 +171,8 @@ static void test_guard_head(void)
           hd[FXR_H_PITCH] == 8384 && hd[FXR_H_ROWS] == 3912 && hd[FXR_H_JOB] == 7 && hd[FXR_H_BASE] == 0xd9641000u &&
           hd[FXR_H_DESC] == 0xb0000000u && hd[FXR_H_DESC + 2] == 0x14780107u && hd[FXR_H_X] == 12 &&
           hd[FXR_H_PROW] == 2624 && FXR_H_DESC + 16 == FXR_H_NSEG && FXR_H_SEG + 2 * FXR_SEGS <= FXR_H_LOOK &&
-          FXR_H_SETS + 16 <= FXR_H_WORDS && sizeof(fxbh_set) == 30 &&
+          FXR_H_BSRC < FXR_H_WORDS && FXR_H_SEG + 2 * FXR_SEGS <= FXR_H_LOOK && sizeof(fxbh_set) == 46 &&
+          sizeof(fxbh_set) <= 4 * FXR_SET_WORDS &&
           FXR_H_WORDS * 4 == FXR_DUMP_HEAD, "dump: the header");
 }
 

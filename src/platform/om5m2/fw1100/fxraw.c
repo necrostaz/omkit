@@ -112,6 +112,7 @@ typedef struct {
     u32 ob[2];                              /* R: the frame's black, D+240..246 (R | Gr << 16, Gb | B << 16, quarters) */
     u32 obc[2];                             /* R: its copy D+256..262 (made before the firmware's correction) */
     u32 black, bsrc;                        /* R: the black the layers take; FXR_BS_* | the check's FXR_BLACK_* << 8 */
+    u32 bq[4];                              /* R: the layers' black per plane (R, Gr, Gb, B), quarters of a code */
 } fxr_rec_t;
 
 typedef struct {
@@ -263,7 +264,7 @@ static u32 snap_of(volatile fxr_t *f, const u8 *h)
  * Every R that gets here records it: the probe against the ORF's BlackLevel2 (= D+240..246 >> 2) */
 static void black_take(volatile fxr_t *f, volatile fxr_rec_t *r, const u8 *h)
 {
-    u32 q[4], c[4], src, why, set = f->black == DRV_FXR_BLACK_AUTO ? FXR_BLACK_DEF : f->black;
+    u32 q[4], c[4], src, why, i, set = f->black == DRV_FXR_BLACK_AUTO ? FXR_BLACK_DEF : f->black;
 
     fxr_black_read(h + H_RAW, q);
     fxr_black_read(h + H_RAW + (FXR_D_OB_COPY - FXR_D_OB), c);
@@ -273,6 +274,10 @@ static void black_take(volatile fxr_t *f, volatile fxr_rec_t *r, const u8 *h)
     r->obc[1] = c[2] | c[3] << 16;
     r->black = fxr_black_pick(set, f->black == DRV_FXR_BLACK_AUTO, q, &src, &why);
     r->bsrc = src | why << 8;
+    /* the layers' black per plane (quarters of a code, omk_fxbh.h): the frame's own 4 when it is taken, else the
+     * setting on every plane */
+    for (i = 0; i < 4; i++)
+        r->bq[i] = src == FXR_BS_FRAME ? q[i] : 4u * r->black;
 }
 
 /* Core task: the look's strengths now (0 - none: not the look's slot, or its rows say 0) */
@@ -821,7 +826,8 @@ u32 drv_fxr_raw(u8 *h)
             x.base = r->base;
             x.copy = r->base + p->copy;
             x.m = 0;
-            x.shot.black = r->black;
+            for (k = 0; k < 4; k++)
+                x.shot.black_q[k] = r->bq[k];
             x.shot.white = f->white;
             x.shot.wb_r = *(const u16 *)(h + H_RAW + D_WB_R);
             x.shot.wb_b = *(const u16 *)(h + H_RAW + D_WB_B);
@@ -904,9 +910,9 @@ static void dump(volatile fxr_t *f, volatile fxr_rec_t *r, volatile fxr_own_t *o
     hd[FXR_H_SHOT + 1] = f->white;
     hd[FXR_H_SHOT + 2] = o->wb & 0xffff;
     hd[FXR_H_SHOT + 3] = o->wb >> 16;
-    for (i = 0; i < sizeof(fxbh_set) / 2; i++) {    /* 15 half-words each, low first (hd is zeroed past them) */
+    for (i = 0; i < sizeof(fxbh_set) / 2; i++) {    /* 23 half-words each, low first (hd is zeroed past them) */
         hd[FXR_H_SETS + i / 2] |= (u32)((const volatile u16 *)&f->bloom)[i] << (16 * (i & 1));
-        hd[FXR_H_SETS + 8 + i / 2] |= (u32)((const volatile u16 *)&f->halation)[i] << (16 * (i & 1));
+        hd[FXR_H_SETS + FXR_SET_WORDS + i / 2] |= (u32)((const volatile u16 *)&f->halation)[i] << (16 * (i & 1));
     }
     if (fxr_dump_segs(hd, &g, f->d_rows, o->dwhat & 1, o->dwhat >> 1 & 1, o->dwhat >> 2 & 1) + FXR_DUMP_HEAD > f->d_cap) {
         r->dump = 3;
