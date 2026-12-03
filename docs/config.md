@@ -184,7 +184,7 @@ reports them once: `config: [optics]: N keys are not a release build's and are n
 | `lens_kernel`, `lens_grain` | `on` | `off` - the kernel's or the grain's program not used even when on the card |
 | `lens_y_signed` | `on` | `off` - a still's lens layer is blended with its Y as it is, without the offset -128 (`on`: the layer's Y is 128 plus the change, as its chroma). For a layer program that writes Y without the offset |
 | `lens_jobs` | `0` | N above 0: a still's lens posts only its first N jobs to the image engine (in the order of the groups: the cells, the kernel, the grain, the layer), then stops as at a failure - the layer left out, the picture as those jobs left it, a warning in the job's line. For trying the lens on the camera a group or a band at a time; `0` - all |
-| `dsp_probe`, `dsp_rows`, `dsp_y` | `0`, `16`, `middle` | the image engine on a still's picture (development of the image engine service, `[core] dsp_service`): in every still of the look a band of `dsp_rows` rows (1..256; `copy`: 1..64) from row `dsp_y` is added up by the CPU and by the engine's program `OMKIT\DSP\K4F.DSP`, one request a still, before the layer. `copy` - the engine reads a copy of the band in core's memory, `frame` - the picture itself. The still's log gets `optics: dsp probe: ... match` or `MISMATCH` with both sums; also with `layer = off` |
+| `dsp_probe`, `dsp_rows`, `dsp_y` | `0`, `16`, `middle` | the image engine on a still's picture (development of the image engine service, `[core] dsp_service`): in every still of the look a band of `dsp_rows` rows (1..256; `copy`: 1..64) from row `dsp_y` is added up by the CPU and by the engine's program `OMKIT\DSP\K4F.DSP`, one request a still, before the layer. `copy` - the engine reads a copy of the band in core's memory, `frame` - the picture itself, `raw` - the still's RAW, the developments' input (the first still of a RAW+JPEG press; the log also gets the band's bus address and first words). The still's log gets `optics: dsp probe: ... match` or `MISMATCH` with both sums; also with `layer = off` |
 
 ### 6.1. The lens
 
@@ -253,6 +253,12 @@ release's `OMKIT.INI`. With `enabled = on`, anyone who connects the camera by US
 `OMKIT` and `DCIM` folders; with `write = on` also replace the files of `OMKIT`. The keys (`enabled`, `card_writes`,
 `write`, `ring_level`, `tasks`, `window_ms`, `window_every`, `stuck_ms`, `stuck_mem`), the security notes and the computer's tool:
 [debug.md](debug.md). An unknown key in `[debug]` gets the warning `config: [debug] KEY unknown`.
+
+The read-only probes of a still's memory for the effects' pipeline (debug build only, off by default): `fx_probe = read`
+logs, for every still of the look on the mask route, the image work heap's state and list and the RAW descriptor - at the
+job's creation, after the development (the optics step, with `[optics] layer = off`) and, with `fx_before = on`, at a
+step of its own before the mask's development; `fx_nodes` (1..16, `16`) - the heap's nodes read at most, `fx_idle_ms`
+(`5000`, `0` - never) - the heap's state in the log while no still is made. Lines `fx: ...`; not with `mem_probe` on.
 
 ## 8. Keys `core` reads in every module's section
 
