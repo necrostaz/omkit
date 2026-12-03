@@ -259,6 +259,11 @@ logs, for every still of the look on the mask route, the image work heap's state
 job's creation, after the development (the optics step, with `[optics] layer = off`) and, with `fx_before = on`, at a
 step of its own before the mask's development; `fx_nodes` (1..16, `16`) - the heap's nodes read at most, `fx_idle_ms`
 (`5000`, `0` - never) - the heap's state in the log while no still is made. Lines `fx: ...`; not with `mem_probe` on.
+`fx_lease` (`0` - none; up to `8M`, with `fx_before = on`) - the lease probe: at the step before the mask's development
+the JPEG's job of a plain still takes a block of that size from the image work heap without a wait and gives it back at
+once (`fx: job N lease ...`: the address, the heap's free blocks before, with it and after, both calls' times). It is
+taken only when the allocator is in its mode with its reserve, the heap is the one known, neither of its locks is held,
+and the heap keeps after it what the still's own buffers and the playback take later.
 
 The memory probe (debug build only, off by default): `mem_probe = read` (page hashes; the pages that change are logged)
 or `sample` (a value of each word's address written, the pages not as written are logged) over `mem_probe_lo` ..

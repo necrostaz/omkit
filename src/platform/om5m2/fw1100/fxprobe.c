@@ -24,6 +24,14 @@
  *         layer off at substage A, core/optics.c);
  *   I   - the core loop (drv_fx_service): the allocator's mode and flags and both heaps' free blocks every [debug]
  *         fx_idle_ms, a line when they change and once a minute.
+ * The lease probe B1 ([debug] fx_lease = N bytes, at B; the one write of the probes into the firmware's state): in the
+ * JPEG's job of a plain still (C ../../1, P+22 0) a block of the heap of mode 1 taken by the heap's own entry
+ * (0x604132e0, flags 3: the top end, no wait) and given back at once (0x604132fa). Only when the allocator is in mode 1
+ * with its reserve and no refusal, the heap object is the one known, the heap keeps the effects' reserve after it
+ * (omk_fx.h fx_heap_ok: its own buffers and the playback's take theirs with a wait, holding the heap's lock 513, which the
+ * return needs too) and neither the lock 513 nor the heap's lock is held (read up to 3 times, 1 ms apart): a holder that
+ * waits for memory would hold the lease's call for good. The record: the address, the free blocks before, with the lease
+ * and after it, both calls' times, why not.
  * The records go into a ring in the arena (its uncached address, from the core task's setup); the core task logs them.
  * The walk reads memory the firmware may change meanwhile (no lock is taken): a link it does not trust ends it, and it
  * reads at most fx_nodes nodes. Crumbs: the memory probe's 4 words (drv_probe_crumb; [debug] mem_probe must be off) -
@@ -31,6 +39,7 @@
 #include "omk_drv.h"
 #include "omk_core.h"
 #include "omk_log.h"
+#include "omk_fx.h"
 #include "fxprobe.h"
 
 #ifdef OMK_DEBUG
@@ -57,6 +66,14 @@
 #define RING 8
 #define QUIET_MS 60000
 #define CRUMB_MAGIC 0x42505846u             /* "FXPB" */
+#define LOCK_513 0xa264050eu                /* u8, bit 0: the allocator's lock 513 (0x60413e0d, not recursive) */
+#define LOCK_HEAP 0xa264050fu               /* u8, bit 7: the lock of the heap of mode 1 (0x380) */
+#define HEAP_BASE 0xc9dd6200u               /* the heap of mode 1 as FX1 saw it: base, block, blocks */
+#define FILE_JPEG 1                         /* C+298 */
+enum { L_OK, L_JOB, L_ALLOC, L_HEAP, L_RESERVE, L_LOCK, L_REFUSED, L_ADDRESS, L_COUNT };
+static const char *const lease_why[] = {"", "not the JPEG's job of a plain still", "the allocator not in mode 1 with its "
+    "reserve", "not the heap known", "the heap would keep less than the effects' reserve", "the heap's lock held",
+    "refused (no room)", "an address out of the heap", "the free blocks not back as before"};
 
 enum { FX_W, FX_B, FX_A };
 
@@ -72,10 +89,11 @@ typedef struct {
     u32 heap[2][FX_HEAP_WORDS];
     u32 nodes_n, nodes_end, nodes_heap;
     u32 nodes[FX_NODES * FX_NODE_REC];
+    u32 lease[8];                           /* B1: bytes, address, free before / with it / after, take us, return us, why */
 } fx_rec_t;
 
 typedef struct {
-    u32 on, before, max, idle_ms;
+    u32 on, before, max, idle_ms, lease;
     u32 jobs;                               /* records taken: the next one's number */
     u32 logged, lost;                       /* the core task's */
     u32 idle_next, idle_quiet, idle[4];
@@ -90,6 +108,8 @@ static volatile fx_t *fx(void)
 }
 
 u32 drv_fw_job_wait(u8 *h);                 /* thunks.s: 0x6038a70c */
+u32 drv_fw_iw_alloc(u32 len, u32 flags, const char *name, u32 tag);   /* thunks.s: 0x604132e0 */
+void drv_fw_iw_free(u32 addr);              /* thunks.s: 0x604132fa */
 
 static u32 rd(u32 a)
 {
@@ -149,6 +169,68 @@ static void heaps(volatile fx_t *f, volatile fx_rec_t *r)
         r->wb[i] = *(const u32 *)(r->h + H_WB + 4 * i);
 }
 
+static u32 free_blocks(void)
+{
+    return rd(HEAP_ART + 4 * FX_HEAP_FREE) & 0xffff;
+}
+
+/* B1 at the step B (the job's task, CPU 0): take a block of r->lease[0] bytes and give it back. The owner's name: 15
+ * bytes are copied into the heap's node */
+static void lease(volatile fx_rec_t *r, const u8 *h)
+{
+    static const char name[16] = "OMKIT_FX_LEASE_";
+    volatile u32 *l = r->lease;
+    u32 hp[FX_HEAP_WORDS], i, n, t, addr, c = *(const u32 *)(h + H_REQ);
+
+    for (i = 0; i < FX_HEAP_WORDS; i++)
+        hp[i] = rd(HEAP_ART + 4 * i);
+    n = fx_lease_blocks(l[0], hp[2]);
+    l[2] = free_blocks();
+    if (!fx_dram(c, C_FILETYPE + 1) || *(const u8 *)(c + C_FILETYPE) != FILE_JPEG || h[H_P22]) {
+        l[7] = L_JOB;
+        return;
+    }
+    if ((rd(ALLOC_MODE) & 0xffff) != 1 || (rd(ALLOC_MODE) >> 16) != 1 || (rd(ALLOC_FLAGS) & 0xffff) != 1) {
+        l[7] = L_ALLOC;
+        return;
+    }
+    if (hp[0] != HEAP_BASE || hp[2] != FX_HEAP_BLOCK || (hp[FX_HEAP_BLOCKS] & 0xffff) != 4096) {
+        l[7] = L_HEAP;
+        return;
+    }
+    if (!fx_heap_ok(l[2], n, FX_ROUTE_MASK)) {
+        l[7] = L_RESERVE;
+        return;
+    }
+    for (i = 0; (*(const volatile u8 *)LOCK_513 & 1) || (*(const volatile u8 *)LOCK_HEAP & 0x80); i++) {
+        if (i == 3) {
+            l[7] = L_LOCK;
+            return;
+        }
+        drv_sleep(1);
+    }
+    crumb(FX_B, 3, r->job, h);
+    t = drv_ticks();
+    addr = drv_fw_iw_alloc(l[0], FX_LEASE_FLAGS, name, FX_LEASE_TAG);
+    l[5] = drv_ticks_since(t);
+    l[1] = addr;
+    l[3] = free_blocks();
+    if (!addr) {
+        l[7] = L_REFUSED;
+        return;
+    }
+    crumb(FX_B, 4, r->job, h);
+    if (!fx_lease_ok(hp, addr, l[0]))
+        l[7] = L_ADDRESS;                   /* (given back all the same: it is the heap's answer to our call) */
+    t = drv_ticks();
+    drv_fw_iw_free(addr);
+    l[6] = drv_ticks_since(t);
+    l[4] = free_blocks();
+    if (!l[7] && (l[4] != l[2] || l[2] - l[3] != n))
+        l[7] = L_COUNT;
+    crumb(FX_B, 5, r->job, h);
+}
+
 /* graindrv.c's W after the planner, the mask route (the creator's task, CPU 0): the list's record; 1 - put the
  * probe's step at entry 1 (the list is n steps: room for it, the optics steps, the pass to the outputs, the selector's) */
 u32 drv_fx_w(u8 *h, u32 n)
@@ -189,6 +271,10 @@ u32 drv_fx_step(u8 *h)
         r->rc = rc;
         r->wait_us = t;
         heaps(f, r);
+        if (f->lease && !rc) {
+            r->lease[0] = f->lease;
+            lease(r, h);
+        }
         r->seq = r->job;
         crumb(FX_B, 2, r->job, h);
     }
@@ -216,6 +302,17 @@ void drv_fx_after(u8 *h, u32 rc, u32 wait_us)
 u32 drv_fx_size(void)
 {
     return sizeof(fx_t);
+}
+
+/* Core task, after drv_fx_setup: B1's bytes (0 - none). 0, or -2 */
+int drv_fx_lease(u32 bytes)
+{
+    volatile fx_t *f = fx();
+
+    if (!f || !f->before || bytes > FX_LEASE_MAX)
+        return -2;
+    f->lease = bytes;
+    return 0;
 }
 
 /* Core task, at start: the crumbs of the run before, the settings, the ring (mem: an arena block of drv_fx_size bytes,
@@ -266,6 +363,12 @@ static void report(volatile fx_rec_t *r)
         return;
     }
     log_printf(r->rc ? OMK_LOG_WARN : OMK_LOG_INFO, "fx: job %u wait %u us rc %x", j, r->wait_us, r->rc);
+    if (r->lease[0] && r->lease[7] == L_JOB)
+        log_printf(OMK_LOG_INFO, "fx: job %u lease: none (%s)", j, lease_why[L_JOB]);
+    else if (r->lease[0])
+        log_printf(r->lease[7] ? OMK_LOG_WARN : OMK_LOG_INFO, "fx: job %u lease %u bytes: %08x, free %u -> %u -> %u, "
+                   "take %u us, return %u us%s%s", j, r->lease[0], r->lease[1], r->lease[2], r->lease[3], r->lease[4],
+                   r->lease[5], r->lease[6], r->lease[7] ? ": " : ", ok", lease_why[r->lease[7] < L_COUNT + 1 ? r->lease[7] : 0]);
     words(j, "desc+32", r->desc + 8, 8);
     words(j, "wb+4464", r->wb, 10);
     for (k = 0; k < 2; k++) {

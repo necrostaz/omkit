@@ -1466,6 +1466,16 @@ int drv_fx_setup(u32 before, u32 max, u32 idle_ms, void *mem, u32 bytes)
     return mem && bytes >= drv_fx_size() && max && max <= 16 ? 0 : -2;
 }
 
+u32 host_fx_lease;
+
+int drv_fx_lease(u32 bytes)
+{
+    if (bytes > (8u << 20))
+        return -2;
+    host_fx_lease = bytes;
+    return 0;
+}
+
 void drv_fx_service(u32 now)
 {
     (void)now;

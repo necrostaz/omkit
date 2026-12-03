@@ -1366,7 +1366,21 @@ _drv_tramp_optics_step:
 	rets
 
 	.ifdef	OMK_DEBUG				# the read-only probe's step before the mask's development (fxprobe.c)
-	.global	_drv_tramp_fx_step
+	.global	_drv_tramp_fx_step, _drv_fw_iw_alloc, _drv_fw_iw_free
+# The image work heap's lease (fxprobe.c): d0 length, d1 flags, (12,sp) name, (16,sp) tag -> d0 bus address or 0
+_drv_fw_iw_alloc:
+	mov	(12,sp),a0
+	mov	(16,sp),a1
+	add	-4,sp
+	call	fw_iw_alloc,[],4
+	add	4,sp
+	rets
+# ... its return: d0 the address
+_drv_fw_iw_free:
+	add	-4,sp
+	call	fw_iw_free,[],4
+	add	4,sp
+	rets
 # As _drv_tramp_optics_step, for drv_fx_step(h)
 _drv_tramp_fx_step:
 	movm	[d2,d3,a2,a3,other],(sp)

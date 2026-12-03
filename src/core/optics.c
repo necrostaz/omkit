@@ -887,7 +887,8 @@ static u32 dsp_keys(void)
     return m;
 }
 
-/* [debug] fx_probe = off | read, fx_before = off | on, fx_nodes (1..16; 16), fx_idle_ms (0..600000; 5000): the read-only
+/* [debug] fx_probe = off | read, fx_before = off | on, fx_nodes (1..16; 16), fx_idle_ms (0..600000; 5000), fx_lease
+ * (0..8 MB; 0 - none; needs fx_before: the lease probe B1 at the step before the mask's development): the read-only
  * probes for the effects' pipeline (fxprobe.c; docs: config.md). Off with [debug] mem_probe on: both keep their crumbs in
  * the same 4 words. 1 - on: the stills of the mask route get the optics step (substage A with [optics] layer off), whose
  * wait for the development the probe's record follows */
@@ -898,6 +899,7 @@ static u32 fx_keys(void)
     const char *t = cfg_str("debug", "fx_probe", "off");
     int before = cfg_bool("debug", "fx_before", 0), nodes = cfg_int("debug", "fx_nodes", 16),
         idle = cfg_int("debug", "fx_idle_ms", 5000), rc = -1;
+    u32 lease = 0;
     void *m;
 
     if (str_ieq(t, "off"))
@@ -921,6 +923,13 @@ static u32 fx_keys(void)
     }
     log_printf(OMK_LOG_WARN, "fx: read only probe: W, %s02a0; %u nodes, idle %u ms", before ? "0190, " : "",
                (u32)nodes, (u32)idle);
+    if (cfg_size("debug", "fx_lease", &lease) > 0 && lease) {
+        if (drv_fx_lease(lease))
+            log_printf(OMK_LOG_WARN, "fx: fx_lease = %u not taken (needs fx_before = on, at most 8 MB)", lease);
+        else
+            log_printf(OMK_LOG_WARN, "fx: lease probe: %u bytes of the image work heap at the step before 0190, taken "
+                       "without a wait and given back there (the JPEG's job of a plain still)", lease);
+    }
     fx_on = 1;
     return 1;
 }

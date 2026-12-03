@@ -77,6 +77,21 @@ int main(void)
     check(fx_walk(rd, 0x50000000u, FX_NODES, out, &n) == FX_END_BAD && !n, "walk: a heap not in DRAM");
     check(fx_dram(0x60000000u, 4) && fx_dram(0xaffffffcu, 4) && !fx_dram(0xaffffffcu, 8) && !fx_dram(0x70000000u, 4) &&
           !fx_dram(0x9ffffffcu, 4), "dram: the two aliases and their ends");
+    {
+        /* B1: the heap of mode 1 as FX1 saw it - 4096 blocks of 72064 bytes from 0xc9dd6200; 1 MiB takes 15 blocks, from
+         * the top end the last 15 */
+        u32 hp[FX_HEAP_WORDS] = {0xc9dd6200u, 0xc9dd6200u + 4095u * 72064u, 72064, 0, 4096};
+        u32 top = 0xc9dd6200u + (4096u - 15u) * 72064u;
+
+        check(fx_lease_blocks(1u << 20, 72064) == 15 && fx_lease_blocks(72064, 72064) == 1 &&
+              fx_lease_blocks(72065, 72064) == 2, "lease: whole blocks");
+        check(top == 0xdb64e380u && fx_lease_ok(hp, top, 1u << 20), "lease: the top 15 blocks");
+        check(fx_lease_ok(hp, 0xc9dd6200u, 1u << 20), "lease: the first block");
+        check(!fx_lease_ok(hp, top + 72064u, 1u << 20), "lease: past the last block");
+        check(!fx_lease_ok(hp, 0xc9dd6200u + 64u, 4096), "lease: not a block's start");
+        check(!fx_lease_ok(hp, 0xc9dd6200u - 72064u, 4096), "lease: below the base");
+        check(!fx_lease_ok(hp, 0xc9dd6200u, 0), "lease: no bytes");
+    }
     if (!failed)
         printf("ok\n");
     return failed;

@@ -74,6 +74,27 @@ static inline u32 fx_walk(fx_rd_t rd, u32 heap, u32 max, u32 *out, u32 *n)
     return end;
 }
 
+/* The lease probe (B1): a block of the heap of mode 1 taken at the step before the mask's development with the flags
+ * FX_LEASE_FLAGS (bit 0 - from the top end of the free run, so the job's own buffers stay where they were; bit 1 - no
+ * wait: 0 when it does not fit) and returned there. Its address checked against the heap object's words h (FX_HEAP_WORDS:
+ * +0 the base, +4 the last block, +8 the block, u16 +16 the blocks): inside the blocks, on a block's start, 128-aligned.
+ * The blocks a lease of len bytes takes: whole blocks */
+#define FX_LEASE_FLAGS 3u
+#define FX_LEASE_MAX (8u << 20)
+#define FX_LEASE_TAG 0x314b4d4fu            /* "OMK1": the owner's tag the heap's node keeps (+56) */
+static inline u32 fx_lease_blocks(u32 len, u32 block)
+{
+    return block ? (len + block - 1) / block : 0;
+}
+
+static inline int fx_lease_ok(const u32 *h, u32 addr, u32 len)
+{
+    u32 base = h[0], block = h[2], blocks = h[FX_HEAP_BLOCKS] & 0xffff, n = fx_lease_blocks(len, block);
+
+    return block && n && n <= blocks && addr >= base && !((addr - base) % block) && !(addr & 127) &&
+           (addr - base) / block + n <= blocks && addr <= h[1];
+}
+
 /* A node's blocks (u16 +30) and its "in use" half (u16 +32) as the allocator's search reads them (little-endian) */
 static inline u32 fx_node_blocks(const u32 *node)
 {

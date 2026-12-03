@@ -527,6 +527,9 @@ int drv_optics_dsp(const drv_optics_dsp_cfg *c);
  * 0, or -2 a bad setting; drv_fx_service - core loop: the records to the log */
 u32 drv_fx_size(void);
 int drv_fx_setup(u32 before, u32 max, u32 idle_ms, void *mem, u32 bytes);
+/* The lease probe B1 (after drv_fx_setup with before on): at the step before the mask's development the JPEG's job of a
+ * plain still takes a block of `bytes` of the image work heap without a wait and gives it back there. 0, or -2 */
+int drv_fx_lease(u32 bytes);
 void drv_fx_service(u32 now);
 #ifdef OMK_EMU
 /* An emulator build alone (the emulator runs no still's development, so no step of ours): the step's hand-over and the
