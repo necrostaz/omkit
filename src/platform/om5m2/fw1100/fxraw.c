@@ -86,6 +86,7 @@ static const char *const stage_text[FX_STAGES] = {"cells", "lensk", "lensl", "bl
 
 typedef struct {
     u32 h, lease, base, orig, swapped, blocks, bytes, job, t0, planned, done;
+    u32 input;                              /* the copy's address: the developments' input once swapped */
     u32 look, wb;                           /* the job's strengths and white balance (R's, for the dump) */
     u32 dwhat, dcopy, dm0, dm, dplane;      /* what a dump may take (1 the copy, 2 M0, 4 M) and the areas' offsets from
                                                the base, a plane's bytes */
@@ -100,7 +101,8 @@ typedef struct {
     u32 want, planned, left, done, failed, skipped, swapped;
     u32 look;                               /* R: the strengths of W's snapshot (Bloom | Halation << 8 | 1 << 16 found) */
     u32 wb;                                 /* R: the frame's white balance R | B << 16 (Q7) */
-    u32 blocks, bytes, lease, base, orig;
+    u32 blocks, bytes, lease, base, orig, input;
+    u32 cross;                              /* R: the areas across a bank of the bus: 1 scratch used, 2 M0, 4 M, 8 copy */
     u32 free0, free1, free2, take_us, give_us;
     u32 alloc;                              /* the allocator's mode, last allocation's mode, flags (a byte each) */
     u32 st_us[FX_STAGES], reqs, dsp_rc, dsp_out, dsp_res[4];
@@ -354,7 +356,7 @@ static u32 fxr_give(volatile fxr_rec_t *r, volatile fxr_own_t *o, u8 *h, u32 kin
     u32 w[2];
 
     if (o->swapped) {
-        if (*(const u32 *)(h + H_RAW) == o->base)
+        if (*(const u32 *)(h + H_RAW) == o->input)
             *(u32 *)(h + H_RAW) = o->orig;
         else
             r->detail = *(const u32 *)(h + H_RAW);  /* someone else's by now: left as it is */
@@ -378,7 +380,7 @@ typedef struct {
     volatile fxr_rec_t *r;
     u8 *h;
     fx_geom g;
-    u32 src, base;
+    u32 src, base, copy;                    /* the RAW; the lease's areas' base (fx_base); the copy (base + plan's copy) */
     u32 look;                               /* the job's strengths (W's snapshot): Bloom | Halation << 8 */
     u32 m;                                  /* the small picture the mix takes (bus): M after the last layer that ended
                                                whole; 0 - none (the mix is the plain copy) */
@@ -455,7 +457,7 @@ static int st_copy(fxr_ctx_t *x)
 
     for (i = 0; (n = fxr_band(x->g.rows, g->lines, i, &first)); i++) {
         par[0] = x->src + first * pitch;
-        par[1] = x->base + first * pitch;
+        par[1] = x->copy + first * pitch;
         par[2] = pitch;
         par[3] = n - 1;
         if (run_req(x, FXR_P_COPY, n, first))
@@ -482,7 +484,7 @@ static int st_mix(fxr_ctx_t *x, const fx_plan *p)
         if (!n)
             continue;
         cp[0] = x->src + y * pitch;
-        cp[1] = x->base + y * pitch;
+        cp[1] = x->copy + y * pitch;
         cp[2] = pitch;
         cp[3] = n - 1;
         if (run_req(x, FXR_P_COPY, n, y))
@@ -491,7 +493,7 @@ static int st_mix(fxr_ctx_t *x, const fx_plan *p)
     for (i = 0; (n = fxr_band(cells, g->lines, i, &first)); i++) {
         y = x->g.y + first * FX_CELL;
         par[0] = x->src + y * pitch;
-        par[1] = x->base + y * pitch;
+        par[1] = x->copy + y * pitch;
         par[2] = pitch;
         par[3] = x->base + p->m0;
         par[4] = x->m;
@@ -582,13 +584,16 @@ static int st_cells(fxr_ctx_t *x, const fx_plan *p)
 
 static int st_mark(fxr_ctx_t *x)
 {
-    u32 y0 = fxr_mark_y(&x->g), bus = x->base + y0 * x->g.pitch, w = win_map(bus, FXR_MARK_ROWS * x->g.pitch), y;
+    u32 y0 = fxr_mark_y(&x->g), bus, w, y;
 
-    if (!w)
-        return 1;
-    for (y = 0; y < FXR_MARK_ROWS; y++)
-        fxr_mark_row((volatile u32 *)(w + y * x->g.pitch), x->g.width, x->g.x, x->g.w, FXR_MARK_ADD);
-    drv_fw_win_unmap(w);
+    for (y = 0; y < FXR_MARK_ROWS; y++) {   /* a row at a time: the copy may lie across a bank of the bus */
+        bus = x->copy + (y0 + y) * x->g.pitch;
+        w = win_map(bus, x->g.pitch);
+        if (!w)
+            return 1;                       /* (a row across the bank boundary: the rows before it keep the mark) */
+        fxr_mark_row((volatile u32 *)w, x->g.width, x->g.x, x->g.w, FXR_MARK_ADD);
+        drv_fw_win_unmap(w);
+    }
     return 0;
 }
 
@@ -621,30 +626,47 @@ static int op_swap(void *ctx, const fx_plan *p)
         drv_unlock(st);
         return 1;
     }
-    *(u32 *)(x->h + H_RAW) = x->base;
+    *(u32 *)(x->h + H_RAW) = x->copy;
     o->swapped = 1;
     drv_unlock(st);
     crumb(K_R, 7, x->r->job, x->h);
     return 0;
 }
 
-/* The guards: write (put 1) or count the words not as written */
-static u32 guards(u32 lease, u32 base, u32 bytes, int put)
+/* One guard at `at` (FX_GUARD bytes, 64-aligned: never across a bank of the bus): written (put) or the words not as
+ * written; 0x100 - not mapped */
+static u32 guard_one(u32 at, u32 lease, int put)
 {
-    u32 w = win_map(lease, bytes), n = 0, back;
+    u32 w = win_map(at, FX_GUARD), n = 0;
 
     if (!w)
-        return put ? 1 : 0x10000;
-    back = base + (bytes - FX_LEAD - FX_GUARD);    /* the end of the areas (the plan's: bytes = FX_LEAD + areas + guard) */
-    if (put) {
-        fxr_guard_put((volatile u32 *)(w + (base - FX_GUARD - lease)), lease);
-        fxr_guard_put((volatile u32 *)(w + (back - lease)), lease);
-    } else {
-        n = fxr_guard_bad((const volatile u32 *)(w + (base - FX_GUARD - lease)), lease) |
-            fxr_guard_bad((const volatile u32 *)(w + (back - lease)), lease) << 8;
-    }
+        return 0x100;
+    if (put)
+        fxr_guard_put((volatile u32 *)w, lease);
+    else
+        n = fxr_guard_bad((const volatile u32 *)w, lease);
     drv_fw_win_unmap(w);
     return n;
+}
+
+/* 1 - [a, a + n) lies across a bank of the bus (OP_BANK) */
+static u32 across(u32 a, u32 n)
+{
+    return n && (a & ~OP_BANK_MASK) != ((a + n - 1u) & ~OP_BANK_MASK);
+}
+
+/* The guards: write (put 1: 0 written, else not) or count the words not as written (0x10000 - not read). Each guard
+ * through a window of its own: a lease may lie across the bus's 128 MiB bank boundary (a window shows one bank - the
+ * lease of 880 blocks at the heap's top does: 0xd7adba00..0xdb733a00, camera) */
+static u32 guards(u32 lease, u32 base, u32 bytes, int put)
+{
+    u32 back = base + (bytes - FX_LEAD - FX_GUARD), a, b;   /* the end of the areas (bytes = FX_LEAD + areas + guard) */
+
+    a = guard_one(base - FX_GUARD, lease, put);
+    b = guard_one(back, lease, put);
+    if (put)
+        return a | b;
+    return (a | b) & 0x100 ? 0x10000 : a | b << 8;
 }
 
 /* R (thunks.s: drv_tramp_fxr_raw; the job's task) */
@@ -747,6 +769,16 @@ u32 drv_fxr_raw(u8 *h)
         }
         o->lease = addr;
         o->base = r->base;
+        o->input = r->input = r->base + p->copy;
+        /* which areas the engine uses lie across the bus's 128 MiB bank boundary (the engine's stream is not known to
+         * care - the firmware's own picture buffer lies across 0xd0000000 - the CPU's window does; logged for the probes) */
+        for (k = 0, why = 0; k < p->n; k++)
+            why |= FX_BIT(p->st[k]);       /* (the plan's stages) */
+        r->cross = (p->scratch_bytes && across(r->base + p->scratch, why & FX_LAYERS ? fxbh_scratch_bytes() :
+                    p->scratch_bytes) ? 1u : 0u) |
+                   (why & FX_BIT(FX_CELLS) ? across(r->base + p->m0, 4u * p->plane_bytes) << 1 : 0u) |
+                   (why & FX_LAYERS ? across(r->base + p->m, 4u * p->plane_bytes) << 2 : 0u) |
+                   (p->copy_bytes ? across(r->base + p->copy, p->copy_bytes) << 3 : 0u);
         o->orig = r->orig;
         o->swapped = 0;
         o->blocks = p->blocks;
@@ -765,6 +797,7 @@ u32 drv_fxr_raw(u8 *h)
             x.h = h;
             x.src = r->orig;
             x.base = r->base;
+            x.copy = r->base + p->copy;
             x.m = 0;
             x.shot.black = f->black;
             x.shot.white = f->white;
@@ -817,7 +850,7 @@ out:
  * 3 failed (the window, or more than the block) */
 static void dump(volatile fxr_t *f, volatile fxr_rec_t *r, volatile fxr_own_t *o, const u8 *h)
 {
-    u32 t, hd[FXR_H_WORDS], i, k, n, off, src, w, got = 0, bytes;
+    u32 t, hd[FXR_H_WORDS], i, k, k2, n, off, src, w, got = 0, bytes;
     volatile u32 *to = (volatile u32 *)f->d_buf;
     fx_geom g;
 
@@ -858,6 +891,9 @@ static void dump(volatile fxr_t *f, volatile fxr_rec_t *r, volatile fxr_own_t *o
         src = o->base + fxr_seg_src(hd, k, o->dcopy, o->dm0, o->dm, o->dplane, &bytes);
         for (off = 0; off < bytes; off += n) {
             n = bytes - off < DUMP_PIECE ? bytes - off : DUMP_PIECE;
+            k2 = OP_BANK - ((src + off) & OP_BANK_MASK);   /* not across a bank: a window shows one */
+            if (n > k2)
+                n = k2;
             for (i = 0; !(w = win_map(src + off, n)) && i < 5; i++)
                 drv_sleep(1);
             if (!w) {
@@ -903,6 +939,7 @@ u32 drv_fxr_frame(u8 *h)
         } else {
             r->lease = o->lease;
             r->base = o->base;
+            r->input = o->input;
             r->orig = o->orig;
             r->swapped = o->swapped;
             r->blocks = o->blocks;
@@ -911,7 +948,7 @@ u32 drv_fxr_frame(u8 *h)
             } else {
                 dump(f, r, o, h);
                 r->guards = guards(o->lease, o->base, o->bytes, 0);
-                if (o->swapped && *(const u32 *)(h + H_RAW) != o->base)
+                if (o->swapped && *(const u32 *)(h + H_RAW) != o->input)
                     r->why = W_INPUT;
                 why = fxr_give(r, o, h, K_F);
                 if (why)
@@ -1098,7 +1135,7 @@ static void report(volatile fxr_rec_t *r)
             /* two lines: the log cuts a line at 192 bytes ('~' at the end) */
             log_printf(OMK_LOG_INFO, "fx: raw R job %u lease %u bytes (%u blocks) at %08x, base %08x, free %u -> %u, "
                        "take %u us; %s %08x -> %08x; %u us", j, r->bytes, r->blocks, r->lease, r->base, r->free0, r->free1,
-                       r->take_us, r->swapped ? "swapped" : "not swapped", r->orig, r->swapped ? r->base : r->orig,
+                       r->take_us, r->swapped ? "swapped" : "not swapped", r->orig, r->swapped ? r->input : r->orig,
                        r->total_us);
             stage_list(c, sizeof(c), r->failed | r->skipped);
             stage_times(b, sizeof(b), r);
@@ -1111,6 +1148,10 @@ static void report(volatile fxr_rec_t *r)
             log_printf(OMK_LOG_WARN, "fx: raw R job %u engine: rc %d, outcome %x, result %08x %08x %08x %08x at row %u", j,
                        (int)r->dsp_rc, r->dsp_out, r->dsp_res[0], r->dsp_res[1], r->dsp_res[2], r->dsp_res[3],
                        r->detail);
+        if (r->cross)
+            log_printf(OMK_LOG_INFO, "fx: raw R job %u areas across the bus's 128 MiB bank boundary:%s%s%s%s", j,
+                       r->cross & 1 ? " scratch" : "", r->cross & 2 ? " M0" : "", r->cross & 4 ? " M" : "",
+                       r->cross & 8 ? " copy" : "");
         if (r->detail >> 24 == 0xbb)
             log_printf(OMK_LOG_WARN, "fx: raw R job %u a layer's parameters refused: %s (strengths %u/%u, white balance "
                        "%u/%u)", j, fxbh_why((int)(s16)(r->detail & 0xffff)),

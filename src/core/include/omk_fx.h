@@ -267,7 +267,11 @@ static inline u32 fx_plan_make(const fx_req *r, const fx_have *h, const fx_geom 
         return 0;                           /* nothing that changes the picture: the step has no work */
     }
 layout:
-    /* the lease's layout: [guard, up to the 4 KB boundary][copy][M0][M][scratch][guard] */
+    /* the lease's layout: [guard, up to the 4 KB boundary][scratch][M0][M][copy][guard]. The heap gives the lease at the
+     * top of its free node, so the copy, the largest area, lies at the top and the scratch at the bottom, where the
+     * stages use only its start (the layers' grids, 0.6 MB): a lease of 880 blocks at the heap's top (0xd7adba00,
+     * camera) has the bus's 128 MiB bank boundary 0xd8000000 5.3 MB above its start - in the scratch's unused part,
+     * so every area the engine and the CPU's window use lies in one bank */
     p->copy_bytes = p->writer < FX_STAGES ? fx_al64(g->pitch * g->rows) : 0;
     p->plane_bytes = fx_plane_bytes(g);
     for (s = 0; s < FX_STAGES; s++)
@@ -275,8 +279,10 @@ layout:
             scr = fx_scratch_bytes(g, fx_stages[s].scratch);
     p->scratch_bytes = scr;
     k = 0;
-    p->copy = k;
-    k += p->copy_bytes;
+    if (scr) {
+        p->scratch = k;
+        k += scr;
+    }
     if (run & FX_BIT(FX_CELLS)) {
         p->m0 = k;                          /* 4 planes: R, Gr, Gb, B */
         k += 4u * p->plane_bytes;
@@ -285,10 +291,8 @@ layout:
         p->m = k;
         k += 4u * p->plane_bytes;
     }
-    if (scr) {
-        p->scratch = k;
-        k += scr;
-    }
+    p->copy = k;
+    k += p->copy_bytes;
     p->bytes = FX_LEAD + k + FX_GUARD;
     p->blocks = (p->bytes + FX_HEAP_BLOCK - 1u) / FX_HEAP_BLOCK;
     if (!fx_heap_ok(h->heap_free, p->blocks, h->route)) {
