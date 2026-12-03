@@ -201,6 +201,10 @@ static void setup_memory(void)
         log_printf(OMK_LOG_INFO, "memory: firmware heap allowed, limit %u", limit);
 #ifdef OMK_DEBUG
     mem_probe_setup();                      /* [debug] mem_probe: its range is kept out of the spare memory */
+    if (!cfg_bool("debug", "spare", 1)) {   /* a probe of something else on the camera without spare memory's unknowns */
+        mem_keep_out(0, 0xffffffffu);
+        log_printf(OMK_LOG_WARN, "memory: spare memory left alone for this run ([debug] spare = off)");
+    }
 #endif
     /* Spare memory (omk_drv.h DRV_MEM_SPARE), if the platform lends any: the lens's containers and tables and the grain's
      * tile there for good, so that the general regions keep room for Bloom and Halation's buffer next to the lens */

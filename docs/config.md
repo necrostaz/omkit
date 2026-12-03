@@ -270,7 +270,8 @@ or `sample` (a value of each word's address written, the pages not as written ar
 `mem_probe_hi` - whole 4 KB pages inside a window the platform allows (default: its first window whole), `mem_probe_pages`
 (1..256, `16`) a chunk every 250 ms at most. Lines `mem probe: ...`. The range is kept out of `core`'s spare memory for
 that run: a probe of the spare region leaves it to the probe, and its users (the lens, the grain's tile) go without it
-or to the arena.
+or to the arena. `spare = off` (debug build only) leaves the platform's spare memory alone for the run altogether, so a
+probe of something else meets no unknown of it.
 
 ## 8. Keys `core` reads in every module's section
 

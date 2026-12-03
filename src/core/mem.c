@@ -549,8 +549,8 @@ int mem_spare_add(void)
         if (hi - lo < 2 * MARK + 4 * HEAD)
             continue;
         if (kept_out(lo, hi)) {
-            log_printf(OMK_LOG_WARN, "memory: %s (%u bytes) left alone for this run: a memory probe's range", a.name ? a.name :
-                       "?", (u32)(hi - lo));
+            log_printf(OMK_LOG_WARN, "memory: %s (%u bytes) left alone for this run: a range kept out (a probe's)",
+                       a.name ? a.name : "?", (u32)(hi - lo));
             continue;
         }
         kept = marks_ok(lo, hi, &at, &got);     /* the run before's (the memory outlives a restart, not a power-off) */

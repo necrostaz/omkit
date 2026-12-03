@@ -800,7 +800,7 @@ static void test_spare(void)
     mem_keep_out((u32)(uptr)host_w1 + 0x1000, (u32)(uptr)host_w1 + 0x2000);
     CHECK(mem_spare_add() == 0 && mem_spare(&w_total, &w_used, &w_largest) == MEM_SPARE_NONE);
     t = log_text();
-    CHECK(t && strstr(t, " W memory: W1 (262144 bytes) left alone for this run: a memory probe's range"));
+    CHECK(t && strstr(t, " W memory: W1 (262144 bytes) left alone for this run: a range kept out (a probe's)"));
     free(t);
     host_w1_size = 0;                                                          /* a platform without spare memory */
     mem_init();
@@ -921,7 +921,7 @@ static void test_memprobe(void)
     mem_probe_setup();
     CHECK(mem_spare_add() == 0);
     t = log_text();
-    CHECK(t && strstr(t, "memory: W1 (262144 bytes) left alone for this run: a memory probe's range"));
+    CHECK(t && strstr(t, "memory: W1 (262144 bytes) left alone for this run: a range kept out (a probe's)"));
     free(t);
     host_w1_size = 1 << 20;
 }
