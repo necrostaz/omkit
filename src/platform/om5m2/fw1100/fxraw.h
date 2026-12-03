@@ -182,8 +182,10 @@ enum {
     FXR_H_PROW, FXR_H_SEG,
     /* the layers' inputs, so the PC's model computes the same plan (omk_fxbh.h): the job's strengths (Bloom | Halation
      * << 8), the shot (black, white, white balance R, B), the settings (fxbh_set: its 15 half-words, low first, in 8
-     * words each) */
-    FXR_H_LOOK = 90, FXR_H_SHOT, FXR_H_SETS = FXR_H_SHOT + 4, FXR_H_WORDS = 128
+     * words each); the frame's black as the descriptor holds it (D+240..246: R | Gr << 16, Gb | B << 16, quarters of a
+     * code) and where the shot's black came from (FXR_BS_* | the check's FXR_BLACK_* << 8); 0 in a header without them */
+    FXR_H_LOOK = 90, FXR_H_SHOT, FXR_H_SETS = FXR_H_SHOT + 4, FXR_H_OB = FXR_H_SETS + 16, FXR_H_BSRC = FXR_H_OB + 2,
+    FXR_H_WORDS = 128
 };
 
 static inline void fxr_dump_head(u32 *hd, const fx_geom *g, const u8 *d, u32 job, u32 planned, u32 done, u32 swapped,
@@ -273,6 +275,72 @@ static inline u32 fxr_dump_max(const fx_geom *g, u32 rows)
     u32 cr = rows / FX_CELL ? rows / FX_CELL : 1u;
 
     return FXR_BANDS * (rows * g->pitch + 8u * cr * fx_plane_row(g));
+}
+
+/* The frame's black level in the descriptor (firmware code, REC's 0x60424435 filling D before the job's steps run):
+ * u16 D+240..246 - R, Gr, Gb, B in quarters of a RAW code (14 bits). An ordinary still's comes from the shot's own
+ * measure of the sensor's optical black (the shooting sequencer's S+28620..28626, rounded from its frame results; it
+ * changes from frame to frame); some multi-frame modes put one value in all four. A correction may then rewrite it
+ * (0x6037e63b, given D+240), and only after it is the MakerNote's BlackLevel2 (0x2040 tag 0x0600) written as D+240..246
+ * >> 2 - the ORF's black is this field. D+256..262 is a copy made before the correction. The development's parameter
+ * builder 0x6038aac0 copies D+240 into its block (+1536) as well. */
+#define FXR_D_OB 240u
+#define FXR_D_OB_COPY 256u
+/* The levels the phase takes for a black (12-bit codes): the ORFs seen hold 254..259 per channel at ISO 800..3200, the
+ * sensor's pedestal is 256 (GainBase); outside these bounds, or channels further apart than FXR_BLACK_SPREAD, the field
+ * is taken for not the frame's black and the setting is used (logged) */
+#define FXR_BLACK_DEF 256u                 /* [debug] fx_black's default (and auto's when not plausible) */
+#define FXR_BLACK_LO 192u
+#define FXR_BLACK_HI 320u
+#define FXR_BLACK_SPREAD 16u
+enum { FXR_BLACK_OK, FXR_BLACK_RANGE, FXR_BLACK_APART };
+/* Where the phase's black came from (the log, the dump's header) */
+enum { FXR_BS_SETTING, FXR_BS_FRAME, FXR_BS_FALLBACK };
+
+/* The descriptor's 4 levels (quarters) into q[4] */
+static inline void fxr_black_read(const u8 *d, u32 *q)
+{
+    u32 c;
+
+    for (c = 0; c < 4; c++)
+        q[c] = fxr_u16(d + FXR_D_OB + 2u * c);
+}
+
+/* FXR_BLACK_OK, or why the levels q[4] (quarters) are not a plausible black */
+static inline u32 fxr_black_check(const u32 *q)
+{
+    u32 c, lo = q[0], hi = q[0];
+
+    for (c = 0; c < 4; c++) {
+        if (q[c] < 4u * FXR_BLACK_LO || q[c] > 4u * FXR_BLACK_HI)
+            return FXR_BLACK_RANGE;
+        lo = q[c] < lo ? q[c] : lo;
+        hi = q[c] > hi ? q[c] : hi;
+    }
+    return hi - lo > 4u * FXR_BLACK_SPREAD ? FXR_BLACK_APART : FXR_BLACK_OK;
+}
+
+/* The one black of the layers (omk_fxbh.h takes one for all planes): the mean of the 4 levels, rounded, in codes */
+static inline u32 fxr_black_mean(const u32 *q)
+{
+    return (q[0] + q[1] + q[2] + q[3] + 8u) / 16u;
+}
+
+/* The phase's black: the setting, or with `frame` the frame's (q[4], quarters) if plausible, else the setting. *src
+ * FXR_BS_*, *why the check's answer */
+static inline u32 fxr_black_pick(u32 setting, int frame, const u32 *q, u32 *src, u32 *why)
+{
+    *why = fxr_black_check(q);
+    if (!frame) {
+        *src = FXR_BS_SETTING;
+        return setting;
+    }
+    if (*why != FXR_BLACK_OK) {
+        *src = FXR_BS_FALLBACK;
+        return setting;
+    }
+    *src = FXR_BS_FRAME;
+    return fxr_black_mean(q);
 }
 
 #endif

@@ -1,8 +1,8 @@
 /* Host test of the phase `raw`'s plain parts (src/platform/om5m2/fw1100/fxraw.h, the code the job's steps run): the RAW's
  * descriptor as the camera gave it and each refusal; the engine's requests over the rows (every row once, in order, none
  * longer than asked); the debug mark on packed rows against a plain unpack, add, clip and pack - at the area's edges,
- * on a group's edge and at the clip, a group's byte 15 (past its tenth pixel) kept; the guards; the dump's header. Prints
- * "ok", or what failed. */
+ * on a group's edge and at the clip, a group's byte 15 (past its tenth pixel) kept; the guards; the dump's header; the
+ * frame's black. Prints "ok", or what failed. */
 #include <stdio.h>
 #include <string.h>
 #include "omk_types.h"
@@ -206,6 +206,42 @@ static void test_dump_segs(void)
     check(hd[FXR_H_NSEG] == 3 && !y, "dump: bands inside the area");
 }
 
+/* The frame's black from the descriptor's D+240..246 (quarters of a code; the ORF's BlackLevel2 is it >> 2): read in
+ * order R, Gr, Gb, B, the mean in codes, the setting kept without `auto` and when the levels are not plausible */
+static void test_black(void)
+{
+    u8 d[300];
+    u32 q[4], src, why, v;
+
+    memset(d, 0, sizeof(d));
+    put16(d + 240, 1017);                   /* an FX1 still's BlackLevel2 254/257/257/254, in quarters */
+    put16(d + 242, 1029);
+    put16(d + 244, 1030);
+    put16(d + 246, 1018);
+    put16(d + 256, 1017);
+    fxr_black_read(d, q);
+    check(q[0] == 1017 && q[1] == 1029 && q[2] == 1030 && q[3] == 1018, "black: read R, Gr, Gb, B");
+    check(q[0] >> 2 == 254 && q[1] >> 2 == 257 && q[2] >> 2 == 257 && q[3] >> 2 == 254, "black: >> 2 the ORF's");
+    check(fxr_black_check(q) == FXR_BLACK_OK, "black: an FX1 still's plausible");
+    check(fxr_black_mean(q) == 256, "black: the mean (4094 / 16 = 255.9 -> 256)");
+    v = fxr_black_pick(FXR_BLACK_DEF, 1, q, &src, &why);
+    check(v == 256 && src == FXR_BS_FRAME && why == FXR_BLACK_OK, "black: auto takes the frame's");
+    v = fxr_black_pick(250, 0, q, &src, &why);
+    check(v == 250 && src == FXR_BS_SETTING && why == FXR_BLACK_OK, "black: a number keeps the setting");
+    q[0] = q[1] = q[2] = q[3] = 1040;       /* 260 */
+    check(fxr_black_mean(q) == 260, "black: the mean of equal levels");
+    q[2] = 4 * FXR_BLACK_HI + 1;
+    v = fxr_black_pick(FXR_BLACK_DEF, 1, q, &src, &why);
+    check(v == FXR_BLACK_DEF && src == FXR_BS_FALLBACK && why == FXR_BLACK_RANGE, "black: above the range -> the setting");
+    q[2] = 0;
+    check(fxr_black_check(q) == FXR_BLACK_RANGE, "black: 0 (a descriptor without it) not plausible");
+    q[0] = 4 * FXR_BLACK_LO, q[1] = q[2] = 4 * FXR_BLACK_LO, q[3] = 4 * (FXR_BLACK_LO + FXR_BLACK_SPREAD);
+    check(fxr_black_check(q) == FXR_BLACK_OK, "black: the spread at its bound");
+    q[3]++;
+    v = fxr_black_pick(FXR_BLACK_DEF, 1, q, &src, &why);
+    check(v == FXR_BLACK_DEF && src == FXR_BS_FALLBACK && why == FXR_BLACK_APART, "black: channels too far apart");
+}
+
 int main(void)
 {
     test_desc();
@@ -213,6 +249,7 @@ int main(void)
     test_mark();
     test_guard_head();
     test_dump_segs();
+    test_black();
     if (!failed)
         printf("ok\n");
     return failed;
