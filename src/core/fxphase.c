@@ -16,6 +16,16 @@
  * cells).
  *   cells - the sums of the RAW's 4 x 4 cells per colour by the engine (OMKIT\DSP\FXK.DSP) into the lease, held to the
  *           step after the development for the dump; no copy, no swap (the probe R7: the engine's time).
+ *   effects - Bloom and Halation on the engine in linear light (the stage F1): the cells (FXK), each layer (FXD, FXG,
+ *           FXU: its source above a threshold in the frame's balanced light, its blur on a grid of 16 x 16 pixels, its
+ *           addition into the small picture M), the mix into the copy (FXM, FXC for the rows outside the area), the
+ *           input swapped. The strengths are the look's optics rows (0..5, W's snapshot of the job); a strength 0 -
+ *           that layer does not run, both 0 - no phase at all. The stills of the look without grain take the plain
+ *           route. Needs [optics] layer = off (the CPU's layer of the release would add them a second time).
+ *           The layers' settings (omk_fxbh.h; the scale v1 by default): fx_bloom = thr, cap, margin, E, sigma, sigma2,
+ *           tail (permille of the range, codes, px, permille), fx_bloom_gain = 5 gains (1/10000, strengths 1..5);
+ *           fx_halation = thr, margin, E, sigma, R, G, B (permille), fx_halation_gain = 5 gains; fx_black (256),
+ *           fx_white (4095); fx_mark = on - the debug mark too (after the mix).
  * Not with [debug] fx_probe or mem_probe (the same crumb words; the probe's step and the phase's take the same place). */
 #include "omk_core.h"
 #include "omk_drv.h"
@@ -23,6 +33,7 @@
 #include "omk_mem.h"
 #include "omk_dsp.h"
 #include "omk_fx.h"
+#include "omk_look.h"
 
 #ifdef OMK_DEBUG
 
@@ -38,26 +49,123 @@
 #define FXK_MAGIC 0x46584b01u
 #define FXK_LINES 486                       /* rows of cells a request: two for the area (upper 23.9 us a row: 12 ms) */
 #define FXC_WAIT_MS 300                     /* our wait for an answer: the engine's own deadline is 100 ms */
+#define FXM_FILE "FXM.DSP"                  /* the mix: RAW + the enlarged M - M0, clipped (44 bytes in, 16 out) */
+#define FXM_MAGIC 0x46584d01u
+#define FXM_LINES 486                       /* rows of cells a request (upper 25.4 ms, next to the live view 37.1) */
+#define FXD_FILE "FXD.DSP"                  /* the layers' source and its grid */
+#define FXD_MAGIC 0x46584401u
+#define FXG_FILE "FXG.DSP"                  /* the gaussian on a grid */
+#define FXG_MAGIC 0x46584701u
+#define FXU_FILE "FXU.DSP"                  /* the grid enlarged x4 and added */
+#define FXU_MAGIC 0x46585501u
 #define DUMP_ROWS 8                         /* rows of the copy a band (fxraw.h: 3 bands): ~260 KB of arena */
 #define DUMP_MAX 8
 
-static u32 on, plain;
+static u32 on, plain, effects;
+
+/* The layers' defaults: the scale v1 (omk_fxbh.h FXBH_*_V1: the stage F1's model on the PC, its sheets against 0.2.0) */
+static const fxbh_set bloom_v1 = FXBH_BLOOM_V1;
+static const fxbh_set halation_v1 = FXBH_HALATION_V1;
+
+/* Up to n numbers of a key, comma separated, into v (the rest kept): the count read, -1 a bad one */
+static int list_u16(const char *key, u16 *v, u32 n)
+{
+    const char *t = cfg_str("debug", key, 0);
+    u32 k = 0, x, d;
+
+    if (!t)
+        return 0;
+    while (*t && k < n) {
+        while (*t == ' ')
+            t++;
+        for (x = 0, d = 0; *t >= '0' && *t <= '9' && x <= 65535; t++, d++)
+            x = x * 10 + (u32)(*t - '0');
+        if (!d || x > 65535)
+            return -1;
+        v[k++] = (u16)x;
+        while (*t == ' ')
+            t++;
+        if (*t == ',')
+            t++;
+        else if (*t)
+            return -1;
+    }
+    return (int)k;
+}
+
+/* The layers' settings from their keys over the scale v1 */
+static int layer_keys(drv_fxr_cfg *c)
+{
+    u16 v[7];
+    int n;
+
+    mem_copy(&c->bloom, &bloom_v1, sizeof(bloom_v1));
+    mem_copy(&c->halation, &halation_v1, sizeof(halation_v1));
+    v[0] = c->bloom.thr, v[1] = c->bloom.cap, v[2] = c->bloom.margin, v[3] = c->bloom.e, v[4] = c->bloom.sigma;
+    v[5] = c->bloom.sigma2, v[6] = c->bloom.tail;
+    if ((n = list_u16("fx_bloom", v, 7)) < 0)
+        return -1;
+    c->bloom.thr = v[0], c->bloom.cap = v[1], c->bloom.margin = v[2], c->bloom.e = v[3], c->bloom.sigma = v[4];
+    c->bloom.sigma2 = v[5], c->bloom.tail = v[6];
+    v[0] = c->halation.thr, v[1] = c->halation.margin, v[2] = c->halation.e, v[3] = c->halation.sigma;
+    v[4] = c->halation.col[0], v[5] = c->halation.col[1], v[6] = c->halation.col[2];
+    if ((n = list_u16("fx_halation", v, 7)) < 0)
+        return -1;
+    c->halation.thr = v[0], c->halation.margin = v[1], c->halation.e = v[2], c->halation.sigma = v[3];
+    c->halation.col[0] = v[4], c->halation.col[1] = v[5], c->halation.col[2] = v[6];
+    if (list_u16("fx_bloom_gain", c->bloom.gain, 5) < 0 || list_u16("fx_halation_gain", c->halation.gain, 5) < 0)
+        return -1;
+    n = cfg_int("debug", "fx_black", 256);
+    c->black = n < 0 || n > 1023 ? 256 : (u32)n;
+    n = cfg_int("debug", "fx_white", 4095);
+    c->white = n < 1024 || n > 4095 ? 4095 : (u32)n;
+    return 0;
+}
+
+/* A program of the phase from OMKIT\DSP into its slot (dsp_probe_load: kept for good): 0, or its code (logged) */
+static int prog_load(drv_fxr_prog *g, const char *file, u32 par, u32 res, u32 magic, u32 lines)
+{
+    dsp_probe_blocks b;
+    int rc = dsp_probe_load(file, par, res, 0, &b);
+
+    if (rc) {
+        log_printf(OMK_LOG_WARN, "fx: %s not loaded (%d): its stage does not run", file, rc);
+        return rc;
+    }
+    g->prog = b.prog;
+    g->cst = b.cst;
+    g->cst_bytes = b.cst_bytes;
+    g->cst_local = b.cst_local;
+    g->par = b.par;
+    g->par_local = b.par_local;
+    g->res_local = b.res_local;
+    g->par_bytes = par;
+    g->res_words = res / 4;
+    g->magic = magic;
+    g->lines = lines;
+    return 0;
+}
 
 void fxphase_setup(void)
 {
     const char *t = cfg_str("debug", "fx_raw", "off");
     drv_fxr_cfg c;
-    dsp_probe_blocks b;
     fx_geom g = {8384, 5240, 3912, 12, 12, 5184, 3888};
-    u32 hold = 0, mode, lines = (u32)cfg_int("debug", "fx_lines", FXC_LINES), dump = (u32)cfg_int("debug", "fx_dump", 0);
+    u32 hold = 0, mode, k, lines = (u32)cfg_int("debug", "fx_lines", FXC_LINES), dump = (u32)cfg_int("debug", "fx_dump", 0);
     void *m;
     int rc;
 
     if (str_ieq(t, "off"))
         return;
-    mode = str_ieq(t, "lease") ? 1 : str_ieq(t, "copy") ? 2 : str_ieq(t, "mark") ? 3 : str_ieq(t, "cells") ? 4 : 0;
+    mode = str_ieq(t, "lease") ? 1 : str_ieq(t, "copy") ? 2 : str_ieq(t, "mark") ? 3 : str_ieq(t, "cells") ? 4 :
+           str_ieq(t, "effects") ? 5 : 0;
     if (!mode) {
-        log_printf(OMK_LOG_WARN, "fx: fx_raw = %s unknown (off, lease, copy, mark, cells): off", t);
+        log_printf(OMK_LOG_WARN, "fx: fx_raw = %s unknown (off, lease, copy, mark, cells, effects): off", t);
+        return;
+    }
+    if (mode == 5 && cfg_bool("optics", "layer", 1)) {
+        log_printf(OMK_LOG_WARN, "fx: fx_raw = effects needs [optics] layer = off (the CPU's layer would add Bloom and "
+                   "Halation a second time): off");
         return;
     }
     if (!str_ieq(cfg_str("debug", "fx_probe", "off"), "off") || !str_ieq(cfg_str("debug", "mem_probe", "off"), "off")) {
@@ -78,42 +186,44 @@ void fxphase_setup(void)
         c.hold = hold;
         c.swap = 0;
         c.dump = 0;
+    } else if (mode == 5) {
+        if (layer_keys(&c)) {
+            log_printf(OMK_LOG_WARN, "fx: fx_bloom, fx_halation or their gains not numbers: off");
+            return;
+        }
+        c.plain = 1;                        /* the look's stills without grain: the plain route with the phase */
+        c.stages = FX_BIT(FX_BLOOM) | FX_BIT(FX_HALATION) | FX_BIT(FX_MIX_STAGE) |
+                   (cfg_bool("debug", "fx_mark", 0) ? FX_BIT(FX_MARK) : 0);
+        c.ready = FX_BIT(FX_MARK);
+        if (!dsp_ready()) {
+            log_printf(OMK_LOG_WARN, "fx: the DSP service not started: no program");
+        } else {
+            if (!prog_load(&c.pg[FXR_P_CELLS], FXK_FILE, FXK_PAR, FXK_RES, FXK_MAGIC, FXK_LINES))
+                c.ready |= FX_BIT(FX_CELLS);
+            if (!prog_load(&c.pg[FXR_P_COPY], FXC_FILE, FXC_PAR, FXC_RES, FXC_MAGIC, FXC_LINES) &&
+                !prog_load(&c.pg[FXR_P_MIX], FXM_FILE, 44, 16, FXM_MAGIC, FXM_LINES))
+                c.ready |= FX_BIT(FX_MIX_STAGE);
+            if (!prog_load(&c.pg[FXR_P_L0 + FXBH_FXD], FXD_FILE, 136, 8, FXD_MAGIC, 1) &&
+                !prog_load(&c.pg[FXR_P_L0 + FXBH_FXG], FXG_FILE, 104, 8, FXG_MAGIC, 1) &&
+                !prog_load(&c.pg[FXR_P_L0 + FXBH_FXU], FXU_FILE, 112, 8, FXU_MAGIC, 1))
+                c.ready |= FX_BIT(FX_BLOOM) | FX_BIT(FX_HALATION);
+        }
+        c.wait_ms = FXC_WAIT_MS;
     } else {
         c.stages = mode == 4 ? FX_BIT(FX_CELLS) : FX_BIT(FX_MIX_STAGE) | (mode == 3 ? FX_BIT(FX_MARK) : 0);
         c.ready = FX_BIT(FX_MARK);
         if (!dsp_ready()) {
             log_printf(OMK_LOG_WARN, "fx: the DSP service not started: no program");
         } else if (mode == 4) {
-            if (!(rc = dsp_probe_load(FXK_FILE, FXK_PAR, FXK_RES, 0, &b))) {
+            if (!prog_load(&c.pg[FXR_P_CELLS], FXK_FILE, FXK_PAR, FXK_RES, FXK_MAGIC, 0))
                 c.ready |= FX_BIT(FX_CELLS);
-                c.kprog = b.prog;
-                c.kcst = b.cst;
-                c.kcst_bytes = b.cst_bytes;
-                c.kcst_local = b.cst_local;
-                c.kpar = b.par;
-                c.kpar_local = b.par_local;
-                c.kres_local = b.res_local;
-            } else {
-                log_printf(OMK_LOG_WARN, "fx: %s not loaded (%d): no cells", FXK_FILE, rc);
-            }
-        } else if (!(rc = dsp_probe_load(FXC_FILE, FXC_PAR, FXC_RES, 0, &b))) {
+        } else if (!prog_load(&c.pg[FXR_P_COPY], FXC_FILE, FXC_PAR, FXC_RES, FXC_MAGIC, 0)) {
             c.ready |= FX_BIT(FX_MIX_STAGE);
-            c.prog = b.prog;
-            c.cst = b.cst;
-            c.cst_bytes = b.cst_bytes;
-            c.cst_local = b.cst_local;
-            c.par = b.par;
-            c.par_local = b.par_local;
-            c.res_local = b.res_local;
-        } else {
-            log_printf(OMK_LOG_WARN, "fx: %s not loaded (%d): no copy", FXC_FILE, rc);
         }
-        c.lines = lines < 1 ? 1 : lines > g.rows ? g.rows : lines;
-        c.klines = (u32)cfg_int("debug", "fx_lines", FXK_LINES);
-        c.klines = mode != 4 ? FXK_LINES : c.klines < 1 ? 1 : c.klines > g.h / FX_CELL ? g.h / FX_CELL : c.klines;
+        c.pg[FXR_P_COPY].lines = lines < 1 ? 1 : lines > g.rows ? g.rows : lines;
+        k = (u32)cfg_int("debug", "fx_lines", FXK_LINES);
+        c.pg[FXR_P_CELLS].lines = mode != 4 ? FXK_LINES : k < 1 ? 1 : k > g.h / FX_CELL ? g.h / FX_CELL : k;
         c.wait_ms = FXC_WAIT_MS;
-        c.magic = FXC_MAGIC;
-        c.kmagic = FXK_MAGIC;
     }
     if (c.dump) {
         c.dump_rows = (u32)cfg_int("debug", "fx_dump_rows", DUMP_ROWS) & ~1u;
@@ -138,24 +248,53 @@ void fxphase_setup(void)
     }
     on = 1;
     plain = c.plain;
+    effects = mode == 5;
+    if (effects) {
+        drv_look_rows(1);                   /* the look's optics rows without the CPU's layer: their strengths are ours */
+        fxphase_look();
+        log_printf(OMK_LOG_WARN, "fx: raw phase (debug): Bloom and Halation on the engine%s, the look's strengths; "
+                   "the plain route for the stills without grain; dump %u stills", (c.ready & (FX_BIT(FX_BLOOM) |
+                   FX_BIT(FX_MIX_STAGE) | FX_BIT(FX_CELLS))) == (FX_BIT(FX_BLOOM) | FX_BIT(FX_MIX_STAGE) | FX_BIT(FX_CELLS))
+                   ? "" : " - NO PROGRAM: nothing runs", c.dump);
+        log_printf(OMK_LOG_INFO, "fx: Bloom: threshold %u, ceiling %u, margin %u, E %u, sigma %u, tail %u with sigma %u; "
+                   "gains %u %u %u %u %u", c.bloom.thr, c.bloom.cap, c.bloom.margin, c.bloom.e, c.bloom.sigma, c.bloom.tail,
+                   c.bloom.sigma2, c.bloom.gain[0], c.bloom.gain[1], c.bloom.gain[2], c.bloom.gain[3], c.bloom.gain[4]);
+        log_printf(OMK_LOG_INFO, "fx: Halation: threshold %u, margin %u, E %u, sigma %u, colour %u/%u/%u; gains %u %u %u "
+                   "%u %u; black %u, white %u", c.halation.thr, c.halation.margin, c.halation.e, c.halation.sigma,
+                   c.halation.col[0], c.halation.col[1], c.halation.col[2], c.halation.gain[0], c.halation.gain[1],
+                   c.halation.gain[2], c.halation.gain[3], c.halation.gain[4], c.black, c.white);
+        return;
+    }
     if (mode == 1)
         log_printf(OMK_LOG_WARN, "fx: raw phase (debug): a lease alone of %u bytes, held from the step before the first "
                    "development to the step after the last%s", hold, c.plain ? "; the plain route" : "");
     else if (mode == 4)
         log_printf(OMK_LOG_WARN, "fx: raw phase (debug): cells (the source alone, no copy, no swap), %u rows of cells a "
-                   "request%s; dump %u stills%s", c.klines, c.ready & FX_BIT(FX_CELLS) ? "" : " - NO PROGRAM: nothing runs",
+                   "request%s; dump %u stills%s", c.pg[FXR_P_CELLS].lines, c.ready & FX_BIT(FX_CELLS) ? "" : " - NO PROGRAM: nothing runs",
                    c.dump, c.plain ? "; the plain route" : "");
     else
         log_printf(OMK_LOG_WARN, "fx: raw phase (debug): %s, input %s, %u rows a request%s; dump %u stills%s",
-                   mode == 3 ? "copy and mark" : "copy", c.swap ? "swapped" : "NOT swapped (the copy alone)", c.lines,
+                   mode == 3 ? "copy and mark" : "copy", c.swap ? "swapped" : "NOT swapped (the copy alone)", c.pg[FXR_P_COPY].lines,
                    c.ready & FX_BIT(FX_MIX_STAGE) ? "" : " - NO PROGRAM: nothing runs", c.dump,
                    c.plain ? "; the plain route" : "");
 }
 
+void fxphase_look(void)
+{
+    u8 v[OMK_OPTICS_ROWS];
+
+    if (!on || !effects)
+        return;
+    look_optics_now(v);
+    drv_fxr_look(v[OMK_OPTICS_BLOOM], v[OMK_OPTICS_HALATION]);
+}
+
 void fxphase_service(u32 now, int busy)
 {
-    if (on)
-        drv_fxr_service(now, busy);
+    if (!on)
+        return;
+    fxphase_look();                         /* also when the tables in force change without the module's call */
+    drv_fxr_service(now, busy);
 }
 
 int fxphase_plain(void)

@@ -222,6 +222,10 @@ done
 # lease's layout and the heap's reserve, the executor's ways out of a failure
 if out=$("$BIN/test_fx" 2>&1) && [ "$out" = ok ]; then pass "core: effects pipeline"; else fail "core: effects pipeline"; echo "$out" | sed 's/^/        /'; fi
 
+# Bloom's and Halation's requests (src/core/include/omk_fxbh.h, tests/host/test_fxbh.c): the words of each request against
+# the PC model's, the refusals and their codes, the integer helpers
+if out=$("$BIN/test_fxbh" 2>&1) && [ "$out" = ok ]; then pass "core: bloom and halation requests"; else fail "core: bloom and halation requests"; echo "$out" | sed 's/^/        /'; fi
+
 # The DSP image's check (tests/host/test_dspimg.c): good images, each refusal, the edges; in a debug build also its load
 # from the card and the service's start and power steps
 mkdir "$tmp/dspimg"

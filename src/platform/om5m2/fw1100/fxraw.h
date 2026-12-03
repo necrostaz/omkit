@@ -179,7 +179,11 @@ enum { FXR_A_COPY, FXR_A_M0 = 1, FXR_A_M = 5 }; /* + the plane */
 enum {
     FXR_H_MAGIC, FXR_H_VERSION, FXR_H_HEAD, FXR_H_BYTES, FXR_H_PITCH, FXR_H_ROWS, FXR_H_JOB, FXR_H_PLANNED, FXR_H_DONE,
     FXR_H_SWAPPED, FXR_H_LEASE, FXR_H_BASE, FXR_H_X, FXR_H_Y, FXR_H_W, FXR_H_H, FXR_H_DESC, FXR_H_NSEG = 32,
-    FXR_H_PROW, FXR_H_SEG, FXR_H_WORDS = 128
+    FXR_H_PROW, FXR_H_SEG,
+    /* the layers' inputs, so the PC's model computes the same plan (omk_fxbh.h): the job's strengths (Bloom | Halation
+     * << 8), the shot (black, white, white balance R, B), the settings (fxbh_set: its 15 half-words, low first, in 8
+     * words each) */
+    FXR_H_LOOK = 90, FXR_H_SHOT, FXR_H_SETS = FXR_H_SHOT + 4, FXR_H_WORDS = 128
 };
 
 static inline void fxr_dump_head(u32 *hd, const fx_geom *g, const u8 *d, u32 job, u32 planned, u32 done, u32 swapped,

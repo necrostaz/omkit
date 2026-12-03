@@ -88,10 +88,12 @@ void optics_dsp_setup(void);                /* after dsp_start: the probe of the
 void fxphase_setup(void);
 void fxphase_service(u32 now, int busy);   /* busy: core's card writes wait (power_writes_wait) */
 int fxphase_plain(void);
+void fxphase_look(void);                    /* look.c: the look's strengths changed (the phase's effects take them) */
 #else
 #define fxphase_setup() ((void)0)
 #define fxphase_service(now, busy) ((void)0)
 #define fxphase_plain() 0
+#define fxphase_look() ((void)0)
 #endif
 /* 1 - the optics layer is on and the stills of the look get a strength (the rows', or a test's): grain.c gives them the
  * mask route's list even without grain */

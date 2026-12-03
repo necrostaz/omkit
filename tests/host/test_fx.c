@@ -94,8 +94,8 @@ static void test_plans(void)
     CHECK(!p.m && p.m0);
     /* everything: the mix writes the copy after the kernel */
     CHECK(plan(FX_EFFECTS, ALL, 4096, &p) == 6 && p.writer == FX_MIX_STAGE && p.st[5] == FX_MIX_STAGE);
-    CHECK(p.fast_ms == 25 + 400 + 55 * 3 + 50 && p.live_ms == 40 + 550 + 75 * 3 + 80);
-    CHECK(p.jobs == 1 + 13 + 2 * 3 + 2);
+    CHECK(p.fast_ms == 24 + 400 + 55 + 30 + 21 + 51 && p.live_ms == 35 + 550 + 75 + 43 + 31 + 75);
+    CHECK(p.jobs == 1 + 13 + 2 + 1 + 1 + 2);
     /* not ready: left out with its reason, the rest goes */
     CHECK(plan(FX_BIT(FX_BLOOM) | FX_BIT(FX_HALATION), ALL & ~FX_BIT(FX_HALATION), 4096, &p) == 3 && !has(&p, FX_HALATION));
     CHECK(p.left == FX_BIT(FX_HALATION) && p.why[FX_HALATION] == FX_WHY_NOT_READY);

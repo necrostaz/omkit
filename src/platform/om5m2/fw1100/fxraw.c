@@ -43,6 +43,9 @@
 #define H_REQ 8                             /* P+4: the request C */
 #define H_P22 26                            /* u8 P+22: not 0 - a multi-frame job */
 #define H_RAW 36                            /* the developments' input descriptor D */
+#define D_WB_R 4466                         /* u16 D+4466, D+4468: the frame's white balance, R and B, Q7 (= the ORF's
+                                               WB_RBLevels: probe FX1) */
+#define D_WB_B 4468
 #define H_STEPS 10984                       /* 16 x {fn, the pass's callback, the pass not ended} */
 #define H_CANCEL 11318                      /* u16: the job's cancel word (the cancel check's second argument) */
 #define H_STEP 11312                        /* u16 the step being run */
@@ -62,6 +65,7 @@
 #define CRUMB_MAGIC 0x42505846u             /* fxprobe.c's "FXPB" */
 #define RING 8
 #define OWN 2
+#define SNAPS 4                             /* W's snapshots of the look's strengths, by the job's handle */
 #define DUMP_PIECE (64u * 1024)             /* F maps the window for at most this much of a segment at a time */
 #define DUMP_MAX_BYTES (1024u * 1024)       /* the dump's arena block at most (fxr_dump_max of the rows asked) */
 #define DUMP_ROWS_MAX 64u
@@ -70,18 +74,19 @@ enum { K_W = 0, K_R = 4, K_F = 5, K_H3 = 6 };   /* the records' kinds (the crumb
 /* Why a job's phase did not run or ended early (the record's why) */
 enum {
     W_NONE, W_JOB, W_LIST, W_ROOM, W_WAIT, W_CPU, W_DESC, W_PLAN, W_LEASE, W_OWN, W_BANK, W_WRITER, W_SWAP, W_PASS,
-    W_NOTHING, W_PENDING, W_GUARD, W_INPUT, W_COUNT
+    W_NOTHING, W_PENDING, W_GUARD, W_INPUT, W_OFF, W_COUNT
 };
 static const char *const why_text[W_COUNT] = {"", "not the JPEG's job of a plain still", "a list not as known", "no room in "
     "the list", "the step before ended badly", "not on CPU 0", "the RAW's descriptor not as known", "nothing to run",
     "no lease", "no owner row free", "the lease not in one bank of the bus", "the copy not made", "the swap refused (the "
     "input not the RAW's)", "the development's pass ended badly: the lease left for the job's end", "nothing held",
     "a request of the engine pending: the lease kept for good", "a guard of the lease overwritten",
-    "the input not ours at the return"};
+    "the input not ours at the return", "no effect asked (the look's strengths 0)"};
 static const char *const stage_text[FX_STAGES] = {"cells", "lensk", "lensl", "bloom", "halation", "copy", "mark"};
 
 typedef struct {
     u32 h, lease, base, orig, swapped, blocks, bytes, job, t0, planned, done;
+    u32 look, wb;                           /* the job's strengths and white balance (R's, for the dump) */
     u32 dwhat, dcopy, dm0, dm, dplane;      /* what a dump may take (1 the copy, 2 M0, 4 M) and the areas' offsets from
                                                the base, a plane's bytes */
 } fxr_own_t;
@@ -93,6 +98,8 @@ typedef struct {
     u32 desc[5];
     u32 wait_rc, wait_us;                   /* R, F: the wait for the pass before */
     u32 want, planned, left, done, failed, skipped, swapped;
+    u32 look;                               /* R: the strengths of W's snapshot (Bloom | Halation << 8 | 1 << 16 found) */
+    u32 wb;                                 /* R: the frame's white balance R | B << 16 (Q7) */
     u32 blocks, bytes, lease, base, orig;
     u32 free0, free1, free2, take_us, give_us;
     u32 alloc;                              /* the allocator's mode, last allocation's mode, flags (a byte each) */
@@ -104,8 +111,13 @@ typedef struct {
 typedef struct {
     u32 on, stages, swap, hold, plain, dump_left;
     u32 ready;                              /* FX_BIT of the stages the phase can run */
-    u32 prog, cst, cst_bytes, cst_local, par, par_local, res_local, lines, wait_ms, magic;
-    u32 kprog, kcst, kcst_bytes, kcst_local, kpar, kpar_local, kres_local, klines, kmagic;   /* the cells' (FXK) */
+    u32 wait_ms;
+    drv_fxr_prog pg[FXR_PROGS];
+    u32 look;                               /* the look's strengths now (core: drv_fxr_look): Bloom | Halation << 8 */
+    u32 white, black;                       /* the copy's white (the sensor's: 4095); the RAW's black (a setting: the
+                                               frame's own is not found in the descriptor yet) */
+    fxbh_set bloom, halation;
+    u32 snap_h[SNAPS], snap_v[SNAPS], snap_n;   /* W's: the job's handle and the strengths it was made with */
     u32 jobs, logged, lost;
     fxr_own_t own[OWN];
     /* the dump: F fills the block and hands it over (state 1), the core task writes it (4 while writing) and frees it
@@ -113,6 +125,7 @@ typedef struct {
     u32 d_state, d_buf, d_cap, d_rows, d_head[FXR_H_WORDS];
     drv_dsp_res res;                        /* the engine's answers (here, not on the job task's stack) */
     fx_plan plan;                           /* R's plan (one job in the steps at a time: the job task) */
+    fxbh_reqs reqs;                         /* a layer's requests (here, not on the job task's stack: 816 bytes) */
     fxr_rec_t ring[RING];
 } fxr_t;
 
@@ -214,6 +227,40 @@ static void w_list(volatile fxr_rec_t *r, const u8 *h)
 
 /* ---- W ---- */
 
+/* The look's strengths the job is made with (W, the creator's task): R takes them, not those of its own time - a preset
+ * changed while the still is processed does not change it */
+static void snap(volatile fxr_t *f, const u8 *h)
+{
+    u32 st = drv_lock(), i, k = f->snap_n % SNAPS;
+
+    for (i = 0; i < SNAPS; i++)
+        if (f->snap_h[i] == (u32)h)
+            k = i;                          /* the handle again: a new job in the same object */
+    f->snap_h[k] = (u32)h;
+    f->snap_v[k] = f->look | 1u << 16;
+    f->snap_n++;
+    drv_unlock(st);
+}
+
+static u32 snap_of(volatile fxr_t *f, const u8 *h)
+{
+    u32 i;
+
+    for (i = 0; i < SNAPS; i++)
+        if (f->snap_h[i] == (u32)h)
+            return f->snap_v[i];
+    return 0;
+}
+
+/* Core task: the look's strengths now (0 - none: not the look's slot, or its rows say 0) */
+void drv_fxr_look(u32 bloom, u32 halation)
+{
+    volatile fxr_t *f = fxr();
+
+    if (f)
+        f->look = (bloom & 0xff) | (halation & 0xff) << 8;
+}
+
 /* graindrv.c's W after the ART planner, the mask route (the creator's task, CPU 0), the list's n steps: 1 - the phase
  * takes the job: R put at entry 1; the caller puts F right after the development 0x901 (drv_fxr_frame_fn) */
 u32 drv_fxr_w(u8 *h, u32 n)
@@ -225,6 +272,7 @@ u32 drv_fxr_w(u8 *h, u32 n)
         return 0;
     r = take(f, K_W, h);
     r->route = FX_ROUTE_MASK;
+    snap(f, h);
     if (n != 3 || step_fn(h, 0) != STEP_D248 || step_fn(h, 1) != STEP_MASK || step_fn(h, 2) != STEP_M901)
         r->why = W_LIST;
     else if (n + 6 > STEPS)                 /* R, F, the optics steps, the pass to the outputs, the selector's */
@@ -261,6 +309,7 @@ void drv_fxr_plain_after(u8 *h)
         return;
     r = take(f, K_W, h);
     r->route = FX_ROUTE_PLAIN;
+    snap(f, h);
     n = *(const u16 *)(h + H_NSTEPS);
     if (n != 3 || step_fn(h, 0) != STEP_1045 || step_fn(h, 1) != STEP_105E || step_fn(h, 2) != STEP_10BE) {
         r->why = W_LIST;                    /* the planner's other lists (P+25, P+21 2...): the stock's, as they are */
@@ -330,6 +379,10 @@ typedef struct {
     u8 *h;
     fx_geom g;
     u32 src, base;
+    u32 look;                               /* the job's strengths (W's snapshot): Bloom | Halation << 8 */
+    u32 m;                                  /* the small picture the mix takes (bus): M after the last layer that ended
+                                               whole; 0 - none (the mix is the plain copy) */
+    fxbh_shot shot;                         /* the frame's black, white and white balance (the layers' constants) */
 } fxr_ctx_t;
 
 /* The window to [bus, bus + len) (one bank): the address to reach bus by, 0 - none */
@@ -347,101 +400,178 @@ static u32 win_map(u32 bus, u32 len)
     return w;
 }
 
-/* The copy (the stage `mix` with no layer: the program FXC on the engine) in requests of at most f->lines rows */
-static int st_copy(fxr_ctx_t *x)
+/* The copy (the stage `mix` with no layer: the program FXC on the engine) in requests of at most `lines` rows */
+/* One request of program k with its parameters already in its block (the caller's): the engine's answer checked - the
+ * magic, and `rows` in its second word (0 - not checked); then the job's cancel. 0, or 1 (why in the record; `at` - the
+ * request's first row, for the line) */
+static int run_req(fxr_ctx_t *x, u32 k, u32 rows, u32 at)
 {
     volatile fxr_t *f = x->f;
     volatile fxr_rec_t *r = x->r;
-    volatile u32 *par = (volatile u32 *)f->par;
+    volatile drv_fxr_prog *g = &f->pg[k];
     drv_dsp_req q;
-    u32 i, n, first, pitch = x->g.pitch;
     int rc;
 
     mem_set(&q, 0, sizeof(q));
-    q.prog = f->prog;
-    q.par = f->par;
-    q.par_bytes = 16;
-    q.par_local = f->par_local;
-    q.cst = f->cst;
-    q.cst_bytes = f->cst_bytes;
-    q.cst_local = f->cst_local;
-    q.res_local = f->res_local;
-    q.res_words = 4;
+    q.prog = g->prog;
+    q.par = g->par;
+    q.par_bytes = g->par_bytes;
+    q.par_local = g->par_local;
+    q.cst = g->cst;
+    q.cst_bytes = g->cst_bytes;
+    q.cst_local = g->cst_local;
+    q.res_local = g->res_local;
+    q.res_words = g->res_words;
     q.wait_ms = f->wait_ms;
-    for (i = 0; (n = fxr_band(x->g.rows, f->lines, i, &first)); i++) {
+    rc = drv_dsp_run(&q, (drv_dsp_res *)&f->res);
+    r->reqs++;
+    if (rc) {
+        r->dsp_rc = (u32)rc;
+        r->detail = k << 24 | at;
+        return 1;
+    }
+    if (f->res.outcome != DRV_DSP_OK || f->res.res_n < g->res_words || f->res.res[0] != g->magic ||
+        (rows && f->res.res[1] != rows)) {
+        r->dsp_out = f->res.outcome | f->res.rejected << 8;
+        r->dsp_res[0] = f->res.res[0];
+        r->dsp_res[1] = f->res.res[1];
+        r->dsp_res[2] = f->res.res[2];
+        r->dsp_res[3] = f->res.res[3];
+        r->detail = k << 24 | at;
+        return 1;
+    }
+    if (drv_fw_job_cancel(x->h + H_P, x->h + H_CANCEL)) {
+        r->detail = 0xcc000000u | at;
+        return 1;
+    }
+    return 0;
+}
+
+static int st_copy(fxr_ctx_t *x)
+{
+    volatile drv_fxr_prog *g = &x->f->pg[FXR_P_COPY];
+    volatile u32 *par = (volatile u32 *)g->par;
+    u32 i, n, first, pitch = x->g.pitch;
+
+    for (i = 0; (n = fxr_band(x->g.rows, g->lines, i, &first)); i++) {
         par[0] = x->src + first * pitch;
         par[1] = x->base + first * pitch;
         par[2] = pitch;
         par[3] = n - 1;
-        rc = drv_dsp_run(&q, (drv_dsp_res *)&f->res);
-        r->reqs++;
-        if (rc) {
-            r->dsp_rc = (u32)rc;
+        if (run_req(x, FXR_P_COPY, n, first))
             return 1;
-        }
-        if (f->res.outcome != DRV_DSP_OK || f->res.res_n < 4 || f->res.res[0] != f->magic || f->res.res[1] != n) {
-            r->dsp_out = f->res.outcome | f->res.rejected << 8;
-            r->dsp_res[0] = f->res.res[0];
-            r->dsp_res[1] = f->res.res[1];
-            r->dsp_res[2] = f->res.res[2];
-            r->dsp_res[3] = f->res.res[3];
-            r->detail = first;
+    }
+    return 0;
+}
+
+/* The mix with the layers (the program FXM): copy = clamp(RAW + the bilinear enlargement of (M - M0) / 4, white) over
+ * the area's rows, in requests of `lines` rows of cells; the frame's rows above and below the area (12 each: FXM writes
+ * the area's rows alone) by the copy's program FXC. Its parameters (44 bytes): the RAW's and the copy's row 12 + 4 x
+ * row0, the row step, M0 and M (the plane p00's row of cells 0), the planes' row pitch and stride, row0, the area's rows
+ * of cells, rows of cells - 1, white; its answer: magic, rows of cells, RAW rows written, the ring's next row */
+static int st_mix(fxr_ctx_t *x, const fx_plan *p)
+{
+    volatile fxr_t *f = x->f;
+    volatile drv_fxr_prog *g = &f->pg[FXR_P_MIX], *c = &f->pg[FXR_P_COPY];
+    volatile u32 *par = (volatile u32 *)g->par, *cp = (volatile u32 *)c->par;
+    u32 i, n, first, pitch = x->g.pitch, cells = x->g.h / FX_CELL, y;
+
+    for (i = 0; i < 2; i++) {               /* the rows outside the area, as they are */
+        y = i ? x->g.y + x->g.h : 0;
+        n = i ? x->g.rows - y : x->g.y;
+        if (!n)
+            continue;
+        cp[0] = x->src + y * pitch;
+        cp[1] = x->base + y * pitch;
+        cp[2] = pitch;
+        cp[3] = n - 1;
+        if (run_req(x, FXR_P_COPY, n, y))
             return 1;
-        }
-        if (drv_fw_job_cancel(x->h + H_P, x->h + H_CANCEL)) {
-            r->detail = 0xcc000000u | first;
+    }
+    for (i = 0; (n = fxr_band(cells, g->lines, i, &first)); i++) {
+        y = x->g.y + first * FX_CELL;
+        par[0] = x->src + y * pitch;
+        par[1] = x->base + y * pitch;
+        par[2] = pitch;
+        par[3] = x->base + p->m0;
+        par[4] = x->m;
+        par[5] = fx_plane_row(&x->g);
+        par[6] = p->plane_bytes;
+        par[7] = first;
+        par[8] = cells;
+        par[9] = n - 1;
+        par[10] = f->white;
+        if (run_req(x, FXR_P_MIX, n, first))
+            return 1;
+        if (f->res.res[2] != FX_CELL * n) {
+            x->r->detail = FXR_P_MIX << 24 | first;
             return 1;
         }
     }
     return 0;
 }
 
+/* A layer (Bloom or Halation: the programs FXD, FXG, FXU, their parameters by omk_fxbh.h from the settings, the job's
+ * strength and the frame's white balance): its source from M after the layers before it (M0 if none ended whole), its
+ * addition into M. Bloom writes M from M0 (M0 stays whole); Halation writes M in place - a failure in its last request
+ * leaves M half with it, so the mix then takes no layer at all (x->m 0: the plain copy, the still without the effects) */
+static int st_layer(fxr_ctx_t *x, const fx_plan *p, u32 s)
+{
+    volatile fxr_t *f = x->f;
+    fxbh_reqs *q = (fxbh_reqs *)&f->reqs;
+    u32 i, k, n, m = x->base + p->m, in = x->m ? x->m : x->base + p->m0, st = s == FX_BLOOM ? x->look & 0xff :
+        x->look >> 8 & 0xff;
+    volatile u32 *par;
+    int rc;
+
+    /* (the settings: written at setup, read only after it) */
+    rc = s == FX_BLOOM ? fxbh_bloom((const fxbh_set *)&f->bloom, st, &x->shot, in, m, x->base + p->scratch, q) :
+                         fxbh_halation((const fxbh_set *)&f->halation, st, &x->shot, in, m, x->base + p->scratch, q);
+    if (rc) {
+        x->r->detail = 0xbb000000u | (u32)(rc & 0xffff);
+        return 1;
+    }
+    for (i = 0; i < q->n; i++) {
+        k = FXR_P_L0 + q->prog[i];
+        if (q->bytes[i] != f->pg[k].par_bytes) {
+            x->r->detail = 0xbc000000u | k << 8 | i;
+            goto bad;
+        }
+        par = (volatile u32 *)f->pg[k].par;
+        for (n = 0; n < q->bytes[i] / 4; n++)
+            par[n] = q->w[i][n];
+        if (run_req(x, k, 0, i))
+            goto bad;
+    }
+    x->m = m;
+    return 0;
+bad:
+    if (in == m)
+        x->m = 0;                           /* M written in place, not whole: no layer for the mix */
+    return 1;
+}
+
 /* The debug mark (the CPU through the window: 16 rows, 134 KB) */
 /* The source (the program FXK on the engine): the sums of the area's 4 x 4 cells per colour of the mosaic into the
  * planes M0 (p00, p01, p10, p11; a plane's row fx_plane_row, the cells of the RAW row from its pixel 0), in requests of at
- * most f->klines rows of cells. Its parameters: the RAW's first row of the band, the plane p00's row, the plane's row
+ * most `lines` rows of cells. Its parameters: the RAW's first row of the band, the plane p00's row, the plane's row
  * pitch, the plane stride, rows of cells - 1; its answer: magic, rows of cells, the four planes' lane sums */
 static int st_cells(fxr_ctx_t *x, const fx_plan *p)
 {
     volatile fxr_t *f = x->f;
     volatile fxr_rec_t *r = x->r;
-    volatile u32 *par = (volatile u32 *)f->kpar;
-    drv_dsp_req q;
+    volatile drv_fxr_prog *g = &f->pg[FXR_P_CELLS];
+    volatile u32 *par = (volatile u32 *)g->par;
     u32 i, n, first, row = fx_plane_row(&x->g), cells = x->g.h / FX_CELL;
-    int rc;
 
-    mem_set(&q, 0, sizeof(q));
-    q.prog = f->kprog;
-    q.par = f->kpar;
-    q.par_bytes = 20;
-    q.par_local = f->kpar_local;
-    q.cst = f->kcst;
-    q.cst_bytes = f->kcst_bytes;
-    q.cst_local = f->kcst_local;
-    q.res_local = f->kres_local;
-    q.res_words = 6;
-    q.wait_ms = f->wait_ms;
-    for (i = 0; (n = fxr_band(cells, f->klines, i, &first)); i++) {
+    for (i = 0; (n = fxr_band(cells, g->lines, i, &first)); i++) {
         par[0] = x->src + (x->g.y + first * FX_CELL) * x->g.pitch;
         par[1] = x->base + p->m0 + first * row;
         par[2] = row;
         par[3] = p->plane_bytes;
         par[4] = n - 1;
-        rc = drv_dsp_run(&q, (drv_dsp_res *)&f->res);
-        r->reqs++;
-        if (rc) {
-            r->dsp_rc = (u32)rc;
+        if (run_req(x, FXR_P_CELLS, n, first))
             return 1;
-        }
-        if (f->res.outcome != DRV_DSP_OK || f->res.res_n < 6 || f->res.res[0] != f->kmagic || f->res.res[1] != n) {
-            r->dsp_out = f->res.outcome | f->res.rejected << 8;
-            r->dsp_res[0] = f->res.res[0];
-            r->dsp_res[1] = f->res.res[1];
-            r->dsp_res[2] = f->res.res[2];
-            r->dsp_res[3] = f->res.res[3];
-            r->detail = first;
-            return 1;
-        }
         r->dsp_res[0] = f->res.res[2];      /* the last request's lane sums (the PC's model checks them) */
         r->dsp_res[1] = f->res.res[3];
         r->dsp_res[2] = f->res.res[4];
@@ -471,8 +601,8 @@ static int op_stage(void *ctx, const fx_plan *p, u32 s, u32 done_bits)
     (void)p;
     (void)done_bits;
     crumb(K_R, 6, x->r->job, x->h);
-    rc = s == FX_MIX_STAGE ? st_copy(x) : s == FX_MARK ? st_mark(x) : s == FX_CELLS ? st_cells(x, p) : 1;   /* (the others: no
-                                                                                      program yet) */
+    rc = s == FX_MIX_STAGE ? (x->m ? st_mix(x, p) : st_copy(x)) : s == FX_MARK ? st_mark(x) :
+         s == FX_CELLS ? st_cells(x, p) : s == FX_BLOOM || s == FX_HALATION ? st_layer(x, p, s) : 1;
     x->r->st_us[s] = drv_ticks_since(t);
     return rc;
 }
@@ -563,6 +693,20 @@ u32 drv_fxr_raw(u8 *h)
         } else {
             q.stages = f->stages;
             mem_set(q.value, 0, sizeof(q.value));
+            r->look = snap_of(f, h);
+            x.look = r->look & 0xffff;
+            if (q.stages & (FX_BIT(FX_BLOOM) | FX_BIT(FX_HALATION))) {     /* the effects: by the job's strengths */
+                q.value[FX_BLOOM] = (u16)(x.look & 0xff);
+                q.value[FX_HALATION] = (u16)(x.look >> 8);
+                if (!q.value[FX_BLOOM])
+                    q.stages &= ~FX_BIT(FX_BLOOM);
+                if (!q.value[FX_HALATION])
+                    q.stages &= ~FX_BIT(FX_HALATION);
+                if (!(q.stages & FX_LAYERS)) {
+                    r->why = W_OFF;         /* nothing to do: no lease, the still as without the phase */
+                    goto out;
+                }
+            }
             hv.ready = f->ready;
             hv.heap_free = drv_fx_heap_free();
             hv.route = r->route;
@@ -609,7 +753,7 @@ u32 drv_fxr_raw(u8 *h)
         o->bytes = p->bytes;
         o->job = r->job;
         o->t0 = drv_ticks();
-        o->planned = o->done = o->dwhat = 0;
+        o->planned = o->done = o->dwhat = o->look = o->wb = 0;
         if (guards(addr, r->base, p->bytes, 1)) {
             r->why = W_BANK;
             fxr_give(r, o, h, K_R);
@@ -621,6 +765,12 @@ u32 drv_fxr_raw(u8 *h)
             x.h = h;
             x.src = r->orig;
             x.base = r->base;
+            x.m = 0;
+            x.shot.black = f->black;
+            x.shot.white = f->white;
+            x.shot.wb_r = *(const u16 *)(h + H_RAW + D_WB_R);
+            x.shot.wb_b = *(const u16 *)(h + H_RAW + D_WB_B);
+            r->wb = x.shot.wb_r | x.shot.wb_b << 16;
             ops.ctx = &x;
             ops.stage = op_stage;
             ops.swap = op_swap;
@@ -638,6 +788,8 @@ u32 drv_fxr_raw(u8 *h)
             o->dm0 = p->m0;
             o->dm = p->m;
             o->dplane = p->plane_bytes;
+            o->look = x.look;
+            o->wb = r->wb;
             if (p->writer == FX_STAGES ? !(out.done & FX_BIT(FX_CELLS)) : !(out.done & FX_BIT(p->writer))) {
                 r->why = W_WRITER;          /* nothing for the development: the lease back now */
                 k = fxr_give(r, o, h, K_R);
@@ -685,6 +837,15 @@ static void dump(volatile fxr_t *f, volatile fxr_rec_t *r, volatile fxr_own_t *o
     g.y = (FXR_H - FXR_AH) / 2u;
     fxr_dump_head(hd, &g, h + H_RAW, o->job, o->planned, o->done, o->swapped, o->lease, o->base);
     hd[FXR_H_DESC] = o->orig;               /* the RAW's address, not the copy's */
+    hd[FXR_H_LOOK] = o->look;
+    hd[FXR_H_SHOT] = f->black;
+    hd[FXR_H_SHOT + 1] = f->white;
+    hd[FXR_H_SHOT + 2] = o->wb & 0xffff;
+    hd[FXR_H_SHOT + 3] = o->wb >> 16;
+    for (i = 0; i < sizeof(fxbh_set) / 2; i++) {    /* 15 half-words each, low first (hd is zeroed past them) */
+        hd[FXR_H_SETS + i / 2] |= (u32)((const volatile u16 *)&f->bloom)[i] << (16 * (i & 1));
+        hd[FXR_H_SETS + 8 + i / 2] |= (u32)((const volatile u16 *)&f->halation)[i] << (16 * (i & 1));
+    }
     if (fxr_dump_segs(hd, &g, f->d_rows, o->dwhat & 1, o->dwhat >> 1 & 1, o->dwhat >> 2 & 1) + FXR_DUMP_HEAD > f->d_cap) {
         r->dump = 3;
         return;
@@ -797,6 +958,29 @@ u32 drv_fxr_size(void)
 
 /* Core task, at start (after the DSP service and the program's load): the settings; mem an arena block of drv_fxr_size
  * bytes, dump a block of dump_chunk bytes for the dump's chunks (0 - no dump). 0, or -2 a bad setting */
+/* n bytes (even) of settings into the shared block, a half-word at a time (a struct's copy would call memcpy, which
+ * the image does not have) */
+static void words(volatile void *to, const void *from, u32 n)
+{
+    u32 i;
+
+    for (i = 0; i < n / 2; i++)
+        ((volatile u16 *)to)[i] = ((const u16 *)from)[i];
+}
+
+/* Every program the settings say is ready is loaded, with its blocks, rows a request and result */
+static int prog_ok(const drv_fxr_cfg *c)
+{
+    u32 i;
+
+    for (i = 0; i < FXR_PROGS; i++)
+        if (c->pg[i].prog && (!c->pg[i].par || !c->pg[i].lines || c->pg[i].res_words < 2 || c->pg[i].res_words > 8 ||
+                              c->pg[i].par_bytes > 256))
+            return 0;
+    /* the mix: the copy's program always (alone, or for the rows outside the area next to FXM) */
+    return !(c->ready & FX_BIT(FX_MIX_STAGE)) || c->pg[FXR_P_COPY].prog;
+}
+
 int drv_fxr_setup(const drv_fxr_cfg *c, void *mem, u32 bytes)
 {
     volatile u32 *cr = drv_probe_crumb();
@@ -807,8 +991,7 @@ int drv_fxr_setup(const drv_fxr_cfg *c, void *mem, u32 bytes)
         log_printf(OMK_LOG_INFO, "fx: crumbs before: kind %u job %u phase %u at %u us h %08x", cr[1] >> 28,
                    cr[1] & 0xffffff, cr[1] >> 24 & 15, cr[2], cr[3]);
     if (!mem || bytes < sizeof(fxr_t) || (c->hold && (c->hold < FX_LEAD + 2 * FX_GUARD || c->hold > 256u << 20)) ||
-        (!c->hold && (!c->stages || ((c->ready & FX_BIT(FX_MIX_STAGE)) && (!c->prog || !c->lines || !c->par)) ||
-                      ((c->ready & FX_BIT(FX_CELLS)) && (!c->kprog || !c->klines || !c->kpar)))) ||
+        (!c->hold && (!c->stages || !prog_ok(c))) ||
         (c->dump && (!c->dump_buf || c->dump_rows < 2 || c->dump_rows > DUMP_ROWS_MAX || c->dump_cap > DUMP_MAX_BYTES ||
                      c->dump_cap < FXR_DUMP_HEAD + 4096)))
         return -2;
@@ -820,25 +1003,12 @@ int drv_fxr_setup(const drv_fxr_cfg *c, void *mem, u32 bytes)
     f->plain = c->plain;
     f->dump_left = c->dump;
     f->ready = c->ready;
-    f->prog = c->prog;
-    f->cst = c->cst;
-    f->cst_bytes = c->cst_bytes;
-    f->cst_local = c->cst_local;
-    f->par = c->par;
-    f->par_local = c->par_local;
-    f->res_local = c->res_local;
-    f->lines = c->lines;
     f->wait_ms = c->wait_ms;
-    f->magic = c->magic;
-    f->kprog = c->kprog;
-    f->kcst = c->kcst;
-    f->kcst_bytes = c->kcst_bytes;
-    f->kcst_local = c->kcst_local;
-    f->kpar = c->kpar;
-    f->kpar_local = c->kpar_local;
-    f->kres_local = c->kres_local;
-    f->klines = c->klines;
-    f->kmagic = c->kmagic;
+    f->white = c->white ? c->white : FXR_MAX;
+    f->black = c->black;
+    words(&f->bloom, &c->bloom, sizeof(c->bloom));
+    words(&f->halation, &c->halation, sizeof(c->halation));
+    words(&f->pg, c->pg, sizeof(c->pg));
     f->d_buf = c->dump_buf;
     f->d_cap = c->dump_cap;
     f->d_rows = c->dump_rows;
@@ -902,7 +1072,7 @@ static void stage_times(char *s, u32 n, volatile fxr_rec_t *r)
 static void report(volatile fxr_rec_t *r)
 {
     char a[48], b[120], c[48];
-    u32 j = r->job, lv = r->why ? OMK_LOG_WARN : OMK_LOG_INFO, s;
+    u32 j = r->job, lv = r->why && r->why != W_OFF ? OMK_LOG_WARN : OMK_LOG_INFO, s;
     const char *why = r->why < W_COUNT ? why_text[r->why] : "?";
 
     if (r->kind == K_W) {
@@ -941,6 +1111,13 @@ static void report(volatile fxr_rec_t *r)
             log_printf(OMK_LOG_WARN, "fx: raw R job %u engine: rc %d, outcome %x, result %08x %08x %08x %08x at row %u", j,
                        (int)r->dsp_rc, r->dsp_out, r->dsp_res[0], r->dsp_res[1], r->dsp_res[2], r->dsp_res[3],
                        r->detail);
+        if (r->detail >> 24 == 0xbb)
+            log_printf(OMK_LOG_WARN, "fx: raw R job %u a layer's parameters refused: %s (strengths %u/%u, white balance "
+                       "%u/%u)", j, fxbh_why((int)(s16)(r->detail & 0xffff)),
+                       r->look & 0xff, r->look >> 8 & 0xff, r->wb & 0xffff, r->wb >> 16);
+        else if (r->detail >> 24 == 0xbc)
+            log_printf(OMK_LOG_WARN, "fx: raw R job %u a layer's request %u: its parameters not the program's (slot %u)", j,
+                       r->detail & 0xff, r->detail >> 8 & 0xff);
         if (r->free2)
             log_printf(OMK_LOG_INFO, "fx: raw R job %u lease back at R: free %u, return %u us", j, r->free2, r->give_us);
         return;

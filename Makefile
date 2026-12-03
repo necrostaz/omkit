@@ -238,6 +238,11 @@ $(TEST)/test_fx: src/core/include/omk_fx.h tests/host/test_fx.c src/sdk/include/
 	@mkdir -p $(TEST)
 	$(HOST_CC) $(HOST_CFLAGS) -Isrc/sdk/include -Isrc/core/include tests/host/test_fx.c -o $@
 
+# omk_fxbh.h: Bloom's and Halation's requests to the engine, the integer plan (tests/host/test_fxbh.c)
+$(TEST)/test_fxbh: src/core/include/omk_fxbh.h tests/host/test_fxbh.c src/sdk/include/omk_types.h
+	@mkdir -p $(TEST)
+	$(HOST_CC) $(HOST_CFLAGS) -Isrc/sdk/include -Isrc/core/include tests/host/test_fxbh.c -o $@
+
 $(TEST)/test_dspwork: src/platform/$(PLATFORM)/dspwork.h tests/host/test_dspwork.c src/sdk/include/omk_types.h
 	@mkdir -p $(TEST)
 	$(HOST_CC) $(HOST_CFLAGS) -Isrc/sdk/include -Isrc/platform/$(PLATFORM) tests/host/test_dspwork.c -o $@
@@ -247,7 +252,7 @@ $(TEST)/test_dspprobe: src/platform/$(PLATFORM)/dspprobe.h src/platform/$(PLATFO
 	@mkdir -p $(TEST)
 	$(HOST_CC) $(HOST_CFLAGS) -Isrc/sdk/include -Isrc/platform/$(PLATFORM) tests/host/test_dspprobe.c -o $@
 
-$(TEST)/test_fxraw: src/platform/$(PLATFORM)/fxraw.h src/core/include/omk_fx.h tests/host/test_fxraw.c src/sdk/include/omk_types.h
+$(TEST)/test_fxraw: src/platform/$(PLATFORM)/fxraw.h src/core/include/omk_fx.h src/core/include/omk_fxbh.h tests/host/test_fxraw.c src/sdk/include/omk_types.h
 	@mkdir -p $(TEST)
 	$(HOST_CC) $(HOST_CFLAGS) -Isrc/sdk/include -Isrc/core/include -Isrc/platform/$(PLATFORM) tests/host/test_fxraw.c -o $@
 
@@ -295,7 +300,7 @@ test-hello:
 
 HOST_TESTS := $(TEST)/test_core $(TEST)/test_mod $(TEST)/test_ispb $(TEST)/test_ispfile $(TEST)/test_filmlook \
               $(TEST)/test_texfill $(TEST)/test_edtrig $(TEST)/test_optprobe $(TEST)/test_optwork $(TEST)/test_optpool $(TEST)/test_dspwork $(TEST)/test_dspprobe $(TEST)/test_fxprobe $(TEST)/test_fxraw \
-              $(TEST)/test_dspimg $(TEST)/test_lens $(TEST)/test_lz4 $(TEST)/test_fx \
+              $(TEST)/test_dspimg $(TEST)/test_lens $(TEST)/test_lz4 $(TEST)/test_fx $(TEST)/test_fxbh \
               $(TEST)/test_optlayer $(TEST)/test_rowsw $(TEST)/test_dial2 $(if $(filter debug,$(BUILD)),$(TEST)/test_shoot $(TEST)/test_debug)
 
 # One kind's host tests (BUILD)

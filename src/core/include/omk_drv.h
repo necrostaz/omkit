@@ -4,6 +4,7 @@
 
 #include "omk_types.h"
 #include "omk_lensc.h"
+#include "omk_fxbh.h"
 
 /* OMK_EMU - the probes for runs in an emulator - is an option of a debug build: a release image is tested as it is */
 #if defined(OMK_EMU) && !defined(OMK_DEBUG)
@@ -547,15 +548,26 @@ void drv_fx_service(u32 now);
  * rows of cells, the planes' lane sums), at most `klines` rows of cells a request. drv_fxr_setup - core task, at start, mem an arena block of drv_fxr_size() bytes: 0, or -2;
  * drv_fxr_service - core loop: the dump handed over (written only when busy is 0: core's card writes may go), the
  * records to the log */
+/* The phase's programs of the image engine: the copy (FXC), the cells (FXK), the mix with the layers (FXM), the layers'
+ * (their own order: fxphase.c) */
+enum { FXR_P_COPY, FXR_P_CELLS, FXR_P_MIX, FXR_P_L0, FXR_P_L1, FXR_P_L2, FXR_PROGS };
 typedef struct {
-    u32 stages, ready, swap, hold, plain, dump;
-    u32 prog, cst, cst_bytes, cst_local, par, par_local, res_local, lines, wait_ms, magic;
-    u32 kprog, kcst, kcst_bytes, kcst_local, kpar, kpar_local, kres_local, klines, kmagic;
+    u32 prog, cst, cst_bytes, cst_local;    /* dsp_probe_load's blocks; prog 0 - not loaded */
+    u32 par, par_local, res_local;
+    u32 par_bytes, res_words, magic, lines; /* its parameters' and result's size, the result's first word, rows a request */
+} drv_fxr_prog;
+typedef struct {
+    u32 stages, ready, swap, hold, plain, dump, wait_ms, white, black;
+    drv_fxr_prog pg[FXR_PROGS];
+    fxbh_set bloom, halation;               /* the layers' settings (omk_fxbh.h), for the strengths 1..5 */
     u32 dump_buf, dump_cap, dump_rows;
 } drv_fxr_cfg;
 u32 drv_fxr_size(void);
 int drv_fxr_setup(const drv_fxr_cfg *c, void *mem, u32 bytes);
 void drv_fxr_service(u32 now, int busy);
+/* Core task: the look's strengths now (the optics rows of the look's chosen entry while the look is active, else 0); W
+ * keeps them for its job (the job's snapshot: a preset changed while the still is processed does not change it) */
+void drv_fxr_look(u32 bloom, u32 halation);
 #ifdef OMK_EMU
 /* An emulator build alone (the emulator runs no still's development, so no step of ours): the step's hand-over and the
  * worker's probe on a picture of `rows` + 8 rows made in the arena, its record into the ring as a job's. 0, or -1 */
