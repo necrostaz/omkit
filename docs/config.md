@@ -274,10 +274,23 @@ alone of `fx_hold` bytes (default the copy's size, about 32.8 MB), held through 
 engine copies the RAW into the lease (the program `OMKIT\DSP\FXC.DSP`) and the developments read the copy (`fx_swap =
 off`: the copy is made but not given to them); `mark` - the copy and a band of 16 rows across its middle raised, so the
 JPEG shows it and the RAW file does not; `cells` - the sums of the RAW's 4 x 4 cells per colour of the mosaic by the
-engine (the program `OMKIT\DSP\FXK.DSP`), no copy. `fx_plain = on` - the stills of the look with no grain and no optics
-layer take the firmware's plain route (no mask's development) with the phase. `fx_dump` (0..8, `0`) - the first N
-stills' copy is written to `OMKIT\FX\FXnnnnnn.BIN` before its return (a header of 128 bytes, then the copy as the
-development read it); `fx_lines` - rows a request of the engine. Lines `fx: raw ...`.
+engine (the program `OMKIT\DSP\FXK.DSP`), no copy; `effects` - Bloom and Halation in linear light on the engine: the
+cells, each layer (`FXD.DSP`, `FXG.DSP`, `FXU.DSP`: a source above a threshold in the frame's white-balanced light, a
+blur on a grid of 16 x 16 pixels, an addition into the small picture), the mix into the copy (`FXM.DSP`, with `FXC.DSP`
+for the rows outside the picture). The strengths are the look's optics rows (0..5, those the still was made with); a
+strength 0 runs no layer, both 0 no phase. It needs `[optics] layer = off` (otherwise the phase stays off: the effects
+would come twice) and takes the stills of the look without grain by the plain route. The layers' settings over their
+defaults: `fx_bloom` = threshold, ceiling (permille of the range white - black), knee margin (codes), emission 0..15,
+sigma, tail's sigma (pixels), tail's share (permille) - default `120, 350, 256, 4, 120, 600, 750`; `fx_halation` =
+threshold, knee margin, emission, sigma, colour R, G, B (permille) - default `600, 256, 8, 45, 1000, 600, 350`;
+`fx_bloom_gain`, `fx_halation_gain` - the gains of strengths 1..5 in 1/10000 (default `1600, 2300, 3300, 4400, 5800`
+and `190, 540, 970, 2000, 3400`); `fx_black` (`256`), `fx_white` (`4095`); `fx_mark = on` - the debug band too.
+`fx_plain = on` - the stills of the look with no grain and no optics layer take the firmware's plain route (no mask's
+development) with the phase. `fx_dump` (0..8, `0`) - the first N stills' bands are written to `OMKIT\FX\FXnnnnnn.BIN`:
+`fx_dump_rows` rows (2..64, `8`) of the copy at a quarter, the middle and three quarters of the picture, and the cells'
+rows under them in the small pictures, copied into memory before the lease's return and written to the card later, when
+the camera does not use it (a header of 512 bytes, then the bands); `fx_lines` - rows a request of the engine. Lines
+`fx: raw ...`.
 
 The memory probe (debug build only, off by default): `mem_probe = read` (page hashes; the pages that change are logged)
 or `sample` (a value of each word's address written, the pages not as written are logged) over `mem_probe_lo` ..
