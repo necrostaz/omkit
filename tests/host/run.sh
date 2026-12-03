@@ -217,6 +217,10 @@ for t in test_texfill test_edtrig test_optprobe test_optwork test_optpool test_d
     if out=$("$BIN/$t" 2>&1) && [ "$out" = ok ]; then pass "driver: ${t#test_}"; else fail "driver: ${t#test_}"; echo "$out" | sed 's/^/        /'; fi
 done
 
+# The effects' pipeline (src/core/include/omk_fx.h, tests/host/test_fx.c): the table, the plan of every subset, the
+# lease's layout and the heap's reserve, the executor's ways out of a failure
+if out=$("$BIN/test_fx" 2>&1) && [ "$out" = ok ]; then pass "core: effects pipeline"; else fail "core: effects pipeline"; echo "$out" | sed 's/^/        /'; fi
+
 # The DSP image's check (tests/host/test_dspimg.c): good images, each refusal, the edges; in a debug build also its load
 # from the card and the service's start and power steps
 mkdir "$tmp/dspimg"
