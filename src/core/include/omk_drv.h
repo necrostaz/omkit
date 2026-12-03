@@ -556,6 +556,8 @@ typedef struct {
     u32 par, par_local, res_local;
     u32 par_bytes, res_words, magic, lines; /* its parameters' and result's size, the result's first word, rows a request */
 } drv_fxr_prog;
+/* drv_fxr_cfg.black: the frame's own black (the RAW's descriptor), the setting's 256 when it is not plausible */
+#define DRV_FXR_BLACK_AUTO 0x10000u
 typedef struct {
     u32 stages, ready, swap, hold, plain, dump, wait_ms, white, black;
     drv_fxr_prog pg[FXR_PROGS];

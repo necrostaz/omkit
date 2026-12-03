@@ -284,7 +284,10 @@ defaults: `fx_bloom` = threshold, ceiling (permille of the range white - black),
 sigma, tail's sigma (pixels), tail's share (permille) - default `120, 350, 256, 4, 120, 600, 750`; `fx_halation` =
 threshold, knee margin, emission, sigma, colour R, G, B (permille) - default `600, 256, 8, 45, 1000, 600, 350`;
 `fx_bloom_gain`, `fx_halation_gain` - the gains of strengths 1..5 in 1/10000 (default `1600, 2300, 3300, 4400, 5800`
-and `190, 540, 970, 2000, 3400`); `fx_black` (`256`), `fx_white` (`4095`); `fx_mark = on` - the debug band too.
+and `190, 540, 970, 2000, 3400`); `fx_black` (`256`; `auto` - the frame's own black level, which the firmware keeps
+for the still and writes into the RAW file's maker notes; `256` when it does not look like one), `fx_white` (`4095`);
+`fx_mark = on` - the debug band too. Each still's first step logs the frame's black level per colour (`fx: raw R job N
+black R Gr Gb B ...`) whatever the setting.
 `fx_plain = on` - the stills of the look with no grain and no optics layer take the firmware's plain route (no mask's
 development) with the phase. `fx_dump` (0..8, `0`) - the first N stills' bands are written to `OMKIT\FX\FXnnnnnn.BIN`:
 `fx_dump_rows` rows (2..64, `8`) of the copy at a quarter, the middle and three quarters of the picture, and the cells'

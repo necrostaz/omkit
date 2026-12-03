@@ -24,8 +24,10 @@
  *           route. Needs [optics] layer = off (the CPU's layer of the release would add them a second time).
  *           The layers' settings (omk_fxbh.h; the scale v1 by default): fx_bloom = thr, cap, margin, E, sigma, sigma2,
  *           tail (permille of the range, codes, px, permille), fx_bloom_gain = 5 gains (1/10000, strengths 1..5);
- *           fx_halation = thr, margin, E, sigma, R, G, B (permille), fx_halation_gain = 5 gains; fx_black (256),
- *           fx_white (4095); fx_mark = on - the debug mark too (after the mix).
+ *           fx_halation = thr, margin, E, sigma, R, G, B (permille), fx_halation_gain = 5 gains; fx_black (256; auto -
+ *           the frame's own from the RAW's descriptor, 256 when not plausible), fx_white (4095); fx_mark = on - the
+ *           debug mark too (after the mix). Every job's step R logs the frame's black (`black R Gr Gb B`) whatever the
+ *           mode: the probe of it against the ORF's BlackLevel2.
  * Not with [debug] fx_probe or mem_probe (the same crumb words; the probe's step and the phase's take the same place). */
 #include "omk_core.h"
 #include "omk_drv.h"
@@ -115,8 +117,12 @@ static int layer_keys(drv_fxr_cfg *c)
     c->halation.col[0] = v[4], c->halation.col[1] = v[5], c->halation.col[2] = v[6];
     if (list_u16("fx_bloom_gain", c->bloom.gain, 5) < 0 || list_u16("fx_halation_gain", c->halation.gain, 5) < 0)
         return -1;
-    n = cfg_int("debug", "fx_black", 256);
-    c->black = n < 0 || n > 1023 ? 256 : (u32)n;
+    if (str_ieq(cfg_str("debug", "fx_black", "256"), "auto")) {
+        c->black = DRV_FXR_BLACK_AUTO;      /* the frame's own (the RAW's descriptor), 256 when it is not plausible */
+    } else {
+        n = cfg_int("debug", "fx_black", 256);
+        c->black = n < 0 || n > 1023 ? 256 : (u32)n;
+    }
     n = cfg_int("debug", "fx_white", 4095);
     c->white = n < 1024 || n > 4095 ? 4095 : (u32)n;
     return 0;
@@ -260,9 +266,10 @@ void fxphase_setup(void)
                    "gains %u %u %u %u %u", c.bloom.thr, c.bloom.cap, c.bloom.margin, c.bloom.e, c.bloom.sigma, c.bloom.tail,
                    c.bloom.sigma2, c.bloom.gain[0], c.bloom.gain[1], c.bloom.gain[2], c.bloom.gain[3], c.bloom.gain[4]);
         log_printf(OMK_LOG_INFO, "fx: Halation: threshold %u, margin %u, E %u, sigma %u, colour %u/%u/%u; gains %u %u %u "
-                   "%u %u; black %u, white %u", c.halation.thr, c.halation.margin, c.halation.e, c.halation.sigma,
+                   "%u %u; black %u%s, white %u", c.halation.thr, c.halation.margin, c.halation.e, c.halation.sigma,
                    c.halation.col[0], c.halation.col[1], c.halation.col[2], c.halation.gain[0], c.halation.gain[1],
-                   c.halation.gain[2], c.halation.gain[3], c.halation.gain[4], c.black, c.white);
+                   c.halation.gain[2], c.halation.gain[3], c.halation.gain[4], c.black == DRV_FXR_BLACK_AUTO ? 256u : c.black,
+                   c.black == DRV_FXR_BLACK_AUTO ? " (auto: the frame's own)" : "", c.white);
         return;
     }
     if (mode == 1)
