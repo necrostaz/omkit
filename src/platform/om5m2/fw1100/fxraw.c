@@ -90,6 +90,7 @@ typedef struct {
     u32 look, wb;                           /* the job's strengths and white balance (R's, for the dump) */
     u32 dwhat, dcopy, dm0, dm, dplane;      /* what a dump may take (1 the copy, 2 M0, 4 M) and the areas' offsets from
                                                the base, a plane's bytes */
+    u32 black, ob[2], bsrc;                 /* R's black of the layers, the frame's (fxr_rec_t), for the dump */
 } fxr_own_t;
 
 typedef struct {
@@ -108,6 +109,9 @@ typedef struct {
     u32 st_us[FX_STAGES], reqs, dsp_rc, dsp_out, dsp_res[4];
     u32 guards, dump, dump_us, dump_bytes, held_us, total_us;
     u8 why_s[FX_STAGES];
+    u32 ob[2];                              /* R: the frame's black, D+240..246 (R | Gr << 16, Gb | B << 16, quarters) */
+    u32 obc[2];                             /* R: its copy D+256..262 (made before the firmware's correction) */
+    u32 black, bsrc;                        /* R: the black the layers take; FXR_BS_* | the check's FXR_BLACK_* << 8 */
 } fxr_rec_t;
 
 typedef struct {
@@ -252,6 +256,23 @@ static u32 snap_of(volatile fxr_t *f, const u8 *h)
         if (f->snap_h[i] == (u32)h)
             return f->snap_v[i];
     return 0;
+}
+
+/* R (the descriptor checked): the frame's black from the descriptor (fxraw.h: D+240..246, REC filled it before the
+ * job's steps; read only), checked; the layers' black - the frame's with [debug] fx_black = auto, else the setting.
+ * Every R that gets here records it: the probe against the ORF's BlackLevel2 (= D+240..246 >> 2) */
+static void black_take(volatile fxr_t *f, volatile fxr_rec_t *r, const u8 *h)
+{
+    u32 q[4], c[4], src, why, set = f->black == DRV_FXR_BLACK_AUTO ? FXR_BLACK_DEF : f->black;
+
+    fxr_black_read(h + H_RAW, q);
+    fxr_black_read(h + H_RAW + (FXR_D_OB_COPY - FXR_D_OB), c);
+    r->ob[0] = q[0] | q[1] << 16;
+    r->ob[1] = q[2] | q[3] << 16;
+    r->obc[0] = c[0] | c[1] << 16;
+    r->obc[1] = c[2] | c[3] << 16;
+    r->black = fxr_black_pick(set, f->black == DRV_FXR_BLACK_AUTO, q, &src, &why);
+    r->bsrc = src | why << 8;
 }
 
 /* Core task: the look's strengths now (0 - none: not the look's slot, or its rows say 0) */
@@ -709,6 +730,7 @@ u32 drv_fxr_raw(u8 *h)
             r->why = W_DESC;
         if (r->why)
             goto out;
+        black_take(f, r, h);
         if (f->hold) {                      /* the lease alone (no stage): its size, held through the developments */
             p->bytes = f->hold;
             p->blocks = (f->hold + FX_HEAP_BLOCK - 1) / FX_HEAP_BLOCK;
@@ -799,7 +821,7 @@ u32 drv_fxr_raw(u8 *h)
             x.base = r->base;
             x.copy = r->base + p->copy;
             x.m = 0;
-            x.shot.black = f->black;
+            x.shot.black = r->black;
             x.shot.white = f->white;
             x.shot.wb_r = *(const u16 *)(h + H_RAW + D_WB_R);
             x.shot.wb_b = *(const u16 *)(h + H_RAW + D_WB_B);
@@ -823,6 +845,10 @@ u32 drv_fxr_raw(u8 *h)
             o->dplane = p->plane_bytes;
             o->look = x.look;
             o->wb = r->wb;
+            o->black = r->black;
+            o->ob[0] = r->ob[0];
+            o->ob[1] = r->ob[1];
+            o->bsrc = r->bsrc;
             if (p->writer == FX_STAGES ? !(out.done & FX_BIT(FX_CELLS)) : !(out.done & FX_BIT(p->writer))) {
                 r->why = W_WRITER;          /* nothing for the development: the lease back now */
                 k = fxr_give(r, o, h, K_R);
@@ -871,7 +897,10 @@ static void dump(volatile fxr_t *f, volatile fxr_rec_t *r, volatile fxr_own_t *o
     fxr_dump_head(hd, &g, h + H_RAW, o->job, o->planned, o->done, o->swapped, o->lease, o->base);
     hd[FXR_H_DESC] = o->orig;               /* the RAW's address, not the copy's */
     hd[FXR_H_LOOK] = o->look;
-    hd[FXR_H_SHOT] = f->black;
+    hd[FXR_H_SHOT] = o->black;
+    hd[FXR_H_OB] = o->ob[0];
+    hd[FXR_H_OB + 1] = o->ob[1];
+    hd[FXR_H_BSRC] = o->bsrc;
     hd[FXR_H_SHOT + 1] = f->white;
     hd[FXR_H_SHOT + 2] = o->wb & 0xffff;
     hd[FXR_H_SHOT + 3] = o->wb >> 16;
@@ -1125,6 +1154,15 @@ static void report(volatile fxr_rec_t *r)
                    "asked %s, planned %s%s%s (%u)", j, r->h, r->cpu, r->route == FX_ROUTE_PLAIN ? "plain" : "mask",
                    r->wait_us, r->wait_rc, r->desc[0], r->desc[1], r->desc[2], r->desc[3], r->desc[4], a, b,
                    r->why ? ": " : "", r->why == W_LEASE ? drv_fx_lease_why(r->detail) : why, r->detail);
+        if (r->ob[0])                       /* the frame's black: the probe against the ORF's BlackLevel2 */
+            log_printf(r->bsrc >> 8 != FXR_BLACK_OK ? OMK_LOG_WARN : OMK_LOG_INFO,
+                       "fx: raw R job %u black %u %u %u %u (R Gr Gb B) from %s, used %u; x4 %u %u %u %u, copy %u %u %u %u%s",
+                       j, (r->ob[0] & 0xffff) >> 2, r->ob[0] >> 18, (r->ob[1] & 0xffff) >> 2, r->ob[1] >> 18,
+                       (r->bsrc & 0xff) == FXR_BS_FRAME ? "the frame" : (r->bsrc & 0xff) == FXR_BS_FALLBACK ?
+                       "the setting (not plausible)" : "the setting", r->black, r->ob[0] & 0xffff,
+                       r->ob[0] >> 16, r->ob[1] & 0xffff, r->ob[1] >> 16, r->obc[0] & 0xffff, r->obc[0] >> 16,
+                       r->obc[1] & 0xffff, r->obc[1] >> 16, r->bsrc >> 8 == FXR_BLACK_RANGE ? ": out of range" :
+                       r->bsrc >> 8 == FXR_BLACK_APART ? ": channels too far apart" : "");
         if (r->why == W_LEASE)
             log_printf(OMK_LOG_WARN, "fx: raw R job %u allocator: mode %u, the last allocation's %u, flags %x; free %u", j,
                        r->alloc & 0xff, r->alloc >> 8 & 0xff, r->alloc >> 16 & 0xff, r->free0);
