@@ -69,7 +69,7 @@ static int has(const fx_plan *p, u32 s)
 static void test_plans(void)
 {
     fx_plan p;
-    u32 plane = 1296 * 972 * 2;
+    u32 plane = 1312 * 2 * 972;             /* the engine's rows of cells: 5240 pixels -> 1312 cells (FXK) */
 
     CHECK(plane % 64 == 0 && fx_plane_bytes(&cam) == plane);
     CHECK(plan(0, ALL, 4096, &p) == 0 && p.left == 0);
@@ -88,7 +88,7 @@ static void test_plans(void)
           p.st[2] == FX_MIX_STAGE && p.writer == FX_MIX_STAGE && p.effects == FX_BIT(FX_BLOOM) && !p.force);
     CHECK(plan(FX_BIT(FX_HALATION) | FX_BIT(FX_BLOOM), ALL, 4096, &p) == 4 && p.st[1] == FX_BLOOM && p.st[2] == FX_HALATION);
     CHECK(p.m0 == p.copy_bytes && p.m == p.m0 + 4 * plane && p.scratch == p.m + 4 * plane);
-    CHECK(p.scratch_bytes == 4 * plane && p.bytes == FX_LEAD + p.scratch + 4 * plane + FX_GUARD && p.blocks == 875);
+    CHECK(p.scratch_bytes == 4 * plane && p.bytes == FX_LEAD + p.scratch + 4 * plane + FX_GUARD && p.blocks == 880);
     /* the lens's kernel alone writes the copy itself; it reads the cells */
     CHECK(plan(FX_BIT(FX_LENSK), ALL, 4096, &p) == 2 && p.st[0] == FX_CELLS && p.st[1] == FX_LENSK && p.writer == FX_LENSK);
     CHECK(!p.m && p.m0);
@@ -113,14 +113,14 @@ static void test_plans(void)
         CHECK(fx_plan_make(&r, &h, &cam, &p) == 0 && p.why[FX_MARK] == FX_WHY_DEBUG);
     }
     /* the heap: the reserve kept after the lease, or nothing at all */
-    CHECK(plan(FX_BIT(FX_BLOOM), ALL, 875 + FX_RESERVE_BLOCKS, &p) == 3);
+    CHECK(plan(FX_BIT(FX_BLOOM), ALL, 880 + FX_RESERVE_BLOCKS, &p) == 3);
     CHECK(plan(FX_BIT(FX_BLOOM), ALL, 874 + FX_RESERVE_BLOCKS, &p) == 0 && p.why[FX_BLOOM] == FX_WHY_HEAP &&
           p.why[FX_CELLS] == FX_WHY_HEAP && !p.writer);
     CHECK(plan(FX_BIT(FX_BLOOM), ALL, 0xffffffffu, &p) == 0 && p.why[FX_BLOOM] == FX_WHY_HEAP);
     CHECK(plan(FX_EFFECTS, ALL, 3534, &p) > 0);                   /* the camera's heap before the mask's development */
     {
         fx_req r;
-        fx_have h = {ALL, 875 + FX_RESERVE_PLAIN, FX_ROUTE_PLAIN, 1};
+        fx_have h = {ALL, 880 + FX_RESERVE_PLAIN, FX_ROUTE_PLAIN, 1};
 
         memset(&r, 0, sizeof(r));
         r.stages = FX_BIT(FX_BLOOM);

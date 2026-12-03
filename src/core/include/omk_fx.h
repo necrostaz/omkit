@@ -163,10 +163,18 @@ static inline u32 fx_al64(u32 n)
     return (n + 63u) & ~63u;
 }
 
-/* The small picture's sizes: cells across and down; a plane's bytes (16 bits a cell) */
+/* The small picture as the engine writes it (the source's program FXK): a plane's row - the cells of the whole RAW row
+ * from its pixel 0, rounded up to the engine's 32 lanes (5240 pixels: 1310 -> 1312 cells, 2624 bytes; the area's cells
+ * from x / FX_CELL on), 16 bits a cell; the area's rows of cells down; a plane's bytes */
+#define FX_LANES 32u
+static inline u32 fx_plane_row(const fx_geom *g)
+{
+    return ((g->width + FX_CELL - 1) / FX_CELL + FX_LANES - 1) / FX_LANES * FX_LANES * 2u;
+}
+
 static inline u32 fx_plane_bytes(const fx_geom *g)
 {
-    return fx_al64((g->w / FX_CELL) * (g->h / FX_CELL) * 2u);
+    return fx_al64(fx_plane_row(g) * (g->h / FX_CELL));
 }
 
 static inline u32 fx_scratch_bytes(const fx_geom *g, u32 kind)
