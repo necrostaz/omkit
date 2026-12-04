@@ -696,7 +696,7 @@ static inline int fxlens_lensl(const fxlens_tab *t, const fxlens_shot *s, u32 m0
                                fxlens_ll *ll, fxbh_reqs *tmp)
 {
     static const u32 gp[3] = {FXBH_D_PITCH, FXBH_T_PITCH, FXBH_U_PITCH};
-    u32 l, i, k, in[4], out[4], src[4], g[4], tin[3], tacc[3], din[3], dacc[3], gs, gpch;
+    u32 l, i, k, in[4], out[4], src[4], g[4], tin[4], tacc[4], din[4], dacc[4], gs, gpch;
     const fxlens_layer *lp = &ll->lp;
     int rc;
 
