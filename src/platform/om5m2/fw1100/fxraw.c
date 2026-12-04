@@ -119,6 +119,8 @@ typedef struct {
     u32 lens;                               /* R: the lens's set | black and white << 8 | the kernel's bands << 16 |
                                                its working memory in M << 24 */
     u32 lrc;                                /* R: the lens's refusal: LR_* << 8 | omk_fxlens.h's code (8 bits) */
+    u32 q_us[3];                            /* R: the requests' sums from the post (drv_dsp_res): to the setter, the
+                                               setter to the callback (the engine), the callback to the wait's end */
 } fxr_rec_t;
 
 typedef struct {
@@ -486,6 +488,11 @@ static int run_req(fxr_ctx_t *x, u32 k, u32 rows, u32 at)
     q.wait_ms = f->wait_ms;
     rc = drv_dsp_run(&q, (drv_dsp_res *)&f->res);
     r->reqs++;
+    if (!rc && f->res.done_us >= f->res.start_us && f->res.waited_us >= f->res.done_us) {
+        r->q_us[0] += f->res.start_us;
+        r->q_us[1] += f->res.done_us - f->res.start_us;
+        r->q_us[2] += f->res.waited_us - f->res.done_us;
+    }
     if (rc) {
         r->dsp_rc = (u32)rc;
         r->detail = k << 24 | at;
@@ -1527,6 +1534,9 @@ static void report(volatile fxr_rec_t *r)
             stage_list(c, sizeof(c), r->failed | r->skipped);
             stage_times(b, sizeof(b), r);
             log_printf(OMK_LOG_INFO, "fx: raw R job %u stages (us): %s in %u requests; failed %s", j, b, r->reqs, c);
+            if (r->reqs)
+                log_printf(OMK_LOG_INFO, "fx: raw R job %u requests (us, sums): to the setter %u, the engine %u, to the "
+                           "wake %u", j, r->q_us[0], r->q_us[1], r->q_us[2]);
             if (r->look >> 17 & 1u && r->planned & FX_BIT(FX_HALATION))
                 log_printf(OMK_LOG_INFO, "fx: raw R job %u black-and-white tables: Halation's colour neutral", j);
         }
