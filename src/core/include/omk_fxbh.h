@@ -10,7 +10,7 @@
  *        the white balance and the plane's black included), then the mean of 4 x 4 cells scaled by 2^f -> the grid D
  *        (3 planes R, G, B: 244 rows of 384 cells, 328 x 243 with data). The same program reduces D to the grid T (64
  *        rows of 96 cells, 82 x 61 with data, the rows 61..63 copies of 60) and T to the grid U (16 rows of 32 cells,
- *        20 x 16 with data) with no threshold.
+ *        20 x 16 with data) with no threshold; truncating, or rounding half to even (FXBH_FXD_ROUND).
  *   FXG  the separable gaussian of 31 taps in place (weights w0..w15 Q15, w0 + 2 sum = 32768), `passes` times.
  *   FXU  the 4x bilinear enlargement, the gain g / 2^sh and the saturating addition to a target; a source of one vector
  *        (U) too; with `ring` (d Q16) the source is first sat0(A - (B d) >> 16) of two planes (Halation's ring).
@@ -350,13 +350,20 @@ static inline u32 *fxbh_next(fxbh_reqs *out, u32 prog)
     return out->w[n];
 }
 
+/* FXD's rounding mode, a bit of the word vs (vs itself bits 0..7): the cell's share q = (s Q) / 2^16 and the column's
+ * sum / 2^vs rounded half to even instead of truncated (no downward bias; Q even). Off for Bloom and Halation (their
+ * scale is set with truncation), on for the lens's plain reductions. Passed to fxbh_fxd or-ed into f. */
+#define FXBH_FXD_ROUND 0x100u
+
 /* FXD: 4 input planes (row 0), the input's pitch, its bands of 4 rows, vectors to load, output vectors, the output's
- * planes R G B and rows; the source's constants (tail: none) and the scale f */
+ * planes R G B and rows; the source's constants (tail: none) and the scale f (0..3; or FXBH_FXD_ROUND to round) */
 static inline void fxbh_fxd(fxbh_reqs *out, const u32 *in, u32 in_pitch, u32 bands, u32 in_vec, u32 groups, u32 dst,
                             u32 dst_stride, u32 dst_pitch, u32 rows, const fxbh_src *c, u32 f)
 {
     static const u32 qrb[4] = {16384u, 32768u, 32768u, 32768u}, vs[4] = {2u, 2u, 1u, 0u};
-    u32 *w = fxbh_next(out, FXBH_FXD), p;
+    u32 *w = fxbh_next(out, FXBH_FXD), p, rnd = f & FXBH_FXD_ROUND;
+
+    f &= 3u;
 
     for (p = 0; p < 4; p++) {
         w[p] = in[p];
@@ -374,7 +381,7 @@ static inline void fxbh_fxd(fxbh_reqs *out, const u32 *in, u32 in_pitch, u32 ban
     w[9] = dst_stride;
     w[10] = dst_pitch;
     w[11] = rows;
-    w[32] = vs[f];
+    w[32] = vs[f] | rnd;
     w[33] = c ? c->e : 0u;
 }
 

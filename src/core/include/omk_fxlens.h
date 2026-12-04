@@ -10,8 +10,8 @@
  *
  *   lensl  FXW: per cell of M0 the source S = min(sat(M0 - black), ceiling), M0 := black + keep(h^2) S in place (Mk) and
  *          each level's source W_l(h^2) T(h^2) S summed to the grid D (16 x 16 pixels); then the programs of Bloom and
- *          Halation: FXD to the grids T (64) and U (256) for the levels there, FXG the level's gaussian, FXU from the
- *          coarsest grid up into M = Mk + the halo (the first FXU writes M from M0).
+ *          Halation: FXD to the grids T (64) and U (256) for the levels there (rounding, FXBH_FXD_ROUND), FXG the
+ *          level's gaussian, FXU from the coarsest grid up into M = Mk + the halo (the first FXU writes M from M0).
  *   lensk  per band of rows: FXH the planes, R and B moved by the lateral colour, into the working memory; FXL the
  *          softness, keep and the copy's rows; the rows outside the area are the RAW (FXC). The mix (FXM) then adds
  *          M - M0 in place over the copy.
@@ -721,13 +721,13 @@ static inline int fxlens_lensl(const fxlens_tab *t, const fxlens_shot *s, u32 m0
         if (t->grid[l] != FXLENS_D) {
             fxlens_g4(in, scratch + ll->lay.d[l], FXBH_D_STRIDE);
             fxbh_fxd(tmp, in, FXBH_D_PITCH, FXBH_T_H, FXBH_D_VEC, FXBH_T_VEC, scratch + ll->lay.t[l], FXBH_T_STRIDE,
-                     FXBH_T_PITCH, FXBH_T_ROWS, 0, lp->fd_t[l]);
+                     FXBH_T_PITCH, FXBH_T_ROWS, 0, lp->fd_t[l] | FXBH_FXD_ROUND);
             fxlens_keep(ll, tmp);
         }
         if (t->grid[l] == FXLENS_U) {
             fxlens_g4(in, scratch + ll->lay.t[l], FXBH_T_STRIDE);
             fxbh_fxd(tmp, in, FXBH_T_PITCH, FXBH_U_H, FXBH_T_VEC, FXBH_U_VEC, scratch + ll->lay.u[l], FXBH_U_STRIDE,
-                     FXBH_U_PITCH, FXBH_U_H, 0, lp->fd_u[l]);
+                     FXBH_U_PITCH, FXBH_U_H, 0, lp->fd_u[l] | FXBH_FXD_ROUND);
             fxlens_keep(ll, tmp);
         }
     }
