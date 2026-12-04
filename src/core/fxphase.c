@@ -31,6 +31,12 @@
  *           (4095); fx_mark = on - the
  *           debug mark too (after the mix). Every job's step R logs the frame's black (`black R Gr Gb B`) whatever the
  *           mode: the probe of it against the ORF's BlackLevel2.
+ *           The lens on the mosaic (omk_fxlens.h; off by default): fx_lens = off | on | kernel | layer - its stages
+ *           `lensk` (the kernel: OMKIT\DSP\FXH.DSP, FXL.DSP, into the copy; the mix then adds the layers over it in
+ *           place) and `lensl` (its halo: FXW.DSP and Bloom's programs, before Bloom and Halation), both or one (a probe:
+ *           one alone is not the lens's light); the records of mode raw of the lens tables (lens.c, OMKIT\LENS), the
+ *           variant the look's lens item chooses, or fx_lens_set = <type>,<variant 1..4> for every still; the black-and-
+ *           white tables in force take the variant's black-and-white tables (no lateral colour).
  * Not with [debug] fx_probe or mem_probe (the same crumb words; the probe's step and the phase's take the same place). */
 #include "omk_core.h"
 #include "omk_drv.h"
@@ -39,6 +45,9 @@
 #include "omk_dsp.h"
 #include "omk_fx.h"
 #include "omk_look.h"
+#include "omk_lens.h"
+#include "omk_isp.h"
+#include "omk_fxlens.h"
 
 #ifdef OMK_DEBUG
 
@@ -63,10 +72,69 @@
 #define FXG_MAGIC 0x46584701u
 #define FXU_FILE "FXU.DSP"                  /* the grid enlarged x4 and added */
 #define FXU_MAGIC 0x46585501u
+#define FXW_FILE "FXW.DSP"                  /* the lens's layer: the light kept, the halo's sources (omk_fxlens.h) */
+#define FXW_MAGIC 0x46585701u
+#define FXH_FILE "FXH.DSP"                  /* the lens's kernel: the planes with the lateral colour */
+#define FXH_MAGIC 0x46584801u
+#define FXL_FILE "FXL.DSP"                  /* ... the softness, the light kept, the copy's rows */
+#define FXL_MAGIC 0x46584c01u
+#define FXLENS_RES 16
 #define DUMP_ROWS 8                         /* rows of the copy a band (fxraw.h: 3 bands): ~260 KB of arena */
 #define DUMP_MAX 8
 
-static u32 on, plain, effects;
+static u32 on, plain, effects, lens_told = ~0u;
+
+static int prog_load(drv_fxr_prog *g, const char *file, u32 par, u32 res, u32 magic, u32 lines);
+
+/* The lens on the mosaic ([debug] fx_lens, fx_lens_set): its stages into c (records read, programs loaded) */
+static void lens_keys(drv_fxr_cfg *c)
+{
+    const char *t = cfg_str("debug", "fx_lens", "off"), *v;
+    char type[16];
+    u32 n, k, set;
+
+    c->lens = str_ieq(t, "on") ? FX_BIT(FX_LENSK) | FX_BIT(FX_LENSL) : str_ieq(t, "kernel") ? FX_BIT(FX_LENSK) :
+              str_ieq(t, "layer") ? FX_BIT(FX_LENSL) : 0;
+    if (!c->lens) {
+        if (!str_ieq(t, "off"))
+            log_printf(OMK_LOG_WARN, "fx: fx_lens = %s unknown (off, on, kernel, layer): off", t);
+        return;
+    }
+    n = lens_raw_read(c->lens_rec, c->lens_crc, DRV_LENS_SETS);
+    if (!n) {
+        log_printf(OMK_LOG_WARN, "fx: fx_lens = %s: no lens table with records of mode raw in OMKIT\\LENS: no lens", t);
+        c->lens = 0;
+        return;
+    }
+    if (dsp_ready()) {
+        if ((c->lens & FX_BIT(FX_LENSL)) && !prog_load(&c->pg[FXR_P_FXW], FXW_FILE, FXLENS_FXW_BYTES, FXLENS_RES,
+                                                        FXW_MAGIC, 1) && (c->ready & FX_BIT(FX_BLOOM)))
+            c->ready |= FX_BIT(FX_LENSL);
+        if ((c->lens & FX_BIT(FX_LENSK)) && !prog_load(&c->pg[FXR_P_FXH], FXH_FILE, FXLENS_FXH_BYTES, FXLENS_RES,
+                                                        FXH_MAGIC, 1) &&
+            !prog_load(&c->pg[FXR_P_FXL], FXL_FILE, FXLENS_FXL_BYTES, FXLENS_RES, FXL_MAGIC, 1) &&
+            (c->ready & FX_BIT(FX_MIX_STAGE)))
+            c->ready |= FX_BIT(FX_LENSK);
+    }
+    c->stages |= c->lens;
+    v = cfg_str("debug", "fx_lens_set", 0);
+    if (v) {
+        for (k = 0; v[k] && v[k] != ',' && k < sizeof(type) - 1; k++)
+            type[k] = v[k];
+        type[k] = 0;
+        set = v[k] == ',' && v[k + 1] >= '1' && v[k + 1] <= '9' && !v[k + 2] ? lens_raw_find(type, (u32)(v[k + 1] - '0'))
+                                                                               : 0;
+        if (set)
+            lens_raw_force(set);
+        else
+            log_printf(OMK_LOG_WARN, "fx: fx_lens_set = %s: not a type and variant read (<type>,<1..%u>): the look's "
+                       "choice", v, OMK_LENS_VARIANTS);
+    }
+    log_printf(OMK_LOG_WARN, "fx: the lens on the mosaic (debug): %s%s, %u variants; %s", c->lens == FX_BIT(FX_LENSK) ?
+               "the kernel alone" : c->lens == FX_BIT(FX_LENSL) ? "the layer alone" : "kernel and layer",
+               (c->ready & c->lens) == c->lens ? "" : " - NO PROGRAM for a stage: it does not run", n, v && lens_raw_now()
+               ? "every still: fx_lens_set" : "the look's lens item");
+}
 
 /* The layers' defaults: the scale v2 (omk_fxbh.h FXBH_*_V2: the stage F1's model on the PC, its sheets against 0.2.0) */
 static const fxbh_set bloom_v2 = FXBH_BLOOM_V2;
@@ -220,6 +288,7 @@ void fxphase_setup(void)
                 !prog_load(&c.pg[FXR_P_L0 + FXBH_FXU], FXU_FILE, 116, 8, FXU_MAGIC, 1))
                 c.ready |= FX_BIT(FX_BLOOM) | FX_BIT(FX_HALATION);
         }
+        lens_keys(&c);
         c.wait_ms = FXC_WAIT_MS;
     } else {
         c.stages = mode == 4 ? FX_BIT(FX_CELLS) : FX_BIT(FX_MIX_STAGE) | (mode == 3 ? FX_BIT(FX_MARK) : 0);
@@ -299,11 +368,20 @@ void fxphase_setup(void)
 void fxphase_look(void)
 {
     u8 v[OMK_OPTICS_ROWS];
+    char name[24];
+    u32 k;
 
     if (!on || !effects)
         return;
     look_optics_now(v);
-    drv_fxr_look(v[OMK_OPTICS_BLOOM], v[OMK_OPTICS_HALATION]);
+    drv_fxr_look(v[OMK_OPTICS_BLOOM], v[OMK_OPTICS_HALATION], isp_mono() ? 1u : 0u);
+    k = lens_raw_now();
+    drv_fxr_lens(k);
+    if (k != lens_told) {
+        lens_told = k;
+        lens_set_name(k, name, sizeof(name));
+        log_printf(OMK_LOG_INFO, "fx: lens %s%s", k ? name : "none", k ? " on the stills (the phase raw)" : "");
+    }
 }
 
 void fxphase_service(u32 now, int busy)

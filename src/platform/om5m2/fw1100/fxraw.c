@@ -33,6 +33,7 @@
 #include "omk_core.h"
 #include "omk_log.h"
 #include "omk_fx.h"
+#include "omk_fxlens.h"
 #include "fxprobe.h"
 #include "fxraw.h"
 #include "optprobe.h"
@@ -91,6 +92,7 @@ typedef struct {
     u32 dwhat, dcopy, dm0, dm, dplane;      /* what a dump may take (1 the copy, 2 M0, 4 M) and the areas' offsets from
                                                the base, a plane's bytes */
     u32 black, ob[2], bsrc;                 /* R's black of the layers, the frame's (fxr_rec_t), for the dump */
+    u32 lens, lcrc, lbytes;                 /* R's lens (fxr_rec_t), its record's CRC and bytes, for the dump */
 } fxr_own_t;
 
 typedef struct {
@@ -100,7 +102,8 @@ typedef struct {
     u32 desc[5];
     u32 wait_rc, wait_us;                   /* R, F: the wait for the pass before */
     u32 want, planned, left, done, failed, skipped, swapped;
-    u32 look;                               /* R: the strengths of W's snapshot (Bloom | Halation << 8 | 1 << 16 found) */
+    u32 look;                               /* R: W's snapshot (Bloom | Halation << 8 | 1 << 16 found | mono << 17 |
+                                               the lens's set << 20) */
     u32 wb;                                 /* R: the frame's white balance R | B << 16 (Q7) */
     u32 blocks, bytes, lease, base, orig, input;
     u32 cross;                              /* R: the areas across a bank of the bus: 1 scratch used, 2 M0, 4 M, 8 copy */
@@ -113,6 +116,8 @@ typedef struct {
     u32 obc[2];                             /* R: its copy D+256..262 (made before the firmware's correction) */
     u32 black, bsrc;                        /* R: the black the layers take; FXR_BS_* | the check's FXR_BLACK_* << 8 */
     u32 bq[4];                              /* R: the layers' black per plane (R, Gr, Gb, B), quarters of a code */
+    u32 lens;                               /* R: the lens's set | black and white << 8 | the kernel's bands << 16 */
+    u32 lrc;                                /* R: the lens's refusal: LR_* << 8 | omk_fxlens.h's code (8 bits) */
 } fxr_rec_t;
 
 typedef struct {
@@ -120,7 +125,8 @@ typedef struct {
     u32 ready;                              /* FX_BIT of the stages the phase can run */
     u32 wait_ms;
     drv_fxr_prog pg[FXR_PROGS];
-    u32 look;                               /* the look's strengths now (core: drv_fxr_look): Bloom | Halation << 8 */
+    u32 look;                               /* the look's strengths now (core: drv_fxr_look): Bloom | Halation << 8 |
+                                               mono << 17 (the black-and-white tables in force) */
     u32 white, black;                       /* the copy's white (the sensor's: 4095); the RAW's black (a setting: the
                                                frame's own is not found in the descriptor yet) */
     fxbh_set bloom, halation;
@@ -133,6 +139,16 @@ typedef struct {
     drv_dsp_res res;                        /* the engine's answers (here, not on the job task's stack) */
     fx_plan plan;                           /* R's plan (one job in the steps at a time: the job task) */
     fxbh_reqs reqs;                         /* a layer's requests (here, not on the job task's stack: 816 bytes) */
+    /* the lens on the mosaic (omk_fxlens.h): its stages, the set now (core: drv_fxr_lens), the records by set - 1
+     * (core's arena: kept for good) and their CRCs; R's: the record parsed, the tables of tab_key (set | mono << 8 |
+     * 1 << 16; 0 - none: made again for another set or colour), the plans and a block's words (here, not on the job
+     * task's stack) */
+    u32 lens, lset, lrec[DRV_LENS_SETS], lcrc[DRV_LENS_SETS], tab_key;
+    fxlens_rec rec;
+    fxlens_tab tab;
+    fxlens_ll ll;
+    fxlens_lk lk;
+    u32 blk[FXLENS_FXL_WORDS];
     fxr_rec_t ring[RING];
 } fxr_t;
 
@@ -244,7 +260,7 @@ static void snap(volatile fxr_t *f, const u8 *h)
         if (f->snap_h[i] == (u32)h)
             k = i;                          /* the handle again: a new job in the same object */
     f->snap_h[k] = (u32)h;
-    f->snap_v[k] = f->look | 1u << 16;
+    f->snap_v[k] = f->look | 1u << 16 | (f->lset & 0xff) << 20;
     f->snap_n++;
     drv_unlock(st);
 }
@@ -280,13 +296,23 @@ static void black_take(volatile fxr_t *f, volatile fxr_rec_t *r, const u8 *h)
         r->bq[i] = src == FXR_BS_FRAME ? q[i] : 4u * r->black;
 }
 
-/* Core task: the look's strengths now (0 - none: not the look's slot, or its rows say 0) */
-void drv_fxr_look(u32 bloom, u32 halation)
+/* Core task: the look's strengths now (0 - none: not the look's slot, or its rows say 0) and whether the tables in
+ * force are black and white */
+void drv_fxr_look(u32 bloom, u32 halation, u32 mono)
 {
     volatile fxr_t *f = fxr();
 
     if (f)
-        f->look = (bloom & 0xff) | (halation & 0xff) << 8;
+        f->look = (bloom & 0xff) | (halation & 0xff) << 8 | (mono ? 1u : 0u) << 17;
+}
+
+/* Core task: the lens's set now (0 - none) */
+void drv_fxr_lens(u32 set)
+{
+    volatile fxr_t *f = fxr();
+
+    if (f)
+        f->lset = set <= DRV_LENS_SETS ? set : 0;
 }
 
 /* graindrv.c's W after the ART planner, the mask route (the creator's task, CPU 0), the list's n steps: 1 - the phase
@@ -408,9 +434,14 @@ typedef struct {
     fx_geom g;
     u32 src, base, copy;                    /* the RAW; the lease's areas' base (fx_base); the copy (base + plan's copy) */
     u32 look;                               /* the job's strengths (W's snapshot): Bloom | Halation << 8 */
+    u32 mono;                               /* 1 - the job's tables black and white (W's snapshot) */
     u32 m;                                  /* the small picture the mix takes (bus): M after the last layer that ended
                                                whole; 0 - none (the mix is the plain copy) */
     fxbh_shot shot;                         /* the frame's black, white and white balance (the layers' constants) */
+    fxlens_shot ls;                         /* the same for the lens */
+    u32 geo;                                /* the lens's block of the heights, where written (bus; 0 - not yet) */
+    u32 lvoid;                              /* 1 - the lens's kernel done but its layer not: the mix takes the RAW */
+    u32 nolayer;                            /* 1 - M0 not the cells' (the lens's layer failed, the cells again too) */
 } fxr_ctx_t;
 
 /* The window to [bus, bus + len) (one bank): the address to reach bus by, 0 - none */
@@ -492,19 +523,14 @@ static int st_copy(fxr_ctx_t *x)
     return 0;
 }
 
-/* The mix with the layers (the program FXM): copy = clamp(RAW + the bilinear enlargement of (M - M0) / 4, white) over
- * the area's rows, in requests of `lines` rows of cells; the frame's rows above and below the area (12 each: FXM writes
- * the area's rows alone) by the copy's program FXC. Its parameters (44 bytes): the RAW's and the copy's row 12 + 4 x
- * row0, the row step, M0 and M (the plane p00's row of cells 0), the planes' row pitch and stride, row0, the area's rows
- * of cells, rows of cells - 1, white; its answer: magic, rows of cells, RAW rows written, the ring's next row */
-static int st_mix(fxr_ctx_t *x, const fx_plan *p)
+/* The frame's rows above and below the area (12 each), as they are, by the copy's program FXC */
+static int st_edges(fxr_ctx_t *x)
 {
-    volatile fxr_t *f = x->f;
-    volatile drv_fxr_prog *g = &f->pg[FXR_P_MIX], *c = &f->pg[FXR_P_COPY];
-    volatile u32 *par = (volatile u32 *)g->par, *cp = (volatile u32 *)c->par;
-    u32 i, n, first, pitch = x->g.pitch, cells = x->g.h / FX_CELL, y;
+    volatile drv_fxr_prog *c = &x->f->pg[FXR_P_COPY];
+    volatile u32 *cp = (volatile u32 *)c->par;
+    u32 i, n, pitch = x->g.pitch, y;
 
-    for (i = 0; i < 2; i++) {               /* the rows outside the area, as they are */
+    for (i = 0; i < 2; i++) {
         y = i ? x->g.y + x->g.h : 0;
         n = i ? x->g.rows - y : x->g.y;
         if (!n)
@@ -516,9 +542,27 @@ static int st_mix(fxr_ctx_t *x, const fx_plan *p)
         if (run_req(x, FXR_P_COPY, n, y))
             return 1;
     }
+    return 0;
+}
+
+/* The mix with the layers (the program FXM): copy = clamp(RAW + the bilinear enlargement of (M - M0) / 4, white) over
+ * the area's rows, in requests of `lines` rows of cells; the frame's rows above and below the area (FXM writes the
+ * area's rows alone) by st_edges. Its parameters (44 bytes): the RAW's and the copy's row 12 + 4 x row0, the row step,
+ * M0 and M (the plane p00's row of cells 0), the planes' row pitch and stride, row0, the area's rows of cells, rows of
+ * cells - 1, white; its answer: magic, rows of cells, RAW rows written, the ring's next row. After the lens's kernel
+ * (in_place 1) the copy is its source as well (a row read before it is written) and the kernel wrote the edges */
+static int st_mix(fxr_ctx_t *x, const fx_plan *p, u32 in_place)
+{
+    volatile fxr_t *f = x->f;
+    volatile drv_fxr_prog *g = &f->pg[FXR_P_MIX];
+    volatile u32 *par = (volatile u32 *)g->par;
+    u32 i, n, first, pitch = x->g.pitch, cells = x->g.h / FX_CELL, y;
+
+    if (!in_place && st_edges(x))
+        return 1;
     for (i = 0; (n = fxr_band(cells, g->lines, i, &first)); i++) {
         y = x->g.y + first * FX_CELL;
-        par[0] = x->src + y * pitch;
+        par[0] = (in_place ? x->copy : x->src) + y * pitch;
         par[1] = x->copy + y * pitch;
         par[2] = pitch;
         par[3] = x->base + p->m0;
@@ -552,6 +596,8 @@ static int st_layer(fxr_ctx_t *x, const fx_plan *p, u32 s)
     volatile u32 *par;
     int rc;
 
+    if (x->nolayer)
+        return 1;
     /* (the settings: written at setup, read only after it) */
     rc = s == FX_BLOOM ? fxbh_bloom((const fxbh_set *)&f->bloom, st, &x->shot, in, m, x->base + p->scratch, q) :
                          fxbh_halation((const fxbh_set *)&f->halation, st, &x->shot, in, m, x->base + p->scratch, q);
@@ -608,6 +654,195 @@ static int st_cells(fxr_ctx_t *x, const fx_plan *p)
     return 0;
 }
 
+/* ---- the lens on the mosaic (omk_fxlens.h) ---- */
+
+static u32 across(u32 a, u32 n);
+
+enum { LR_NONE, LR_SET, LR_REC, LR_TABLES, LR_PLAN, LR_ROOM, LR_WIN, LR_ADDR, LR_COUNT };
+static const char *const lr_text[LR_COUNT] = {"?", "no set", "its record refused", "its tables refused",
+                                              "the still's plan refused", "no room in the scratch",
+                                              "no window for its blocks", "a request refused"};
+
+/* bytes at bus through the window, in pieces of a bank each and DUMP_PIECE at most: the lens's block of the heights
+ * (geo 1: the words of fxlens_geo_word from its start), else zeros. 0, or 1 (no window) */
+static int win_words(u32 bus, u32 bytes, int geo)
+{
+    u32 off, n, k, i, w, j;
+
+    for (off = 0; off < bytes; off += n) {
+        n = bytes - off < DUMP_PIECE ? bytes - off : DUMP_PIECE;
+        k = OP_BANK - ((bus + off) & OP_BANK_MASK);
+        if (n > k)
+            n = k;
+        for (i = 0; !(w = win_map(bus + off, n)) && i < 5; i++)
+            drv_sleep(1);
+        if (!w)
+            return 1;
+        for (i = 0; i < n / 4; i++) {
+            j = (off / 4 + i) * 2;
+            ((volatile u32 *)w)[i] = geo ? fxlens_geo_word(j) | fxlens_geo_word(j + 1) << 16 : 0;
+        }
+        drv_fw_win_unmap(w);
+    }
+    return 0;
+}
+
+/* A block of bytes into program k's parameters (its size the program's): 0, or 1 */
+static int req_put(fxr_ctx_t *x, u32 k, const volatile u32 *w, u32 bytes, u32 at)
+{
+    volatile drv_fxr_prog *g = &x->f->pg[k];
+    volatile u32 *par = (volatile u32 *)g->par;
+    u32 i;
+
+    if (bytes != g->par_bytes) {
+        x->r->detail = 0xbc000000u | k << 8 | (at & 0xff);
+        return 1;
+    }
+    for (i = 0; i < bytes / 4; i++)
+        par[i] = w[i];
+    return 0;
+}
+
+/* The block of the heights at bus: written through the window, unless it is there already (this lease) */
+static int geo_put(fxr_ctx_t *x, u32 bus)
+{
+    if (x->geo == bus)
+        return 0;
+    x->geo = 0;
+    if (win_words(bus, FXLENS_GEO_BYTES, 1)) {
+        x->r->lrc = LR_WIN << 8;
+        return 1;
+    }
+    x->geo = bus;
+    return 0;
+}
+
+/* The lens's kernel (FXH, FXL by bands; the edges by FXC) into the copy. The bands' working memory and the block of the
+ * heights lie in the scratch's longest run within one bank of the bus (the window's rule, and the engine's streams kept
+ * in one bank - not known to matter): 5 bands, more when the run is shorter (the camera's lease: 9 below the boundary,
+ * 2 ms more); none fits - across, logged */
+static int st_lensk(fxr_ctx_t *x, const fx_plan *p)
+{
+    volatile fxr_t *f = x->f;
+    volatile fxr_rec_t *r = x->r;
+    fxlens_lk *k = (fxlens_lk *)&f->lk;
+    const fxlens_tab *t = (const fxlens_tab *)&f->tab;
+    u32 *blk = (u32 *)f->blk, a = x->base + p->scratch, off, room, nb, geo, lay, b, i0, n, kk, rows, pairs;
+    int rc;
+
+    rc = fxlens_kernel(t, &x->ls, k);
+    if (rc) {
+        r->lrc = LR_PLAN << 8 | (u32)(rc & 0xff);
+        return 1;
+    }
+    room = fxlens_room(a, p->scratch_bytes, OP_BANK, &off);
+    nb = room > FXLENS_GEO_BYTES ? fxlens_bands_for(room - FXLENS_GEO_BYTES) : 0;
+    if (!nb) {
+        off = 0;
+        nb = fxlens_bands_for(p->scratch_bytes - FXLENS_GEO_BYTES);
+    }
+    if (!nb) {
+        r->lrc = LR_ROOM << 8;
+        return 1;
+    }
+    geo = a + off;
+    lay = geo + FXLENS_GEO_BYTES;
+    r->lens |= nb << 16;
+    r->cross |= across(geo, FXLENS_GEO_BYTES + fxlens_lensk_bytes(nb)) << 4;
+    if (geo_put(x, geo) || st_edges(x))
+        return 1;
+    for (b = 0; (n = fxlens_band(nb, b, &i0)) != 0; b++) {
+        pairs = n + 2u * FXLENS_LAY_PAD;
+        for (kk = 0; kk < pairs; kk += rows) {
+            rows = pairs - kk < FXLENS_FXH_ROWS ? pairs - kk : FXLENS_FXH_ROWS;
+            fxlens_fxh_words(k, x->src, lay + kk * FXLENS_LAY_ROW, i0 - FXLENS_LAY_PAD + kk, rows, blk);
+            if (req_put(x, FXR_P_FXH, blk, FXLENS_FXH_BYTES, b) || run_req(x, FXR_P_FXH, rows, i0 + kk))
+                return 1;
+            if (f->res.res[2] != i0 - FXLENS_LAY_PAD + kk + rows) {
+                r->detail = FXR_P_FXH << 24 | (i0 + kk);
+                return 1;
+            }
+        }
+        rc = fxlens_fxl_words(k, t, lay, x->copy + 2u * i0 * x->g.pitch, i0, n, 0, FXLENS_RIBBONS, geo, blk);
+        if (rc) {
+            r->lrc = LR_ADDR << 8 | (u32)(rc & 0xff);
+            return 1;
+        }
+        if (req_put(x, FXR_P_FXL, blk, FXLENS_FXL_BYTES, b) || run_req(x, FXR_P_FXL, FXLENS_RIBBONS, i0))
+            return 1;
+        if (f->res.res[2] != FXLENS_RIBBONS * 2u * n) {
+            r->detail = FXR_P_FXL << 24 | i0;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* The lens's layer: FXW (M0 := the light the lens keeps, in place, and the levels' sources on the grid D), then the
+ * levels by Bloom's programs (FXD, FXG, FXU) into M = M0 + the halo. Its working memory (1.9 MB at most) and the block
+ * of the heights where they lie within one bank; the zeros the plan needs written first. A failure from FXW on leaves
+ * M0 not the cells' any more: the cells again (FXK, 35 ms) and the lens's kernel not taken (the mix from the RAW, the
+ * layers after it from the cells) - the still as without the lens; the cells failing too, no layer at all */
+static int st_lensl(fxr_ctx_t *x, const fx_plan *p)
+{
+    volatile fxr_t *f = x->f;
+    volatile fxr_rec_t *r = x->r;
+    fxlens_ll *ll = (fxlens_ll *)&f->ll;
+    const fxlens_tab *t = (const fxlens_tab *)&f->tab;
+    fxbh_reqs *q = (fxbh_reqs *)&f->reqs;
+    u32 *blk = (u32 *)f->blk, a = x->base + p->scratch, m0 = x->base + p->m0, m = x->base + p->m, off, geo = a, i, d0,
+        n, need;
+    int rc;
+
+    rc = fxlens_lensl(t, &x->ls, m0, m, a + FXLENS_GEO_BYTES, a, ll, q);
+    if (!rc) {
+        need = FXLENS_GEO_BYTES + ll->lay.bytes;
+        off = fxlens_place(a, p->scratch_bytes, OP_BANK, need);
+        if (need > p->scratch_bytes) {
+            r->lrc = LR_ROOM << 8;
+            return 1;
+        }
+        if (off)
+            rc = fxlens_lensl(t, &x->ls, m0, m, a + off + FXLENS_GEO_BYTES, a + off, ll, q);
+        geo = a + off;
+        r->cross |= across(geo, need) << 5;
+    }
+    if (rc) {
+        r->lrc = LR_PLAN << 8 | (u32)(rc & 0xff);
+        return 1;
+    }
+    if (geo_put(x, geo))
+        return 1;
+    for (i = 0; i < ll->zeros; i++)
+        if (win_words(ll->zoff[i], ll->zbytes[i], 0)) {
+            r->lrc = LR_WIN << 8;
+            return 1;
+        }
+    for (i = 0, d0 = 0; i < ll->fxw; i++, d0 += n) {
+        n = FXBH_D_H + 1u - d0 < FXLENS_FXW_DROWS ? FXBH_D_H + 1u - d0 : FXLENS_FXW_DROWS;
+        rc = fxlens_fxw_words(ll, t, d0, n, blk);
+        if (rc) {
+            r->lrc = LR_ADDR << 8 | (u32)(rc & 0xff);
+            return 1;
+        }
+        if (req_put(x, FXR_P_FXW, blk, FXLENS_FXW_BYTES, i) ||
+            run_req(x, FXR_P_FXW, (d0 + n > FXBH_D_H ? FXBH_D_H : d0 + n) - d0, d0))
+            goto bad;
+    }
+    for (i = 0; i < ll->n; i++)
+        if (req_put(x, FXR_P_L0 + ll->prog[i], ll->w[i], ll->bytes[i], i) || run_req(x, FXR_P_L0 + ll->prog[i], 0, i))
+            goto bad;
+    if (ll->m_written)
+        x->m = m;                           /* (else no level: M0 = the light kept, M not written) */
+    return 0;
+bad:
+    x->lvoid = 1;                           /* the kernel's copy without its halo: not taken */
+    x->m = 0;
+    if (st_cells(x, p))
+        x->nolayer = 1;
+    return 1;
+}
+
 static int st_mark(fxr_ctx_t *x)
 {
     u32 y0 = fxr_mark_y(&x->g), bus, w, y;
@@ -623,17 +858,40 @@ static int st_mark(fxr_ctx_t *x)
     return 0;
 }
 
+/* The mix: after the lens's kernel (taken) M - M0 in place over its copy, or nothing with no layer (the copy is whole);
+ * else from the RAW, or the plain copy with no layer */
+static int st_mix_any(fxr_ctx_t *x, const fx_plan *p, u32 done_bits)
+{
+    if ((done_bits & FX_BIT(FX_LENSK)) && !x->lvoid)
+        return x->m ? st_mix(x, p, 1) : 0;
+    return x->m ? st_mix(x, p, 0) : st_copy(x);
+}
+
+/* 1 - stage s is in the plan */
+static u32 planned(const fx_plan *p, u32 s)
+{
+    u32 i;
+
+    for (i = 0; i < p->n; i++)
+        if (p->st[i] == s)
+            return 1;
+    return 0;
+}
+
 static int op_stage(void *ctx, const fx_plan *p, u32 s, u32 done_bits)
 {
     fxr_ctx_t *x = (fxr_ctx_t *)ctx;
     u32 t = drv_ticks();
     int rc;
 
-    (void)p;
-    (void)done_bits;
     crumb(K_R, 6, x->r->job, x->h);
-    rc = s == FX_MIX_STAGE ? (x->m ? st_mix(x, p) : st_copy(x)) : s == FX_MARK ? st_mark(x) :
-         s == FX_CELLS ? st_cells(x, p) : s == FX_BLOOM || s == FX_HALATION ? st_layer(x, p, s) : 1;
+    /* the lens's layer without its kernel planned and failed: out (its halo over the RAW's light would add light) */
+    if (s == FX_LENSL && planned(p, FX_LENSK) && !(done_bits & FX_BIT(FX_LENSK)))
+        rc = 1;
+    else
+        rc = s == FX_MIX_STAGE ? st_mix_any(x, p, done_bits) : s == FX_MARK ? st_mark(x) : s == FX_CELLS ?
+             st_cells(x, p) : s == FX_BLOOM || s == FX_HALATION ? st_layer(x, p, s) : s == FX_LENSK ? st_lensk(x, p) :
+             s == FX_LENSL ? st_lensl(x, p) : 1;
     x->r->st_us[s] = drv_ticks_since(t);
     return rc;
 }
@@ -695,6 +953,39 @@ static u32 guards(u32 lease, u32 base, u32 bytes, int put)
     return (a | b) & 0x100 ? 0x10000 : a | b << 8;
 }
 
+/* R: the lens's tables for the job's set and colour (W's snapshot; f->tab, made again only for another set or colour).
+ * FX_BIT of the lens's stages that cannot run: no set, the record or its tables refused (r->lrc) */
+static u32 lens_prep(volatile fxr_t *f, volatile fxr_rec_t *r, u32 set, u32 mono)
+{
+    u32 key = set | mono << 8 | 1u << 16;
+    const u8 *b;
+    int rc;
+
+    if (!f->lens)
+        return 0;
+    if (!set || set > DRV_LENS_SETS || !f->lrec[set - 1]) {
+        r->lrc = LR_SET << 8;
+        return f->lens;
+    }
+    r->lens = set | mono << 8;
+    if (f->tab_key == key)
+        return 0;
+    f->tab_key = 0;
+    b = (const u8 *)f->lrec[set - 1];
+    rc = fxlens_parse(b, fxlens_rd16(b), (fxlens_rec *)&f->rec);
+    if (rc) {
+        r->lrc = LR_REC << 8 | (u32)(rc & 0xff);
+        return f->lens;
+    }
+    rc = fxlens_tables((const fxlens_rec *)&f->rec, mono, (fxlens_tab *)&f->tab);
+    if (rc) {
+        r->lrc = LR_TABLES << 8 | (u32)(rc & 0xff);
+        return f->lens;
+    }
+    f->tab_key = key;
+    return 0;
+}
+
 /* R (thunks.s: drv_tramp_fxr_raw; the job's task) */
 u32 drv_fxr_raw(u8 *h)
 {
@@ -744,6 +1035,7 @@ u32 drv_fxr_raw(u8 *h)
             mem_set(q.value, 0, sizeof(q.value));
             r->look = snap_of(f, h);
             x.look = r->look & 0xffff;
+            x.mono = r->look >> 17 & 1u;
             if (q.stages & (FX_BIT(FX_BLOOM) | FX_BIT(FX_HALATION))) {     /* the effects: by the job's strengths */
                 q.value[FX_BLOOM] = (u16)(x.look & 0xff);
                 q.value[FX_HALATION] = (u16)(x.look >> 8);
@@ -751,10 +1043,11 @@ u32 drv_fxr_raw(u8 *h)
                     q.stages &= ~FX_BIT(FX_BLOOM);
                 if (!q.value[FX_HALATION])
                     q.stages &= ~FX_BIT(FX_HALATION);
-                if (!(q.stages & FX_LAYERS)) {
-                    r->why = W_OFF;         /* nothing to do: no lease, the still as without the phase */
-                    goto out;
-                }
+            }
+            q.stages = (q.stages & ~f->lens) | (f->lens & ~lens_prep(f, r, r->look >> 20 & 0xff, x.mono));
+            if ((f->stages & FX_EFFECTS) && !(q.stages & FX_EFFECTS)) {
+                r->why = W_OFF;             /* nothing to do: no lease, the still as without the phase */
+                goto out;
             }
             hv.ready = f->ready;
             hv.heap_free = drv_fx_heap_free();
@@ -812,7 +1105,7 @@ u32 drv_fxr_raw(u8 *h)
         o->bytes = p->bytes;
         o->job = r->job;
         o->t0 = drv_ticks();
-        o->planned = o->done = o->dwhat = o->look = o->wb = 0;
+        o->planned = o->done = o->dwhat = o->look = o->wb = o->lens = o->lcrc = o->lbytes = 0;
         if (guards(addr, r->base, p->bytes, 1)) {
             r->why = W_BANK;
             fxr_give(r, o, h, K_R);
@@ -826,11 +1119,12 @@ u32 drv_fxr_raw(u8 *h)
             x.base = r->base;
             x.copy = r->base + p->copy;
             x.m = 0;
+            x.geo = x.lvoid = x.nolayer = 0;
             for (k = 0; k < 4; k++)
-                x.shot.black_q[k] = r->bq[k];
-            x.shot.white = f->white;
-            x.shot.wb_r = *(const u16 *)(h + H_RAW + D_WB_R);
-            x.shot.wb_b = *(const u16 *)(h + H_RAW + D_WB_B);
+                x.shot.black_q[k] = x.ls.black_q[k] = r->bq[k];
+            x.shot.white = x.ls.white = f->white;
+            x.shot.wb_r = x.ls.wb_r = *(const u16 *)(h + H_RAW + D_WB_R);
+            x.shot.wb_b = x.ls.wb_b = *(const u16 *)(h + H_RAW + D_WB_B);
             r->wb = x.shot.wb_r | x.shot.wb_b << 16;
             ops.ctx = &x;
             ops.stage = op_stage;
@@ -849,12 +1143,15 @@ u32 drv_fxr_raw(u8 *h)
             o->dm0 = p->m0;
             o->dm = p->m;
             o->dplane = p->plane_bytes;
-            o->look = x.look;
+            o->look = x.look | x.mono << 17;
             o->wb = r->wb;
             o->black = r->black;
             o->ob[0] = r->ob[0];
             o->ob[1] = r->ob[1];
             o->bsrc = r->bsrc;
+            o->lens = r->planned & (FX_BIT(FX_LENSK) | FX_BIT(FX_LENSL)) ? r->lens : 0;
+            o->lcrc = o->lens ? f->lcrc[(o->lens & 0xff) - 1] : 0;
+            o->lbytes = o->lens ? fxlens_rd16((const u8 *)f->lrec[(o->lens & 0xff) - 1]) : 0;
             if (p->writer == FX_STAGES ? !(out.done & FX_BIT(FX_CELLS)) : !(out.done & FX_BIT(p->writer))) {
                 r->why = W_WRITER;          /* nothing for the development: the lease back now */
                 k = fxr_give(r, o, h, K_R);
@@ -907,6 +1204,9 @@ static void dump(volatile fxr_t *f, volatile fxr_rec_t *r, volatile fxr_own_t *o
     hd[FXR_H_OB] = o->ob[0];
     hd[FXR_H_OB + 1] = o->ob[1];
     hd[FXR_H_BSRC] = o->bsrc;
+    hd[FXR_H_LENS] = o->lens;
+    hd[FXR_H_LCRC] = o->lcrc;
+    hd[FXR_H_LBYTES] = o->lbytes;
     hd[FXR_H_SHOT + 1] = f->white;
     hd[FXR_H_SHOT + 2] = o->wb & 0xffff;
     hd[FXR_H_SHOT + 3] = o->wb >> 16;
@@ -1047,8 +1347,16 @@ static int prog_ok(const drv_fxr_cfg *c)
 
     for (i = 0; i < FXR_PROGS; i++)
         if (c->pg[i].prog && (!c->pg[i].par || !c->pg[i].lines || c->pg[i].res_words < 2 || c->pg[i].res_words > 8 ||
-                              c->pg[i].par_bytes > 256))
+                              c->pg[i].par_bytes > (i >= FXR_P_FXW ? FXLENS_FXL_BYTES : 256u)))
             return 0;
+    /* the lens's stages: their programs (the kernel: the copy's for the edges; the layer: Bloom's for its levels) */
+    if ((c->ready & FX_BIT(FX_LENSK)) && (!c->pg[FXR_P_FXH].prog || !c->pg[FXR_P_FXL].prog || !c->pg[FXR_P_COPY].prog ||
+                                          c->pg[FXR_P_FXH].par_bytes != FXLENS_FXH_BYTES ||
+                                          c->pg[FXR_P_FXL].par_bytes != FXLENS_FXL_BYTES))
+        return 0;
+    if ((c->ready & FX_BIT(FX_LENSL)) && (!c->pg[FXR_P_FXW].prog || !c->pg[FXR_P_L0].prog || !c->pg[FXR_P_L1].prog ||
+                                          !c->pg[FXR_P_L2].prog || c->pg[FXR_P_FXW].par_bytes != FXLENS_FXW_BYTES))
+        return 0;
     /* the mix: the copy's program always (alone, or for the rows outside the area next to FXM) */
     return !(c->ready & FX_BIT(FX_MIX_STAGE)) || c->pg[FXR_P_COPY].prog;
 }
@@ -1084,6 +1392,11 @@ int drv_fxr_setup(const drv_fxr_cfg *c, void *mem, u32 bytes)
     f->d_buf = c->dump_buf;
     f->d_cap = c->dump_cap;
     f->d_rows = c->dump_rows;
+    f->lens = c->lens & (FX_BIT(FX_LENSK) | FX_BIT(FX_LENSL));
+    for (i = 0; i < DRV_LENS_SETS; i++) {
+        f->lrec[i] = c->lens_rec[i];
+        f->lcrc[i] = c->lens_crc[i];
+    }
     cr[1] = cr[2] = cr[3] = 0;
     cr[0] = CRUMB_MAGIC;
     f->on = 1;
@@ -1193,9 +1506,14 @@ static void report(volatile fxr_rec_t *r)
                        (int)r->dsp_rc, r->dsp_out, r->dsp_res[0], r->dsp_res[1], r->dsp_res[2], r->dsp_res[3],
                        r->detail);
         if (r->cross)
-            log_printf(OMK_LOG_INFO, "fx: raw R job %u areas across the bus's 128 MiB bank boundary:%s%s%s%s", j,
+            log_printf(OMK_LOG_INFO, "fx: raw R job %u areas across the bus's 128 MiB bank boundary:%s%s%s%s%s%s", j,
                        r->cross & 1 ? " scratch" : "", r->cross & 2 ? " M0" : "", r->cross & 4 ? " M" : "",
-                       r->cross & 8 ? " copy" : "");
+                       r->cross & 8 ? " copy" : "", r->cross & 16 ? " lensk" : "", r->cross & 32 ? " lensl" : "");
+        if (r->lens || (r->lrc && r->lrc >> 8 != LR_SET))
+            log_printf(r->lrc ? OMK_LOG_WARN : OMK_LOG_INFO, "fx: raw R job %u lens: set %u%s, kernel %u bands%s%s%s%s",
+                       j, r->lens & 0xff, r->lens >> 8 & 1 ? " (black and white)" : "", r->lens >> 16 & 0xff,
+                       r->lrc ? "; " : "", r->lrc ? lr_text[r->lrc >> 8 < LR_COUNT ? r->lrc >> 8 : 0] : "",
+                       r->lrc & 0xff ? ": " : "", r->lrc & 0xff ? fxlens_why((int)(r->lrc & 0xff) - 256) : "");
         if (r->detail >> 24 == 0xbb)
             log_printf(OMK_LOG_WARN, "fx: raw R job %u a layer's parameters refused: %s (strengths %u/%u, white balance "
                        "%u/%u)", j, fxbh_why((int)(s16)(r->detail & 0xffff)),
