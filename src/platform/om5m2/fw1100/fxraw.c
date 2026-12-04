@@ -1235,7 +1235,7 @@ static void dump_write(volatile fxr_t *f)
     crc = crc32_update(0, buf, n);
     if (omk_dir("FX") || omk_path(path, "FX", name)) {
         err = 1;
-    } else if (!(fp = drv_fopen(path, "wb"))) {
+    } else if ((void)drv_remove(path), !(fp = drv_fopen(path, "wb"))) {   /* "wb" does not truncate here */
         err = 2;
     } else {
         if (drv_fwrite(buf, 1, n, fp) != n)
