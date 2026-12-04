@@ -226,6 +226,10 @@ if out=$("$BIN/test_fx" 2>&1) && [ "$out" = ok ]; then pass "core: effects pipel
 # the PC model's, the refusals and their codes, the integer helpers
 if out=$("$BIN/test_fxbh" 2>&1) && [ "$out" = ok ]; then pass "core: bloom and halation requests"; else fail "core: bloom and halation requests"; echo "$out" | sed 's/^/        /'; fi
 
+# The lens on the mosaic (src/core/include/omk_fxlens.h, tests/host/test_fxlens.c): the requests of its two stages for the
+# fitted variants and every mix of the halo's grids against the PC's model, the refusals and their codes, the helpers
+if out=$("$BIN/test_fxlens" 2>&1) && [ "$out" = ok ]; then pass "core: lens requests"; else fail "core: lens requests"; echo "$out" | sed 's/^/        /'; fi
+
 # The DSP image's check (tests/host/test_dspimg.c): good images, each refusal, the edges; in a debug build also its load
 # from the card and the service's start and power steps
 mkdir "$tmp/dspimg"

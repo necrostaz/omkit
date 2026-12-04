@@ -243,6 +243,12 @@ $(TEST)/test_fxbh: src/core/include/omk_fxbh.h tests/host/test_fxbh.c src/sdk/in
 	@mkdir -p $(TEST)
 	$(HOST_CC) $(HOST_CFLAGS) -Isrc/sdk/include -Isrc/core/include tests/host/test_fxbh.c -o $@
 
+# omk_fxlens.h: the lens on the mosaic - its record, tables, plan and requests (tests/host/test_fxlens.c, against the
+# vectors the PC's model of the same integer plan wrote into tests/host/test_fxlens_vec.h)
+$(TEST)/test_fxlens: src/core/include/omk_fxlens.h src/core/include/omk_fxbh.h tests/host/test_fxlens.c tests/host/test_fxlens_vec.h src/sdk/include/omk_types.h
+	@mkdir -p $(TEST)
+	$(HOST_CC) $(HOST_CFLAGS) -Isrc/sdk/include -Isrc/core/include tests/host/test_fxlens.c -o $@
+
 $(TEST)/test_dspwork: src/platform/$(PLATFORM)/dspwork.h tests/host/test_dspwork.c src/sdk/include/omk_types.h
 	@mkdir -p $(TEST)
 	$(HOST_CC) $(HOST_CFLAGS) -Isrc/sdk/include -Isrc/platform/$(PLATFORM) tests/host/test_dspwork.c -o $@
@@ -300,7 +306,7 @@ test-hello:
 
 HOST_TESTS := $(TEST)/test_core $(TEST)/test_mod $(TEST)/test_ispb $(TEST)/test_ispfile $(TEST)/test_filmlook \
               $(TEST)/test_texfill $(TEST)/test_edtrig $(TEST)/test_optprobe $(TEST)/test_optwork $(TEST)/test_optpool $(TEST)/test_dspwork $(TEST)/test_dspprobe $(TEST)/test_fxprobe $(TEST)/test_fxraw \
-              $(TEST)/test_dspimg $(TEST)/test_lens $(TEST)/test_lz4 $(TEST)/test_fx $(TEST)/test_fxbh \
+              $(TEST)/test_dspimg $(TEST)/test_lens $(TEST)/test_lz4 $(TEST)/test_fx $(TEST)/test_fxbh $(TEST)/test_fxlens \
               $(TEST)/test_optlayer $(TEST)/test_rowsw $(TEST)/test_dial2 $(if $(filter debug,$(BUILD)),$(TEST)/test_shoot $(TEST)/test_debug)
 
 # One kind's host tests (BUILD)
