@@ -76,7 +76,7 @@ typedef struct {
  * pictures are exact */
 static const fx_stage fx_stages[FX_STAGES] = {
     {"cells", FX_RAW, FX_SOURCE, FX_SCR_NONE, FX_R_RAW | FX_W_M0 | FX_W_M, 24, 35},
-    {"lensk", FX_RAW, FX_KERNEL, FX_SCR_PLANES4, FX_R_RAW | FX_W_COPY | FX_TABLES, 185, 226},
+    {"lensk", FX_RAW, FX_KERNEL, FX_SCR_PLANES4, FX_R_RAW | FX_W_COPY | FX_TABLES, 204, 245},
     {"lensl", FX_RAW, FX_LAYER, FX_SCR_PLANE, FX_R_M0 | FX_W_M0 | FX_W_M | FX_TABLES, 56, 77},
     {"bloom", FX_RAW, FX_LAYER, FX_SCR_PLANES4, FX_R_M | FX_W_M | FX_TABLES, 30, 43},
     {"halation", FX_RAW, FX_LAYER, FX_SCR_PLANES4, FX_R_M | FX_W_M | FX_TABLES, 21, 31},
