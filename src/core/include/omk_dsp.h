@@ -22,6 +22,7 @@
 #define DSP_IMG_WIN_READ 0x2000u            /* the result: read back from the local memory, 8 KB */
 #define DSP_IMG_RESULT_MAX 256u
 #define DSP_IMG_LOAD_MAX 0x10000u           /* the largest image core loads (the stock programs are larger, ours need not be) */
+#define DSP_IMG_PROBE_MAX 0x20000u          /* a debug build's probe: the largest it loads (the lens on the mosaic's) */
 
 /* The head as in the file */
 typedef struct {
@@ -82,10 +83,11 @@ void *dsp_block_spare(u32 size);             /* the same, spare memory first (ME
 #ifdef OMK_DEBUG
 
 /* The optics step's probe of the image engine ([optics] dsp_probe; opticsdrv.c's drv_optics_dsp): the image
- * OMKIT\DSP\<name>, which must take par_bytes of parameters and give at least res_bytes of result, and the blocks of its
- * parameters and (copy_bytes > 0) of the band's copy - loaded at start and kept for good: a request given up may still
- * read them. 0 and *p, or <0 (the reason in the log): -2 the service not started, -8 the image's parameters or result
- * not the probe's, -10 no memory; the image's load's codes as they are. Core task only */
+ * OMKIT\DSP\<name> (one longer than DSP_IMG_LOAD_MAX up to DSP_IMG_PROBE_MAX, in a block of its size), which must take
+ * par_bytes of parameters and give at least res_bytes of result, and the blocks of its parameters and (copy_bytes > 0)
+ * of the band's copy - loaded at start and kept for good: a request given up may still read them. 0 and *p, or <0 (the
+ * reason in the log): -2 the service not started, -8 the image's parameters or result not the probe's, -10 no memory;
+ * the image's load's codes as they are. Core task only */
 typedef struct {
     u32 prog, cst, cst_bytes, cst_local;    /* the program's rows and constants */
     u32 par, par_local, res_local;          /* the parameters' block (64-aligned) and their place in the window; the result's */

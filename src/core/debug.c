@@ -1334,7 +1334,8 @@ void dbg_start(void)
                                        "window_every", "stuck_ms", "stuck_mem", "emu_restart", "mem_probe",
                                        "mem_probe_lo", "mem_probe_hi", "mem_probe_pages", "dsp_spare", "fx_probe",
                                        "fx_before", "fx_nodes", "fx_idle_ms", "fx_lease", "spare", "fx_raw",
-                                       "fx_swap", "fx_hold", "fx_plain", "fx_dump", "fx_lines"};
+                                       "fx_swap", "fx_hold", "fx_plain", "fx_dump", "fx_lines", "fx_lens",
+                                       "fx_lens_set"};
     const char *sec, *key, *val;
     u32 i, k, n;
     int rc = -1;

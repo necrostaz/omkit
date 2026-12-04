@@ -135,7 +135,8 @@ void *dsp_block_spare(u32 size)
     return engine_block_in(size, 1);
 }
 
-static int image_load(const char *path, dsp_image *im, void **block, int spare)
+/* An image read into a block of max bytes (DSP_IMG_LOAD_MAX, or a debug build's probe: its own size) */
+static int image_load_max(const char *path, dsp_image *im, void **block, int spare, u32 max)
 {
     void *fp;
     u8 *b;
@@ -150,22 +151,22 @@ static int image_load(const char *path, dsp_image *im, void **block, int spare)
         return -1;
     }
     /* the size by a seek to the end would be a second request; read up to the limit and see what came */
-    b = engine_block_in(DSP_IMG_LOAD_MAX, spare);
+    b = engine_block_in(max, spare);
     if (!b) {
         drv_fclose(fp);
         log_printf(OMK_LOG_WARN, "dsp: %s: no memory", path);
         return -2;
     }
     size = 0;
-    while (size < DSP_IMG_LOAD_MAX && (got = drv_fread(b + size, 1, DSP_IMG_LOAD_MAX - size, fp)) != 0)
+    while (size < max && (got = drv_fread(b + size, 1, max - size, fp)) != 0)
         size += got;
-    if (size == DSP_IMG_LOAD_MAX) {         /* the buffer full: one byte more means a file longer than any image we load */
+    if (size == max) {         /* the buffer full: one byte more means a file longer than any image we load */
         u8 more;
 
         if (drv_fread(&more, 1, 1, fp)) {
             drv_fclose(fp);
             mem_free(b);
-            log_printf(OMK_LOG_WARN, "dsp: %s: longer than %u bytes", path, DSP_IMG_LOAD_MAX);
+            log_printf(OMK_LOG_WARN, "dsp: %s: longer than %u bytes", path, max);
             return -3;
         }
     }
@@ -186,6 +187,11 @@ static int image_load(const char *path, dsp_image *im, void **block, int spare)
     return 0;
 }
 
+static int image_load(const char *path, dsp_image *im, void **block, int spare)
+{
+    return image_load_max(path, im, block, spare, DSP_IMG_LOAD_MAX);
+}
+
 int dsp_image_load(const char *path, dsp_image *im, void **block)
 {
     return image_load(path, im, block, 0);
@@ -194,6 +200,25 @@ int dsp_image_load(const char *path, dsp_image *im, void **block)
 #ifdef OMK_DEBUG
 
 /* ---- the optics step's probe (K4F.DSP; opticsdrv.c) ---- */
+
+/* The block a probe's image is read into: DSP_IMG_LOAD_MAX, or the size its head gives when that is larger (up to
+ * DSP_IMG_PROBE_MAX: the lens's programs on the mosaic are longer than 64 KB). The head read twice: a debug build's
+ * start only */
+static u32 probe_max(const char *path)
+{
+    dsp_img_head h;
+    void *fp = drv_fopen(path, "r");
+    u32 n = 0, need;
+
+    if (!fp)
+        return DSP_IMG_LOAD_MAX;
+    n = drv_fread(&h, 1, sizeof(h), fp);
+    drv_fclose(fp);
+    if (n != sizeof(h) || h.magic != DSP_IMG_MAGIC || h.row != DSP_IMG_ROW || h.words > DSP_IMG_WORDS_MAX)
+        return DSP_IMG_LOAD_MAX;
+    need = DSP_IMG_HEAD + h.words * DSP_IMG_ROW + ((h.const_bytes + DSP_IMG_ROW - 1u) & ~(DSP_IMG_ROW - 1u));
+    return need > DSP_IMG_LOAD_MAX && need <= DSP_IMG_PROBE_MAX ? need : DSP_IMG_LOAD_MAX;
+}
 
 int dsp_probe_load(const char *name, u32 par_bytes, u32 res_bytes, u32 copy_bytes, dsp_probe_blocks *p)
 {
@@ -210,7 +235,7 @@ int dsp_probe_load(const char *name, u32 par_bytes, u32 res_bytes, u32 copy_byte
     }
     if (omk_path(path, "DSP", name))
         return -1;
-    rc = dsp_image_load(path, &im, &img);
+    rc = image_load_max(path, &im, &img, 0, probe_max(path));
     if (rc)
         return rc;
     if (im.h.param_bytes != par_bytes || im.h.result_bytes < res_bytes) {
