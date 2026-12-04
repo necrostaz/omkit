@@ -18,10 +18,11 @@
  * the bottom up: FXD M -> D, FXD D -> T, FXD T -> U, FXG U, FXG T, FXG D, FXU U -> T (T += up(U) w2 / w1), FXU T -> D
  * (D += up(T) w1 / w0), FXU D -> M (M = M_in + up(D) gain w0 / 2^f): 9 requests; with w2 0 no U (6), with w1 0 no tail
  * (3). The kernel's size of D grows with the strength (sigma[strength]). Halation - a ring, the difference of two
- * gaussians of one source G: FXD (slot R the source of p01 alone, slot G the mean of p01 and p10), FXG R (the inner
- * sigma, ring permille of the outer), FXG G (the outer sigma), FXU D -> M with the ring max(0, G - d R) and a gain per
- * plane (the colour, the white balance taken off, divided by 1 - d: the gain is the whole ring's): 4 requests, with depth
- * 0 no ring (3). A request's parameters are the words fxbh_reqs.w, laid out as the programs read them (FXD 34 words, FXG
+ * gaussians of one source, the red plane p00 (the film's red layer takes the light back from its base first: red lamps
+ * and neon give the strongest halo): FXD (in0 = in1 = in2 = p00 with p00's constants: slots R and G both the source of
+ * p00, B none), FXG R (the inner sigma, ring permille of the outer), FXG G (the outer sigma), FXU D -> M with the ring
+ * max(0, G - d R) and a gain per plane (the colour, the source taken into balanced light, the white balance taken off,
+ * divided by 1 - d: the gain is the whole ring's): 4 requests, with depth 0 no ring (3). A request's parameters are the words fxbh_reqs.w, laid out as the programs read them (FXD 34 words, FXG
  * 26, FXU 29).
  *
  * Addresses are the engine's (bus addresses): m_in and m_out row 0 of the plane p00 of M (the others follow at
@@ -39,9 +40,10 @@
  *   the gaussian of sigma px on a grid of k px a cell (D 16, T 64, U 256): passes n = ceil(sigma^2 / (36 k^2)) (at most
  *   4), the pass's sigma^2 = sigma^2 / (n k^2) (at least 0.4 cell); the weights fxbh_gauss
  *   gains: g = round(num 2^sh / (den 2^f)) at the largest sh <= 15 with every g <= 32767 - U -> T w2 / w1 (f_u), T -> D
- *   w1 / w0 (f_t), D -> M gain w0 / 10^7 (f); Halation gain_eff col_c / (78125 wb_c) (= gain_eff/10^4 col/10^3 128/wb),
- *   gain_eff = round(gain 1000 / (1000 - depth)); the ring's d = round(depth 65536 / 1000), its inner sigma round(ring
- *   sigma / 1000) */
+ *   w1 / w0 (f_t), D -> M gain w0 / 10^7 (f); Halation round(gain_eff col_c wb_r / 128) / (78125 wb_c) (= gain_eff/10^4
+ *   col/10^3 wb_r/128 128/wb_c: the source R taken into balanced light, the addition into the plane's own), gain_eff =
+ *   round(gain 1000 / (1000 - depth)); the ring's d = round(depth 65536 / 1000), its inner sigma round(ring sigma / 1000)
+ *   Halation's colour on the black-and-white tables (core's choice): neutral, fxbh_mono */
 #ifndef OMK_FXBH_H
 #define OMK_FXBH_H
 
@@ -70,11 +72,14 @@ typedef struct {
     u32 white, wb_r, wb_b;
 } fxbh_shot;
 
-/* The defaults (the scale of strengths v2, the shapes v2): Bloom and Halation */
-#define FXBH_BLOOM_V2 \
-    {120, 350, 256, 4, {80, 110, 140, 165, 192}, 500, 1200, 400, 300, 0, 0, {0, 0, 0}, {1723, 2568, 3600, 4569, 5800}}
-#define FXBH_HALATION_V2 \
-    {600, 0, 256, 8, {40, 45, 52, 60, 70}, 0, 0, 0, 0, 500, 700, {1000, 600, 350}, {83, 220, 376, 727, 1000}}
+/* The defaults, the scale of strengths v3 (even steps of the perceived effect in CIELAB over a set of night and day
+ * scenes): Bloom - level 0's sigma grows mildly with the strength, a denser core (w0 450 permille); Halation - a ring of
+ * one size (48 px: the film's base sets it, not the light), the source R with its ceiling at the white (cap 1000), a red
+ * colour */
+#define FXBH_BLOOM_V3 \
+    {120, 350, 256, 4, {90, 100, 110, 122, 135}, 500, 1200, 350, 200, 0, 0, {0, 0, 0}, {1395, 3433, 5230, 7083, 8871}}
+#define FXBH_HALATION_V3 \
+    {600, 1000, 256, 8, {48, 48, 48, 48, 48}, 0, 0, 0, 0, 500, 700, {1000, 350, 150}, {82, 183, 286, 411, 562}}
 
 enum { FXBH_FXD, FXBH_FXG, FXBH_FXU };      /* programs */
 #define FXBH_REQS 9
@@ -96,7 +101,8 @@ enum {
     FXBH_E_SIGMA = -5,                      /* a pass's sigma below 0.4 cell, or more than 4 passes (D: 7..192 px, T:
                                                26..768, U: 103..3072) */
     FXBH_E_TAIL = -6,                       /* Bloom: w1 + w2 above 950 permille, or w2 with no w1 */
-    FXBH_E_GAIN = -7,                       /* gain above 20000, a colour above 2000, a gain not in 15 bits even at sh 0 */
+    FXBH_E_GAIN = -7,                       /* gain above 20000, a colour above 2000, a gain not in 15 bits even at sh 0,
+                                               Halation's gain_eff col wb_r / 128 not in 32 bits */
     FXBH_E_ADDR = -8,                       /* an address not 64-aligned, the scratch over M, past 4 GB */
     FXBH_E_RING = -9                        /* Halation: depth above 950 permille, ring above 1000 */
 };
@@ -311,12 +317,12 @@ static inline int fxbh_source(const fxbh_set *s, const fxbh_shot *shot, u32 hala
     }
     if (xmax > 0xffffu || s->e * xmax > 0xffffu)
         return FXBH_E_KNEE;
-    if (halation) {                                            /* slot R: the source of p01 (in0 = p01), B gives 0 */
-        c->tp[0] = c->tp[1];
-        c->cp[0] = c->cp[1];
-        c->kp[0] = c->kp[1];
-        c->xp[0] = c->xp[1];
-        c->tp[3] = 0xffffu;
+    if (halation) {                                            /* slots R and G: the source of p00 (in0..in2 = p00) */
+        c->tp[1] = c->tp[2] = c->tp[0];
+        c->cp[1] = c->cp[2] = c->cp[0];
+        c->kp[1] = c->kp[2] = c->kp[0];
+        c->xp[1] = c->xp[2] = c->xp[0];
+        c->tp[3] = 0xffffu;                                    /* B gives 0 */
     }
     c->e = s->e;
     c->s_max = 0;
@@ -508,7 +514,11 @@ static inline int fxbh_stage(const fxbh_set *s, u32 halation, u32 strength, cons
         u32 geff = fxbh_rdiv(gain * 1000u, 1000u - s->depth);  /* the whole ring's gain: its energy is 1 - d */
 
         for (i = 0; i < 4; i++) {
-            num[i] = geff * s->col[ch[i]];
+            u32 a = geff * s->col[ch[i]];                      /* the source R into balanced light: x wb_r / 128 */
+
+            if ((a >> 7) > (0xffffffffu - FXBH_WB_MAX) / shot->wb_r)
+                return FXBH_E_GAIN;
+            num[i] = (a >> 7) * shot->wb_r + (((a & 127u) * shot->wb_r + 64u) >> 7);
             den[i] = 78125u * (i == 0 ? shot->wb_r : i == 3 ? shot->wb_b : 128u);   /* 10^7 / 128 */
         }
         if ((e = fxbh_gains(num, den, 4u, f, g, &sh)) != FXBH_OK)
@@ -533,9 +543,9 @@ static inline int fxbh_stage(const fxbh_set *s, u32 halation, u32 strength, cons
         t[i] = scratch + 3u * FXBH_D_STRIDE + i * FXBH_T_STRIDE;
         u[i] = scratch + 3u * FXBH_D_STRIDE + 3u * FXBH_T_STRIDE + i * FXBH_U_STRIDE;
     }
-    in[0] = halation ? mi[1] : mi[0];                          /* Halation: slot R the source of p01 */
-    in[1] = mi[1];
-    in[2] = mi[2];
+    in[0] = mi[0];                                             /* Halation: slots R and G the source of p00 */
+    in[1] = halation ? mi[0] : mi[1];
+    in[2] = halation ? mi[0] : mi[2];
     in[3] = mi[3];
     fxbh_fxd(out, in, FXBH_M_PITCH, FXBH_D_H, FXBH_M_VEC, FXBH_D_VEC, d[0], FXBH_D_STRIDE, FXBH_D_PITCH, FXBH_D_H + 1u,
              &c, f);
@@ -572,6 +582,16 @@ static inline int fxbh_stage(const fxbh_set *s, u32 halation, u32 strength, cons
     fxbh_fxu(out, mi, mo, src, 4u, g, sh, FXBH_D_PITCH, FXBH_D_H, FXBH_D_VEC - 1u, FXBH_D_LAST, FXBH_M_VEC,
              FXBH_M_PITCH, ring, ring ? d[0] - d[1] : 0u);
     return FXBH_OK;
+}
+
+/* Halation's colour on the black-and-white tables: neutral, of the colour's luminance (Rec. 709 weights in balanced
+ * linear light). The tables' own mix of R, G and B would weigh a coloured halo by its hue: a red one on a mix of little
+ * red loses half of it */
+static inline void fxbh_mono(fxbh_set *s)
+{
+    u32 y = (2126u * s->col[0] + 7152u * s->col[1] + 722u * s->col[2] + 5000u) / 10000u;
+
+    s->col[0] = s->col[1] = s->col[2] = (u16)y;
 }
 
 /* Bloom's requests: 9 (FXD M -> D, D -> T, T -> U, FXG U, T, D, FXU U -> T, T -> D, D -> M), 6 with w2 0, 3 with w1 0.

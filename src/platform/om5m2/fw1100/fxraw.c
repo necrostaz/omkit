@@ -434,7 +434,8 @@ typedef struct {
     fx_geom g;
     u32 src, base, copy;                    /* the RAW; the lease's areas' base (fx_base); the copy (base + plan's copy) */
     u32 look;                               /* the job's strengths (W's snapshot): Bloom | Halation << 8 */
-    u32 mono;                               /* 1 - the job's tables black and white (W's snapshot) */
+    u32 mono;                               /* 1 - the job's tables black and white (W's snapshot): Halation neutral,
+                                               the lens's tables black and white */
     u32 m;                                  /* the small picture the mix takes (bus): M after the last layer that ended
                                                whole; 0 - none (the mix is the plain copy) */
     fxbh_shot shot;                         /* the frame's black, white and white balance (the layers' constants) */
@@ -586,11 +587,14 @@ static int st_mix(fxr_ctx_t *x, const fx_plan *p, u32 in_place)
 /* A layer (Bloom or Halation: the programs FXD, FXG, FXU, their parameters by omk_fxbh.h from the settings, the job's
  * strength and the frame's white balance): its source from M after the layers before it (M0 if none ended whole), its
  * addition into M. Bloom writes M from M0 (M0 stays whole); Halation writes M in place - a failure in its last request
- * leaves M half with it, so the mix then takes no layer at all (x->m 0: the plain copy, the still without the effects) */
+ * leaves M half with it, so the mix then takes no layer at all (x->m 0: the plain copy, the still without the effects).
+ * The black-and-white tables: Halation's colour neutral, of the colour's luminance (omk_fxbh.h fxbh_mono) */
 static int st_layer(fxr_ctx_t *x, const fx_plan *p, u32 s)
 {
     volatile fxr_t *f = x->f;
     fxbh_reqs *q = (fxbh_reqs *)&f->reqs;
+    const fxbh_set *hs = (const fxbh_set *)&f->halation;
+    fxbh_set hm;
     u32 i, k, n, m = x->base + p->m, in = x->m ? x->m : x->base + p->m0, st = s == FX_BLOOM ? x->look & 0xff :
         x->look >> 8 & 0xff;
     volatile u32 *par;
@@ -599,8 +603,14 @@ static int st_layer(fxr_ctx_t *x, const fx_plan *p, u32 s)
     if (x->nolayer)
         return 1;
     /* (the settings: written at setup, read only after it) */
+    if (s == FX_HALATION && x->mono) {
+        for (i = 0; i < sizeof(hm) / 2; i++)
+            ((u16 *)&hm)[i] = ((const u16 *)hs)[i];
+        fxbh_mono(&hm);
+        hs = &hm;
+    }
     rc = s == FX_BLOOM ? fxbh_bloom((const fxbh_set *)&f->bloom, st, &x->shot, in, m, x->base + p->scratch, q) :
-                         fxbh_halation((const fxbh_set *)&f->halation, st, &x->shot, in, m, x->base + p->scratch, q);
+                         fxbh_halation(hs, st, &x->shot, in, m, x->base + p->scratch, q);
     if (rc) {
         x->r->detail = 0xbb000000u | (u32)(rc & 0xffff);
         return 1;
@@ -1497,6 +1507,8 @@ static void report(volatile fxr_rec_t *r)
             stage_list(c, sizeof(c), r->failed | r->skipped);
             stage_times(b, sizeof(b), r);
             log_printf(OMK_LOG_INFO, "fx: raw R job %u stages (us): %s in %u requests; failed %s", j, b, r->reqs, c);
+            if (r->look >> 17 & 1u && r->planned & FX_BIT(FX_HALATION))
+                log_printf(OMK_LOG_INFO, "fx: raw R job %u black-and-white tables: Halation's colour neutral", j);
         }
         if (r->done & FX_BIT(FX_CELLS))
             log_printf(OMK_LOG_INFO, "fx: raw R job %u cells: the last request's lane sums %08x %08x %08x %08x", j,

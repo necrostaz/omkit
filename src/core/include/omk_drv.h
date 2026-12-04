@@ -572,7 +572,8 @@ u32 drv_fxr_size(void);
 int drv_fxr_setup(const drv_fxr_cfg *c, void *mem, u32 bytes);
 void drv_fxr_service(u32 now, int busy);
 /* Core task: the look's strengths now (the optics rows of the look's chosen entry while the look is active, else 0) and
- * whether the colour tables in force are black and white; W keeps them for its job (the job's snapshot: a preset changed
+ * mono 1 when the colour tables in force are black and white (isp_mono: Halation's colour then neutral, fxbh_mono, and
+ * the lens without lateral colour or tint); W keeps them for its job (the job's snapshot: a preset changed
  * while the still is processed does not change it). drv_fxr_lens: the lens's set now (lens.c's numbering; 0 - none),
  * W's snapshot the same way */
 void drv_fxr_look(u32 bloom, u32 halation, u32 mono);
