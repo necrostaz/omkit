@@ -22,13 +22,15 @@
  *           input swapped. The strengths are the look's optics rows (0..5, W's snapshot of the job); a strength 0 -
  *           that layer does not run, both 0 - no phase at all. The stills of the look without grain take the plain
  *           route. Needs [optics] layer = off (the CPU's layer of the release would add them a second time).
- *           The layers' settings (omk_fxbh.h; the scale v2 by default): fx_bloom = thr, cap, margin, E, sigma1,
+ *           Halation's source is the frame's red; on black-and-white tables (isp_mono) its colour is neutral, of the
+ *           colour's luminance (omk_fxbh.h fxbh_mono), not the tables' own mix of a red halo.
+ *           The layers' settings (omk_fxbh.h; the scale v3 by default): fx_bloom = thr, cap, margin, E, sigma1,
  *           sigma2, w1, w2 (permille of the range, codes, px of the pyramid's levels 1 and 2, their weights in
  *           permille), fx_bloom_sigma = 5 sigmas of level 0 (px, strengths 1..5), fx_bloom_gain = 5 gains (1/10000);
  *           fx_halation = thr, margin, E, ring, depth, R, G, B (the ring's inner sigma and depth in permille of the
  *           outer, the colour in permille), fx_halation_sigma = 5 outer sigmas, fx_halation_gain = 5 gains; fx_black
- *           (256; auto - the frame's own per channel from the RAW's descriptor, 256 when not plausible), fx_white
- *           (4095); fx_mark = on - the
+ *           (auto, the default - the frame's own per channel from the RAW's descriptor, 256 when not plausible; or a
+ *           black in codes for all channels), fx_white (4095); fx_mark = on - the
  *           debug mark too (after the mix). Every job's step R logs the frame's black (`black R Gr Gb B`) whatever the
  *           mode: the probe of it against the ORF's BlackLevel2.
  * Not with [debug] fx_probe or mem_probe (the same crumb words; the probe's step and the phase's take the same place). */
@@ -39,6 +41,7 @@
 #include "omk_dsp.h"
 #include "omk_fx.h"
 #include "omk_look.h"
+#include "omk_isp.h"
 
 #ifdef OMK_DEBUG
 
@@ -68,9 +71,9 @@
 
 static u32 on, plain, effects;
 
-/* The layers' defaults: the scale v2 (omk_fxbh.h FXBH_*_V2: the stage F1's model on the PC, its sheets against 0.2.0) */
-static const fxbh_set bloom_v2 = FXBH_BLOOM_V2;
-static const fxbh_set halation_v2 = FXBH_HALATION_V2;
+/* The layers' defaults: the scale v3 (omk_fxbh.h FXBH_*_V3: even steps of the perceived effect on the PC's model) */
+static const fxbh_set bloom_v3 = FXBH_BLOOM_V3;
+static const fxbh_set halation_v3 = FXBH_HALATION_V3;
 
 /* Up to n numbers of a key, comma separated, into v (the rest kept): the count read, -1 a bad one */
 static int list_u16(const char *key, u16 *v, u32 n)
@@ -98,15 +101,15 @@ static int list_u16(const char *key, u16 *v, u32 n)
     return (int)k;
 }
 
-/* The layers' settings from their keys over the scale v1 */
+/* The layers' settings from their keys over the scale v3 */
 static int layer_keys(drv_fxr_cfg *c)
 {
     fxbh_set *b = &c->bloom, *h = &c->halation;
     u16 v[8];
     int n;
 
-    mem_copy(b, &bloom_v2, sizeof(bloom_v2));
-    mem_copy(h, &halation_v2, sizeof(halation_v2));
+    mem_copy(b, &bloom_v3, sizeof(bloom_v3));
+    mem_copy(h, &halation_v3, sizeof(halation_v3));
     v[0] = b->thr, v[1] = b->cap, v[2] = b->margin, v[3] = b->e, v[4] = b->sigma1, v[5] = b->sigma2, v[6] = b->w1;
     v[7] = b->w2;
     if (list_u16("fx_bloom", v, 8) < 0)
@@ -123,7 +126,7 @@ static int layer_keys(drv_fxr_cfg *c)
         list_u16("fx_halation_sigma", h->sigma, 5) | list_u16("fx_halation_gain", h->gain, 5);
     if (n < 0)
         return -1;
-    if (str_ieq(cfg_str("debug", "fx_black", "256"), "auto")) {
+    if (str_ieq(cfg_str("debug", "fx_black", "auto"), "auto")) {
         c->black = DRV_FXR_BLACK_AUTO;      /* the frame's own (the RAW's descriptor), 256 when it is not plausible */
     } else {
         n = cfg_int("debug", "fx_black", 256);
@@ -162,6 +165,7 @@ void fxphase_setup(void)
 {
     const char *t = cfg_str("debug", "fx_raw", "off");
     drv_fxr_cfg c;
+    fxbh_set hm;
     fx_geom g = {8384, 5240, 3912, 12, 12, 5184, 3888};
     u32 hold = 0, mode, k, lines = (u32)cfg_int("debug", "fx_lines", FXC_LINES), dump = (u32)cfg_int("debug", "fx_dump", 0);
     void *m;
@@ -273,11 +277,16 @@ void fxphase_setup(void)
                    c.bloom.sigma[0], c.bloom.sigma[1], c.bloom.sigma[2], c.bloom.sigma[3], c.bloom.sigma[4], c.bloom.w1,
                    c.bloom.w2, c.bloom.sigma1, c.bloom.sigma2, c.bloom.gain[0], c.bloom.gain[1], c.bloom.gain[2],
                    c.bloom.gain[3], c.bloom.gain[4]);
-        log_printf(OMK_LOG_INFO, "fx: Halation: threshold %u, margin %u, E %u, sigma %u %u %u %u %u, ring %u depth %u, "
-                   "colour %u/%u/%u; gains %u %u %u %u %u", c.halation.thr, c.halation.margin, c.halation.e,
-                   c.halation.sigma[0], c.halation.sigma[1], c.halation.sigma[2], c.halation.sigma[3], c.halation.sigma[4],
-                   c.halation.ring, c.halation.depth, c.halation.col[0], c.halation.col[1], c.halation.col[2],
-                   c.halation.gain[0], c.halation.gain[1], c.halation.gain[2], c.halation.gain[3], c.halation.gain[4]);
+        mem_copy(&hm, &c.halation, sizeof(hm));
+        fxbh_mono(&hm);
+        log_printf(OMK_LOG_INFO, "fx: Halation: threshold %u, ceiling %u, margin %u, E %u, sigma %u %u %u %u %u, ring %u "
+                   "depth %u, colour %u/%u/%u; gains %u %u %u %u %u", c.halation.thr, c.halation.cap, c.halation.margin,
+                   c.halation.e, c.halation.sigma[0], c.halation.sigma[1], c.halation.sigma[2], c.halation.sigma[3],
+                   c.halation.sigma[4], c.halation.ring, c.halation.depth, c.halation.col[0], c.halation.col[1],
+                   c.halation.col[2], c.halation.gain[0], c.halation.gain[1], c.halation.gain[2], c.halation.gain[3],
+                   c.halation.gain[4]);
+        log_printf(OMK_LOG_INFO, "fx: Halation's source the frame's red; its colour on black-and-white tables %u/%u/%u",
+                   hm.col[0], hm.col[1], hm.col[2]);
         log_printf(OMK_LOG_INFO, "fx: black %u%s, white %u", c.black == DRV_FXR_BLACK_AUTO ? 256u : c.black,
                    c.black == DRV_FXR_BLACK_AUTO ? " (auto: the frame's own per channel, if plausible)" : "", c.white);
         return;
@@ -303,7 +312,7 @@ void fxphase_look(void)
     if (!on || !effects)
         return;
     look_optics_now(v);
-    drv_fxr_look(v[OMK_OPTICS_BLOOM], v[OMK_OPTICS_HALATION]);
+    drv_fxr_look(v[OMK_OPTICS_BLOOM], v[OMK_OPTICS_HALATION], isp_mono() ? 1u : 0u);
 }
 
 void fxphase_service(u32 now, int busy)

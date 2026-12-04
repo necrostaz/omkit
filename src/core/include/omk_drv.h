@@ -567,9 +567,10 @@ typedef struct {
 u32 drv_fxr_size(void);
 int drv_fxr_setup(const drv_fxr_cfg *c, void *mem, u32 bytes);
 void drv_fxr_service(u32 now, int busy);
-/* Core task: the look's strengths now (the optics rows of the look's chosen entry while the look is active, else 0); W
+/* Core task: the look's strengths now (the optics rows of the look's chosen entry while the look is active, else 0) and
+ * mono 1 when the colour tables in force are black and white (isp_mono: Halation's colour then neutral, fxbh_mono); W
  * keeps them for its job (the job's snapshot: a preset changed while the still is processed does not change it) */
-void drv_fxr_look(u32 bloom, u32 halation);
+void drv_fxr_look(u32 bloom, u32 halation, u32 mono);
 #ifdef OMK_EMU
 /* An emulator build alone (the emulator runs no still's development, so no step of ours): the step's hand-over and the
  * worker's probe on a picture of `rows` + 8 rows made in the arena, its record into the ring as a job's. 0, or -1 */
