@@ -278,19 +278,21 @@ engine (the program `OMKIT\DSP\FXK.DSP`), no copy; `effects` - Bloom and Halatio
 cells, each layer (`FXD.DSP`, `FXG.DSP`, `FXU.DSP`: a source above a threshold in the frame's white-balanced light,
 blurred on grids of 16 x 16 pixels and coarser, added into the small picture), the mix into the copy (`FXM.DSP`, with
 `FXC.DSP` for the rows outside the picture). Bloom's spread is a sum of gaussians on three levels of a pyramid (its long
-tail), Halation's a ring (a gaussian less a narrower one); the strength sets both the amount and the size. The strengths
+tail), Halation's a ring (a gaussian less a narrower one) around the frame's red light (red lamps and neon give the
+strongest halo); Bloom's strength sets both its amount and its size, Halation's its amount (the ring keeps one size). On
+black-and-white colour tables Halation's colour is neutral, of the colour's luminance. The strengths
 are the look's optics rows (0..5, those the still was made with); a strength 0 runs no layer, both 0 no phase. It needs
 `[optics] layer = off` (otherwise the phase stays off: the effects would come twice) and takes the stills of the look
 without grain by the plain route. The layers' settings over their defaults: `fx_bloom` = threshold, ceiling (permille
 of the range white - black), knee margin (codes), emission 0..15, sigmas of the pyramid's levels 1 and 2 (pixels),
-their weights (permille) - default `120, 350, 256, 4, 500, 1200, 400, 300`; `fx_bloom_sigma` - the sigma of level 0 for
-strengths 1..5 (pixels, default `80, 110, 140, 165, 192`); `fx_halation` = threshold, knee margin, emission, the ring's
+their weights (permille) - default `120, 350, 256, 4, 500, 1200, 350, 200`; `fx_bloom_sigma` - the sigma of level 0 for
+strengths 1..5 (pixels, default `90, 100, 110, 122, 135`); `fx_halation` = threshold, knee margin, emission, the ring's
 inner sigma and depth (permille of the outer one and of the outer's weight), colour R, G, B (permille) - default `600,
-256, 8, 500, 700, 1000, 600, 350`; `fx_halation_sigma` - the ring's outer sigma for strengths 1..5 (default `40, 45, 52,
-60, 70`); `fx_bloom_gain`, `fx_halation_gain` - the gains of strengths 1..5 in 1/10000 (default `1723, 2568, 3600,
-4569, 5800` and `83, 220, 376, 727, 1000`); `fx_black` (`256`; `auto` - the frame's own black level per colour, which
-the firmware keeps for the still and writes into the RAW file's maker notes; `256` when it does not look like one),
-`fx_white` (`4095`); `fx_mark = on` - the debug band too. Each still's first step logs the frame's black level per colour (`fx: raw R job N
+256, 8, 500, 700, 1000, 350, 150` (its source's ceiling is the white); `fx_halation_sigma` - the ring's outer sigma for
+strengths 1..5 (default `48, 48, 48, 48, 48`); `fx_bloom_gain`, `fx_halation_gain` - the gains of strengths 1..5 in
+1/10000 (default `1395, 3433, 5230, 7083, 8871` and `82, 183, 286, 411, 562`); `fx_black` (`auto`, the default - the
+frame's own black level per colour, which the firmware keeps for the still and writes into the RAW file's maker notes,
+`256` when it does not look like one; or a number: that black for all colours), `fx_white` (`4095`); `fx_mark = on` - the debug band too. Each still's first step logs the frame's black level per colour (`fx: raw R job N
 black R Gr Gb B ...`) whatever the setting.
 `fx_plain = on` - the stills of the look with no grain and no optics layer take the firmware's plain route (no mask's
 development) with the phase. `fx_dump` (0..8, `0`) - the first N stills' bands are written to `OMKIT\FX\FXnnnnnn.BIN`:
