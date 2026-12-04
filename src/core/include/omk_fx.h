@@ -10,12 +10,14 @@
  *
  * The stages, in their fixed order (the order is the table's, the choice only says which run):
  *   CELLS    source: the sums of every 4 x 4 cell per colour of the mosaic -> M0 (a small picture of 4 planes)
- *   LENSK    kernel: the lens's kernel on the mosaic, RAW -> the copy (it writes the result itself)
- *   LENSL    layer: the lens's halo and transmission, M += its addition
+ *   LENSK    kernel: the lens's kernel on the mosaic, RAW -> the copy (it writes the result itself; omk_fxlens.h)
+ *   LENSL    layer: the lens's halo: M0 := the light the lens keeps (in place, as the kernel keeps it in the copy),
+ *            M = M0 + the halo
  *   BLOOM    layer: M += Bloom's addition (its source: M, the light after the lens)
  *   HALATION layer: M += Halation's addition (its source: M after Bloom)
- *   MIX      mix: the copy = (the copy after LENSK, else the RAW) + the 4x enlarged M - M0, clipped to 12 bits; with no
- *            layer it is a plain copy of the RAW (the first program of the phase: the probe of the development's input)
+ *   MIX      mix: the copy = (the copy after LENSK, in place, else the RAW) + the 4x enlarged M - M0, clipped to 12
+ *            bits; with no layer a plain copy of the RAW (the first program of the phase: the probe of the development's
+ *            input)
  *   MARK     a debug build's probe: a band of the copy raised, so the developed picture shows it and the RAW file not
  * A layer never knows the picture or another layer: it reads M and adds to it. The copy is written by one stage alone
  * (LENSK, or MIX), the development's input is swapped only when it is whole.
@@ -68,13 +70,13 @@ typedef struct {
     u16 fast_ms, live_ms;                   /* the engine's time, an estimate: alone ("fast") and next to the live view */
 } fx_stage;
 
-/* The table: the estimates of the cells, the layers and the mix are their programs' upper times on the PC's models of
- * the engine (alone, and with the live view's 2.4 us a stream command), the lens's are an estimate before its programs;
- * the layers' scratch is more than their grids take (0.6 MB), the copy and the small pictures are exact */
+/* The table: the estimates are the programs' upper times on the PC's models of the engine (alone, and with the live
+ * view's 2.4 us a stream command); the lens's kernel takes 8.6 MB of its scratch (5 bands, more bands in less), its layer
+ * 1.9 MB at most, Bloom's and Halation's grids 0.6 MB, the copy and the small pictures are exact */
 static const fx_stage fx_stages[FX_STAGES] = {
     {"cells", FX_RAW, FX_SOURCE, FX_SCR_NONE, FX_R_RAW | FX_W_M0 | FX_W_M, 24, 35},
-    {"lensk", FX_RAW, FX_KERNEL, FX_SCR_PLANES4, FX_R_RAW | FX_W_COPY | FX_R_M0 | FX_TABLES, 400, 550},
-    {"lensl", FX_RAW, FX_LAYER, FX_SCR_PLANE, FX_R_M0 | FX_R_M | FX_W_M | FX_TABLES, 55, 75},
+    {"lensk", FX_RAW, FX_KERNEL, FX_SCR_PLANES4, FX_R_RAW | FX_W_COPY | FX_TABLES, 205, 245},
+    {"lensl", FX_RAW, FX_LAYER, FX_SCR_PLANE, FX_R_M0 | FX_W_M0 | FX_W_M | FX_TABLES, 56, 77},
     {"bloom", FX_RAW, FX_LAYER, FX_SCR_PLANES4, FX_R_M | FX_W_M | FX_TABLES, 30, 43},
     {"halation", FX_RAW, FX_LAYER, FX_SCR_PLANES4, FX_R_M | FX_W_M | FX_TABLES, 21, 31},
     {"mix", FX_RAW, FX_MIX, FX_SCR_NONE, FX_R_RAW | FX_R_COPY | FX_W_COPY | FX_R_M0 | FX_R_M, 51, 75},
@@ -84,7 +86,7 @@ static const fx_stage fx_stages[FX_STAGES] = {
 #define FX_BIT(s) (1u << (s))
 #define FX_LAYERS (FX_BIT(FX_LENSL) | FX_BIT(FX_BLOOM) | FX_BIT(FX_HALATION))
 #define FX_EFFECTS (FX_LAYERS | FX_BIT(FX_LENSK))
-#define FX_SOURCED (FX_LAYERS | FX_BIT(FX_LENSK))  /* the stages that read the cells (M0) */
+#define FX_SOURCED FX_LAYERS                /* the stages that read the cells (M0) */
 #define FX_JOB_MS 45                        /* a job of the engine at most this long (its deadline 100 ms, x2 margin) */
 
 /* The image work heap: blocks of FX_HEAP_BLOCK bytes. After a lease the heap must keep what the still's own buffers and
@@ -229,7 +231,7 @@ static inline u32 fx_plan_make(const fx_req *r, const fx_have *h, const fx_geom 
         else
             run |= FX_BIT(s);
     }
-    /* the layers and the lens's kernel (its U' from the cells) need the source: asked for or not, it runs with them */
+    /* the layers need the source: asked for or not, it runs with them */
     if (run & FX_SOURCED) {
         if (h->ready & FX_BIT(FX_CELLS)) {
             run |= FX_BIT(FX_CELLS);

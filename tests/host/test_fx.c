@@ -21,9 +21,12 @@ static void test_table(void)
         CHECK(fx_stages[s].name && fx_stages[s].fast_ms <= fx_stages[s].live_ms);
         if (fx_stages[s].needs & FX_W_COPY)
             writers |= FX_BIT(s);
-        if (fx_stages[s].cls == FX_LAYER)
+        if (fx_stages[s].cls == FX_LAYER && s != FX_LENSL)
             CHECK((fx_stages[s].needs & (FX_W_M | FX_W_COPY | FX_W_M0)) == FX_W_M);   /* a layer writes M alone */
     }
+    /* the lens's layer, the first, also writes M0: the light the lens keeps, so that M - M0, which the mix adds, is the
+     * halo and the layers' additions alone (the kernel keeps the same light in the copy) */
+    CHECK((fx_stages[FX_LENSL].needs & (FX_W_M | FX_W_COPY | FX_W_M0)) == (FX_W_M | FX_W_M0));
     CHECK(writers == (FX_BIT(FX_LENSK) | FX_BIT(FX_MIX_STAGE) | FX_BIT(FX_MARK)));
     CHECK(fx_stages[FX_CELLS].cls == FX_SOURCE && fx_stages[FX_MIX_STAGE].cls == FX_MIX && (fx_stages[FX_MARK].needs & FX_DEBUG));
     CHECK(fx_geom_ok(&cam));
@@ -89,19 +92,21 @@ static void test_plans(void)
     CHECK(plan(FX_BIT(FX_HALATION) | FX_BIT(FX_BLOOM), ALL, 4096, &p) == 4 && p.st[1] == FX_BLOOM && p.st[2] == FX_HALATION);
     CHECK(p.scratch == 0 && p.m0 == 4 * plane && p.m == p.m0 + 4 * plane && p.copy == (p.m + 4 * plane + 4095) / 4096 * 4096);
     CHECK(p.scratch_bytes == 4 * plane && p.bytes == FX_LEAD + p.copy + p.copy_bytes + FX_GUARD && p.blocks == 880);
-    /* the lens's kernel alone writes the copy itself; it reads the cells */
-    CHECK(plan(FX_BIT(FX_LENSK), ALL, 4096, &p) == 2 && p.st[0] == FX_CELLS && p.st[1] == FX_LENSK && p.writer == FX_LENSK);
-    CHECK(!p.m && p.m0);
+    /* the lens's kernel alone writes the copy itself; it needs no cells */
+    CHECK(plan(FX_BIT(FX_LENSK), ALL, 4096, &p) == 1 && p.st[0] == FX_LENSK && p.writer == FX_LENSK);
+    CHECK(!p.m && !p.m0 && p.scratch_bytes == 4 * plane && p.copy == (4 * plane + 4095) / 4096 * 4096);
     /* everything: the mix writes the copy after the kernel */
     CHECK(plan(FX_EFFECTS, ALL, 4096, &p) == 6 && p.writer == FX_MIX_STAGE && p.st[5] == FX_MIX_STAGE);
-    CHECK(p.fast_ms == 24 + 400 + 55 + 30 + 21 + 51 && p.live_ms == 35 + 550 + 75 + 43 + 31 + 75);
-    CHECK(p.jobs == 1 + 13 + 2 + 1 + 1 + 2);
+    CHECK(p.fast_ms == 24 + 205 + 56 + 30 + 21 + 51 && p.live_ms == 35 + 245 + 77 + 43 + 31 + 75);
+    CHECK(p.jobs == 1 + 6 + 2 + 1 + 1 + 2);
     /* not ready: left out with its reason, the rest goes */
     CHECK(plan(FX_BIT(FX_BLOOM) | FX_BIT(FX_HALATION), ALL & ~FX_BIT(FX_HALATION), 4096, &p) == 3 && !has(&p, FX_HALATION));
     CHECK(p.left == FX_BIT(FX_HALATION) && p.why[FX_HALATION] == FX_WHY_NOT_READY);
-    /* no source: the layers and the kernel out; no writer: everything out */
-    CHECK(plan(FX_BIT(FX_BLOOM) | FX_BIT(FX_LENSK), ALL & ~FX_BIT(FX_CELLS), 4096, &p) == 0);
-    CHECK(p.why[FX_BLOOM] == FX_WHY_NO_SOURCE && p.why[FX_LENSK] == FX_WHY_NO_SOURCE);
+    /* no source: the layers out, the kernel alone writes the copy; no writer: everything out */
+    CHECK(plan(FX_BIT(FX_BLOOM) | FX_BIT(FX_LENSL), ALL & ~FX_BIT(FX_CELLS), 4096, &p) == 0);
+    CHECK(p.why[FX_BLOOM] == FX_WHY_NO_SOURCE && p.why[FX_LENSL] == FX_WHY_NO_SOURCE);
+    CHECK(plan(FX_BIT(FX_BLOOM) | FX_BIT(FX_LENSK), ALL & ~FX_BIT(FX_CELLS), 4096, &p) == 1 && p.writer == FX_LENSK &&
+          p.why[FX_BLOOM] == FX_WHY_NO_SOURCE);
     CHECK(plan(FX_BIT(FX_BLOOM), ALL & ~FX_BIT(FX_MIX_STAGE), 4096, &p) == 0 && p.why[FX_BLOOM] == FX_WHY_NO_WRITER);
     /* a debug stage in a release build */
     {
