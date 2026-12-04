@@ -51,7 +51,12 @@
  * With spare memory (omk_mem.h MEM_SPARE: the platform lends some) the containers, the variants' records and the jobs'
  * and tables' blocks are DSP blocks there for good: no pool (the layer's buffer is Bloom and Halation's alone, the arena
  * keeps room for it next to the lens), no switch, the packed copies freed after the start. Spare memory given up at run
- * time (its marks or headers not as written) - no lens until a restart. */
+ * time (its marks or headers not as written) - no lens until a restart.
+ *
+ * A debug build's lens on the mosaic (the phase `raw`, core/fxphase.c's [debug] fx_lens): the records of mode raw
+ * (omk_fxlens.h) of the same tables, at the small picture's width FXLENS_WIDTH, read by lens_raw_read, each checked
+ * (its tables in colour and in black and white) and kept in the arena for good; the types are listed to the look's
+ * owner and its choice (API 21) goes to the phase's driver (lens_raw_now) instead of the optics layer's. */
 #include "omk_core.h"
 #include "omk_log.h"
 #include "omk_dsp.h"
@@ -62,6 +67,10 @@
 #include "omk_look.h"
 #include "omk_mod.h"
 #include "omk_power.h"
+#ifdef OMK_DEBUG
+#include "omk_drv.h"
+#include "omk_fxlens.h"
+#endif
 
 #define LENS_DIR "LENS"
 #define LENS_WIDTH 1296                     /* the lens's layer (R21): 1296 x 972, a cell of 4 pixels; 648 the spare */
@@ -122,7 +131,16 @@ static struct {
     u32 waited;                             /* a line said: 1 the rows not waited for any more, 2 the engine pending */
     int dead;                               /* the containers not as at the start: no lens until a restart */
     int spare;                              /* the lens's blocks in spare memory (mem_spare at the optics setup) */
+#ifdef OMK_DEBUG
+    int raw;                                /* the lens on the mosaic: the choice to the phase `raw` */
+    u32 forced;                             /* ... its set by [debug] fx_lens_set, whatever the choice (0 - none) */
+#endif
 } ls = {.pushed = ~0u, .told = ~0u, .tone_told = ~0u};
+#ifdef OMK_DEBUG
+#define LS_RAW ls.raw
+#else
+#define LS_RAW 0                            /* (a release build has no lens on the mosaic) */
+#endif
 
 /* ---- the table (plain C) ---- */
 
@@ -150,11 +168,13 @@ static u32 rd32(const u8 *p)
     return rd16(p) | rd16(p + 2) << 16;
 }
 
-/* Bytes a record of these fields needs at least (tables.py's pack_entry) */
+/* Bytes a record of these fields needs at least (tables.py's pack_entry; mode raw: omk_fxlens.h's fxlens_rec_need) */
 static u32 rec_need(u32 mode, u32 levels, u32 bases, u32 flags)
 {
     u32 n = LENS_REC_HEAD;
 
+    if (mode == LENS_MODE_RAW)
+        return n + 16 + 2 * (3 * levels * LENS_NODES + 4 * LENS_NODES + 15);
     if (bases)
         n += 2 * 3 * bases * (levels + 1) + 2 * 3 * bases;
     n += 2 * LENS_NODES + 2 * 3 * LENS_NODES + 2 * 3 * 5;
@@ -196,8 +216,8 @@ int lens_table_parse(const u8 *b, u32 len, lens_table *t)
         r->levels = b[off + 7];
         r->bases = b[off + 8];
         r->flags = b[off + 9];
-        if (sz < LENS_REC_HEAD || sz & 15 || sz > len - off || r->mode > 2 || !r->width || !r->n10 ||
-            (r->mode == 2) != !r->bases || r->levels > 16 || r->bases > 8 ||
+        if (sz < LENS_REC_HEAD || sz & 15 || sz > len - off || r->mode > LENS_MODE_RAW || !r->width || !r->n10 ||
+            (r->mode >= 2) != !r->bases || r->levels > (r->mode == LENS_MODE_RAW ? 3u : 16u) || r->bases > 8 ||
             sz < rec_need(r->mode, r->levels, r->bases, r->flags))
             return sz > len - off ? LENS_E_SHORT : LENS_E_REC;
     }
@@ -690,6 +710,8 @@ void lens_setup(void)
     u8 *buf;
     u32 ti, off = lens_off(), stop = 0, y_flat = 0;
 
+    if (LS_RAW)
+        return;                             /* the lens on the mosaic (lens_raw_read): not the optics layer's */
     if (!cfg_bool("optics", "lens", 1)) {
         log_printf(OMK_LOG_INFO, "lens: off ([optics] lens)");
         return;
@@ -833,7 +855,7 @@ u32 lens_list(omk_mod *m, char (*names)[OMK_LENS_NAME], u32 max)
 /* The set of the owner's choice, 0 none (no variant, or no record of it at the layer's width) */
 static u32 lens_set_chosen(void)
 {
-    if (!ls.on || !lens_progs_ok() || !ls.known || !ls.variant || ls.ltype >= ls.n)
+    if (!ls.on || !(LS_RAW || lens_progs_ok()) || !ls.known || !ls.variant || ls.ltype >= ls.n)
         return 0;
     return ls.sets[ls.type[ls.ltype]] >> (ls.variant - 1) & 1 ? set_of(ls.type[ls.ltype], ls.variant) : 0;
 }
@@ -850,8 +872,11 @@ static u32 lens_set_now(void)
 
 void lens_now(void)
 {
-    u32 k = lens_set_now();
+    u32 k;
 
+    if (LS_RAW)
+        return;                             /* the phase `raw` takes the choice (fxphase_look: lens_raw_now) */
+    k = lens_set_now();
     if (k != ls.pushed) {
         ls.pushed = k;
         drv_optics_lens(k);
@@ -880,7 +905,7 @@ int lens_look(u32 entry, u32 type, u32 variant)
 
 int lens_active(void)
 {
-    return lens_set_now() != 0;
+    return !LS_RAW && lens_set_now() != 0;
 }
 
 /* The lens's tone (isp.c took it from the colour tables in force at their change, drv_optics_lens_tone): its line when
@@ -1036,7 +1061,7 @@ void lens_service(void)
 {
     u32 k, ti;
 
-    if (!ls.on)
+    if (!ls.on || LS_RAW)
         return;
     if (ls.spare && !ls.dead && spare_state() == MEM_SPARE_LOST) {
         ls.dead = 1;                        /* the next still goes without (lens_now below) */
@@ -1065,3 +1090,143 @@ void lens_service(void)
         log_printf(OMK_LOG_INFO, "lens: none on the look's stills");
     }
 }
+
+#ifdef OMK_DEBUG
+/* ---- the lens on the mosaic (a debug build: the phase `raw`) ---- */
+
+/* The type's variant's record of mode raw in the table t read into buf: checked (its tables in colour and in black and
+ * white, omk_fxlens.h), copied into an arena block. Its address, 0 - none (said) */
+static u8 *raw_take(u32 ti, u32 v, const u8 *buf, const lens_table *t, fxlens_rec *fr, fxlens_tab *tab)
+{
+    const lens_type *ty = &types[ti];
+    int i = lens_table_find(t, ty->n10[v - 1], FXLENS_WIDTH), rc;
+    u8 *rec;
+
+    if (i < 0)
+        return 0;
+    if (t->rec[i].mode != LENS_MODE_RAW) {
+        log_printf(OMK_LOG_WARN, "lens: %s %s: its record at the width %u is not of mode raw", ty->name, ty->vname[v - 1],
+                   FXLENS_WIDTH);
+        return 0;
+    }
+    rc = fxlens_parse(buf + t->rec[i].off, t->rec[i].bytes, fr);
+    if (!rc)
+        rc = fxlens_tables(fr, 0, tab);
+    if (!rc)
+        rc = fxlens_tables(fr, 1, tab);
+    if (rc) {
+        log_printf(OMK_LOG_WARN, "lens: %s %s: its record of mode raw refused: %s", ty->name, ty->vname[v - 1],
+                   fxlens_why(rc));
+        return 0;
+    }
+    rec = mem_alloc(t->rec[i].bytes);
+    if (!rec) {
+        log_printf(OMK_LOG_WARN, "lens: %s %s: no memory for its record", ty->name, ty->vname[v - 1]);
+        return 0;
+    }
+    mem_copy(rec, buf + t->rec[i].off, t->rec[i].bytes);
+    return rec;
+}
+
+u32 lens_raw_read(u32 *rec, u32 *crc, u32 n)
+{
+    lens_table *t;
+    fxlens_rec *fr;
+    fxlens_tab *tab;
+    u8 *buf, *r;
+    u32 ti, v, k, len, got = 0, made;
+    int e;
+
+    for (k = 0; k < n; k++)
+        rec[k] = crc[k] = 0;
+    buf = mem_alloc(LENS_FILE_MAX + 1);
+    t = mem_alloc(sizeof(*t));
+    fr = mem_alloc(sizeof(*fr));
+    tab = mem_alloc(sizeof(*tab));
+    if (!buf || !t || !fr || !tab) {
+        log_printf(OMK_LOG_WARN, "lens: no memory to read the tables: no lens on the mosaic");
+        got = 0;
+        goto out;
+    }
+    for (ti = 0; ti < TYPES; ti++) {
+        len = read_file(LENS_DIR, types[ti].file, buf, LENS_FILE_MAX);
+        if (!len)
+            continue;
+        e = len > LENS_FILE_MAX ? LENS_E_SHORT : lens_table_parse(buf, len, t);
+        if (e) {
+            log_printf(OMK_LOG_WARN, "lens: %s\\%s: %s: %s not offered", LENS_DIR, types[ti].file, lens_table_error(e),
+                       types[ti].name);
+            continue;
+        }
+        for (v = 1, made = 0; v <= OMK_LENS_VARIANTS; v++) {
+            k = set_of(ti, v);
+            if (k > n || !(r = raw_take(ti, v, buf, t, fr, tab)))
+                continue;
+            rec[k - 1] = (u32)(uptr)r;
+            crc[k - 1] = crc32_update(0, r, fxlens_rd16(r));
+            ls.sets[ti] |= (u8)(1u << (v - 1));
+            made++;
+        }
+        if (made)
+            ls.type[ls.n++] = (u8)ti;
+        got += made;
+        log_printf(made == OMK_LENS_VARIANTS ? OMK_LOG_INFO : OMK_LOG_WARN, "lens: %s: %u of %u variants on the mosaic "
+                   "(records of mode raw, '%s')%s", types[ti].name, made, OMK_LENS_VARIANTS, t->name,
+                   made < OMK_LENS_VARIANTS ? " - the others' stills go without the lens" : "");
+    }
+    if (got) {
+        ls.on = 1;
+        ls.raw = 1;
+    }
+out:
+    mem_free(buf);
+    mem_free(t);
+    mem_free(fr);
+    mem_free(tab);
+    return got;
+}
+
+u32 lens_raw_find(const char *type, u32 variant)
+{
+    u32 i;
+
+    for (i = 0; i < ls.n; i++)
+        if (str_ieq(type, types[ls.type[i]].name) && variant >= 1 && variant <= OMK_LENS_VARIANTS &&
+            (ls.sets[ls.type[i]] >> (variant - 1) & 1))
+            return set_of(ls.type[i], variant);
+    return 0;
+}
+
+void lens_raw_force(u32 set)
+{
+    ls.forced = set;
+}
+
+u32 lens_raw_now(void)
+{
+    if (!ls.raw)
+        return 0;
+    return ls.forced ? ls.forced : lens_set_now();
+}
+
+void lens_set_name(u32 set, char *s, u32 n)
+{
+    const lens_type *ty;
+    const char *v;
+    u32 k = 0;
+
+    if (!n)
+        return;
+    if (set && set <= TYPES * OMK_LENS_VARIANTS) {
+        ty = &types[(set - 1) / OMK_LENS_VARIANTS];
+        v = ty->vname[(set - 1) % OMK_LENS_VARIANTS];
+        for (; ty->name[k] && k + 1 < n; k++)
+            s[k] = ty->name[k];
+        if (k + 1 < n)
+            s[k++] = ' ';
+        for (; *v && k + 1 < n; v++)
+            s[k++] = *v;
+    }
+    s[k] = 0;
+}
+#endif

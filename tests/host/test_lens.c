@@ -86,6 +86,8 @@ static u32 make_rec(u8 *p, u32 n10, u32 w, u32 mode, u32 L, u32 J)
     if (J)
         n += 2 * 3 * J * (L + 1) + 2 * 3 * J;
     n += 2 * 17 + 2 * 3 * 17 + 30 + (mode == 2 ? 486 : 0);
+    if (mode == LENS_MODE_RAW)              /* the lens on the mosaic: the head's 16 bytes more, L <= 3 levels of 17 */
+        n = LENS_REC_HEAD + 16 + 2 * (3 * L * 17 + 4 * 17 + 15);
     n = (n + 15) & ~15u;
     memset(p, 0, n);
     put16(p, n);
@@ -173,7 +175,31 @@ static void test_table(void)
     recrc(b, len);
     CHECK(lens_table_parse(b, len, &t) != LENS_OK);
     len = make_table(b, "monocle", N4, W4, 4);
-    b[32 + 6] = 3;                                            /* no mode 3 */
+    b[32 + 6] = 3;                                            /* mode raw: no bases */
+    recrc(b, len);
+    CHECK(lens_table_parse(b, len, &t) == LENS_E_REC);
+    len = make_table(b, "monocle", N4, W4, 4);
+    b[32 + 6] = 4;                                            /* no mode 4 */
+    recrc(b, len);
+    CHECK(lens_table_parse(b, len, &t) == LENS_E_REC);
+    /* a record of mode raw (the lens on the mosaic, 1312 wide) after the others: read, the others' as they were */
+    len = make_table(b, "monocle", N4, W4, 4);
+    len += make_rec(b + len, 56, 1312, LENS_MODE_RAW, 3, 0);
+    put16(b + 6, 5);
+    recrc(b, len);
+    CHECK(lens_table_parse(b, len, &t) == LENS_OK && t.n == 5 && t.rec[4].mode == LENS_MODE_RAW && t.rec[4].bytes == 512);
+    CHECK(lens_table_find(&t, 56, 1312) == 4 && lens_table_find(&t, 56, 648) == 0);
+    b[len - 512 + 7] = 4;                                     /* 4 levels: at most 3 */
+    recrc(b, len);
+    CHECK(lens_table_parse(b, len, &t) == LENS_E_REC);
+    b[len - 512 + 7] = 3;
+    b[len - 512 + 8] = 1;                                     /* a base */
+    recrc(b, len);
+    CHECK(lens_table_parse(b, len, &t) == LENS_E_REC);
+    len = make_table(b, "monocle", N4, W4, 4);
+    len += make_rec(b + len, 56, 1312, LENS_MODE_RAW, 2, 0);  /* 2 levels: 416 bytes */
+    put16(b + 6, 5);
+    b[len - 416 + 7] = 3;                                     /* 3 levels in its head: shorter than they need */
     recrc(b, len);
     CHECK(lens_table_parse(b, len, &t) == LENS_E_REC);
     len = make_table(b, "monocle", N4, W4, 4);
