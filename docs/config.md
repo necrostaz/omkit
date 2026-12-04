@@ -292,6 +292,14 @@ inner sigma and depth (permille of the outer one and of the outer's weight), col
 the firmware keeps for the still and writes into the RAW file's maker notes; `256` when it does not look like one),
 `fx_white` (`4095`); `fx_mark = on` - the debug band too. Each still's first step logs the frame's black level per colour (`fx: raw R job N
 black R Gr Gb B ...`) whatever the setting.
+The lens on the mosaic with `fx_raw = effects` (debug build only, off by default): `fx_lens = off | on | kernel |
+layer` - the lens's kernel on the RAW (`OMKIT\DSP\FXH.DSP`, `FXL.DSP`: the lateral colour, the softness and the light
+the lens keeps, into the copy, before the layers) and its layer (`FXW.DSP` with Bloom's programs: the halo on the small
+picture, before Bloom and Halation, which then take the light after the lens), both or one alone (a probe: one alone is
+not the lens's light). The variants are the records of mode raw in the lens tables `OMKIT\LENS\<TYPE>.LNS` (the
+small picture's width, 1312); the still takes the variant the look's lens item chooses, or `fx_lens_set =
+<type>,<variant 1..4>` (for example `monocle,1`) for every still; black-and-white colour tables take the variant's
+black-and-white tables (no lateral colour). Lines `fx: lens ...` and, per still, `fx: raw R job N lens: ...`.
 `fx_plain = on` - the stills of the look with no grain and no optics layer take the firmware's plain route (no mask's
 development) with the phase. `fx_dump` (0..8, `0`) - the first N stills' bands are written to `OMKIT\FX\FXnnnnnn.BIN`:
 `fx_dump_rows` rows (2..64, `8`) of the copy at a quarter, the middle and three quarters of the picture, and the cells'
