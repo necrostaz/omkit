@@ -116,7 +116,8 @@ typedef struct {
     u32 obc[2];                             /* R: its copy D+256..262 (made before the firmware's correction) */
     u32 black, bsrc;                        /* R: the black the layers take; FXR_BS_* | the check's FXR_BLACK_* << 8 */
     u32 bq[4];                              /* R: the layers' black per plane (R, Gr, Gb, B), quarters of a code */
-    u32 lens;                               /* R: the lens's set | black and white << 8 | the kernel's bands << 16 */
+    u32 lens;                               /* R: the lens's set | black and white << 8 | the kernel's bands << 16 |
+                                               its working memory in M << 24 */
     u32 lrc;                                /* R: the lens's refusal: LR_* << 8 | omk_fxlens.h's code (8 bits) */
 } fxr_rec_t;
 
@@ -667,6 +668,7 @@ static int st_cells(fxr_ctx_t *x, const fx_plan *p)
 /* ---- the lens on the mosaic (omk_fxlens.h) ---- */
 
 static u32 across(u32 a, u32 n);
+static u32 planned(const fx_plan *p, u32 s);
 
 enum { LR_NONE, LR_SET, LR_REC, LR_TABLES, LR_PLAN, LR_ROOM, LR_WIN, LR_ADDR, LR_COUNT };
 static const char *const lr_text[LR_COUNT] = {"?", "no set", "its record refused", "its tables refused",
@@ -728,16 +730,20 @@ static int geo_put(fxr_ctx_t *x, u32 bus)
 }
 
 /* The lens's kernel (FXH, FXL by bands; the edges by FXC) into the copy. The bands' working memory and the block of the
- * heights lie in the scratch's longest run within one bank of the bus (the window's rule, and the engine's streams kept
- * in one bank - not known to matter): 5 bands, more when the run is shorter (the camera's lease: 9 below the boundary,
- * 2 ms more); none fits - across, logged */
+ * heights lie in the longest run within one bank of the bus (the window's rule, and the engine's streams kept in one
+ * bank) of the scratch, or of M when the plan has a layer: no stage before this one writes M (the cells write M0
+ * alone; the layers come after the kernel), so M's 4 planes - the scratch's size - are free here. The run with the
+ * fewest bands is taken (5 at least; the scratch first when even): on the camera's lease the bank's boundary lies
+ * 5.4 MB into the scratch - 9 bands there, 5 in M; the kernel took 267..281 ms in 9 bands against 234 ms in 5 (the
+ * probes of the lens on the camera). None fits - across, logged */
 static int st_lensk(fxr_ctx_t *x, const fx_plan *p)
 {
     volatile fxr_t *f = x->f;
     volatile fxr_rec_t *r = x->r;
     fxlens_lk *k = (fxlens_lk *)&f->lk;
     const fxlens_tab *t = (const fxlens_tab *)&f->tab;
-    u32 *blk = (u32 *)f->blk, a = x->base + p->scratch, off, room, nb, geo, lay, b, i0, n, kk, rows, pairs;
+    u32 *blk = (u32 *)f->blk, a = x->base + p->scratch, off, room, nb, geo, lay, b, i0, n, kk, rows, pairs, moff, mb,
+        in_m = 0;
     int rc;
 
     rc = fxlens_kernel(t, &x->ls, k);
@@ -747,6 +753,16 @@ static int st_lensk(fxr_ctx_t *x, const fx_plan *p)
     }
     room = fxlens_room(a, p->scratch_bytes, OP_BANK, &off);
     nb = room > FXLENS_GEO_BYTES ? fxlens_bands_for(room - FXLENS_GEO_BYTES) : 0;
+    if (planned(p, FX_LENSL) || planned(p, FX_BLOOM) || planned(p, FX_HALATION)) {
+        room = fxlens_room(x->base + p->m, 4u * p->plane_bytes, OP_BANK, &moff);
+        mb = room > FXLENS_GEO_BYTES ? fxlens_bands_for(room - FXLENS_GEO_BYTES) : 0;
+        if (mb && (!nb || mb < nb)) {
+            a = x->base + p->m;
+            off = moff;
+            nb = mb;
+            in_m = 1;
+        }
+    }
     if (!nb) {
         off = 0;
         nb = fxlens_bands_for(p->scratch_bytes - FXLENS_GEO_BYTES);
@@ -757,9 +773,13 @@ static int st_lensk(fxr_ctx_t *x, const fx_plan *p)
     }
     geo = a + off;
     lay = geo + FXLENS_GEO_BYTES;
-    r->lens |= nb << 16;
+    r->lens |= nb << 16 | in_m << 24;
     r->cross |= across(geo, FXLENS_GEO_BYTES + fxlens_lensk_bytes(nb)) << 4;
-    if (geo_put(x, geo) || st_edges(x))
+    if (geo_put(x, geo))
+        return 1;
+    if (in_m)
+        x->geo = 0;                         /* the layers write M next: the block is not kept there for `lensl` */
+    if (st_edges(x))
         return 1;
     for (b = 0; (n = fxlens_band(nb, b, &i0)) != 0; b++) {
         pairs = n + 2u * FXLENS_LAY_PAD;
@@ -1522,8 +1542,9 @@ static void report(volatile fxr_rec_t *r)
                        r->cross & 1 ? " scratch" : "", r->cross & 2 ? " M0" : "", r->cross & 4 ? " M" : "",
                        r->cross & 8 ? " copy" : "", r->cross & 16 ? " lensk" : "", r->cross & 32 ? " lensl" : "");
         if (r->lens || (r->lrc && r->lrc >> 8 != LR_SET))
-            log_printf(r->lrc ? OMK_LOG_WARN : OMK_LOG_INFO, "fx: raw R job %u lens: set %u%s, kernel %u bands%s%s%s%s",
+            log_printf(r->lrc ? OMK_LOG_WARN : OMK_LOG_INFO, "fx: raw R job %u lens: set %u%s, kernel %u bands%s%s%s%s%s",
                        j, r->lens & 0xff, r->lens >> 8 & 1 ? " (black and white)" : "", r->lens >> 16 & 0xff,
+                       r->lens >> 24 & 1 ? " in M" : "",
                        r->lrc ? "; " : "", r->lrc ? lr_text[r->lrc >> 8 < LR_COUNT ? r->lrc >> 8 : 0] : "",
                        r->lrc & 0xff ? ": " : "", r->lrc & 0xff ? fxlens_why((int)(r->lrc & 0xff) - 256) : "");
         if (r->detail >> 24 == 0xbb)

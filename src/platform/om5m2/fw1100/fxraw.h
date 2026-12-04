@@ -189,9 +189,9 @@ enum {
     FXR_SET_WORDS = 12,
     FXR_H_LOOK = 90, FXR_H_SHOT, FXR_H_SETS = FXR_H_SHOT + 4, FXR_H_OB = FXR_H_SETS + 2 * FXR_SET_WORDS,
     FXR_H_BSRC = FXR_H_OB + 2,
-    /* the lens's (omk_fxlens.h): its set | black and white << 8 | the kernel's bands << 16, the CRC-32 and bytes of the
-     * record of mode raw the stages took (the PC's model takes the record of that CRC from the lens's table); 0 - no
-     * lens */
+    /* the lens's (omk_fxlens.h): its set | black and white << 8 | the kernel's bands << 16 | the kernel's working
+     * memory in M << 24, the CRC-32 and bytes of the record of mode raw the stages took (the PC's model takes the record
+     * of that CRC from the lens's table); 0 - no lens */
     FXR_H_LENS, FXR_H_LCRC, FXR_H_LBYTES,
     FXR_H_WORDS = 128
 };

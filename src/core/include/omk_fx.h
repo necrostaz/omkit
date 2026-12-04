@@ -71,8 +71,9 @@ typedef struct {
 } fx_stage;
 
 /* The table: the estimates are the programs' upper times on the PC's models of the engine (alone, and with the live
- * view's 2.4 us a stream command); the lens's kernel takes 8.6 MB of its scratch (5 bands, more bands in less), its layer
- * 1.9 MB at most, Bloom's and Halation's grids 0.6 MB, the copy and the small pictures are exact */
+ * view's 2.4 us a stream command); the lens's kernel takes 8.6 MB of its scratch, or of M's area when a layer is planned
+ * (5 bands, more bands in less), its layer 1.9 MB at most, Bloom's and Halation's grids 0.6 MB, the copy and the small
+ * pictures are exact */
 static const fx_stage fx_stages[FX_STAGES] = {
     {"cells", FX_RAW, FX_SOURCE, FX_SCR_NONE, FX_R_RAW | FX_W_M0 | FX_W_M, 24, 35},
     {"lensk", FX_RAW, FX_KERNEL, FX_SCR_PLANES4, FX_R_RAW | FX_W_COPY | FX_TABLES, 205, 245},
