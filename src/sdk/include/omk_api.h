@@ -69,12 +69,13 @@ typedef void (*omk_look_fn)(u32 event, u32 arg, void *ctx);
                                                entry's own saturation, 0.05 a step */
 #define OMK_EDIT_LEVEL 2                    /* Color/Level: index 0 the filter 0..8 (0 - the entry's own), 1 the level 1..3 */
 #define OMK_EDIT_GROUPS 3
-#define OMK_EDIT_GRAIN 3                    /* API 17: the grain item. In look_edits' groups: the item is shown. Events: index 0
-                                               - the grain tile, value its number in grain_list; index 1 - the strength 0..3
-                                               (Off, Low, Med, High); a long OK on the item: index 1, value 0 */
+#define OMK_EDIT_GRAIN 3                    /* API 17: the grain item, the column's last. In look_edits' groups: the item is
+                                               shown. Events: index 0 - the grain tile (the front dial), value its number in
+                                               grain_list; index 1 - the strength 0..3 (Off, Low, Med, High; the rear dial);
+                                               a long OK on the item: index 1, value 0 */
 #define OMK_GRAIN_LEVELS 4                  /* Off, Low, Med, High */
 #define OMK_GRAIN_TILES 32                  /* grain tile containers at most */
-#define OMK_EDIT_OPTICS 4                   /* API 20: the optics rows (Bloom, Halation) after the grain item. In
+#define OMK_EDIT_OPTICS 4                   /* API 20: the optics rows (Bloom, Halation) after the lens item. In
                                                look_edits' groups: the rows are shown. Events: index OMK_OPTICS_* - the
                                                row, value its strength 0..OMK_OPTICS_MAX; a long OK on a row: value 0 */
 #define OMK_OPTICS_BLOOM 0
@@ -82,7 +83,7 @@ typedef void (*omk_look_fn)(u32 event, u32 arg, void *ctx);
 #define OMK_OPTICS_ROWS 2
 #define OMK_OPTICS_MAX 5                    /* strengths 0 (off) .. 5 */
 #define OMK_EDIT_LENS 5                     /* API 21: the lens item - one item for every lens type, as the grain item: the
-                                               rear dial steps the type, the front dial its variant (Off and
+                                               front dial steps the type, the rear dial its variant (Off and
                                                OMK_LENS_VARIANTS looks). In look_edits' groups: the item is shown (where
                                                the firmware has it). Events: index 0 - the type, value its number in
                                                lens_list; index 1 - the variant 0..OMK_LENS_VARIANTS (0 Off); a long OK on
@@ -338,7 +339,7 @@ typedef struct {
      * 0 - no types (the optics layer off, no lens tables on the card, no image engine service; the log says why).
      * look_lens: the type and the variant 0..OMK_LENS_VARIANTS (0 - Off) of entry `entry`, the one the UI shows: core keeps
      * the chosen entry's for the look's stills (the last one given, as look_optics) and the lens item shows them (the
-     * editor column's item after the grain item while the module shows OMK_EDIT_LENS; core given lens types). Only the
+     * editor column's item after the tone curve while the module shows OMK_EDIT_LENS; core given lens types). Only the
      * owner of the look. 0; -1 not the owner or bad; -2 no lens service */
     u32 (*lens_list)(omk_mod *m, char (*names)[OMK_LENS_NAME], u32 max);
     int (*look_lens)(omk_mod *m, u32 entry, u32 type, u32 variant);

@@ -227,13 +227,13 @@ typedef struct {
     u32 odd_val[ED_ODD];
     u32 since;                              /* drv_ticks when the look came on without the module's editors yet */
     /* The grain item (API 17) on the native Color/Vivid item 5374 (while the module shows neither Color/Vivid nor
-     * Color/Level) and the lens item (API 21) on the same native code with its own id (ITEM_LENS): the rear dial (the
-     * cursor 2201, "sub" in the emulator) steps the tile or the lens type, the front dial (the cell under the cursor
-     * 928 + k, or all 12 at the "all" place; "main" in the emulator) the strength or the variant; a long OK writes 0 into
+     * Color/Level) and the lens item (API 21) on the same native code with its own id (ITEM_LENS): the front dial (the
+     * cell under the cursor 928 + k, or all 12 at the "all" place; "main" in the emulator) steps the tile or the lens
+     * type, the rear dial (the cursor 2201, "sub" in the emulator) the strength or the variant; a long OK writes 0 into
      * all 12: Off (dial2.h). The names (arena, LOOK_NAME bytes each) and their number come from core once; the values of
      * the entry shown from the module (look_grain, look_lens), the view at once from a step */
     dial2_t g, l;
-    /* The optics rows (API 20, after the grain item): the strengths shown - the module's of the entry shown, a step's at
+    /* The optics rows (API 20, after the lens item): the strengths shown - the module's of the entry shown, a step's at
      * once (the rows' writes, GUI task); the module's replace a step's only on a new entry or when its hold is over */
     u32 o_val[OMK_OPTICS_ROWS];
     u32 o_known, o_stale;                   /* the module's values came for the entry shown; a dial chose another entry */
@@ -2455,9 +2455,12 @@ u32 drv_look_trace(u32 *from, u32 *lost, u32 *t, u32 *w, u32 max)
 /* Filter value (Color/Level, 0 none, 1 Ye, 2 Or, 3 R, 4 G, 5 GY, 6 M, 7 B, 8 C) by its place on the ring (editor.c) */
 static const u8 filter_at[FILTERS] = {0, 1, 2, 3, 6, 7, 8, 4, 5};
 
-/* The look's columns {count, items}: the look's item, then the curve (bit 0), item 5374 (bit 1: Color/Vivid, Color/Level
- * or the grain item - only while Color/Vivid and Color/Level are not shown), the lens item (bit 3) and the optics rows
- * Bloom, Halation (bit 2). Five items a page: the editor items on the first, the rows on the second */
+/* The look's columns {count, items} by the bits of drv_look_column: the look's item, then the curve (bit 0: a part of the
+ * preset's colour, next to it), the lens item (bit 3), the optics rows Bloom, Halation (bit 2) and item 5374 last (bit 1:
+ * Color/Vivid, Color/Level or the grain item - only while Color/Vivid and Color/Level are not shown). Items not shown drop
+ * out, the others keep their order. Five items a page (the strip and the look's item count): with all of them the first
+ * page ends with Bloom, Halation and the grain item are on the second. Nothing keeps an item's place in the column: the
+ * cursor's memory is the item's id (2148, the row memory) */
 #define LC(n, ...) {n, ID_COLORTONE, ITEM_CC_ID, __VA_ARGS__}
 static const u32 look_cols[16][8] = {
     {2, ID_COLORTONE, ITEM_CC_ID},
@@ -2466,16 +2469,16 @@ static const u32 look_cols[16][8] = {
     LC(4, ITEM_ED_CURVE, ITEM_ED_VIVID),
     LC(4, ITEM_BLOOM, ITEM_HALATION),
     LC(5, ITEM_ED_CURVE, ITEM_BLOOM, ITEM_HALATION),
-    LC(5, ITEM_ED_VIVID, ITEM_BLOOM, ITEM_HALATION),
-    LC(6, ITEM_ED_CURVE, ITEM_ED_VIVID, ITEM_BLOOM, ITEM_HALATION),
+    LC(5, ITEM_BLOOM, ITEM_HALATION, ITEM_ED_VIVID),
+    LC(6, ITEM_ED_CURVE, ITEM_BLOOM, ITEM_HALATION, ITEM_ED_VIVID),
     LC(3, ITEM_LENS),
     LC(4, ITEM_ED_CURVE, ITEM_LENS),
-    LC(4, ITEM_ED_VIVID, ITEM_LENS),
-    LC(5, ITEM_ED_CURVE, ITEM_ED_VIVID, ITEM_LENS),
+    LC(4, ITEM_LENS, ITEM_ED_VIVID),
+    LC(5, ITEM_ED_CURVE, ITEM_LENS, ITEM_ED_VIVID),
     LC(5, ITEM_LENS, ITEM_BLOOM, ITEM_HALATION),
     LC(6, ITEM_ED_CURVE, ITEM_LENS, ITEM_BLOOM, ITEM_HALATION),
-    LC(6, ITEM_ED_VIVID, ITEM_LENS, ITEM_BLOOM, ITEM_HALATION),
-    LC(7, ITEM_ED_CURVE, ITEM_ED_VIVID, ITEM_LENS, ITEM_BLOOM, ITEM_HALATION),
+    LC(6, ITEM_LENS, ITEM_BLOOM, ITEM_HALATION, ITEM_ED_VIVID),
+    LC(7, ITEM_ED_CURVE, ITEM_LENS, ITEM_BLOOM, ITEM_HALATION, ITEM_ED_VIVID),
 };
 #undef LC
 
@@ -2567,7 +2570,7 @@ static int ed_grain(volatile look_ed_t *e)
     return e->g.count && g >> OMK_EDIT_GRAIN & 1 && !(g & (1u << OMK_EDIT_VIVID | 1u << OMK_EDIT_LEVEL));
 }
 
-/* The two-dial item under item (dial2.h): the grain item on 5374, the lens item; its event group and the front dial's
+/* The two-dial item under item (dial2.h): the grain item on 5374, the lens item; its event group and the rear dial's
  * largest value. 0 - none */
 static volatile dial2_t *ed_dial(volatile look_ed_t *e, u32 item, u32 *group, u32 *max)
 {
@@ -3327,8 +3330,8 @@ u32 drv_look_edit_take(u32 *ev, u32 max, u32 *lost)
 }
 
 /* ------------------------------------------------------------------------------------------------------------------
- * The look's optics rows (API 20): Bloom (item 5372) and Halation (item 5370) after the grain item, two slider rows of the
- * strengths 0..OMK_OPTICS_MAX - the second page of the column. They are rows of the firmware's own kind (as sharpness 7):
+ * The look's optics rows (API 20): Bloom (item 5372) and Halation (item 5370) after the lens item, before the grain item,
+ * two slider rows of the strengths 0..OMK_OPTICS_MAX (look_cols). They are rows of the firmware's own kind (as sharpness 7):
  * its title, number, bar, cursor and dials. Items 5370 and 5372 are ids no stock list has, with an empty case in every
  * switch of the column (only 7..5377 are looked up there). Nothing of a stock list is extended: our descriptors and cases
  * sit next to the stock ones and are reached by hooks in RAM (E148 1.100, static analysis and the emulator):
