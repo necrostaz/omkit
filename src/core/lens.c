@@ -1,4 +1,4 @@
-/* The lens of the look's stills: a lens type (monocle, kolosov, soft, pinhole, zone plate) and one of its variants, made
+/* The lens of the look's stills: a lens type (monocle, kolosov, soft, pinhole, zone plate, sieve) and one of its variants, made
  * by the image engine in the optics layer's worker (opticsdrv.c, lensjob.h) through the DSP service (dsp.c).
  *
  *   [optics]
@@ -90,7 +90,8 @@ static const char *const prog_file[DRV_LENS_PROGS] = {"LENSC.DSP", "LENSK.DSP", 
 /* The types: the name (lens_list), the table's file, the variants' f-numbers x 10 and their names. The variants of
  * monocle and kolosov: f/5.6, 6, 7, 8 with the edge strength +1, +1.25, +1.5, +2 in their records; soft (a portrait
  * soft-focus lens): f/5.6 to f/4, its glow growing; pinhole: the hole's diameter (0.26 mm at f/190 ...), the record's
- * f-number its own; zone plate: the plate's f-number */
+ * f-number its own; zone plate: the plate's f-number; sieve (a soft-focus lens with a sieve stop): f/4 to f/11, its
+ * ring around the lights */
 typedef struct {
     const char *name, *file;
     u16 n10[OMK_LENS_VARIANTS];
@@ -103,6 +104,7 @@ static const lens_type types[] = {
     {"soft", "SOFT.LNS", {56, 50, 45, 40}, {"f/5.6", "f/5", "f/4.5", "f/4"}},
     {"pinhole", "PINHOLE.LNS", {1900, 1667, 1250, 1000}, {"0.26 mm", "0.3 mm", "0.4 mm", "0.5 mm"}},
     {"zone plate", "ZONEPL.LNS", {377, 533, 754, 1066}, {"f/38", "f/53", "f/75", "f/107"}},
+    {"sieve", "SIEVE.LNS", {40, 56, 80, 110}, {"f/4", "f/5.6", "f/8", "f/11"}},
 };
 #define TYPES (sizeof(types) / sizeof(types[0]))
 typedef char lens_sets_fit[TYPES * OMK_LENS_VARIANTS <= DRV_LENS_SETS && TYPES <= OMK_LENS_TYPES ? 1 : -1];
