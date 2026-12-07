@@ -13,7 +13,8 @@
  * copy at a quarter, the middle and three quarters of the area, default 8, and the cells' rows under them in M0 and M:
  * copied into an arena block before the lease's return, written when the camera does not use the card; the PC's model
  * compares them with the ORF); fx_lines - rows a request of the engine (default the program's; `cells`: rows of
- * cells).
+ * cells); fx_trace = on - a debug line at each step of W, R and F and before and after each request of the engine,
+ * in the RAM log at once (it outlives a reset: a still that stops the camera before R's record is logged).
  *   cells - the sums of the RAW's 4 x 4 cells per colour by the engine (OMKIT\DSP\FXK.DSP) into the lease, held to the
  *           step after the development for the dump; no copy, no swap (the probe R7: the engine's time).
  *   effects - Bloom and Halation on the engine in linear light (the stage F1): the cells (FXK), each layer (FXD, FXG,
@@ -271,6 +272,9 @@ void fxphase_setup(void)
     mem_set(&c, 0, sizeof(c));
     c.swap = (u32)cfg_bool("debug", "fx_swap", 1);
     c.plain = (u32)cfg_bool("debug", "fx_plain", 0);
+    c.trace = (u32)cfg_bool("debug", "fx_trace", 0);
+    if (c.trace)
+        log_printf(OMK_LOG_WARN, "fx: fx_trace on: every step of W, R and F and every request of the engine to the log");
     c.dump = dump > DUMP_MAX ? DUMP_MAX : dump;
     if (mode == 1) {
         /* the copy's lease as the plan makes it (omk_fx.h: the lead, the copy, the back guard) */

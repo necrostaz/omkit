@@ -562,6 +562,7 @@ typedef struct {
 #define DRV_FXR_BLACK_AUTO 0x10000u
 typedef struct {
     u32 stages, ready, swap, hold, plain, dump, wait_ms, white, black;
+    u32 trace;                              /* [debug] fx_trace: W's, R's and F's steps and requests to the log */
     drv_fxr_prog pg[FXR_PROGS];
     fxbh_set bloom, halation;               /* the layers' settings (omk_fxbh.h), for the strengths 1..5 */
     u32 dump_buf, dump_cap, dump_rows;

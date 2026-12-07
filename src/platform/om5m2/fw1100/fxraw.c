@@ -124,7 +124,7 @@ typedef struct {
 } fxr_rec_t;
 
 typedef struct {
-    u32 on, stages, swap, hold, plain, dump_left;
+    u32 on, stages, swap, hold, plain, dump_left, trace;
     u32 ready;                              /* FX_BIT of the stages the phase can run */
     u32 wait_ms;
     drv_fxr_prog pg[FXR_PROGS];
@@ -181,6 +181,19 @@ static void crumb(u32 kind, u32 phase, u32 job, const u8 *h)
     c[1] = kind << 28 | phase << 24 | (job & 0xffffff);
     c[2] = drv_ticks();
     c[3] = (u32)h;
+}
+
+/* [debug] fx_trace: a debug line of a step (W, R, F) or of a request of the engine, in the RAM log at once - it outlives a
+ * reset, so a still that stops the camera shows the step it stopped at (R's record is logged only after the still) */
+static void tr(volatile fxr_t *f, const char *fmt, ...)
+{
+    va_list ap;
+
+    if (!f || !f->trace)
+        return;
+    va_start(ap, fmt);
+    log_vprintf(OMK_LOG_DEBUG, fmt, ap);
+    va_end(ap);
 }
 
 static volatile fxr_rec_t *take(volatile fxr_t *f, u32 kind, const u8 *h)
@@ -330,6 +343,8 @@ u32 drv_fxr_w(u8 *h, u32 n)
     r = take(f, K_W, h);
     r->route = FX_ROUTE_MASK;
     snap(f, h);
+    tr(f, "fx: W h %08x: steps %u: %08x %08x %08x; look %08x, lens set %u", (u32)h, n, step_fn(h, 0), step_fn(h, 1),
+       step_fn(h, 2), f->look, f->lset);
     if (n != 3 || step_fn(h, 0) != STEP_D248 || step_fn(h, 1) != STEP_MASK || step_fn(h, 2) != STEP_M901)
         r->why = W_LIST;
     else if (n + 6 > STEPS)                 /* R, F, the optics steps, the pass to the outputs, the selector's */
@@ -337,6 +352,7 @@ u32 drv_fxr_w(u8 *h, u32 n)
     else
         insert(h, n, 1, (u32)drv_tramp_fxr_raw);
     w_list(r, h);
+    tr(f, "fx: W h %08x: why %u", (u32)h, r->why);
     done(r, h);
     return !r->why;
 }
@@ -375,6 +391,7 @@ void drv_fxr_plain_after(u8 *h)
         insert(h, n + 1, n + 1, (u32)drv_tramp_fxr_frame);
     }
     w_list(r, h);
+    tr(f, "fx: W h %08x: the plain route, steps %u, look %08x, lens set %u: why %u", (u32)h, n, f->look, f->lset, r->why);
     done(r, h);
 }
 
@@ -486,8 +503,12 @@ static int run_req(fxr_ctx_t *x, u32 k, u32 rows, u32 at)
     q.res_local = g->res_local;
     q.res_words = g->res_words;
     q.wait_ms = f->wait_ms;
+    tr(f, "fx: R request %u: program %u at %08x, parameters %08x (%u bytes), rows %u, at %u", r->reqs + 1, k, q.prog,
+       q.par, q.par_bytes, rows, at);
     rc = drv_dsp_run(&q, (drv_dsp_res *)&f->res);
     r->reqs++;
+    tr(f, "fx: R request %u: rc %d, outcome %u (rejected %u), result %08x %08x %08x, %u us", r->reqs, rc, f->res.outcome,
+       f->res.rejected, f->res.res[0], f->res.res[1], f->res.res[2], f->res.waited_us);
     if (!rc && f->res.done_us >= f->res.start_us && f->res.waited_us >= f->res.done_us) {
         r->q_us[0] += f->res.start_us;
         r->q_us[1] += f->res.done_us - f->res.start_us;
@@ -754,6 +775,7 @@ static int st_lensk(fxr_ctx_t *x, const fx_plan *p)
     int rc;
 
     rc = fxlens_kernel(t, &x->ls, k);
+    tr(f, "fx: R lensk: kernel %d", rc);
     if (rc) {
         r->lrc = LR_PLAN << 8 | (u32)(rc & 0xff);
         return 1;
@@ -781,6 +803,7 @@ static int st_lensk(fxr_ctx_t *x, const fx_plan *p)
     geo = a + off;
     lay = geo + FXLENS_GEO_BYTES;
     r->lens |= nb << 16 | in_m << 24;
+    tr(f, "fx: R lensk: %u bands, in M %u, the heights at %08x", nb, in_m, geo);
     r->cross |= across(geo, FXLENS_GEO_BYTES + fxlens_lensk_bytes(nb)) << 4;
     if (geo_put(x, geo))
         return 1;
@@ -789,6 +812,7 @@ static int st_lensk(fxr_ctx_t *x, const fx_plan *p)
     if (st_edges(x))
         return 1;
     for (b = 0; (n = fxlens_band(nb, b, &i0)) != 0; b++) {
+        tr(f, "fx: R lensk: band %u, rows %u from %u", b, n, i0);
         pairs = n + 2u * FXLENS_LAY_PAD;
         for (kk = 0; kk < pairs; kk += rows) {
             rows = pairs - kk < FXLENS_FXH_ROWS ? pairs - kk : FXLENS_FXH_ROWS;
@@ -844,6 +868,9 @@ static int st_lensl(fxr_ctx_t *x, const fx_plan *p)
         geo = a + off;
         r->cross |= across(geo, need) << 5;
     }
+    tr(f, "fx: R lensl: plan %d: levels %u, on M %u (em %u), through D %u, FXW %u, requests %u, zeros %u, working "
+       "memory %u at %08x (heights %08x), M0 %08x, M %08x", rc, t->nl, ll->lp.m_lev, ll->lp.em, ll->lp.ndl, ll->fxw,
+       ll->n, ll->zeros, ll->lay.bytes, geo + FXLENS_GEO_BYTES, geo, m0, m);
     if (!rc && ll->lp.m_lev != FXLENS_NONE &&
         (!f->pg[FXR_P_FXA].prog || !f->pg[t->grid[ll->lp.m_lev] == FXLENS_R ? FXR_P_FXO : FXR_P_FXGM].prog))
         rc = FXLENS_E_LEVEL;                /* a level on M without FXGM.DSP and FXA.DSP, a ring without FXO.DSP */
@@ -860,6 +887,7 @@ static int st_lensl(fxr_ctx_t *x, const fx_plan *p)
         }
     for (i = 0; i < ll->fxw; i++) {           /* (the mode M first: it reads M0 before FXW writes Mk there) */
         rc = fxlens_fxw_req(ll, t, i, blk, &d0, &n);
+        tr(f, "fx: R lensl: FXW %u: %d, rows of D %u from %u", i, rc, n, d0);
         if (rc) {
             r->lrc = LR_ADDR << 8 | (u32)(rc & 0xff);
             return 1;
@@ -868,6 +896,8 @@ static int st_lensl(fxr_ctx_t *x, const fx_plan *p)
             goto bad;
     }
     for (i = 0; i < ll->n; i++) {
+        tr(f, "fx: R lensl: request %u of %u: program %u, words %08x %08x %08x %08x", i + 1, ll->n, ll->prog[i],
+           ll->w[i][0], ll->w[i][1], ll->w[i][2], ll->w[i][3]);
         if (ll->prog[i] == FXLENS_FXO) {    /* the ring's block from its plane and column buffers */
             fxlens_fxo_words(t, ll->w[i], blk);
             if (req_put(x, FXR_P_FXO, blk, FXLENS_FXO_BYTES, i) || run_req(x, FXR_P_FXO, 0, i))
@@ -931,6 +961,7 @@ static int op_stage(void *ctx, const fx_plan *p, u32 s, u32 done_bits)
     int rc;
 
     crumb(K_R, 6, x->r->job, x->h);
+    tr(x->f, "fx: R stage %s (done %x)", stage_text[s], done_bits);
     /* the lens's layer without its kernel planned and failed: out (its halo over the RAW's light would add light) */
     if (s == FX_LENSL && planned(p, FX_LENSK) && !(done_bits & FX_BIT(FX_LENSK)))
         rc = 1;
@@ -939,6 +970,8 @@ static int op_stage(void *ctx, const fx_plan *p, u32 s, u32 done_bits)
              st_cells(x, p) : s == FX_BLOOM || s == FX_HALATION ? st_layer(x, p, s) : s == FX_LENSK ? st_lensk(x, p) :
              s == FX_LENSL ? st_lensl(x, p) : 1;
     x->r->st_us[s] = drv_ticks_since(t);
+    tr(x->f, "fx: R stage %s: %s, %u us; lens %08x, refusal %08x, detail %08x", stage_text[s], rc ? "failed" : "done",
+       x->r->st_us[s], x->r->lens, x->r->lrc, x->r->detail);
     return rc;
 }
 
@@ -1019,11 +1052,13 @@ static u32 lens_prep(volatile fxr_t *f, volatile fxr_rec_t *r, u32 set, u32 mono
     f->tab_key = 0;
     b = (const u8 *)f->lrec[set - 1];
     rc = fxlens_parse(b, fxlens_rd16(b), (fxlens_rec *)&f->rec);
+    tr(f, "fx: R lens set %u: record %08x (%u bytes): %d", set, (u32)b, fxlens_rd16(b), rc);
     if (rc) {
         r->lrc = LR_REC << 8 | (u32)(rc & 0xff);
         return f->lens;
     }
     rc = fxlens_tables((const fxlens_rec *)&f->rec, mono, (fxlens_tab *)&f->tab);
+    tr(f, "fx: R lens set %u: tables %d (black and white %u)", set, rc, mono);
     if (rc) {
         r->lrc = LR_TABLES << 8 | (u32)(rc & 0xff);
         return f->lens;
@@ -1050,9 +1085,11 @@ u32 drv_fxr_raw(u8 *h)
         return 0;
     crumb(K_R, 0, 0, h);
     k = *(const u16 *)(h + H_STEP);
+    tr(f, "fx: R h %08x: step %u, the wait for the step before", (u32)h, k);
     t = drv_ticks();
     rc = drv_fw_job_wait(h);                /* the pass of the step before, if it made one */
     t = drv_ticks_since(t);
+    tr(f, "fx: R h %08x: waited %u us, %u", (u32)h, t, rc);
     if (f && f->on) {
         r = take(f, K_R, h);
         r->wait_rc = rc;
@@ -1082,6 +1119,7 @@ u32 drv_fxr_raw(u8 *h)
             r->look = snap_of(f, h);
             x.look = r->look & 0xffff;
             x.mono = r->look >> 17 & 1u;
+            tr(f, "fx: R job %u: look %08x, black %u", r->job, r->look, r->black);
             if (q.stages & (FX_BIT(FX_BLOOM) | FX_BIT(FX_HALATION))) {     /* the effects: by the job's strengths */
                 q.value[FX_BLOOM] = (u16)(x.look & 0xff);
                 q.value[FX_HALATION] = (u16)(x.look >> 8);
@@ -1090,7 +1128,9 @@ u32 drv_fxr_raw(u8 *h)
                 if (!q.value[FX_HALATION])
                     q.stages &= ~FX_BIT(FX_HALATION);
             }
-            q.stages = (q.stages & ~f->lens) | (f->lens & ~lens_prep(f, r, r->look >> 20 & 0xff, x.mono));
+            k = lens_prep(f, r, r->look >> 20 & 0xff, x.mono);
+            tr(f, "fx: R job %u: the lens's stages refused %x (refusal %08x, lens %08x)", r->job, k, r->lrc, r->lens);
+            q.stages = (q.stages & ~f->lens) | (f->lens & ~k);
             if ((f->stages & FX_EFFECTS) && !(q.stages & FX_EFFECTS)) {
                 r->why = W_OFF;             /* nothing to do: no lease, the still as without the phase */
                 goto out;
@@ -1109,6 +1149,8 @@ u32 drv_fxr_raw(u8 *h)
             }
             for (k = 0; k < p->n; k++)
                 r->planned |= FX_BIT(p->st[k]);
+            tr(f, "fx: R job %u: planned %x, %u bytes (scratch %u at %u, M0 %u, M %u, copy %u at %u)", r->job, r->planned,
+               p->bytes, p->scratch_bytes, p->scratch, p->m0, p->m, p->copy_bytes, p->copy);
         }
         r->blocks = p->blocks;
         r->bytes = p->bytes;
@@ -1118,6 +1160,7 @@ u32 drv_fxr_raw(u8 *h)
         r->free1 = w[1];
         r->take_us = w[2];
         r->alloc = w[3];
+        tr(f, "fx: R job %u: lease %08x, %u", r->job, addr, why);
         if (why) {
             r->why = W_LEASE;
             r->detail = why;
@@ -1175,7 +1218,10 @@ u32 drv_fxr_raw(u8 *h)
             ops.ctx = &x;
             ops.stage = op_stage;
             ops.swap = op_swap;
+            tr(f, "fx: R job %u: base %08x, the stages", r->job, r->base);
             fx_run((const fx_plan *)p, &ops, &out);
+            tr(f, "fx: R job %u: done %x, failed %x, skipped %x, swapped %u", r->job, out.done, out.failed, out.skipped,
+               out.swapped);
             r->done = out.done;
             r->failed = out.failed;
             r->skipped = out.skipped;
@@ -1209,6 +1255,7 @@ u32 drv_fxr_raw(u8 *h)
         }
 out:
         r->total_us = drv_ticks_since(t0);
+        tr(f, "fx: R job %u: why %u, detail %08x, %u us", r->job, r->why, r->detail, r->total_us);
         done(r, h);
     }
     k = *(const u16 *)(h + H_STEP);
@@ -1307,9 +1354,11 @@ u32 drv_fxr_frame(u8 *h)
     if (!h)
         return 0;
     crumb(K_F, 0, 0, h);
+    tr(f, "fx: F h %08x: the wait for the development", (u32)h);
     t = drv_ticks();
     rc = drv_fw_job_wait(h);                /* the development's pass (0x901, or 0x10be): no pass reads the copy after */
     t = drv_ticks_since(t);
+    tr(f, "fx: F h %08x: waited %u us, %u", (u32)h, t, rc);
     if (f && f->on) {
         r = take(f, K_F, h);
         r->wait_rc = rc;
@@ -1329,6 +1378,7 @@ u32 drv_fxr_frame(u8 *h)
             } else {
                 dump(f, r, o, h);
                 r->guards = guards(o->lease, o->base, o->bytes, 0);
+                tr(f, "fx: F job %u: dump %u, guards %x", r->job, r->dump, r->guards);
                 if (o->swapped && *(const u32 *)(h + H_RAW) != o->input)
                     r->why = W_INPUT;
                 why = fxr_give(r, o, h, K_F);
@@ -1339,6 +1389,7 @@ u32 drv_fxr_frame(u8 *h)
             }
         }
         r->total_us = drv_ticks_since(t0);
+        tr(f, "fx: F job %u: why %u, %u us", r->job, r->why, r->total_us);
         done(r, h);
     }
     k = *(const u16 *)(h + H_STEP);
@@ -1427,6 +1478,7 @@ int drv_fxr_setup(const drv_fxr_cfg *c, void *mem, u32 bytes)
     f->swap = c->swap;
     f->hold = c->hold;
     f->plain = c->plain;
+    f->trace = c->trace;
     f->dump_left = c->dump;
     f->ready = c->ready;
     f->wait_ms = c->wait_ms;

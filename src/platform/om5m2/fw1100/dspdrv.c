@@ -239,6 +239,7 @@ static int word_change(u32 want, u32 expect)
     b->state = IB_NONE;
     b->cpu = 0xff;
     b->attempt = a;                         /* last */
+    log_printf(OMK_LOG_DEBUG, "dsp: table word %08x -> %08x: the call on CPU 1", expect, want);
     rc = drv_fw_cpu_call(1, drv_tramp_dsp_cpu1);
     if (rc) {
         log_printf(OMK_LOG_WARN, "dsp: the call on CPU 1 not posted (%d)", rc);
