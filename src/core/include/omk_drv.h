@@ -416,8 +416,8 @@ void drv_optics_strength(u32 bloom, u32 halation, u32 mono, u32 white);
  * set k (1..DRV_LENS_SETS) once: the variant's record (the arena, kept for good, checked against the containers) and
  * its name for the log; drv_optics_lens: the set of the jobs listed from now on (0 - none); drv_optics_lens_grain: the
  * look's grain for those jobs (gain 0 - none; which still gets it from the engine: its route's, drv_grain_look_lens) */
-#define DRV_LENS_SETS 16
-#define DRV_LENS_NAME 16
+#define DRV_LENS_SETS 20
+#define DRV_LENS_NAME 20
 enum { DRV_LENS_CELLS, DRV_LENS_KERNEL, DRV_LENS_GRAIN, DRV_LENS_LAYER, DRV_LENS_PROGS };   /* lensjob.h's LJ_* */
 typedef struct {
     u32 cont, cont_bytes;                   /* the group's container in the arena (64-aligned), checked; 0 - none */

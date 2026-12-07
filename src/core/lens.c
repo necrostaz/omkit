@@ -1,4 +1,4 @@
-/* The lens of the look's stills: a lens type (monocle, kolosov; later soft focus, pinhole) and one of its variants, made
+/* The lens of the look's stills: a lens type (monocle, kolosov, soft, pinhole, zone plate) and one of its variants, made
  * by the image engine in the optics layer's worker (opticsdrv.c, lensjob.h) through the DSP service (dsp.c).
  *
  *   [optics]
@@ -88,7 +88,9 @@
 static const char *const prog_file[DRV_LENS_PROGS] = {"LENSC.DSP", "LENSK.DSP", "LENSG.DSP", "LENSL.DSP"};
 
 /* The types: the name (lens_list), the table's file, the variants' f-numbers x 10 and their names. The variants of
- * monocle and kolosov: f/5.6, 6, 7, 8 with the edge strength +1, +1.25, +1.5, +2 in their records */
+ * monocle and kolosov: f/5.6, 6, 7, 8 with the edge strength +1, +1.25, +1.5, +2 in their records; soft (a portrait
+ * soft-focus lens): f/5.6 to f/4, its glow growing; pinhole: the hole's diameter (0.26 mm at f/190 ...), the record's
+ * f-number its own; zone plate: the plate's f-number */
 typedef struct {
     const char *name, *file;
     u16 n10[OMK_LENS_VARIANTS];
@@ -98,6 +100,9 @@ typedef struct {
 static const lens_type types[] = {
     {"monocle", "MONOCLE.LNS", {56, 60, 70, 80}, {"f/5.6", "f/6", "f/7", "f/8"}},
     {"kolosov", "KOLOSOV.LNS", {56, 60, 70, 80}, {"f/5.6", "f/6", "f/7", "f/8"}},
+    {"soft", "SOFT.LNS", {56, 50, 45, 40}, {"f/5.6", "f/5", "f/4.5", "f/4"}},
+    {"pinhole", "PINHOLE.LNS", {1900, 1667, 1250, 1000}, {"0.26 mm", "0.3 mm", "0.4 mm", "0.5 mm"}},
+    {"zone plate", "ZONEPL.LNS", {377, 533, 754, 1066}, {"f/38", "f/53", "f/75", "f/107"}},
 };
 #define TYPES (sizeof(types) / sizeof(types[0]))
 typedef char lens_sets_fit[TYPES * OMK_LENS_VARIANTS <= DRV_LENS_SETS && TYPES <= OMK_LENS_TYPES ? 1 : -1];
@@ -338,7 +343,7 @@ static void give_sets(u32 rec_need)
             mem_set(&s, 0, sizeof(s));
             s.rec = (u32)(uptr)ls.rec[ti][v - 1];
             s.rec_bytes = bytes;
-            for (k = 0; ty->name[k] && k < DRV_LENS_NAME - 7; k++)
+            for (k = 0; ty->name[k] && k < DRV_LENS_NAME - 9; k++)
                 s.name[k] = ty->name[k];
             s.name[k++] = ' ';
             for (n = 0; ty->vname[v - 1][n] && k < DRV_LENS_NAME - 1; n++)
