@@ -18,13 +18,14 @@ pictures; how the camera does it is in [../../platform/om5m2/grain.md](../../pla
 
 ## 2. Choosing the grain
 
-The grain item follows the tone curve in the look's column. It is shown when `enable_edits = on` and `grain = on` in
-`[FILMLOOK]` (both are the default) and `OMKIT\GRAIN\` holds at least one valid tile.
+The grain item is the last item of the look's column, after the tone curve, the lens item and the Bloom and Halation
+rows (those shown). It is shown when `enable_edits = on` and `grain = on` in `[FILMLOOK]` (both are the default) and
+`OMKIT\GRAIN\` holds at least one valid tile.
 
 | Control | Effect |
 |---|---|
-| rear dial ("Tile") | the next or previous tile, round through all tiles in the order of their file names |
-| front dial ("Level") | Off, Low, Med, High; stops at both ends |
+| front dial ("Tile", the right label) | the next or previous tile, round through all tiles in the order of their file names |
+| rear dial ("Level", the left label) | Off, Low, Med, High; stops at both ends |
 | long OK | strength Off |
 
 - The item shows a cassette with the tile's name in capitals, four pictograms Off, Low, Med, High with the chosen one

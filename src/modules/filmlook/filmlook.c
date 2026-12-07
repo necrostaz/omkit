@@ -4,10 +4,10 @@
  * .isp files (OMKit/docs/formats/isp.md) in OMKIT\FILMLOOK\ - 8.3 or long names - shown by the title in their header. The chosen preset and
  * whether the look is on are kept in the module's store and brought back at the next power-on.
  * The editors after the look's item (enable_edits) change the chosen preset's values in a copy of its tables (edits.c),
- * the file is not touched. Shown: the tone curve, the grain item and the optics rows. edits.c also holds the sectors' saturation
- * (Color/Vivid) and the black-and-white filter (Color/Level), but they are not shown (show()), and such edits stored by
- * earlier versions are dropped at load. The edits of every preset are kept in the store by its file name and CRC
- * (save_preset_edits); a changed file drops them.
+ * the file is not touched. Shown, in this order (core's column): the tone curve, the lens item, the optics rows and the
+ * grain item last. edits.c also holds the sectors' saturation (Color/Vivid) and the black-and-white filter (Color/Level),
+ * but they are not shown (show()), and such edits stored by earlier versions are dropped at load. The edits of every
+ * preset are kept in the store by its file name and CRC (save_preset_edits); a changed file drops them.
  *
  *   [modules]
  *   FILMLOOK = on
@@ -22,15 +22,16 @@
  *   exif = off             ; on: the preset, its CRC and the frame's matrix into the JPEG's UserComment (debugging)
  *   enable_edits = on      ; the editors of the chosen preset in the look's column; off - the presets as in their files
  *   save_preset_edits = on ; keep every preset's edits; off - an edit lasts while its preset stays chosen
- *   grain = on             ; API 17: the grain item (the tile and its strength, per preset) when core has grain tiles
+ *   grain = on             ; API 17: the grain item (the tile and its strength, per preset; the column's last) when
+ *                          ; core has grain tiles
  *   grain_tile =           ; the tile of a preset not edited yet: its container's name (CLASS400 or CLASS400.GRN);
  *                          ; empty - the first by name
- *   optics = on            ; API 20: the optics rows Bloom and Halation (strengths 0..5 per preset) after the grain item
+ *   optics = on            ; API 20: the optics rows Bloom and Halation (strengths 0..5 per preset) after the lens item
  *   lens = on              ; API 21: the lens per preset (a type and its variant) when core has lens types
  *   lens_default =         ; the lens of a preset not edited: a type and its variant 1..4 (monocle,3); empty - Off
  *
  * The grain (core 1.15, API 17): core keeps the grain tiles (OMKIT\GRAIN\*.GRN) and puts the grain on the look's stills;
- * the grain item after the editors steps the tile (rear dial) and the strength Off, Low, Med, High (front dial), a long
+ * the grain item, the column's last, steps the tile (front dial) and the strength Off, Low, Med, High (rear dial), a long
  * OK turns it Off. Kept with the preset's edits (the tile by its file name); a preset without them: Off.
  * Colour grain (core 1.21, [grain] chroma in OMKIT.INI): never on a black-and-white preset - a Cb or Cr gain of 0, or the
  * rows of its matrix (with the edits: a black-and-white filter writes equal rows) within 2 of each other in every column
@@ -39,8 +40,8 @@
  * older records: 0); a long OK on a row sets it to 0. Core keeps the chosen preset's strengths for the look's stills; the
  * effects themselves are core's optics layer ([optics] layer = on in OMKIT.INI; without it the rows are not shown).
  * The lens (API 21): a type core has (lens_list: monocle, kolosov, ...) and its variant Off or 1..4 per preset, kept with
- * its edits (EDITS_FORMAT 4; older records: not edited); a preset not edited takes lens_default. The lens item (rear dial
- * the type, front dial the variant, as the grain item) sends OMK_EDIT_LENS where the firmware has it; core keeps the
+ * its edits (EDITS_FORMAT 4; older records: not edited); a preset not edited takes lens_default. The lens item (front dial
+ * the type, rear dial the variant, as the grain item) sends OMK_EDIT_LENS where the firmware has it; core keeps the
  * chosen preset's lens for the look's stills ([optics] lens = on and the lens tables on the card).
  */
 #include "omk_api.h"

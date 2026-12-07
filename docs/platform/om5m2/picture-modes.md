@@ -410,6 +410,12 @@ the look), Custom (no column entry), e-Portrait and the ART filters cannot be sl
 - **Dials.** On the look's item the cells 615 and 616 are virtual: their writes are swallowed and step the preset at
   once in the GUI task; reads return the last value the UI was given. The 111 = 21 write that the item makes on every
   dial step is swallowed too. Nothing reaches the store. (OMKit code, emulator, measured on the camera)
+- **Editors.** With the module's editors the column is `[111, 5029]`, then the tone curve 5375, the lens item, the Bloom
+  and Halation rows and, last, item 5374 (the grain item); the ones not shown drop out and the rest keep this order. On
+  the grain and lens items the front dial chooses (the tile, the lens type, round) and the rear dial sets the strength or
+  the variant (stopping at its ends). Five lines a page: with everything shown Halation and the grain item are on the
+  second page. The column's order is the UI's only; the stored edits do not depend on it. See
+  [ui.md section 4.4](ui.md#44-the-film-looks-items). (OMKit code, emulator)
 - **Name and pictures.** The slot's name string (in every language) and its pictures (strip, large, menu line, control
   panel cell, shooting screen sign) are replaced; see [ui.md](ui.md). (OMKit code, measured on the camera)
 - **The picture.** The shot is a Natural shot whatever the slot: raw 111 is 2 for every reader outside the UI, so the job
