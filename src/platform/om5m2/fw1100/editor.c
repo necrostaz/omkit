@@ -223,13 +223,13 @@ static void labels(u32 state)
         front = PIC_PREV;
         rear = PIC_NEXT;
     } else if (state == LABELS_GRAIN && drv_look_grain_labels()) {
-        front = PIC_TYPE;                   /* over the dial of the cursor 2201 (the emulator's "sub", the rear dial): the
+        front = PIC_STRENGTH;               /* over the dial of the cursor 2201 (the emulator's "sub", the rear dial): the
+                                               strength (dial2.h) */
+        rear = PIC_TYPE;                    /* over the dial of the cells 928.. (the emulator's "main", the front dial): the
                                                tile */
-        rear = PIC_STRENGTH;                /* over the dial of the cells 928.. (the emulator's "main", the front dial): the
-                                               strength */
     } else if (state == LABELS_LENS && drv_look_lens_labels()) {
-        front = PIC_LENS_TYPE;              /* as the grain item's: the type over the rear dial, */
-        rear = PIC_STRENGTH;                /* the variant over the front dial */
+        front = PIC_STRENGTH;               /* as the grain item's: the variant over the rear dial, */
+        rear = PIC_LENS_TYPE;               /* the type over the front dial */
     }
     label_put(LABEL_FRONT, PIC_COLOR, front);
     label_put(LABEL_REAR, PIC_VIVID, rear);

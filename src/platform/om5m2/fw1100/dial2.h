@@ -2,10 +2,10 @@
  * the native code steps its own cells - the cursor 2201 (a ring of 13 places: 0 "all", then the saturation cells 928..939;
  * the rear dial), the cell under the cursor 928 + k or all 12 at the "all" place (the front dial; -5..5, the same value
  * written again at an end), 2197 (INFO: one cell or all) - and keeps what it wrote. The driver keeps those cells (the
- * shadow, what the native code reads back) and turns the writes into steps: the cursor's move - a step of the rear dial's
- * choice (the next or the previous one, wrapping), a cell's change - a step of the front dial's value within 0..max, all
- * 12 written 0 (a long OK) - the value 0. Plain C over the item's state, also run by the host tests
- * (tests/host/test_dial2.c); the caller holds the lock */
+ * shadow, what the native code reads back) and turns the writes into steps: a cell's change - a step of the front dial's
+ * choice (the tile, the lens type: the next or the previous one, wrapping), the cursor's move - a step of the rear dial's
+ * value (the strength, the variant) within 0..max, all 12 written 0 (a long OK) - the value 0. Plain C over the item's
+ * state, also run by the host tests (tests/host/test_dial2.c); the caller holds the lock */
 #ifndef DIAL2_H
 #define DIAL2_H
 
@@ -20,7 +20,7 @@
 typedef struct {
     u32 names, count;                       /* the choices' names (arena, LOOK_NAME bytes each), how many; 0 - no item */
     u32 known, stale;                       /* the module's values came for the entry shown; a dial chose another entry */
-    s32 a;                                  /* the view: the rear dial's choice (-1 none), the front dial's value */
+    s32 a;                                  /* the view: the front dial's choice (-1 none), the rear dial's value */
     u32 b;
     u32 cursor, one;                        /* the shadow: 2201 and 2197 as the native code wrote them last */
     s32 sat[12];                            /* ... 928..939 */
@@ -84,10 +84,10 @@ static int d2_write(volatile dial2_t *d, u32 id, s32 value)
 }
 
 /* The writes since the last commit into the view (a, b): up to two changes as index (0 a, 1 b) and value pairs in idx[],
- * val[]; how many. All 12 cells written 0, not one step of all from +-1 - the long OK: b 0. The cursor - a step of a by the
- * places of the native ring (one place on: the next, the way the rear dial steps the presets; none chosen yet: the first
- * or the last). A cell (the cursor's; all 12 at the "all" place or by INFO: the first of them) - a step of b by its change
- * within 0..max; the same value again (written at an end of -5..5) a step that way */
+ * val[]; how many. All 12 cells written 0, not one step of all from +-1 - the long OK: b 0. A cell (the cursor's; all 12
+ * at the "all" place or by INFO: the first of them) - a step of a by its change (up: the next, the way the dials step the
+ * presets; none chosen yet: the first or the last), the same value again (written at an end of -5..5) a step that way.
+ * The cursor - a step of b by the places of the native ring (one place on: +1) within 0..max */
 static u32 d2_commit(volatile dial2_t *d, u32 max, u32 *idx, s32 *val)
 {
     s32 s, v;
@@ -108,8 +108,12 @@ static u32 d2_commit(volatile dial2_t *d, u32 max, u32 *idx, s32 *val)
         }
         return n;
     }
-    if (wr & D2_WR_CURSOR) {
-        s = d2_ring_step(d->old_cursor, d->cursor);
+    if (wr & D2_ALL) {
+        for (k = 0; k < 12 && !(wr >> k & 1); k++)
+            ;
+        s = d->sat[k] - d->old_sat[k];
+        if (!s)
+            s = d->sat[k] >= 5 ? 1 : d->sat[k] <= -5 ? -1 : 0;
         s = s > 0 ? 1 : s < 0 ? -1 : 0;
         if (s && d->count) {
             v = d->a < 0 ? (s > 0 ? 0 : (s32)d->count - 1) : (d->a + s + (s32)d->count) % (s32)d->count;
@@ -120,12 +124,8 @@ static u32 d2_commit(volatile dial2_t *d, u32 max, u32 *idx, s32 *val)
             }
         }
     }
-    if (wr & D2_ALL) {
-        for (k = 0; k < 12 && !(wr >> k & 1); k++)
-            ;
-        s = d->sat[k] - d->old_sat[k];
-        if (!s)
-            s = d->sat[k] >= 5 ? 1 : d->sat[k] <= -5 ? -1 : 0;
+    if (wr & D2_WR_CURSOR) {
+        s = d2_ring_step(d->old_cursor, d->cursor);
         v = (s32)d->b + (s > 0 ? 1 : s < 0 ? -1 : 0);
         v = v < 0 ? 0 : v > (s32)max ? (s32)max : v;
         if ((u32)v != d->b) {
