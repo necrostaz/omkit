@@ -21,7 +21,7 @@ emulator; "(measured on the camera)"; "(assumption)".
 | Colour grain | optional, the blend's noise generator in Cb and Cr (`chroma` in `[grain]`, default 0); never on black-and-white presets | measured on the camera |
 | With the lens | the image engine's grain program after the lens's kernel, the same texture and gain, weighted by the same curve; Y only | code; not yet on the camera |
 | Where | stills of the active film look only; no grain in live view or video | firmware code; a design decision |
-| Control | FILMLOOK's grain item (sign G): tile (rear dial) and strength (front dial), stored per preset; core's grain service (API 17) | code |
+| Control | FILMLOOK's grain item (sign G, the column's last): tile (front dial) and strength (rear dial), stored per preset; core's grain service (API 17) | code |
 
 ## 2. The firmware's grain
 
@@ -327,10 +327,10 @@ OMKit puts no grain on live view or video (W takes job type `0x1000` only) (code
 ### 5.1. FILMLOOK's grain item (sign G)
 
 - With `enable_edits = on` and `grain = on` in `[FILMLOOK]` and at least one valid container, the look's editor column
-  gets a grain item (the firmware's own Color/Vivid item, repurposed; see [ui.md](ui.md)) (code).
-- **Rear dial** - the next / previous tile (all containers, in file-name order, round); **front dial** - the strength
-  Off / Low / Med / High; **long OK** - Off. Dial labels "Type" and "Strength"; the item shows a cassette with the tile's
-  name and four strength icons (code).
+  gets a grain item, its last item (the firmware's own Color/Vivid item, repurposed; see [ui.md](ui.md)) (code).
+- **Front dial** - the next / previous tile (all containers, in file-name order, round); **rear dial** - the strength
+  Off / Low / Med / High; **long OK** - Off. Dial labels "Level" on the left, over the rear dial, and "Tile" on the
+  right, over the front dial; the item shows a cassette with the tile's name and four strength icons (code).
 - Stored per preset with the preset's edits: the strength and the tile's container file name. A preset never edited: Off,
   with the default tile `grain_tile =` (`[FILMLOOK]`, e.g. `CLASS400`), or the first by name. A stored tile whose file is
   gone: "NONE", no grain (code).

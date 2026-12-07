@@ -34,12 +34,14 @@ effects are off until they are turned up.
 
 ![The Bloom row (left) and the Halation row (right) of the look's column](img/optics_rows.png)
 
-*The Bloom row, the last item of the first page of the look's column, and the Halation row on the second page, both
-at 0 (as drawn by the emulator: live view is black there).*
+*The Bloom row and the Halation row of the look's column, both at 0 (as drawn by the emulator: live view is black
+there).*
 
-The look's column has two more rows after the grain item: **B - Bloom** and **H - Halation**. Their signs are a letter in
-a disc, like the **G** of the grain item. The column takes two pages: Bloom ends the first one, Halation is alone on the
-second (step down from Bloom).
+The look's column has two more rows after the lens item (after the tone curve when there is no lens item), before the
+grain item: **B - Bloom** and **H - Halation**. Their signs are a letter in a disc, like the **G** of the grain item.
+With the lens item and the grain item shown the column takes two pages: Bloom ends the first one, Halation and the grain
+item are on the second (step down from Bloom); without the lens item both rows are on the first page and the grain item
+is alone on the second ([README.md section 2.3](README.md#23-the-editors)).
 
 - **Strength 0..5** on a slider, as the camera's own sliders (sharpness, contrast): the dials or the arrow keys move it,
   and the number next to the sign shows it (`±0` at 0, `+1`..`+5`). **0 is off**; 1 is subtle, 5 is strong.
