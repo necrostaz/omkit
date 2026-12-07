@@ -53,7 +53,8 @@
 #define FXLENS_LEVELS_MAX 3u
 #define FXLENS_D_LEVELS_MAX 2u
 #define FXLENS_M_LEVELS_MAX 1u              /* levels on M's cells (M or R) */
-#define FXLENS_RING_MAX 40u                 /* the ring's taps (d >= 0) at most: r 8..56 gives 14..39 */
+#define FXLENS_RING_MAX 40u                 /* the ring's taps (d >= 0) at most: r 8..39 gives 14..36, r 40..56 20..23 */
+#define FXLENS_RING_DENSE 40u               /* r from here: 32 points, each on its nearest cell */
 #define FXLENS_RING_R_MIN 8u
 #define FXLENS_RING_R_MAX 56u
 #define FXLENS_RING_SLACK 64u               /* M's room under a ring: FXO's roundings */
@@ -303,35 +304,46 @@ static inline int fxlens_ca(s32 kc, s32 kg, u32 dx, u32 dy, s32 *ca)
 static const u16 fxlens_grid_px[5] = {16, 64, 256, 4, 4};
 
 /* The ring's taps for a radius r (pixels): 16 points (k + 1/2) 22.5 degrees, (r cos, r sin) in Q14 cells (r / 4 by a Q12
- * table: exact), bilinear over the cells (products Q28, each >> 4: mirrored cells equal bit for bit); per cell (dy, d >=
- * 0) its share Q15 floor(acc / 2^13), the rest of 32768 by the largest remainders (ties: d, dy), a cell d > 0 taking 2
+ * table: exact), bilinear over the cells (products Q28, each >> 4: mirrored cells equal bit for bit); from r
+ * FXLENS_RING_DENSE 32 points (k + 1/2) 11.25 degrees, each 2^23 on its nearest cell (halves away from zero: mirrored
+ * points on mirrored cells; 32 bilinear points would want up to 64 taps); per cell (dy, d >= 0) its share Q15
+ * floor(acc / 2^13), the rest of 32768 by the largest remainders (ties: d, dy), a cell d > 0 taking 2
  * at a time (both +-d); the taps by d from the largest down, by dy; an empty d a tap (d, 0, 0). FXLENS_E_SIGMA past
  * the limits */
 static inline int fxlens_ring(u32 r, fxlens_tab *t)
 {
     static const s32 cs[4] = {4017, 3406, 2276, 799};
+    static const s32 cs32[8] = {4076, 3920, 3612, 3166, 2598, 1931, 1189, 401};
     signed char *cy = t->rw.cy, *cx = t->rw.cx;
     u8 *ord = t->rw.ord;
     u16 *q = t->rw.q;
     u32 *acc = t->rw.acc;
     s32 c, sn, fx, fy, x0, y0, tx, ty, a, b, d;
-    u32 n = 0, k, i, j, e, w, deficit, sum = 0, moved, dmax = 0;
+    u32 n = 0, k, i, j, e, w, deficit, sum = 0, moved, dmax = 0, dense = r >= FXLENS_RING_DENSE, np = dense ? 32u : 16u;
+    u32 qs = dense ? 3u : 2u, qm = dense ? 7u : 3u;
 
     if (r < FXLENS_RING_R_MIN || r > FXLENS_RING_R_MAX)
         return FXLENS_E_SIGMA;
-    for (k = 0; k < 16; k++) {
-        a = cs[k & 3u];
-        b = cs[3u - (k & 3u)];
-        c = (k >> 2) == 0 ? a : (k >> 2) == 1 ? -b : (k >> 2) == 2 ? -a : b;
-        sn = (k >> 2) == 0 ? b : (k >> 2) == 1 ? a : (k >> 2) == 2 ? -b : -a;
+    for (k = 0; k < np; k++) {
+        a = dense ? cs32[k & qm] : cs[k & qm];
+        b = dense ? cs32[qm - (k & qm)] : cs[qm - (k & qm)];
+        c = (k >> qs) == 0 ? a : (k >> qs) == 1 ? -b : (k >> qs) == 2 ? -a : b;
+        sn = (k >> qs) == 0 ? b : (k >> qs) == 1 ? a : (k >> qs) == 2 ? -b : -a;
         fx = (s32)r * c;
         fy = (s32)r * sn;
         x0 = fxlens_asr(fx, 14);
         y0 = fxlens_asr(fy, 14);
         tx = fx - x0 * 16384;
         ty = fy - y0 * 16384;
-        for (e = 0; e < 4; e++) {
-            w = (u32)((e & 1u) ? tx : 16384 - tx) * (u32)((e & 2u) ? ty : 16384 - ty) >> 4;
+        if (dense) {                        /* the nearest cell: whole tx, ty, half away from zero */
+            if (fx >= 0 ? tx >= 8192 : tx > 8192)
+                x0++;
+            if (fy >= 0 ? ty >= 8192 : ty > 8192)
+                y0++;
+            tx = ty = 0;
+        }
+        for (e = 0; e < (dense ? 1u : 4u); e++) {
+            w = dense ? 1u << 23 : (u32)((e & 1u) ? tx : 16384 - tx) * (u32)((e & 2u) ? ty : 16384 - ty) >> 4;
             d = x0 + (s32)(e & 1u);
             if (!w || d < 0)
                 continue;                   /* the taps d < 0 mirror d > 0's */
