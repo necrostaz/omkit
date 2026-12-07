@@ -263,7 +263,8 @@ make -C OMKit test
 debug service, of the test scenario and of the rescue run for the debug kind only, and the group `core: kind` checks
 what each kind does with the debug level and the debug build's settings), and for each kind builds the camera image
 and the bundled modules and checks them with `tools/buildcheck.py` (`test-image`; skipped without the MN10300
-toolchain).
+toolchain). The image is built with `-fstack-usage`, and `tools/stackcheck.py` holds the frames of the RAW phase's steps
+(they run on the camera's own job tasks, whose stacks are small) to their limits.
 
 Each part prints its result; the target fails on the first failing part and ends with `make test: all passed`. The
 parts can be run alone: `make -C OMKit test-kinds`, `test-tools`, `test-data`, `test-apps`; `make -C OMKit test-host

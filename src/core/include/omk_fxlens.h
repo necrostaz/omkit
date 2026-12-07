@@ -215,6 +215,14 @@ typedef struct {
     u8 ring_d[FXLENS_RING_MAX];
     s16 ring_dy[FXLENS_RING_MAX];
     u16 ring_w[FXLENS_RING_MAX];            /* Q15, on both cells +-d when d > 0 */
+    struct {                                /* fxlens_ring's work: the cells (dy, d >= 0), their sums, shares, order (here,
+                                               not on the stack: R's job task has little, and the inlined function's
+                                               arrays went into its frame whether a record had a ring or not) */
+        signed char cy[64], cx[64];
+        u8 ord[64];
+        u16 q[64];
+        u32 acc[64];
+    } rw;
 } fxlens_tab;
 
 /* Floor shift of a signed value (the right shift of a negative int is the compiler's own) */
@@ -302,8 +310,12 @@ static const u16 fxlens_grid_px[5] = {16, 64, 256, 4, 4};
 static inline int fxlens_ring(u32 r, fxlens_tab *t)
 {
     static const s32 cs[4] = {4017, 3406, 2276, 799};
-    s32 cy[64], cx[64], c, sn, fx, fy, x0, y0, tx, ty, a, b, d;
-    u32 acc[64], q[64], rem[64], ord[64], n = 0, k, i, j, e, w, deficit, sum = 0, moved, dmax = 0;
+    signed char *cy = t->rw.cy, *cx = t->rw.cx;
+    u8 *ord = t->rw.ord;
+    u16 *q = t->rw.q;
+    u32 *acc = t->rw.acc;
+    s32 c, sn, fx, fy, x0, y0, tx, ty, a, b, d;
+    u32 n = 0, k, i, j, e, w, deficit, sum = 0, moved, dmax = 0;
 
     if (r < FXLENS_RING_R_MIN || r > FXLENS_RING_R_MAX)
         return FXLENS_E_SIGMA;
@@ -326,27 +338,27 @@ static inline int fxlens_ring(u32 r, fxlens_tab *t)
             for (i = 0; i < n && (cy[i] != y0 + (s32)(e >> 1) || cx[i] != d); i++)
                 ;
             if (i == n) {
-                if (n == 64)
+                if (n == 64 || d > 15 || y0 + (s32)(e >> 1) < -15 || y0 + (s32)(e >> 1) > 15)
                     return FXLENS_E_SIGMA;
-                cy[n] = y0 + (s32)(e >> 1);
-                cx[n] = d;
+                cy[n] = (signed char)(y0 + (s32)(e >> 1));
+                cx[n] = (signed char)d;
                 acc[n++] = 0;
             }
             acc[i] += w;
         }
     }
     for (i = 0; i < n; i++) {
-        q[i] = acc[i] >> 13;
-        rem[i] = acc[i] & 8191u;
+        q[i] = (u16)(acc[i] >> 13);
         sum += (cx[i] ? 2u : 1u) * q[i];
         dmax = (u32)cx[i] > dmax ? (u32)cx[i] : dmax;
         for (j = i; j > 0; j--) {           /* by the remainder down, then d, dy up */
             k = ord[j - 1];
-            if (rem[k] > rem[i] || (rem[k] == rem[i] && (cx[k] < cx[i] || (cx[k] == cx[i] && cy[k] < cy[i]))))
+            if ((acc[k] & 8191u) > (acc[i] & 8191u) || ((acc[k] & 8191u) == (acc[i] & 8191u) &&
+                                                         (cx[k] < cx[i] || (cx[k] == cx[i] && cy[k] < cy[i]))))
                 break;
-            ord[j] = k;
+            ord[j] = (u8)k;
         }
-        ord[j] = i;
+        ord[j] = (u8)i;
     }
     if (sum > 32768u)
         return FXLENS_E_SIGMA;

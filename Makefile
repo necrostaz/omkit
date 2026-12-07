@@ -318,10 +318,11 @@ test-host: $(HOST_TESTS) test-hello
 # checked by tools/buildcheck.py: the kind named in the image, and in a release image no symbol and no text of the debug
 # build. Skipped without the toolchain
 test-image:
-	$(if $(HAVE_TC),@$(MAKE) -s BUILD=$(BUILD) OUT=$(TEST)/image BUILD_ID=test >/dev/null && \
+	$(if $(HAVE_TC),@$(MAKE) -s BUILD=$(BUILD) OUT=$(TEST)/image BUILD_ID=test EXTRA="$(EXTRA) -fstack-usage" >/dev/null && \
 		for mv in $(RELEASE_MODULES); do $(MAKE) -s -C src/modules MOD=$${mv%%:*} VERSION=$${mv#*:} BUILD=$(BUILD) OUT=$(abspath $(TEST))/image/modules RES_OVER= >/dev/null || exit 1; done && \
 		echo "camera image ($(BUILD) build):" && \
-		$(PYTHON) tools/buildcheck.py --kind $(BUILD) --map $(TEST)/image/core.map $(TEST)/image/CORE.BIN $(TEST)/image/modules/*.OMM, \
+		$(PYTHON) tools/buildcheck.py --kind $(BUILD) --map $(TEST)/image/core.map $(TEST)/image/CORE.BIN $(TEST)/image/modules/*.OMM && \
+		$(PYTHON) tools/stackcheck.py $(TEST)/image, \
 		@echo "  skip  the camera image check ($(BUILD) build): no MN10300 toolchain")
 
 # Both kinds, each into its own folder
