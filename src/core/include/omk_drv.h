@@ -549,8 +549,10 @@ void drv_fx_service(u32 now);
  * drv_fxr_service - core loop: the dump handed over (written only when busy is 0: core's card writes may go), the
  * records to the log */
 /* The phase's programs of the image engine: the copy (FXC), the cells (FXK), the mix with the layers (FXM), the layers'
- * (their own order: fxphase.c), the lens's (omk_fxlens.h: its layer's FXW, its kernel's FXH and FXL) */
-enum { FXR_P_COPY, FXR_P_CELLS, FXR_P_MIX, FXR_P_L0, FXR_P_L1, FXR_P_L2, FXR_P_FXW, FXR_P_FXH, FXR_P_FXL, FXR_PROGS };
+ * (their own order: fxphase.c), the lens's (omk_fxlens.h: its layer's FXW, its kernel's FXH and FXL; a level on M's FXGM
+ * and FXA) */
+enum { FXR_P_COPY, FXR_P_CELLS, FXR_P_MIX, FXR_P_L0, FXR_P_L1, FXR_P_L2, FXR_P_FXW, FXR_P_FXH, FXR_P_FXL, FXR_P_FXGM,
+       FXR_P_FXA, FXR_PROGS };
 typedef struct {
     u32 prog, cst, cst_bytes, cst_local;    /* dsp_probe_load's blocks; prog 0 - not loaded */
     u32 par, par_local, res_local;

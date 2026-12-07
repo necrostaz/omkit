@@ -828,7 +828,7 @@ static int st_lensl(fxr_ctx_t *x, const fx_plan *p)
     const fxlens_tab *t = (const fxlens_tab *)&f->tab;
     fxbh_reqs *q = (fxbh_reqs *)&f->reqs;
     u32 *blk = (u32 *)f->blk, a = x->base + p->scratch, m0 = x->base + p->m0, m = x->base + p->m, off, geo = a, i, d0,
-        n, need;
+        n, need, k;
     int rc;
 
     rc = fxlens_lensl(t, &x->ls, m0, m, a + FXLENS_GEO_BYTES, a, ll, q);
@@ -844,6 +844,8 @@ static int st_lensl(fxr_ctx_t *x, const fx_plan *p)
         geo = a + off;
         r->cross |= across(geo, need) << 5;
     }
+    if (!rc && ll->lp.m_lev != FXLENS_NONE && (!f->pg[FXR_P_FXGM].prog || !f->pg[FXR_P_FXA].prog))
+        rc = FXLENS_E_LEVEL;                /* a level on M without FXGM.DSP and FXA.DSP */
     if (rc) {
         r->lrc = LR_PLAN << 8 | (u32)(rc & 0xff);
         return 1;
@@ -855,20 +857,20 @@ static int st_lensl(fxr_ctx_t *x, const fx_plan *p)
             r->lrc = LR_WIN << 8;
             return 1;
         }
-    for (i = 0, d0 = 0; i < ll->fxw; i++, d0 += n) {
-        n = FXBH_D_H + 1u - d0 < FXLENS_FXW_DROWS ? FXBH_D_H + 1u - d0 : FXLENS_FXW_DROWS;
-        rc = fxlens_fxw_words(ll, t, d0, n, blk);
+    for (i = 0; i < ll->fxw; i++) {           /* (the mode M first: it reads M0 before FXW writes Mk there) */
+        rc = fxlens_fxw_req(ll, t, i, blk, &d0, &n);
         if (rc) {
             r->lrc = LR_ADDR << 8 | (u32)(rc & 0xff);
             return 1;
         }
-        if (req_put(x, FXR_P_FXW, blk, FXLENS_FXW_BYTES, i) ||
-            run_req(x, FXR_P_FXW, (d0 + n > FXBH_D_H ? FXBH_D_H : d0 + n) - d0, d0))
+        if (req_put(x, FXR_P_FXW, blk, FXLENS_FXW_BYTES, i) || run_req(x, FXR_P_FXW, n, d0))
             goto bad;
     }
-    for (i = 0; i < ll->n; i++)
-        if (req_put(x, FXR_P_L0 + ll->prog[i], ll->w[i], ll->bytes[i], i) || run_req(x, FXR_P_L0 + ll->prog[i], 0, i))
+    for (i = 0; i < ll->n; i++) {
+        k = ll->prog[i] == FXLENS_FXGM ? FXR_P_FXGM : ll->prog[i] == FXLENS_FXA ? FXR_P_FXA : FXR_P_L0 + ll->prog[i];
+        if (req_put(x, k, ll->w[i], ll->bytes[i], i) || run_req(x, k, 0, i))
             goto bad;
+    }
     if (ll->m_written)
         x->m = m;                           /* (else no level: M0 = the light kept, M not written) */
     return 0;

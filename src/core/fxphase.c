@@ -80,6 +80,10 @@
 #define FXH_MAGIC 0x46584801u
 #define FXL_FILE "FXL.DSP"                  /* ... the softness, the light kept, the copy's rows */
 #define FXL_MAGIC 0x46584c01u
+#define FXGM_FILE "FXGM.DSP"                /* the lens's level on M: the gaussian on a plane of M */
+#define FXGM_MAGIC 0x46584702u
+#define FXA_FILE "FXA.DSP"                  /* ... M = Mk + the halo taken down from its scale */
+#define FXA_MAGIC 0x46584101u
 #define FXLENS_RES 16
 #define DUMP_ROWS 8                         /* rows of the copy a band (fxraw.h: 3 bands): ~260 KB of arena */
 #define DUMP_MAX 8
@@ -112,6 +116,10 @@ static void lens_keys(drv_fxr_cfg *c)
         if ((c->lens & FX_BIT(FX_LENSL)) && !prog_load(&c->pg[FXR_P_FXW], FXW_FILE, FXLENS_FXW_BYTES, FXLENS_RES,
                                                         FXW_MAGIC, 1) && (c->ready & FX_BIT(FX_BLOOM)))
             c->ready |= FX_BIT(FX_LENSL);
+        /* a level on M: its two programs (missing, a record with such a level refused at its still, the others go) */
+        if ((c->ready & FX_BIT(FX_LENSL)) &&
+            prog_load(&c->pg[FXR_P_FXGM], FXGM_FILE, FXLENS_FXGM_BYTES, 8, FXGM_MAGIC, 1) == 0)
+            prog_load(&c->pg[FXR_P_FXA], FXA_FILE, FXLENS_FXA_BYTES, 8, FXA_MAGIC, 1);
         if ((c->lens & FX_BIT(FX_LENSK)) && !prog_load(&c->pg[FXR_P_FXH], FXH_FILE, FXLENS_FXH_BYTES, FXLENS_RES,
                                                         FXH_MAGIC, 1) &&
             !prog_load(&c->pg[FXR_P_FXL], FXL_FILE, FXLENS_FXL_BYTES, FXLENS_RES, FXL_MAGIC, 1) &&
