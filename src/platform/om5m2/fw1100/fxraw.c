@@ -844,8 +844,9 @@ static int st_lensl(fxr_ctx_t *x, const fx_plan *p)
         geo = a + off;
         r->cross |= across(geo, need) << 5;
     }
-    if (!rc && ll->lp.m_lev != FXLENS_NONE && (!f->pg[FXR_P_FXGM].prog || !f->pg[FXR_P_FXA].prog))
-        rc = FXLENS_E_LEVEL;                /* a level on M without FXGM.DSP and FXA.DSP */
+    if (!rc && ll->lp.m_lev != FXLENS_NONE &&
+        (!f->pg[FXR_P_FXA].prog || !f->pg[t->grid[ll->lp.m_lev] == FXLENS_R ? FXR_P_FXO : FXR_P_FXGM].prog))
+        rc = FXLENS_E_LEVEL;                /* a level on M without FXGM.DSP and FXA.DSP, a ring without FXO.DSP */
     if (rc) {
         r->lrc = LR_PLAN << 8 | (u32)(rc & 0xff);
         return 1;
@@ -867,6 +868,12 @@ static int st_lensl(fxr_ctx_t *x, const fx_plan *p)
             goto bad;
     }
     for (i = 0; i < ll->n; i++) {
+        if (ll->prog[i] == FXLENS_FXO) {    /* the ring's block from its plane and column buffers */
+            fxlens_fxo_words(t, ll->w[i], blk);
+            if (req_put(x, FXR_P_FXO, blk, FXLENS_FXO_BYTES, i) || run_req(x, FXR_P_FXO, 0, i))
+                goto bad;
+            continue;
+        }
         k = ll->prog[i] == FXLENS_FXGM ? FXR_P_FXGM : ll->prog[i] == FXLENS_FXA ? FXR_P_FXA : FXR_P_L0 + ll->prog[i];
         if (req_put(x, k, ll->w[i], ll->bytes[i], i) || run_req(x, k, 0, i))
             goto bad;

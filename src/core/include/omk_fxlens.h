@@ -16,12 +16,16 @@
  *          (scale 2^em: R into p00, B into p11, G = p01 + p10 into p10), FXGM blurs those planes in place, the first FXU
  *          takes M as its input (p01 from p10), every FXU into M adds at 2^em, and FXA ends with M = min(Mk + rnd(M /
  *          2^em), 65535) (rounding half to even).
+ *          A ring on the grid M (level R, its field sigma the radius r in pixels, 8..56; M or R, one at most): the same
+ *          source by FXW's mode M, then FXO (in place, per plane) instead of FXGM: out = sum of rnd_even(s w / 2^15)
+ *          over the taps (d, dy, w) at (y + dy, x + d) and (y + dy, x - d), zeros outside; the taps fxlens_ring from
+ *          16 points of the circle r / 4 cells (Q14 positions from a Q12 cosine table), bilinear, the sum 32768.
  *   lensk  per band of rows: FXH the planes, R and B moved by the lateral colour, into the working memory; FXL the
  *          softness, keep and the copy's rows; the rows outside the area are the RAW (FXC). The mix (FXM) then adds
  *          M - M0 in place over the copy.
  *
  * A record (OLNS, omk_lens.h, mode 3 `raw`, its layer's width FXLENS_WIDTH): the head of 24 bytes (k[3] the lateral
- * colour, Q24), u16 sigma[4], u8 grid[4] (0 D, 1 T, 2 U, 3 M, 255 none), u8 0[4], u16 w[3][L][17] (the levels' weights at the
+ * colour, Q24), u16 sigma[4], u8 grid[4] (0 D, 1 T, 2 U, 3 M, 4 R, 255 none), u8 0[4], u16 w[3][L][17] (the levels' weights at the
  * source, Q16), u16 loss[17] (1 - T, Q16), u16 mix[3][17] (the soft share, Q16), u16 taps[3][5] (the softness's centre
  * and right half, Q16), padded to 16 bytes.
  *
@@ -48,14 +52,18 @@
 #define FXLENS_WIDTH 1312u                  /* its layer's width: M's (the K8 records are 1296 and 648 wide) */
 #define FXLENS_LEVELS_MAX 3u
 #define FXLENS_D_LEVELS_MAX 2u
-#define FXLENS_M_LEVELS_MAX 1u
+#define FXLENS_M_LEVELS_MAX 1u              /* levels on M's cells (M or R) */
+#define FXLENS_RING_MAX 48u                 /* the ring's taps (d >= 0) at most */
+#define FXLENS_RING_R_MIN 8u
+#define FXLENS_RING_R_MAX 56u
+#define FXLENS_RING_SLACK 64u               /* M's room under a ring: FXO's roundings */
 #define FXLENS_REC_HEAD 24u
 #define FXLENS_REC_FIELDS 40u               /* the head and the levels' fields */
 #define FXLENS_REC_MAX 512u                 /* the longest record (3 levels) */
 #define FXLENS_NODES 17u
 #define FXLENS_SEGS 16u
 #define FXLENS_ONE14 16384u
-enum { FXLENS_D, FXLENS_T, FXLENS_U, FXLENS_M };   /* the grids */
+enum { FXLENS_D, FXLENS_T, FXLENS_U, FXLENS_M, FXLENS_R };   /* the grids (R: the ring on M's cells) */
 
 enum {
     FXLENS_OK = 0,
@@ -170,7 +178,7 @@ static inline int fxlens_parse(const u8 *b, u32 len, fxlens_rec *r)
     for (l = 0; l < FXLENS_LEVELS_MAX; l++) {
         r->grid[l] = l < nl ? b[32 + l] : 0;
         r->sigma[l] = l < nl ? (u16)fxlens_rd16(b + 24 + 2 * l) : 0;
-        if (l < nl && b[32 + l] > FXLENS_M)
+        if (l < nl && b[32 + l] > FXLENS_R)
             return FXLENS_E_REC;
     }
     at = FXLENS_REC_FIELDS;
@@ -203,6 +211,10 @@ typedef struct {
     u16 sigma[FXLENS_LEVELS_MAX];
     u32 passes[FXLENS_LEVELS_MAX];          /* 0 - no gaussian */
     u32 gw[FXLENS_LEVELS_MAX][FXBH_RMAX + 1];
+    u32 ring_n, ring_dmax;                  /* the ring's taps (a level R): d from ring_dmax down to 0 */
+    u8 ring_d[FXLENS_RING_MAX];
+    s16 ring_dy[FXLENS_RING_MAX];
+    u16 ring_w[FXLENS_RING_MAX];            /* Q15, on both cells +-d when d > 0 */
 } fxlens_tab;
 
 /* Floor shift of a signed value (the right shift of a negative int is the compiler's own) */
@@ -280,7 +292,105 @@ static inline int fxlens_ca(s32 kc, s32 kg, u32 dx, u32 dy, s32 *ca)
     return FXLENS_OK;
 }
 
-static const u16 fxlens_grid_px[4] = {16, 64, 256, 4};
+static const u16 fxlens_grid_px[5] = {16, 64, 256, 4, 4};
+
+/* The ring's taps for a radius r (pixels): 16 points (k + 1/2) 22.5 degrees, (r cos, r sin) in Q14 cells (r / 4 by a Q12
+ * table: exact), bilinear over the cells (products Q28, each >> 4: mirrored cells equal bit for bit); per cell (dy, d >=
+ * 0) its share Q15 floor(acc / 2^13), the rest of 32768 by the largest remainders (ties: d, dy), a cell d > 0 taking 2
+ * at a time (both +-d); the taps by d from the largest down, by dy; an empty d a tap (d, 0, 0). FXLENS_E_SIGMA past
+ * the limits */
+static inline int fxlens_ring(u32 r, fxlens_tab *t)
+{
+    static const s32 cs[4] = {4017, 3406, 2276, 799};
+    s32 cy[64], cx[64], c, sn, fx, fy, x0, y0, tx, ty, a, b, d;
+    u32 acc[64], q[64], rem[64], ord[64], n = 0, k, i, j, e, w, deficit, sum = 0, moved, dmax = 0;
+
+    if (r < FXLENS_RING_R_MIN || r > FXLENS_RING_R_MAX)
+        return FXLENS_E_SIGMA;
+    for (k = 0; k < 16; k++) {
+        a = cs[k & 3u];
+        b = cs[3u - (k & 3u)];
+        c = (k >> 2) == 0 ? a : (k >> 2) == 1 ? -b : (k >> 2) == 2 ? -a : b;
+        sn = (k >> 2) == 0 ? b : (k >> 2) == 1 ? a : (k >> 2) == 2 ? -b : -a;
+        fx = (s32)r * c;
+        fy = (s32)r * sn;
+        x0 = fxlens_asr(fx, 14);
+        y0 = fxlens_asr(fy, 14);
+        tx = fx - x0 * 16384;
+        ty = fy - y0 * 16384;
+        for (e = 0; e < 4; e++) {
+            w = (u32)((e & 1u) ? tx : 16384 - tx) * (u32)((e & 2u) ? ty : 16384 - ty) >> 4;
+            d = x0 + (s32)(e & 1u);
+            if (!w || d < 0)
+                continue;                   /* the taps d < 0 mirror d > 0's */
+            for (i = 0; i < n && (cy[i] != y0 + (s32)(e >> 1) || cx[i] != d); i++)
+                ;
+            if (i == n) {
+                if (n == 64)
+                    return FXLENS_E_SIGMA;
+                cy[n] = y0 + (s32)(e >> 1);
+                cx[n] = d;
+                acc[n++] = 0;
+            }
+            acc[i] += w;
+        }
+    }
+    for (i = 0; i < n; i++) {
+        q[i] = acc[i] >> 13;
+        rem[i] = acc[i] & 8191u;
+        sum += (cx[i] ? 2u : 1u) * q[i];
+        dmax = (u32)cx[i] > dmax ? (u32)cx[i] : dmax;
+        for (j = i; j > 0; j--) {           /* by the remainder down, then d, dy up */
+            k = ord[j - 1];
+            if (rem[k] > rem[i] || (rem[k] == rem[i] && (cx[k] < cx[i] || (cx[k] == cx[i] && cy[k] < cy[i]))))
+                break;
+            ord[j] = k;
+        }
+        ord[j] = i;
+    }
+    if (sum > 32768u)
+        return FXLENS_E_SIGMA;
+    deficit = 32768u - sum;
+    while (deficit) {
+        for (moved = 0, j = 0; j < n && deficit; j++) {
+            k = ord[j];
+            if ((cx[k] ? 2u : 1u) <= deficit) {
+                q[k]++;
+                deficit -= cx[k] ? 2u : 1u;
+                moved = 1;
+            }
+        }
+        if (!moved)
+            return FXLENS_E_SIGMA;
+    }
+    if (dmax > 15u)
+        return FXLENS_E_SIGMA;
+    t->ring_n = 0;
+    t->ring_dmax = dmax;
+    for (d = (s32)dmax; d >= 0; d--) {
+        e = t->ring_n;
+        for (y0 = -15; y0 <= 15; y0++)
+            for (i = 0; i < n; i++)
+                if (cx[i] == d && cy[i] == y0 && q[i]) {
+                    if (t->ring_n == FXLENS_RING_MAX)
+                        return FXLENS_E_SIGMA;
+                    t->ring_d[t->ring_n] = (u8)d;
+                    t->ring_dy[t->ring_n] = (s16)y0;
+                    t->ring_w[t->ring_n++] = (u16)q[i];
+                }
+        if (e == t->ring_n) {
+            if (t->ring_n == FXLENS_RING_MAX)
+                return FXLENS_E_SIGMA;
+            t->ring_d[t->ring_n] = (u8)d;
+            t->ring_dy[t->ring_n] = 0;
+            t->ring_w[t->ring_n++] = 0;
+        }
+    }
+    for (i = 0; i < n; i++)
+        if (cy[i] < -15 || cy[i] > 15)
+            return FXLENS_E_SIGMA;
+    return FXLENS_OK;
+}
 
 /* A record's tables (mono: black and white). The checks in the PC model's order, so that a refusal's code is the same */
 static inline int fxlens_tables(const fxlens_rec *r, u32 mono, fxlens_tab *t)
@@ -291,7 +401,7 @@ static inline int fxlens_tables(const fxlens_rec *r, u32 mono, fxlens_tab *t)
 
     for (l = 0; l < nl; l++) {
         nd += r->grid[l] == FXLENS_D;
-        nm += r->grid[l] == FXLENS_M;
+        nm += r->grid[l] == FXLENS_M || r->grid[l] == FXLENS_R;
     }
     if (nl > FXLENS_LEVELS_MAX || nd > FXLENS_D_LEVELS_MAX || nm > FXLENS_M_LEVELS_MAX)
         return FXLENS_E_LEVEL;
@@ -362,6 +472,11 @@ static inline int fxlens_tables(const fxlens_rec *r, u32 mono, fxlens_tab *t)
         t->passes[l] = 0;
         for (k = 0; k <= FXBH_RMAX; k++)
             t->gw[l][k] = 0;
+        if (l < nl && r->grid[l] == FXLENS_R) {
+            if ((rc = fxlens_ring(r->sigma[l], t)) != FXLENS_OK)
+                return rc;
+            continue;
+        }
         if (l < nl && r->sigma[l] && fxbh_gauss(r->sigma[l], fxlens_grid_px[r->grid[l]], &t->passes[l], t->gw[l]))
             return FXLENS_E_SIGMA;
     }
@@ -524,7 +639,7 @@ static inline int fxlens_layer_plan(const fxlens_tab *t, const fxlens_shot *s, f
     }
     lp->m_lev = FXLENS_NONE;
     for (l = 0; l < nl; l++) {
-        if (t->grid[l] == FXLENS_M) {
+        if (t->grid[l] == FXLENS_M || t->grid[l] == FXLENS_R) {
             lm[nm++] = l;
             continue;
         }
@@ -605,7 +720,8 @@ static inline int fxlens_layer_plan(const fxlens_tab *t, const fxlens_shot *s, f
     if (nm) {
         /* M holds all the levels at 2^em below 65536, each FXU into it adds at most 32767, no gain up */
         cnt[0] = cnt[1] = cnt[2] = 1;
-        em = fxlens_exp(fxlens_bound(t, cnt), 0xffffu, FXLENS_E_M_MAX);
+        em = fxlens_exp(fxlens_bound(t, cnt), t->grid[lm[0]] == FXLENS_R ? 0xffffu - FXLENS_RING_SLACK : 0xffffu,
+                        FXLENS_E_M_MAX);
         if (ndt) {
             cnt[0] = cnt[1] = cnt[2] = 0;
             if (nd)
@@ -641,10 +757,12 @@ static inline int fxlens_layer_plan(const fxlens_tab *t, const fxlens_shot *s, f
 #define FXLENS_LL_T (3u * FXBH_T_STRIDE)
 #define FXLENS_LL_U (3u * FXBH_U_STRIDE)
 #define FXLENS_NO_AREA 0xffffffffu
+#define FXLENS_RING_COL_BYTES (2u * FXBH_M_ROWS * 64u)
 
 typedef struct {
     u32 d[FXLENS_LEVELS_MAX], t[FXLENS_LEVELS_MAX], u[FXLENS_LEVELS_MAX];   /* offsets (FXLENS_NO_AREA - none) */
     u32 zt, tacc, zd, dacc;                 /* zeros and the sum of T, of D, when no level holds it */
+    u32 rcol;                               /* FXO's two column buffers (a level R) */
     u32 bytes;
 } fxlens_lay;
 
@@ -654,9 +772,9 @@ static inline void fxlens_layout(const fxlens_tab *t, const fxlens_layer *lp, fx
 
     for (l = 0; l < FXLENS_LEVELS_MAX; l++)
         a->d[l] = a->t[l] = a->u[l] = FXLENS_NO_AREA;
-    a->zt = a->tacc = a->zd = a->dacc = FXLENS_NO_AREA;
+    a->zt = a->tacc = a->zd = a->dacc = a->rcol = FXLENS_NO_AREA;
     for (l = 0; l < t->nl; l++) {
-        if (t->grid[l] == FXLENS_M)
+        if (t->grid[l] == FXLENS_M || t->grid[l] == FXLENS_R)
             continue;                       /* the level on M lives in M */
         a->d[l] = at;
         at += FXLENS_LL_D;
@@ -680,12 +798,18 @@ static inline void fxlens_layout(const fxlens_tab *t, const fxlens_layer *lp, fx
         a->dacc = at + FXLENS_LL_D;
         at += 2u * FXLENS_LL_D;
     }
+    if (lp->m_lev != FXLENS_NONE && t->grid[lp->m_lev] == FXLENS_R) {
+        a->rcol = at;
+        at += FXLENS_RING_COL_BYTES;
+    }
     a->bytes = at;
 }
 
 #define FXLENS_F1_MAX 16u                   /* the requests of Bloom's and Halation's programs, FXGM and FXA a `lensl`
                                                makes, at most */
-enum { FXLENS_FXGM = 3, FXLENS_FXA = 4 };   /* ll's programs past omk_fxbh.h's FXBH_FXD, FXBH_FXG, FXBH_FXU */
+enum { FXLENS_FXGM = 3, FXLENS_FXA = 4, FXLENS_FXO = 5 };  /* ll's programs past omk_fxbh.h's FXD, FXG, FXU */
+#define FXLENS_FXO_BYTES 288u               /* plane, pitch, rows, vectors, col0, col1, dmax, taps, cnt[16], taps[48] */
+#define FXLENS_FXO_WORDS (FXLENS_FXO_BYTES / 4u)
 #define FXLENS_FXGM_BYTES 104u              /* FXG's block (FXBH_FXG) on one plane of M */
 #define FXLENS_FXA_BYTES 68u                /* planes, rows, vectors, pitch, shift, a[4], b[4], o[4] */
 #define FXLENS_FXW_DROWS 244u               /* rows of D a request of FXW: the frame in one (22 ms next to the live view) */
@@ -781,8 +905,20 @@ static inline int fxlens_lensl(const fxlens_tab *t, const fxlens_shot *s, u32 m0
             tmp->prog[0] = FXLENS_FXGM;
             fxlens_keep(ll, tmp);
         }
+    if (lp->m_lev != FXLENS_NONE && t->grid[lp->m_lev] == FXLENS_R)
+        for (k = 0; k < 4; k++) {
+            if (k == 1)
+                continue;
+            if (ll->n >= FXLENS_F1_MAX)
+                return FXLENS_E_LEVEL;
+            i = ll->n++;                    /* the block by fxlens_fxo_words from these two words */
+            ll->prog[i] = FXLENS_FXO;
+            ll->bytes[i] = FXLENS_FXO_BYTES;
+            ll->w[i][0] = out[k];
+            ll->w[i][1] = scratch + ll->lay.rcol;
+        }
     for (l = 0; l < t->nl; l++) {
-        if (t->grid[l] == FXLENS_M)
+        if (t->grid[l] == FXLENS_M || t->grid[l] == FXLENS_R)
             continue;
         if (t->grid[l] != FXLENS_D) {
             fxlens_g4(in, scratch + ll->lay.d[l], FXBH_D_STRIDE);
@@ -798,7 +934,7 @@ static inline int fxlens_lensl(const fxlens_tab *t, const fxlens_shot *s, u32 m0
         }
     }
     for (l = 0; l < t->nl; l++) {
-        if (!t->passes[l] || t->grid[l] == FXLENS_M)
+        if (!t->passes[l] || t->grid[l] == FXLENS_M || t->grid[l] == FXLENS_R)
             continue;
         gs = t->grid[l] == FXLENS_D ? ll->lay.d[l] : t->grid[l] == FXLENS_T ? ll->lay.t[l] : ll->lay.u[l];
         gpch = gp[t->grid[l]];
@@ -983,6 +1119,28 @@ static inline int fxlens_fxw_words(const fxlens_ll *ll, const fxlens_tab *t, u32
 
 /* `lensl`'s FXW request j (0 .. ll->fxw - 1) into w: the rows of D it covers (first, rows: the result's rows), the mode M
  * first with a level on M */
+/* FXO's block (FXLENS_FXO_WORDS u32) for a request of ll (prog FXLENS_FXO: its words 0 and 1 the plane and the column
+ * buffers): the head, cnt[d] the taps of each d, the taps (dy + 15) | w << 16 in their order, zeros */
+static inline void fxlens_fxo_words(const fxlens_tab *t, const u32 *req, u32 *w)
+{
+    u32 i;
+
+    for (i = 0; i < FXLENS_FXO_WORDS; i++)
+        w[i] = 0;
+    w[0] = req[0];
+    w[1] = FXBH_M_PITCH;
+    w[2] = FXBH_M_ROWS;
+    w[3] = FXBH_M_VEC;
+    w[4] = req[1];
+    w[5] = req[1] + FXBH_M_ROWS * 64u;
+    w[6] = t->ring_dmax;
+    w[7] = t->ring_n;
+    for (i = 0; i < t->ring_n; i++) {
+        w[8 + t->ring_d[i]]++;
+        w[24 + i] = (u32)(t->ring_dy[i] + 15) | (u32)t->ring_w[i] << 16;
+    }
+}
+
 static inline int fxlens_fxw_req(const fxlens_ll *ll, const fxlens_tab *t, u32 j, u32 *w, u32 *first, u32 *rows)
 {
     u32 d0, n;

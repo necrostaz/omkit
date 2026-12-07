@@ -22,7 +22,7 @@ typedef struct {
     u32 prog, bytes, crc;
 } fxlens_vreq;
 
-enum { V_FXD, V_FXG, V_FXU, V_FXW, V_FXH, V_FXL, V_FXGM, V_FXA };
+enum { V_FXD, V_FXG, V_FXU, V_FXW, V_FXH, V_FXL, V_FXGM, V_FXA, V_FXO };
 
 typedef struct {
     const char *name;
@@ -129,8 +129,13 @@ static void test_cases(void)
             one(c, j, V_FXW, blk, FXLENS_FXW_BYTES, &k);
         }
         for (j = 0; j < ll.n; j++)
-            one(c, j, ll.prog[j] == FXLENS_FXGM ? V_FXGM : ll.prog[j] == FXLENS_FXA ? V_FXA : ll.prog[j], ll.w[j],
-                ll.bytes[j], &k);
+            if (ll.prog[j] == FXLENS_FXO) {
+                fxlens_fxo_words(&t, ll.w[j], blk);
+                one(c, j, V_FXO, blk, FXLENS_FXO_BYTES, &k);
+            } else {
+                one(c, j, ll.prog[j] == FXLENS_FXGM ? V_FXGM : ll.prog[j] == FXLENS_FXA ? V_FXA : ll.prog[j], ll.w[j],
+                    ll.bytes[j], &k);
+            }
         if (fxlens_kernel(&t, &c->shot, &lk)) {
             check(0, "lensk refused", c->name);
             continue;

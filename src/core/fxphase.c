@@ -84,6 +84,8 @@
 #define FXGM_MAGIC 0x46584702u
 #define FXA_FILE "FXA.DSP"                  /* ... M = Mk + the halo taken down from its scale */
 #define FXA_MAGIC 0x46584101u
+#define FXO_FILE "FXO.DSP"                  /* ... a ring on M: the taps around a circle, in place on a plane of M */
+#define FXO_MAGIC 0x46584f01u
 #define FXLENS_RES 16
 #define DUMP_ROWS 8                         /* rows of the copy a band (fxraw.h: 3 bands): ~260 KB of arena */
 #define DUMP_MAX 8
@@ -116,10 +118,13 @@ static void lens_keys(drv_fxr_cfg *c)
         if ((c->lens & FX_BIT(FX_LENSL)) && !prog_load(&c->pg[FXR_P_FXW], FXW_FILE, FXLENS_FXW_BYTES, FXLENS_RES,
                                                         FXW_MAGIC, 1) && (c->ready & FX_BIT(FX_BLOOM)))
             c->ready |= FX_BIT(FX_LENSL);
-        /* a level on M: its two programs (missing, a record with such a level refused at its still, the others go) */
+        /* a level on M (FXGM, FXA) or a ring (FXO, FXA): missing, a record with such a level refused at its still,
+         * the others go */
         if ((c->ready & FX_BIT(FX_LENSL)) &&
-            prog_load(&c->pg[FXR_P_FXGM], FXGM_FILE, FXLENS_FXGM_BYTES, 8, FXGM_MAGIC, 1) == 0)
-            prog_load(&c->pg[FXR_P_FXA], FXA_FILE, FXLENS_FXA_BYTES, 8, FXA_MAGIC, 1);
+            prog_load(&c->pg[FXR_P_FXA], FXA_FILE, FXLENS_FXA_BYTES, 8, FXA_MAGIC, 1) == 0) {
+            prog_load(&c->pg[FXR_P_FXGM], FXGM_FILE, FXLENS_FXGM_BYTES, 8, FXGM_MAGIC, 1);
+            prog_load(&c->pg[FXR_P_FXO], FXO_FILE, FXLENS_FXO_BYTES, 8, FXO_MAGIC, 1);
+        }
         if ((c->lens & FX_BIT(FX_LENSK)) && !prog_load(&c->pg[FXR_P_FXH], FXH_FILE, FXLENS_FXH_BYTES, FXLENS_RES,
                                                         FXH_MAGIC, 1) &&
             !prog_load(&c->pg[FXR_P_FXL], FXL_FILE, FXLENS_FXL_BYTES, FXLENS_RES, FXL_MAGIC, 1) &&
