@@ -53,7 +53,7 @@
 #define FXLENS_LEVELS_MAX 3u
 #define FXLENS_D_LEVELS_MAX 2u
 #define FXLENS_M_LEVELS_MAX 1u              /* levels on M's cells (M or R) */
-#define FXLENS_RING_MAX 48u                 /* the ring's taps (d >= 0) at most */
+#define FXLENS_RING_MAX 40u                 /* the ring's taps (d >= 0) at most: r 8..56 gives 14..39 */
 #define FXLENS_RING_R_MIN 8u
 #define FXLENS_RING_R_MAX 56u
 #define FXLENS_RING_SLACK 64u               /* M's room under a ring: FXO's roundings */
@@ -808,7 +808,8 @@ static inline void fxlens_layout(const fxlens_tab *t, const fxlens_layer *lp, fx
 #define FXLENS_F1_MAX 16u                   /* the requests of Bloom's and Halation's programs, FXGM and FXA a `lensl`
                                                makes, at most */
 enum { FXLENS_FXGM = 3, FXLENS_FXA = 4, FXLENS_FXO = 5 };  /* ll's programs past omk_fxbh.h's FXD, FXG, FXU */
-#define FXLENS_FXO_BYTES 288u               /* plane, pitch, rows, vectors, col0, col1, dmax, taps, cnt[16], taps[48] */
+#define FXLENS_FXO_BYTES 256u               /* plane, pitch, rows, vectors, col0, col1, dmax, taps, cnt[16], taps[40]:
+                                               0x1600..0x1700, the image's parameter window */
 #define FXLENS_FXO_WORDS (FXLENS_FXO_BYTES / 4u)
 #define FXLENS_FXGM_BYTES 104u              /* FXG's block (FXBH_FXG) on one plane of M */
 #define FXLENS_FXA_BYTES 68u                /* planes, rows, vectors, pitch, shift, a[4], b[4], o[4] */
@@ -1117,8 +1118,6 @@ static inline int fxlens_fxw_words(const fxlens_ll *ll, const fxlens_tab *t, u32
     return fxlens_fxw_words_m(ll, t, d0, d_rows, 0, w);
 }
 
-/* `lensl`'s FXW request j (0 .. ll->fxw - 1) into w: the rows of D it covers (first, rows: the result's rows), the mode M
- * first with a level on M */
 /* FXO's block (FXLENS_FXO_WORDS u32) for a request of ll (prog FXLENS_FXO: its words 0 and 1 the plane and the column
  * buffers): the head, cnt[d] the taps of each d, the taps (dy + 15) | w << 16 in their order, zeros */
 static inline void fxlens_fxo_words(const fxlens_tab *t, const u32 *req, u32 *w)
@@ -1141,6 +1140,8 @@ static inline void fxlens_fxo_words(const fxlens_tab *t, const u32 *req, u32 *w)
     }
 }
 
+/* `lensl`'s FXW request j (0 .. ll->fxw - 1) into w: the rows of D it covers (first, rows: the result's rows), the mode M
+ * first with a level on M */
 static inline int fxlens_fxw_req(const fxlens_ll *ll, const fxlens_tab *t, u32 j, u32 *w, u32 *first, u32 *rows)
 {
     u32 d0, n;
