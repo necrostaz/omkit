@@ -1218,7 +1218,7 @@ u32 drv_fxr_raw(u8 *h)
             ops.ctx = &x;
             ops.stage = op_stage;
             ops.swap = op_swap;
-            tr(f, "fx: R job %u: base %08x, the stages", r->job, r->base);
+            tr(f, "fx: R job %u: base %08x, across a bank %x, heap free %u, the stages", r->job, r->base, r->cross, r->free1);
             fx_run((const fx_plan *)p, &ops, &out);
             tr(f, "fx: R job %u: done %x, failed %x, skipped %x, swapped %u", r->job, out.done, out.failed, out.skipped,
                out.swapped);
