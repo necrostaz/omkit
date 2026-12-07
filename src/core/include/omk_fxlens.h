@@ -12,12 +12,16 @@
  *          each level's source W_l(h^2) T(h^2) S summed to the grid D (16 x 16 pixels); then the programs of Bloom and
  *          Halation: FXD to the grids T (64) and U (256) for the levels there (rounding, FXBH_FXD_ROUND), FXG the
  *          level's gaussian, FXU from the coarsest grid up into M = Mk + the halo (the first FXU writes M from M0).
+ *          A level on the grid M (a cell, 4 pixels; one at most): FXW's mode M first writes its source per cell into M
+ *          (scale 2^em: R into p00, B into p11, G = p01 + p10 into p10), FXGM blurs those planes in place, the first FXU
+ *          takes M as its input (p01 from p10), every FXU into M adds at 2^em, and FXA ends with M = min(Mk + rnd(M /
+ *          2^em), 65535) (rounding half to even).
  *   lensk  per band of rows: FXH the planes, R and B moved by the lateral colour, into the working memory; FXL the
  *          softness, keep and the copy's rows; the rows outside the area are the RAW (FXC). The mix (FXM) then adds
  *          M - M0 in place over the copy.
  *
  * A record (OLNS, omk_lens.h, mode 3 `raw`, its layer's width FXLENS_WIDTH): the head of 24 bytes (k[3] the lateral
- * colour, Q24), u16 sigma[4], u8 grid[4] (0 D, 1 T, 2 U, 255 none), u8 0[4], u16 w[3][L][17] (the levels' weights at the
+ * colour, Q24), u16 sigma[4], u8 grid[4] (0 D, 1 T, 2 U, 3 M, 255 none), u8 0[4], u16 w[3][L][17] (the levels' weights at the
  * source, Q16), u16 loss[17] (1 - T, Q16), u16 mix[3][17] (the soft share, Q16), u16 taps[3][5] (the softness's centre
  * and right half, Q16), padded to 16 bytes.
  *
@@ -44,18 +48,19 @@
 #define FXLENS_WIDTH 1312u                  /* its layer's width: M's (the K8 records are 1296 and 648 wide) */
 #define FXLENS_LEVELS_MAX 3u
 #define FXLENS_D_LEVELS_MAX 2u
+#define FXLENS_M_LEVELS_MAX 1u
 #define FXLENS_REC_HEAD 24u
 #define FXLENS_REC_FIELDS 40u               /* the head and the levels' fields */
 #define FXLENS_REC_MAX 512u                 /* the longest record (3 levels) */
 #define FXLENS_NODES 17u
 #define FXLENS_SEGS 16u
 #define FXLENS_ONE14 16384u
-enum { FXLENS_D, FXLENS_T, FXLENS_U };      /* the grids */
+enum { FXLENS_D, FXLENS_T, FXLENS_U, FXLENS_M };   /* the grids */
 
 enum {
     FXLENS_OK = 0,
     FXLENS_E_REC = -1,                      /* the record: its length, mode, width, levels or fields */
-    FXLENS_E_LEVEL = -2,                    /* more than 3 levels or 2 on D, the weights' sum above 1 */
+    FXLENS_E_LEVEL = -2,                    /* more than 3 levels, 2 on D or 1 on M, the weights' sum above 1 */
     FXLENS_E_CA = -3,                       /* the lateral colour: k out of +-1/2, a shift past 30 points */
     FXLENS_E_PWL = -4,                      /* a table's node out of 0..1 */
     FXLENS_E_SHOT = -5,                     /* the still: white, a black, the white balance (64..1024, Q7) */
@@ -165,7 +170,7 @@ static inline int fxlens_parse(const u8 *b, u32 len, fxlens_rec *r)
     for (l = 0; l < FXLENS_LEVELS_MAX; l++) {
         r->grid[l] = l < nl ? b[32 + l] : 0;
         r->sigma[l] = l < nl ? (u16)fxlens_rd16(b + 24 + 2 * l) : 0;
-        if (l < nl && b[32 + l] > FXLENS_U)
+        if (l < nl && b[32 + l] > FXLENS_M)
             return FXLENS_E_REC;
     }
     at = FXLENS_REC_FIELDS;
@@ -275,18 +280,20 @@ static inline int fxlens_ca(s32 kc, s32 kg, u32 dx, u32 dy, s32 *ca)
     return FXLENS_OK;
 }
 
-static const u16 fxlens_grid_px[3] = {16, 64, 256};
+static const u16 fxlens_grid_px[4] = {16, 64, 256, 4};
 
 /* A record's tables (mono: black and white). The checks in the PC model's order, so that a refusal's code is the same */
 static inline int fxlens_tables(const fxlens_rec *r, u32 mono, fxlens_tab *t)
 {
-    u32 nl = r->nl, c, ci, l, n, nd = 0, t16[FXLENS_NODES], f, y[FXLENS_NODES], k;
+    u32 nl = r->nl, c, ci, l, n, nd = 0, nm = 0, t16[FXLENS_NODES], f, y[FXLENS_NODES], k;
     s32 t0;
     int rc;
 
-    for (l = 0; l < nl; l++)
+    for (l = 0; l < nl; l++) {
         nd += r->grid[l] == FXLENS_D;
-    if (nl > FXLENS_LEVELS_MAX || nd > FXLENS_D_LEVELS_MAX)
+        nm += r->grid[l] == FXLENS_M;
+    }
+    if (nl > FXLENS_LEVELS_MAX || nd > FXLENS_D_LEVELS_MAX || nm > FXLENS_M_LEVELS_MAX)
         return FXLENS_E_LEVEL;
     for (n = 0; n < FXLENS_NODES; n++)
         t16[n] = 65536u - r->loss[n];
@@ -406,6 +413,7 @@ static inline int fxlens_caps(const fxlens_shot *s, u32 *cap)
 /* ---- The plan of `lensl` ---- */
 #define FXLENS_FXW_F_MAX 4u                 /* FXW's scale of D: 0..4 */
 #define FXLENS_E_TOP 16u
+#define FXLENS_E_M_MAX 4u                   /* the halo's largest scale in M before FXA (FXW's mode M: 14 - em, 15 - em) */
 #define FXLENS_NONE 0xffu
 #define FXLENS_TACC 3u                      /* the keys of e[] past the levels: T's and D's sums */
 #define FXLENS_DACC 4u
@@ -426,6 +434,8 @@ typedef struct {
     fxlens_gain up_m[5];                    /* FXLENS_DACC and the other levels D -> M */
     u32 capq[4];                            /* the source's ceiling (quarter codes), 0xffff - none */
     u32 bq[4];                              /* the planes' black (quarter codes) */
+    u32 m_lev, em;                          /* the level on M (FXLENS_NONE - none), the halo's scale 2^em in M */
+    u32 ndl, dl[FXLENS_LEVELS_MAX];         /* the levels through D (all but M's), in order: FXW's outputs */
 } fxlens_layer;
 
 /* The largest value (a cell's units) of the sum of the levels' sources: ceil(16380 max_c,n sum wt14 / 16384); n[l] - how
@@ -500,7 +510,7 @@ static inline int fxlens_gain_of(u32 e_down, fxlens_gain *g)
 
 static inline int fxlens_layer_plan(const fxlens_tab *t, const fxlens_shot *s, fxlens_layer *lp)
 {
-    u32 nl = t->nl, l, k, et, ed, lu[3], lt[3], ld[3], nu = 0, nt = 0, nd = 0, cnt[3], i;
+    u32 nl = t->nl, l, k, et, ed, em, lu[3], lt[3], ld[3], lm[3], nu = 0, nt = 0, nd = 0, nm = 0, ndt, cnt[3], i;
     int rc = FXLENS_OK;
 
     if (!fxlens_shot_ok(s))
@@ -512,7 +522,13 @@ static inline int fxlens_layer_plan(const fxlens_tab *t, const fxlens_shot *s, f
         lp->ch[k] = t->mono ? 1u : k == 0 ? 0u : k == 3 ? 2u : 1u;
         lp->bq[k] = s->black_q[k];
     }
+    lp->m_lev = FXLENS_NONE;
     for (l = 0; l < nl; l++) {
+        if (t->grid[l] == FXLENS_M) {
+            lm[nm++] = l;
+            continue;
+        }
+        lp->dl[lp->ndl++] = l;
         if (t->grid[l] == FXLENS_U)
             lu[nu++] = l;
         else if (t->grid[l] == FXLENS_T)
@@ -520,6 +536,7 @@ static inline int fxlens_layer_plan(const fxlens_tab *t, const fxlens_shot *s, f
         else
             ld[nd++] = l;
     }
+    ndt = nu + nt + nd;
     for (i = 0; i < nu; i++) {
         l = lu[i];
         lp->e[l] = fxlens_realize(lp, l, fxlens_exp(fxlens_bound1(t, l, FXLENS_NONE), 0xffffu, FXLENS_E_TOP), 2);
@@ -551,7 +568,7 @@ static inline int fxlens_layer_plan(const fxlens_tab *t, const fxlens_shot *s, f
         lp->ts[lp->nts++] = lt[i];
     if (!fxlens_caps(s, lp->capq))
         lp->capq[0] = lp->capq[1] = lp->capq[2] = lp->capq[3] = 0xffffu;
-    if (nl) {
+    if (ndt) {
         cnt[0] = cnt[1] = cnt[2] = 0;
         if (nd)
             cnt[ld[0]]++;
@@ -584,14 +601,38 @@ static inline int fxlens_layer_plan(const fxlens_tab *t, const fxlens_shot *s, f
     }
     for (i = 1; i < nd; i++)
         lp->f[ld[i]] = lp->e[ld[i]] = fxlens_exp(fxlens_bound1(t, ld[i], FXLENS_NONE), 0xffffu, FXLENS_FXW_F_MAX);
+    em = 0;
+    if (nm) {
+        /* M holds all the levels at 2^em below 65536, each FXU into it adds at most 32767, no gain up */
+        cnt[0] = cnt[1] = cnt[2] = 1;
+        em = fxlens_exp(fxlens_bound(t, cnt), 0xffffu, FXLENS_E_M_MAX);
+        if (ndt) {
+            cnt[0] = cnt[1] = cnt[2] = 0;
+            if (nd)
+                cnt[ld[0]]++;
+            if (nt)
+                cnt[lt[0]]++;
+            for (i = 0; i < nu; i++)
+                cnt[lu[i]]++;
+            for (i = 0; i < nt; i++)
+                cnt[lt[i]]++;
+            em = fxlens_min(em, fxlens_min(lp->e[FXLENS_DACC], fxlens_exp(fxlens_bound(t, cnt), 0x7fffu,
+                                                                           FXLENS_E_M_MAX)));
+        }
+        for (i = 1; i < nd; i++)
+            em = fxlens_min(em, fxlens_min(lp->e[ld[i]], fxlens_exp(fxlens_bound1(t, ld[i], FXLENS_NONE), 0x7fffu,
+                                                                     FXLENS_E_M_MAX)));
+        lp->m_lev = lm[0];
+        lp->f[lm[0]] = lp->e[lm[0]] = lp->em = em;
+    }
     for (i = 0; i < nu && rc == FXLENS_OK; i++)
         rc = fxlens_gain_of(lp->e[lu[i]] - lp->e[FXLENS_TACC], &lp->up_t[lu[i]]);
     for (i = 0; i < lp->nts && rc == FXLENS_OK; i++)
         rc = fxlens_gain_of(lp->e[lp->ts[i]] - lp->e[FXLENS_DACC], &lp->up_d[lp->ts[i]]);
-    if (nl && rc == FXLENS_OK)
-        rc = fxlens_gain_of(lp->e[FXLENS_DACC], &lp->up_m[FXLENS_DACC]);
+    if (ndt && rc == FXLENS_OK)
+        rc = fxlens_gain_of(lp->e[FXLENS_DACC] - em, &lp->up_m[FXLENS_DACC]);
     for (i = 1; i < nd && rc == FXLENS_OK; i++)
-        rc = fxlens_gain_of(lp->e[ld[i]], &lp->up_m[ld[i]]);
+        rc = fxlens_gain_of(lp->e[ld[i]] - em, &lp->up_m[ld[i]]);
     return rc;
 }
 
@@ -615,6 +656,8 @@ static inline void fxlens_layout(const fxlens_tab *t, const fxlens_layer *lp, fx
         a->d[l] = a->t[l] = a->u[l] = FXLENS_NO_AREA;
     a->zt = a->tacc = a->zd = a->dacc = FXLENS_NO_AREA;
     for (l = 0; l < t->nl; l++) {
+        if (t->grid[l] == FXLENS_M)
+            continue;                       /* the level on M lives in M */
         a->d[l] = at;
         at += FXLENS_LL_D;
         if (t->grid[l] != FXLENS_D) {
@@ -640,18 +683,23 @@ static inline void fxlens_layout(const fxlens_tab *t, const fxlens_layer *lp, fx
     a->bytes = at;
 }
 
-#define FXLENS_F1_MAX 12u                   /* the requests of Bloom's and Halation's programs a `lensl` makes, at most */
+#define FXLENS_F1_MAX 16u                   /* the requests of Bloom's and Halation's programs, FXGM and FXA a `lensl`
+                                               makes, at most */
+enum { FXLENS_FXGM = 3, FXLENS_FXA = 4 };   /* ll's programs past omk_fxbh.h's FXBH_FXD, FXBH_FXG, FXBH_FXU */
+#define FXLENS_FXGM_BYTES 104u              /* FXG's block (FXBH_FXG) on one plane of M */
+#define FXLENS_FXA_BYTES 68u                /* planes, rows, vectors, pitch, shift, a[4], b[4], o[4] */
 #define FXLENS_FXW_DROWS 244u               /* rows of D a request of FXW: the frame in one (22 ms next to the live view) */
 
 typedef struct {
     fxlens_layer lp;
     fxlens_lay lay;
-    u32 m0, geo, outs[3];                   /* FXW's: M0 (Mk written in place), the height's block, the levels' D */
-    u32 fxw;                                /* FXW's requests */
+    u32 m0, m, geo, outs[3];                /* FXW's: M0 (Mk written in place), M, the height's block, the levels' D
+                                               (fxlens_layer's dl) */
+    u32 fxw;                                /* FXW's requests (the first in mode M with a level on M) */
     u32 zeros, zoff[2], zbytes[2];          /* the areas the caller writes with zeros before the requests (bus) */
     u32 m_written;                          /* 1 - M written (from M0 by the first FXU), 0 - no level: M0 = Mk alone */
     u32 n;                                  /* the requests of Bloom's programs after FXW */
-    u8 prog[FXLENS_F1_MAX];                 /* FXBH_FXD.. */
+    u8 prog[FXLENS_F1_MAX];                 /* FXBH_FXD.., FXLENS_FXGM, FXLENS_FXA */
     u32 bytes[FXLENS_F1_MAX];
     u32 w[FXLENS_F1_MAX][FXBH_WORDS];
 } fxlens_ll;
@@ -696,7 +744,7 @@ static inline int fxlens_lensl(const fxlens_tab *t, const fxlens_shot *s, u32 m0
                                fxlens_ll *ll, fxbh_reqs *tmp)
 {
     static const u32 gp[3] = {FXBH_D_PITCH, FXBH_T_PITCH, FXBH_U_PITCH};
-    u32 l, i, k, in[4], out[4], src[4], g[4], tin[4], tacc[4], din[4], dacc[4], gs, gpch;
+    u32 l, i, k, in[4], out[4], src[4], g[4], tin[4], tacc[4], din[4], dacc[4], ml[4], mi[4], gs, gpch, *w;
     const fxlens_layer *lp = &ll->lp;
     int rc;
 
@@ -707,17 +755,35 @@ static inline int fxlens_lensl(const fxlens_tab *t, const fxlens_shot *s, u32 m0
         return rc;
     fxlens_layout(t, lp, &ll->lay);
     ll->m0 = m0;
+    ll->m = m;
     ll->geo = geo;
     for (l = 0; l < FXLENS_LEVELS_MAX; l++)
-        ll->outs[l] = l < t->nl ? scratch + ll->lay.d[l] : 0;
-    ll->fxw = (FXBH_D_H + 1u + FXLENS_FXW_DROWS - 1u) / FXLENS_FXW_DROWS;
+        ll->outs[l] = l < lp->ndl ? scratch + ll->lay.d[lp->dl[l]] : 0;
+    ll->fxw = (FXBH_D_H + 1u + FXLENS_FXW_DROWS - 1u) / FXLENS_FXW_DROWS + (lp->m_lev != FXLENS_NONE);
     ll->zeros = 0;
     ll->m_written = t->nl != 0;
     ll->n = 0;
     tmp->n = 0;
     if (!t->nl)
         return FXLENS_OK;
+    for (k = 0; k < 4; k++) {
+        mi[k] = m0 + k * FXBH_M_STRIDE;
+        out[k] = m + k * FXBH_M_STRIDE;
+    }
+    ml[0] = out[0], ml[1] = out[2], ml[2] = out[2], ml[3] = out[3];   /* the level on M by the target's planes */
+    if (lp->m_lev != FXLENS_NONE && t->passes[lp->m_lev])
+        for (k = 0; k < 4; k++) {
+            if (k == 1)
+                continue;                   /* G is p10's */
+            fxbh_fxg(tmp, &out[k], 1, FXBH_M_PITCH, FXBH_M_ROWS, FXBH_M_VEC, 31, t->passes[lp->m_lev], t->gw[lp->m_lev]);
+            tmp->w[0][7] = 32;              /* all the last vector's cells: the mask by hand (1 << 32) */
+            tmp->w[0][8] = 0xffffffffu;
+            tmp->prog[0] = FXLENS_FXGM;
+            fxlens_keep(ll, tmp);
+        }
     for (l = 0; l < t->nl; l++) {
+        if (t->grid[l] == FXLENS_M)
+            continue;
         if (t->grid[l] != FXLENS_D) {
             fxlens_g4(in, scratch + ll->lay.d[l], FXBH_D_STRIDE);
             fxbh_fxd(tmp, in, FXBH_D_PITCH, FXBH_T_H, FXBH_D_VEC, FXBH_T_VEC, scratch + ll->lay.t[l], FXBH_T_STRIDE,
@@ -732,7 +798,7 @@ static inline int fxlens_lensl(const fxlens_tab *t, const fxlens_shot *s, u32 m0
         }
     }
     for (l = 0; l < t->nl; l++) {
-        if (!t->passes[l])
+        if (!t->passes[l] || t->grid[l] == FXLENS_M)
             continue;
         gs = t->grid[l] == FXLENS_D ? ll->lay.d[l] : t->grid[l] == FXLENS_T ? ll->lay.t[l] : ll->lay.u[l];
         gpch = gp[t->grid[l]];
@@ -796,15 +862,14 @@ static inline int fxlens_lensl(const fxlens_tab *t, const fxlens_shot *s, u32 m0
         fxlens_keep(ll, tmp);
         din[0] = dacc[0], din[1] = dacc[1], din[2] = dacc[2];
     }
-    for (k = 0; k < 4; k++) {
-        in[k] = m0 + k * FXBH_M_STRIDE;
-        out[k] = m + k * FXBH_M_STRIDE;
-        g[k] = lp->up_m[FXLENS_DACC].g;
+    if (lp->ndl) {
+        for (k = 0; k < 4; k++)
+            g[k] = lp->up_m[FXLENS_DACC].g;
+        src[0] = dacc[0], src[1] = dacc[1], src[2] = dacc[1], src[3] = dacc[2];
+        fxbh_fxu(tmp, lp->m_lev != FXLENS_NONE ? ml : mi, out, src, 4, g, lp->up_m[FXLENS_DACC].sh, FXBH_D_PITCH,
+                 FXBH_D_H, FXBH_D_VEC - 1u, FXBH_D_LAST, FXBH_M_VEC, FXBH_M_PITCH, 0, 0);
+        fxlens_keep(ll, tmp);
     }
-    src[0] = dacc[0], src[1] = dacc[1], src[2] = dacc[1], src[3] = dacc[2];
-    fxbh_fxu(tmp, in, out, src, 4, g, lp->up_m[FXLENS_DACC].sh, FXBH_D_PITCH, FXBH_D_H, FXBH_D_VEC - 1u, FXBH_D_LAST,
-             FXBH_M_VEC, FXBH_M_PITCH, 0, 0);
-    fxlens_keep(ll, tmp);
     for (l = 0, i = 0; l < t->nl; l++) {
         if (t->grid[l] != FXLENS_D || !i++)
             continue;                       /* the first level D is D's sum */
@@ -815,10 +880,33 @@ static inline int fxlens_lensl(const fxlens_tab *t, const fxlens_shot *s, u32 m0
                  FXBH_M_VEC, FXBH_M_PITCH, 0, 0);
         fxlens_keep(ll, tmp);
     }
+    if (lp->m_lev != FXLENS_NONE) {
+        if (ll->n >= FXLENS_F1_MAX)
+            return FXLENS_E_LEVEL;
+        k = ll->n++;
+        ll->prog[k] = FXLENS_FXA;
+        ll->bytes[k] = FXLENS_FXA_BYTES;
+        w = ll->w[k];
+        for (i = 0; i < FXBH_WORDS; i++)
+            w[i] = 0;
+        w[0] = 4;
+        w[1] = FXBH_M_ROWS;
+        w[2] = FXBH_M_VEC;
+        w[3] = FXBH_M_PITCH;
+        w[4] = lp->em;
+        for (i = 0; i < 4; i++) {
+            w[5 + i] = mi[i];
+            w[9 + i] = lp->ndl ? out[i] : ml[i];
+            w[13 + i] = out[i];
+        }
+    }
     return FXLENS_OK;
 }
 
-/* FXW's block (fxw_words, FXLENS_FXW_WORDS u32): the rows of D d0 .. d0 + d_rows - 1 (the copy row 243 only with 242) */
+/* FXW's block (fxw_words, FXLENS_FXW_WORDS u32): the rows of D d0 .. d0 + d_rows - 1 (the copy row 243 only with 242).
+ * Mode M (mode_m 1, `levels` FXLENS_FXW_LEVELS_M): the level on M's source per cell into M (out0: its plane p00's row
+ * 4 d0), M0 not written, no copy row; the function q 0 the level's W T, the shifts 14 - em (R, B), 15 - em (G) */
+#define FXLENS_FXW_LEVELS_M 4u
 #define FXLENS_FXW_PAR_LOCAL 0x1000u
 #define FXLENS_FXW_BYTES 1416u
 #define FXLENS_FXW_WORDS (FXLENS_FXW_BYTES / 4u)
@@ -835,15 +923,15 @@ static inline void fxlens_put16(u32 *w, u32 at, u32 v)
         w[i >> 1] = (w[i >> 1] & 0xffff0000u) | (v & 0xffffu);
 }
 
-static inline int fxlens_fxw_words(const fxlens_ll *ll, const fxlens_tab *t, u32 d0, u32 d_rows, u32 *w)
+static inline int fxlens_fxw_words_m(const fxlens_ll *ll, const fxlens_tab *t, u32 d0, u32 d_rows, u32 mode_m, u32 *w)
 {
     static const u8 slot_plane[3] = {0, 1, 3};
     const fxlens_layer *lp = &ll->lp;
-    u32 i, v, s, slot, q, c, at, f;
+    u32 i, v, s, slot, q, c, at, f, nl = lp->ndl;
 
-    if (lp->ch[1] != lp->ch[2])
+    if (lp->ch[1] != lp->ch[2] || (mode_m && lp->m_lev == FXLENS_NONE))
         return FXLENS_E_LEVEL;
-    if (d0 > FXBH_D_H - 1u || d_rows < 1u || d0 + d_rows > FXBH_D_H + 1u)
+    if (d0 > FXBH_D_H - 1u || d_rows < 1u || d0 + d_rows > FXBH_D_H + (mode_m ? 0u : 1u))
         return FXLENS_E_ADDR;
     for (i = 0; i < FXLENS_FXW_WORDS; i++)
         w[i] = 0;
@@ -853,18 +941,18 @@ static inline int fxlens_fxw_words(const fxlens_ll *ll, const fxlens_tab *t, u32
     w[3] = d0;
     w[4] = d_rows;
     w[5] = FXBH_D_H - 1u;
-    w[6] = t->nl;
+    w[6] = mode_m ? FXLENS_FXW_LEVELS_M : nl;
     w[7] = FXBH_D_PITCH;
     w[8] = FXBH_D_STRIDE;
     for (i = 0; i < 3; i++)
-        w[9 + i] = i < t->nl ? ll->outs[i] + d0 * FXBH_D_PITCH : 0;
+        w[9 + i] = mode_m ? (i ? 0u : ll->m + 4u * d0 * FXBH_M_PITCH) : i < nl ? ll->outs[i] + d0 * FXBH_D_PITCH : 0;
     w[12] = ll->geo + FXLENS_GEO_X2C;
     for (i = 0; i < 4; i++)
         w[13 + i] = lp->bq[i];
     for (i = 0; i < 3; i++) {
-        f = i < t->nl ? lp->f[i] : FXLENS_FXW_F_MAX;
-        w[17 + i] = 4u - f;
-        w[20 + i] = 5u - f;
+        f = i < nl ? lp->f[lp->dl[i]] : FXLENS_FXW_F_MAX;
+        w[17 + i] = mode_m ? (i ? 4u : 14u - lp->em) : 4u - f;
+        w[20 + i] = mode_m ? (i ? 5u : 15u - lp->em) : 5u - f;
     }
     for (i = 0; i < 4; i++)
         w[23 + i] = lp->capq[i];
@@ -881,11 +969,37 @@ static inline int fxlens_fxw_words(const fxlens_ll *ll, const fxlens_tab *t, u32
             for (q = 0; q < 4; q++) {
                 at = FXLENS_FXW_PWL + FXLENS_FXW_PWL_ROW * s + 6u * (4u * slot + q);
                 for (i = 0; i < 3; i++)
-                    fxlens_put16(w, at + 2u * i, q == 0 ? (u16)t->keep[c][s][i] :
-                                 q <= t->nl ? (u16)t->wt[c][q - 1u][s][i] : 0u);
+                    fxlens_put16(w, at + 2u * i, mode_m ? (q == 0 ? (u16)t->wt[c][lp->m_lev][s][i] : 0u) :
+                                 q == 0 ? (u16)t->keep[c][s][i] : q <= nl ? (u16)t->wt[c][lp->dl[q - 1u]][s][i] : 0u);
             }
         }
     return FXLENS_OK;
+}
+
+static inline int fxlens_fxw_words(const fxlens_ll *ll, const fxlens_tab *t, u32 d0, u32 d_rows, u32 *w)
+{
+    return fxlens_fxw_words_m(ll, t, d0, d_rows, 0, w);
+}
+
+/* `lensl`'s FXW request j (0 .. ll->fxw - 1) into w: the rows of D it covers (first, rows: the result's rows), the mode M
+ * first with a level on M */
+static inline int fxlens_fxw_req(const fxlens_ll *ll, const fxlens_tab *t, u32 j, u32 *w, u32 *first, u32 *rows)
+{
+    u32 d0, n;
+
+    if (ll->lp.m_lev != FXLENS_NONE) {
+        if (j == 0) {
+            *first = 0;
+            *rows = FXBH_D_H;
+            return fxlens_fxw_words_m(ll, t, 0, FXBH_D_H, 1, w);
+        }
+        j--;
+    }
+    d0 = j * FXLENS_FXW_DROWS;
+    n = FXBH_D_H + 1u - d0 < FXLENS_FXW_DROWS ? FXBH_D_H + 1u - d0 : FXLENS_FXW_DROWS;
+    *first = d0;
+    *rows = (d0 + n > FXBH_D_H ? FXBH_D_H : d0 + n) - d0;
+    return fxlens_fxw_words_m(ll, t, d0, n, 0, w);
 }
 
 /* ---- `lensk`: the bands, the blocks of FXH and FXL ---- */

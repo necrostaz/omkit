@@ -22,7 +22,7 @@ typedef struct {
     u32 prog, bytes, crc;
 } fxlens_vreq;
 
-enum { V_FXD, V_FXG, V_FXU, V_FXW, V_FXH, V_FXL };
+enum { V_FXD, V_FXG, V_FXU, V_FXW, V_FXH, V_FXL, V_FXGM, V_FXA };
 
 typedef struct {
     const char *name;
@@ -124,13 +124,13 @@ static void test_cases(void)
             check(ll.zoff[j] == c->z[j][0] && ll.zbytes[j] == c->z[j][1], "zeros", c->name);
         check(ll.fxw + ll.n == c->nll, "lensl's requests", c->name);
         k = 0;
-        for (j = 0, d0 = 0; j < ll.fxw; j++, d0 += FXLENS_FXW_DROWS) {
-            n = FXBH_D_H + 1u - d0 < FXLENS_FXW_DROWS ? FXBH_D_H + 1u - d0 : FXLENS_FXW_DROWS;
-            check(!fxlens_fxw_words(&ll, &t, d0, n, blk), "FXW refused", c->name);
+        for (j = 0; j < ll.fxw; j++) {
+            check(!fxlens_fxw_req(&ll, &t, j, blk, &d0, &n), "FXW refused", c->name);
             one(c, j, V_FXW, blk, FXLENS_FXW_BYTES, &k);
         }
         for (j = 0; j < ll.n; j++)
-            one(c, j, ll.prog[j], ll.w[j], ll.bytes[j], &k);
+            one(c, j, ll.prog[j] == FXLENS_FXGM ? V_FXGM : ll.prog[j] == FXLENS_FXA ? V_FXA : ll.prog[j], ll.w[j],
+                ll.bytes[j], &k);
         if (fxlens_kernel(&t, &c->shot, &lk)) {
             check(0, "lensk refused", c->name);
             continue;
