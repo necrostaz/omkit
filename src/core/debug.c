@@ -12,6 +12,11 @@
  *  - [debug] card_writes = off: neither the log nor the stores are written to the card (they stay in RAM).
  *  - [debug] write = on: files of the OMKit folder written over USB (a temporary file, its CRC-32 read back from the card,
  *    then the rename), the restart, and the test scenario started or stopped (core/shoot.c).
+ *  - After the restart the camera starts with the cable in and, its USB mode set to asking, shows its USB dialog. The
+ *    usual way to tell the next boot why it restarts is a one-shot flag in memory that outlives the reset (a boot reason
+ *    word, U-Boot's bootcount); here it is DF_RESTART in this run's bank header, with the subprocessor clock's second of
+ *    the request. The next start takes it once (dbg_restart_mtp) and core answers the dialog with MTP (handsfree.c), so
+ *    a session needs no hands. Nothing goes to the camera's settings or to the card; an ordinary power-on finds no flag.
  * Everything here is core's cached data of CPU 0: the core task and the PTP task are both tasks of CPU 0; the state they
  * share changes under drv_lock. */
 #include "omk_core.h"
@@ -49,7 +54,7 @@ typedef struct {
     u8 cpu, found;
 } watch_t;
 
-static int on, write_on, card_on = 1, ptp_on, prev_valid;
+static int on, write_on, card_on = 1, ptp_on, prev_valid, mtp_on;
 static int ring_level = OMK_LOG_DEBUG;
 static dring ring;
 static dring_bank *cur;                     /* 0: no ring */
@@ -809,16 +814,60 @@ static void job_restart(u32 now)
     job_end(DBG_E_OK);
 }
 
+/* DF_RESTART in this run's bank, for the next start ([debug] restart_mtp): the request's second first, then the flag.
+ * The header is RAM that outlives the restart; nothing else is written */
+static void restart_flag(int set)
+{
+    u32 sec, frac;
+
+    if (!cur || !mtp_on)
+        return;
+    if (set) {
+        cur->h[DH_CAUSE] = drv_rtc(&sec, &frac) ? 0 : sec;
+        cur->h[DH_FLAGS] |= DF_RESTART;
+    } else {
+        cur->h[DH_FLAGS] &= ~(u32)DF_RESTART;
+        cur->h[DH_CAUSE] = 0;
+    }
+}
+
+int dbg_restart_mtp(u32 *age)
+{
+    dring_bank *b;
+    u32 at, sec, frac;
+
+    *age = DBG_AGE_UNKNOWN;
+    if (!on || !cur || !prev_valid)
+        return 0;
+    b = &ring.bank[ring.prev];
+    if (!(b->h[DH_FLAGS] & DF_RESTART))
+        return 0;
+    at = b->h[DH_CAUSE];
+    b->h[DH_FLAGS] &= ~(u32)DF_RESTART;     /* once, whatever comes of it */
+    if (at && !drv_rtc(&sec, &frac) && sec >= at)
+        *age = sec - at;                    /* the clock counts on through the power-off; one set back gives no age */
+    if (*age != DBG_AGE_UNKNOWN && *age > DBG_RESTART_MTP_S) {
+        log_printf(OMK_LOG_INFO, "debug: the run before asked for a restart over USB %u s ago (more than %u s): its "
+                   "restart did not come, an ordinary start - the USB dialog is the camera's own", *age,
+                   DBG_RESTART_MTP_S);
+        return -1;
+    }
+    return 1;
+}
+
 static void restart_service(u32 now)
 {
     if (restart_state == 1 && (s32)(now - restart_t) >= 0) {
         restart_state = 2;
         restart_t = now;
         mark("restart request", 0);
+        restart_flag(1);
         drv_restart_request();
-        log_printf(OMK_LOG_INFO, "debug: the reboot request posted, waiting for the power-off");
+        log_printf(OMK_LOG_INFO, "debug: the reboot request posted, waiting for the power-off%s",
+                   mtp_on && cur ? "; the next start answers the USB dialog with MTP" : "");
     } else if (restart_state == 2 && now - restart_t >= RESTART_TAKEN_MS) {
         restart_state = 0;                  /* the service runs only while the camera does: no power-off came */
+        restart_flag(0);                    /* a later power-on by hand is an ordinary one */
         log_printf(OMK_LOG_WARN, "debug: the reboot request was not taken in %u ms (the camera not in the PC mode of USB?), "
                    "running on", RESTART_TAKEN_MS);
     }
@@ -923,7 +972,7 @@ static u32 flags(void)
     return (cur ? DBG_F_RING : 0) | (prev_valid ? DBG_F_PREV : 0) | (write_on ? DBG_F_WRITE : 0) |
            (card_on ? 0 : DBG_F_NO_CARD) | (ptp_on ? DBG_F_PTP : 0) | (stage && xfer ? DBG_F_BUFFERS : 0) | DBG_F_SHOOT |
            DBG_F_INFO | (write_on ? DBG_F_RESTART : 0) | (hf_supported() ? DBG_F_HANDS_FREE : 0) |
-           (dsp_ready() ? DBG_F_DSP : 0);
+           (dsp_ready() ? DBG_F_DSP : 0) | (write_on && mtp_on && cur && hf_supported() ? DBG_F_USB_MTP : 0);
 }
 
 /* GET INFO: key=value lines, plain text */
@@ -965,6 +1014,7 @@ static u32 info(void)
     at = info_num(info_str(at, "\nshoot_total="), si.total);
     at = info_num(info_str(at, "\nshoot_step="), si.state == SHOOT_RUNNING ? si.step + 1 : 0);
     at = info_num(info_str(at, "\nshoot_steps="), si.steps);
+    at = info_str(info_str(at, "\nusb_auto="), hf_usb_auto());
     return info_str(at, "\nkind=" OMK_BUILD "\n");   /* the build's kind: this service is a debug build's */
 }
 
@@ -1255,6 +1305,7 @@ void dbg_setup(const char *run)
         return;
     mem_copy(run_name, run, 8);
     write_on = cfg_bool("debug", "write", 0);
+    mtp_on = cfg_bool("debug", "restart_mtp", 1);
     card_on = cfg_bool("debug", "card_writes", 1);
     ring_level = parse_level(cfg_str("debug", "ring_level", "debug"), OMK_LOG_DEBUG);
     if (drv_keep_area(&area, &size) && !dring_open(&ring, area, size, run, 0,
@@ -1335,7 +1386,7 @@ void dbg_start(void)
                                        "mem_probe_lo", "mem_probe_hi", "mem_probe_pages", "dsp_spare", "fx_probe",
                                        "fx_before", "fx_nodes", "fx_idle_ms", "fx_lease", "spare", "fx_raw",
                                        "fx_swap", "fx_hold", "fx_plain", "fx_dump", "fx_lines", "fx_lens",
-                                       "fx_lens_set", "fx_trace"};
+                                       "fx_lens_set", "fx_trace", "restart_mtp"};
     const char *sec, *key, *val;
     u32 i, k, n;
     int rc = -1;

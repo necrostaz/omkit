@@ -64,14 +64,14 @@ DSP_REJECTS = ["accepted", "the setter did not run", "magic", "program", "parame
                "flags it does not know", "the slot's reset did not end"]
 BANKS, BANK, MEM, HIST, XFER, INFO = 1, 2, 3, 4, 5, 6
 PATH, TEXT, DSP_PAR, WDATA = 1, 2, 3, 0x21
-F_RESTART, F_SHOOT, F_INFO, F_HANDS_FREE, F_DSP = 64, 128, 256, 512, 1024
+F_RESTART, F_SHOOT, F_INFO, F_HANDS_FREE, F_DSP, F_USB_MTP = 64, 128, 256, 512, 1024, 2048
 SHOOT_STATES = ["idle", "running", "done", "failed", "stopped"]
 MAGIC = 0x444B4D4F
 RESTART_KEY = 0x21544252
 STAGE, XFER_SIZE = 16384, 65536
 J_DONE, J_FAILED = 3, 4
 FLAGS = {1: "ring", 2: "run-before", 4: "write", 8: "no-card-writes", 16: "usb-ops", 32: "buffers", 64: "restart",
-         128: "shoot", 256: "info", 512: "hands-free", 1024: "dsp"}
+         128: "shoot", 256: "info", 512: "hands-free", 1024: "dsp", 2048: "usb-mtp"}
 RESULTS = ["ok", "bad path", "cannot open", "card i/o", "size differs", "CRC differs", "rename failed", "wrong state",
            "timeout", "card", "restart not available", "a step not understood", "a scenario runs already"]
 RESPONSES = {0x2001: "OK", 0x2002: "GeneralError", 0x2005: "OperationNotSupported", 0x200F: "AccessDenied (no write key)",
@@ -334,6 +334,12 @@ class Camera:
         self.MTP_EXT = GUID("{4D545058-1A2E-4106-A357-771E0819FC56}")
         self.COMMON = GUID("{F0422A9C-5DC8-4440-B5BD-5DF28835658A}")
         mgr = self.cc.CreateObject(api.PortableDeviceManager, interface=api.IPortableDeviceManager)
+        # The manager keeps the device list it made first, for the whole process: without a refresh a camera that came
+        # back after a restart may stay unseen until the cable is plugged in again
+        try:
+            mgr._IPortableDeviceManager__com_RefreshDeviceList()
+        except (AttributeError, OSError):   # not refreshed: the list as the manager has it, as before
+            pass
         get_devices = mgr._IPortableDeviceManager__com_GetDevices
         get_name = mgr._IPortableDeviceManager__com_GetDeviceFriendlyName
         n = ctypes.c_ulong(0)
@@ -351,6 +357,7 @@ class Camera:
         match = [(i, f) for i, f in found if name_part.lower() in f.lower()]
         if len(match) != 1:
             raise LookupError(f"need exactly one device with '{name_part}' in its name, found: {[f for _, f in found]}")
+        # From here on a failure is of a camera that is in the list but does not open (Session.try_connect: "listed")
         self.dev_id, self.name = match[0]
         client = self._values()
         client.SetStringValue(self._key(GUID("{204D9F0C-2292-4080-9F42-40664E70F859}"), 2), "omkdebug")
@@ -593,6 +600,7 @@ def main(argv=None) -> int:
     rs = sub.add_parser("restart")
     rs.add_argument("--wait", type=float, default=180.0)
     rs.add_argument("--ptp", action="store_true", help="the firmware's own operation 0x970A, without core's checks")
+    rs.add_argument("--rescan", default=RESCAN, metavar="CMD", help="as for session")
     se = sub.add_parser("session", description=SESSION_HELP, formatter_class=argparse.RawDescriptionHelpFormatter)
     se.add_argument("--put", action="append", default=[], metavar="FILE[=CARDPATH]",
                     help="a file for the OMKit folder (default place: OMKIT\\NAME, a .OMM in OMKIT\\MODULES); repeatable")
@@ -622,6 +630,9 @@ def main(argv=None) -> int:
     se.add_argument("--usb-on", metavar="CMD", help="the command that powers the port again")
     se.add_argument("--offline", type=float, metavar="S", help="how long the port stays off (default: estimated from "
                     "the scenario)")
+    se.add_argument("--rescan", default=RESCAN, metavar="CMD", help="when the camera does not come back (in the device "
+                    "list but not opening for %d s, or absent for %d s), this command once per wait (default: %s); "
+                    "\"\" for none" % (STUCK_S, ABSENT_S, RESCAN))
     a = ap.parse_args(argv)
     if a.cmd == "session":
         return session(a, Camera)
@@ -700,6 +711,20 @@ def info(cam, p: list[int] | None = None) -> dict:
         d = {"core": f"{p[2] >> 16}.{p[2] & 0xFFFF:02d}", "build": "?", "run": f"power-on {p[4]}"}
     d["flags"], d["power-on"] = p[3], str(p[4])
     return d
+
+
+USB_AUTO = {"mtp-by-core": "core chose MTP in the camera's USB dialog",
+            "camera-own": "the camera chose its USB mode itself (no dialog)",
+            "timeout": "core held MTP, but no USB choice came in 60 s (MTP chosen by hand?)",
+            "scenario": "a scenario without hands held USB as charge only",
+            "too-old": "the restart request was older than 5 minutes: the USB dialog was the camera's own",
+            "no-hook": "core could not hook the USB choice (see its log)",
+            "none": "core did not answer the USB dialog (a core or OMKIT.INI without it: [debug] restart_mtp)"}
+
+
+def usb_auto_text(v: str | None) -> str:
+    """INFO's usb_auto after a restart, for the tool's line (an older core has none)"""
+    return f"; USB: {USB_AUTO.get(v, v)}" if v and v != "waiting" else ""
 
 
 def shoot_status(cam) -> dict:
@@ -854,7 +879,7 @@ def run(cam, a) -> int:
     if a.cmd == "dsp":
         return dsp_probe(cam, p, a)
     if a.cmd == "restart":
-        ses = Session(Camera, print)
+        ses = Session(Camera, print, rescan=a.rescan)
         ses.cam = cam
         done = ses.restart(info(cam, p), a.wait, ptp=a.ptp)
         cam.dev = None                      # closed by the session, or gone with the restart
@@ -1039,7 +1064,9 @@ SESSION_HELP = """A whole test session, step by step, each with its checks and t
   3. --scenario: with --restart it goes to OMKIT\\SHOOT.RUN and runs once at the next start; without, it is started
      now over USB. Either way it waits until the camera shoots: in the MTP mode it does not;
   4. --restart: the camera restarts (over USB where core can, else by hand: the tool says what to do) and comes back
-     with a new run; when a CORE.BIN was put, its build must be the one that runs now;
+     with a new run - a core with the flag usb-mtp answers the camera's USB dialog with MTP itself; the tool asks
+     again once if the request was not taken, reads the device list anew at every try and rescans the devices once
+     (--rescan) if the camera stays away; when a CORE.BIN was put, its build must be the one that runs now;
   5. --wait: the scenario runs once the cable is out (by hand, or --usb-off / --usb-on with a hub that switches its
      ports' power); the tool waits for the camera to come back and for the scenario's end;
   6. --pull-log, --pull-pictures N: the RAM logs, CORE.LOG and the last N pictures into the output folder; --crumbs and
@@ -1049,10 +1076,11 @@ SESSION_HELP = """A whole test session, step by step, each with its checks and t
 With --hands-free, steps 3 to 5 need no hands: the scenario goes to SHOOT.RUN with hands_free = on; the camera restarts,
 keeps the cable as charge only (no data link, so it shoots), runs the scenario, writes its result to OMKIT\\SHOOT.END,
 restarts once more and comes back in the MTP mode. The tool waits up to --restart-timeout + --scenario-timeout for it,
-then tells the result and why. Set the camera's USB mode to MTP for it (no dialog to answer).
+then tells the result and why. Leave the camera's USB mode at asking: core answers the dialog itself.
 
-The camera comes back in the MTP mode by itself only when its USB mode is set to MTP; otherwise choose MTP in its USB
-dialog each time it asks. Exit status: 0 done, 1 a step failed, 2 bad use, 3 no camera.
+The camera comes back in the MTP mode by itself when its USB mode is set to MTP, or when core answers its USB dialog
+(the start after core's RESTART, flag usb-mtp); otherwise choose MTP in its USB dialog each time it asks. Exit status:
+0 done, 1 a step failed, 2 bad use, 3 no camera.
 
   python tools/omkdebug.py session --put build/CORE.BIN --put OMKIT.INI --scenario "look:Kodak Portra 400, stock"
       --restart --wait --pull-log --pull-pictures 2 -o run1
@@ -1065,6 +1093,11 @@ class StepFailed(Exception):
 
 
 RESULT_FILE = "OMKIT\\SHOOT.END"          # core's result of a scenario without hands (docs/config.md, 12.2)
+RESTART_TRIES = 2                           # RESTART sent again once when the camera stays on USB (the request not taken)
+STUCK_S = 20.0                              # s: the camera in the device list but not opening this long - the list is
+                                            # read anew by a rescan of the devices (once a wait)
+ABSENT_S = 40.0                             # s: no camera in the device list this long after it left - the same rescan
+RESCAN = "pnputil /scan-devices"            # Windows' own rescan of the devices (as "Scan for hardware changes")
 HANDS_FREE_ARM_WAIT = 120000                # ms: as charge only the camera shoots within seconds of its start
 MUTE_S = 15.0                               # s: on USB without the debug service this long - core does not run (MTP
                                             # comes up within a second or two after core's operations at a full start)
@@ -1129,13 +1162,17 @@ def scenario_seconds(steps: str, shots: int | None) -> float:
 class Session:
     """The steps of a session against camera objects made by connect() (Camera, or a test's fake)"""
 
-    def __init__(self, connect, say, clock=time.monotonic, sleep=time.sleep, shell=None, session_id=None):
+    def __init__(self, connect, say, clock=time.monotonic, sleep=time.sleep, shell=None, session_id=None,
+                 rescan: str | None = RESCAN):
         self.connect, self.say, self.clock, self.sleep = connect, say, clock, sleep
         self.shell = shell or (lambda cmd: __import__("subprocess").run(cmd, shell=True).returncode)
+        self.rescan = rescan
         self.cam = None
         self.after: dict = {}
         self.session_id = session_id or secrets.token_hex(4).upper()
         self.mute = False
+        self.seen = "none"                  # try_connect: none (not in the device list), listed (there, not opening),
+        self.error = ""                     # mute (open, the debug service silent), ok; error: the last one's text
 
     def drop(self):
         if self.cam is not None:
@@ -1146,56 +1183,97 @@ class Session:
         self.cam = None
 
     def try_connect(self):
-        """A camera with the debug service, or None; self.mute: the camera is on USB but the service does not answer"""
+        """A camera with the debug service, or None; self.mute: the camera is on USB but the service does not answer;
+        self.seen: how far it got (none, listed, mute, ok), self.error: why not further"""
         self.mute = False
         try:
             cam = self.connect()
-        except Exception:                   # no device, another device, or a COM error of one going away
+        except LookupError as e:            # not in the device list (or more than one camera)
+            self.seen, self.error = "none", str(e)
+            return None
+        except Exception as e:              # in the list, but it does not open: a COM error of one coming or going
+            self.seen, self.error = "listed", f"{type(e).__name__}: {e}"
             return None
         try:
             hello(cam)
+            self.seen = "ok"
             return cam
-        except Exception:
+        except Exception as e:
             self.mute = True
+            self.seen, self.error = "mute", str(e)
             try:
                 cam.close()
             except Exception:
                 pass
             return None
 
+    def do_rescan(self, what: str, why: str):
+        """Windows' rescan of the devices (RESCAN): the device list is read anew at every attempt anyway; this asks
+        Windows itself to look at the USB ports again, as a replug would"""
+        if not self.rescan:
+            return
+        rc = self.shell(self.rescan)
+        self.say(f"{what}: {why}: the devices rescanned ({self.rescan}: " +
+                 ("done)" if rc == 0 else f"exit status {rc} - it may need an administrator's console)"))
+
     def wait_camera(self, timeout: float, what: str, hint: str | None = None, other_than: str | None = None) -> dict:
         """Until a camera answers (with other_than: in another run than that one); its INFO. A camera on USB whose debug
         service does not answer for MUTE_S in a row: core does not run - the camera came on from charging by the cable
         without a full start (camera, card163) - and the tool says how to start it"""
         t0, told, mute_since, mute_told = self.clock(), False, None, False
+        state_since, state, rescanned, seen = t0, None, False, set()
+        old_run = 0
         self.drop()
         while self.clock() - t0 < timeout:
             cam = self.try_connect()
             if cam is not None:
                 try:
                     d = info(cam)
-                except Exception:
-                    d = None
+                except Exception as e:
+                    d, self.seen, self.error = None, "listed", f"INFO: {e}"
                 if d is not None and (other_than is None or d["run"] != other_than):
                     self.cam = cam
                     return d
+                if d is not None:
+                    old_run += 1            # the run before still answers: not restarted yet
                 cam.close()
+            seen.add(self.seen)
+            now = self.clock()
+            if self.seen != state:
+                state, state_since = self.seen, now
+            if not rescanned and ((state == "listed" and now - state_since >= STUCK_S) or
+                                  (state == "none" and now - state_since >= ABSENT_S)):
+                rescanned = True
+                self.do_rescan(what, "the camera is in the device list but does not open" if state == "listed" else
+                               f"no camera in the device list for {now - state_since:.0f} s")
             if not self.mute:
                 mute_since = None
             elif mute_since is None:
-                mute_since = self.clock()
-            elif not mute_told and self.clock() - mute_since >= MUTE_S:
+                mute_since = now
+            elif not mute_told and now - mute_since >= MUTE_S:
                 self.say(f"{what}: the camera is on USB but OMKit does not answer - core does not run (the camera came on "
                          "from charging by the cable, without a full start?): switch it off with the lever and on again, "
                          "choose MTP if it asks")
                 mute_told = True
-            if hint and not told and self.clock() - t0 > 10 and mute_since is None:   # no camera at all
+            if hint and not told and now - t0 > 10 and mute_since is None and state == "none":   # no camera at all
                 self.say(hint)
                 told = True
             self.sleep(2.0)
-        raise StepFailed(f"{what}: no camera in {timeout:.0f} s" + (" (one was on USB, but OMKit did not answer: switch "
-                                                                   "it off with the lever and on again)" if mute_told
-                                                                   else ""))
+        raise StepFailed(f"{what}: no camera in {timeout:.0f} s" + self.wait_diagnosis(seen, mute_told, old_run))
+
+    def wait_diagnosis(self, seen: set, mute_told: bool, old_run: int) -> str:
+        """What a wait without a camera saw, for its failure"""
+        if mute_told:
+            return " (one was on USB, but OMKit did not answer: switch it off with the lever and on again)"
+        if "mute" in seen:
+            return f" (one opened, but OMKit did not answer: {self.error})"
+        if "listed" in seen:
+            return (f" (one was in the device list but did not open: {self.error}; plug the cable in again, or switch "
+                    "the camera off with the lever and on)")
+        if old_run:
+            return " (the camera still answered with the run before: it did not restart)"
+        return (" (no camera in the device list at all: it is off, in its USB dialog, in charge only or Storage, or "
+                "Windows did not see it come back - plug the cable in again)")
 
     def wait_gone(self, timeout: float) -> bool:
         """Until the camera no longer answers"""
@@ -1210,31 +1288,43 @@ class Session:
         return False
 
     def restart(self, before: dict, timeout: float, ptp: bool = False) -> bool:
-        """core's RESTART (the firmware's reboot request after core's checks), the firmware's 0x970A, or by hand"""
+        """core's RESTART (the firmware's reboot request after core's checks), the firmware's 0x970A, or by hand. A
+        core with the flag usb-mtp answers the camera's USB dialog with MTP after its RESTART: no hands then"""
         run_before = before["run"]
-        hint = ("restart: no camera yet - if it shows its USB dialog, choose MTP; if it stays off, switch it on with "
-                "the lever")
-        if ptp:
-            code, _ = self.cam.op(OP_FW_REBOOT)
-            ok(code, "0x970A")
-            self.say("restart: the firmware's reboot request (0x970A) accepted; waiting for the camera to come back")
-        elif before["flags"] & F_RESTART:
-            st = job(self.cam, RESTART, RESTART_KEY, timeout=30.0)
-            self.say(f"restart: accepted by core, the request follows in {st[4]} ms; waiting for the camera to come back")
-        else:
-            self.say("restart: this core cannot restart the camera - switch it off with the lever, take the cable and "
-                     "the battery out (with the cable in, the lever only charges: no new start), put them back, switch "
-                     "it on and choose MTP in its USB dialog")
-            hint = None
-        if not self.wait_gone(30.0 if hint else timeout):
-            self.say("restart: the camera stayed on USB - the request was not taken (see the RAM log: tail)")
-            return False
+        auto = not ptp and before["flags"] & F_RESTART and before["flags"] & F_USB_MTP
+        hint = ("restart: no camera yet - core answers the camera's USB dialog with MTP itself, a few seconds after its "
+                "start; if the dialog stays, choose MTP; if the camera stays off, switch it on with the lever" if auto
+                else "restart: no camera yet - if it shows its USB dialog, choose MTP; if it stays off, switch it on "
+                "with the lever")
+        by_hand = not ptp and not before["flags"] & F_RESTART
+        for attempt in range(1, (1 if ptp or by_hand else RESTART_TRIES) + 1):
+            if ptp:
+                code, _ = self.cam.op(OP_FW_REBOOT)
+                ok(code, "0x970A")
+                self.say("restart: the firmware's reboot request (0x970A) accepted; waiting for the camera to come back")
+            elif not by_hand:
+                st = job(self.cam, RESTART, RESTART_KEY, timeout=30.0)
+                self.say(f"restart: accepted by core, the request follows in {st[4]} ms; waiting for the camera to come "
+                         "back" + (" (core answers its USB dialog with MTP)" if auto else "") +
+                         (f" - try {attempt} of {RESTART_TRIES}" if attempt > 1 else ""))
+            else:
+                self.say("restart: this core cannot restart the camera - switch it off with the lever, take the cable "
+                         "and the battery out (with the cable in, the lever only charges: no new start), put them back, "
+                         "switch it on and choose MTP in its USB dialog")
+                hint = None
+            if self.wait_gone(30.0 if hint else timeout):
+                break
+            if attempt >= (1 if ptp or by_hand else RESTART_TRIES):
+                self.say("restart: the camera stayed on USB - the request was not taken (see the RAM log: tail)")
+                return False
+            self.say("restart: the camera stayed on USB - the request was not taken; asking once more")
         try:
             d = self.wait_camera(timeout, "restart", hint, other_than=run_before)
         except StepFailed as e:
             self.say(str(e))
             return False
-        self.say(f"restart: back, run {d['run']} (was {run_before}), core {d['core']} ({d['build']})")
+        self.say(f"restart: back, run {d['run']} (was {run_before}), core {d['core']} ({d['build']})" +
+                 usb_auto_text(d.get("usb_auto")))
         self.after = d
         return True
 
@@ -1471,7 +1561,7 @@ def session(a, connect) -> int:
         except ImportError as e:
             print("no camera:", e, file=sys.stderr)
             return 3
-    return Session(connect, lambda m: print(m, flush=True)).run(a)
+    return Session(connect, lambda m: print(m, flush=True), rescan=getattr(a, "rescan", RESCAN)).run(a)
 
 
 if __name__ == "__main__":

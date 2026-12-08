@@ -12,8 +12,12 @@
  *  - the next start: SHOOT.END asks once (connect=mtp) for the MTP mode, so a camera whose USB mode is "ask" connects
  *    to the computer without a hand; one whose USB mode is MTP does so by itself.
  * Every failure on the way lets the hold go (fail-safe): the next start is an ordinary one. The flag is one-shot -
- * SHOOT.RUN is removed before anything happens - and is not taken from OMKIT.INI. */
+ * SHOOT.RUN is removed before anything happens - and is not taken from OMKIT.INI.
+ * The same hold answers the dialog with MTP at the start after core's RESTART over USB (debug.c, dbg_restart_mtp: a
+ * one-shot flag in the RAM ring's header, no file): a test session goes on without hands. A scenario of SHOOT.RUN or
+ * SHOOT.END's connect=mtp come first; an ordinary power-on finds no flag and the dialog is the camera's own. */
 #include "omk_core.h"
+#include "omk_debug.h"
 #include "omk_handsfree.h"
 #include "omk_log.h"
 #include "omk_power.h"
@@ -40,11 +44,14 @@
 #define SESSION_MAX 16
 
 enum { HF_OFF, HF_HELD, HF_ENDING, HF_RESTART, HF_STAYS, HF_MTP };
+enum { UA_NONE, UA_WAITING, UA_DIALOG, UA_ITSELF, UA_TIMEOUT, UA_SCENARIO, UA_OLD, UA_NO_HOOK };   /* hf.usb_auto */
 enum { R_POST, R_OFF, R_FLASH, R_CARD, R_CUT };
 
 static struct {
     u32 state, t0, since, ok_t, oks, stage, stage_t, posts, offs0, cards0, missed_t, last_hits, shoot_t;
     int started, stuck, restart;
+    int debug;                              /* HF_MTP for the start after core's RESTART over USB (debug.c) */
+    u32 usb_auto, age;                      /* UA_*: the MTP answer after that restart, for INFO; the request's age, s */
     const char *why;                        /* core's own reason to end the scenario */
     char session[SESSION_MAX + 1];
 } hf;
@@ -57,6 +64,14 @@ int hf_supported(void)
 int hf_active(void)
 {
     return hf.state == HF_HELD;
+}
+
+const char *hf_usb_auto(void)
+{
+    static const char *const names[] = {"none", "waiting", "mtp-by-core", "camera-own", "timeout", "scenario", "too-old",
+                                        "no-hook"};
+
+    return hf.usb_auto < sizeof(names) / sizeof(names[0]) ? names[hf.usb_auto] : "?";
 }
 
 static void copy(char *out, const char *in, u32 max)
@@ -89,8 +104,9 @@ static void log_usb(const char *when)
     drv_usb_info u;
 
     drv_usb_probe(&u);
-    log_printf(OMK_LOG_INFO, "hands-free: %s: USB choice %u (%s), start factor %u, TPC state %u, app %x, hook %u times",
-               when, u.choice, choice_name(u.choice), u.factor, u.link, u.app, drv_usb_hold_hits());
+    log_printf(OMK_LOG_INFO, "%s: %s: USB choice %u (%s), start factor %u, TPC state %u, app %x, hook %u times",
+               hf.debug ? "debug" : "hands-free", when, u.choice, choice_name(u.choice), u.factor, u.link, u.app,
+               drv_usb_hold_hits());
 }
 
 /* ---- OMKIT\SHOOT.END: key=value lines, spaces to HF_RESULT_SIZE ---- */
@@ -192,11 +208,38 @@ static int take_connect(void)
 }
 
 /* ---- setup ---- */
+/* The start after core's RESTART over USB: MTP held for the USB dialog, at most MTP_WINDOW_MS */
+static void debug_mtp(void)
+{
+    int rc;
+
+    if ((rc = drv_usb_hold_install())) {
+        hf.usb_auto = UA_NO_HOOK;
+        log_printf(OMK_LOG_ERROR, "debug: the USB hook not installed (code %d): no MTP after the debug restart without a "
+                   "hand", rc);
+        return;
+    }
+    drv_usb_hold(DRV_USB_MTP);
+    hf.state = HF_MTP;
+    hf.debug = 1;
+    hf.usb_auto = UA_WAITING;
+    hf.oks = 0;
+    hf.t0 = hf.ok_t = omk_ms();
+    if (hf.age == DBG_AGE_UNKNOWN)
+        log_printf(OMK_LOG_INFO, "debug: the start after a restart over USB (its age unknown): MTP held for the USB "
+                   "dialog, at most %u s", MTP_WINDOW_MS / 1000);
+    else
+        log_printf(OMK_LOG_INFO, "debug: the start after a restart over USB %u s ago: MTP held for the USB dialog, at "
+                   "most %u s", hf.age, MTP_WINDOW_MS / 1000);
+    log_usb("after the debug restart, at the start");
+}
+
 void hf_setup(int once)
 {
     const char *v = cfg_once_str(SEC, "hands_free");
-    int rc;
+    int rc, after_restart = dbg_restart_mtp(&hf.age);   /* taken once in every start, whatever is done here */
 
+    hf.usb_auto = after_restart < 0 ? UA_OLD : UA_NONE;
     if (cfg_str(SEC, "hands_free", 0) && !v)
         log_printf(OMK_LOG_WARN, "config: [shoot] hands_free is taken only from %s, ignored", "SHOOT.RUN");
     if (!once || !v || !str_ieq(v, "on")) {
@@ -211,8 +254,15 @@ void hf_setup(int once)
             hf.state = HF_MTP;
             hf.t0 = hf.ok_t = omk_ms();
             log_usb("after the scenario, MTP asked for once");
+        } else if (after_restart > 0) {
+            debug_mtp();
         }
         return;
+    }
+    if (after_restart > 0) {
+        hf.usb_auto = UA_SCENARIO;
+        log_printf(OMK_LOG_INFO, "debug: the start after a restart over USB runs a scenario without hands: USB is held "
+                   "as charge only, not MTP");
     }
     copy(hf.session, cfg_once_str(SEC, "session"), SESSION_MAX);
     hf.t0 = hf.ok_t = omk_ms();
@@ -241,8 +291,8 @@ static void answer_dialog(u32 now)
         return;
     hf.ok_t = now;
     hf.oks++;
-    log_printf(OMK_LOG_INFO, "hands-free: the USB dialog: OK pressed (%u of %u), the hook makes it %s", hf.oks, OK_TRIES,
-               choice_name(drv_usb_hold_get()));
+    log_printf(OMK_LOG_INFO, "%s: the USB dialog: OK pressed (%u of %u), the hook makes it %s",
+               hf.debug ? "debug" : "hands-free", hf.oks, OK_TRIES, choice_name(drv_usb_hold_get()));
     drv_ok_key(1);
     drv_sleep(OK_HOLD_MS);
     drv_ok_key(0);
@@ -395,6 +445,39 @@ static void held_service(u32 now)
     }
 }
 
+/* HF_MTP after core's RESTART: the dialog answered (the hook took OK's choice), the camera's own choice (its USB mode
+ * set to MTP or Storage: no dialog), or no choice in the window; the hold is let go in every case */
+static void debug_mtp_service(u32 now)
+{
+    drv_usb_info u;
+    u32 hits = drv_usb_hold_hits();
+
+    drv_usb_probe(&u);
+    if (hits && hf.oks) {
+        hf.usb_auto = UA_DIALOG;
+        log_printf(OMK_LOG_INFO, "debug: the USB dialog: MTP chosen after the debug restart (OK pressed %u of %u, hook %u "
+                   "times, USB choice %u (%s), start factor %u, %u ms after the hold), USB let go", hf.oks, OK_TRIES,
+                   hits, u.choice, choice_name(u.choice), u.factor, now - hf.t0);
+    } else if (hits || (u.app == 0xffffffff && (u.choice == DRV_USB_MTP || u.choice == DRV_USB_STORAGE))) {
+        hf.usb_auto = UA_ITSELF;            /* applied before the hold, or the hook held it at the camera's own choice */
+        log_printf(u.choice == DRV_USB_STORAGE && !hits ? OMK_LOG_WARN : OMK_LOG_INFO, "debug: after the debug restart "
+                   "%s came without core's OK (the camera's USB mode, or a hand; hook %u times, %u ms after the hold), USB "
+                   "let go%s", choice_name(hits ? DRV_USB_MTP : u.choice), hits, now - hf.t0,
+                   u.choice == DRV_USB_STORAGE && !hits ? ": the debug service needs MTP" : "");
+    } else if (now - hf.t0 >= MTP_WINDOW_MS) {
+        hf.usb_auto = UA_TIMEOUT;
+        log_printf(OMK_LOG_WARN, "debug: after the debug restart no USB choice in %u s (OK pressed %u of %u, USB choice %u "
+                   "(%s), start factor %u, app %x): USB let go, the dialog is the camera's own", MTP_WINDOW_MS / 1000,
+                   hf.oks, OK_TRIES, u.choice, choice_name(u.choice), u.factor, u.app);
+    } else {
+        if (power_running())
+            answer_dialog(now);
+        return;
+    }
+    drv_usb_hold(0);
+    hf.state = HF_OFF;
+}
+
 void hf_service(u32 now)
 {
     switch (hf.state) {
@@ -406,6 +489,10 @@ void hf_service(u32 now)
         restart_service(now);
         return;
     case HF_MTP:
+        if (hf.debug) {
+            debug_mtp_service(now);
+            return;
+        }
         if (drv_usb_hold_hits() || now - hf.t0 >= MTP_WINDOW_MS) {
             drv_usb_hold(0);
             log_usb(drv_usb_hold_hits() ? "MTP chosen by the hook, USB let go" : "no USB choice to make, USB let go");
