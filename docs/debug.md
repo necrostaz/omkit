@@ -38,6 +38,9 @@ enabled = on
 | `restart_mtp` | switch | `on` | with `write = on`: after a restart over USB the next start answers the camera's USB dialog with MTP by itself (section 6, "The USB mode after the restart"); `off` - the dialog waits for a hand, as without OMKit |
 | `session_mtp` | switch | `on` | with `write = on`: after a reset in the middle of a session over USB (the run did not end with a power-off, its last job of the computer at most 120 s before) the next start answers the USB dialog with MTP as after a restart (section 6); `off` - the dialog waits for a hand |
 | `dsp_cpu1_inv` | text | `new` | how CPU 1 drops the line of the DSP job's table word when the service puts its setter in or takes it out: `new` - write-back, the bus buffer drained, the line dropped (`0x60844232`); `old` - the drop that also discards the CPU's bus buffer (`0x608442e6`, before the fix), for an A/B of the resets on one core image |
+| `dsp_cycles` | number | `0` | a test of the DSP service: the `core` task puts its setter into the DSP job's table word and takes it out again this many times per start (two changes on CPU 1 each), without USB - the camera may stay in live view; `0` - off. A reset ends the series; the next start says how far the run before got (`dsp: the run before: ...`) and begins again |
+| `dsp_cycle_ms` | number, ms | `100` | 20..10000: the time between two cycles of `dsp_cycles` |
+| `dsp_cycle_start_s` | number, s | `15` | 0..600: the first cycle this long after the start |
 
 The first lines of `CORE.LOG` (or of the RAM log) say what the service found:
 

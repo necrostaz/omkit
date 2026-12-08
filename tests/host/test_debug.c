@@ -1,12 +1,13 @@
 /* Tests of the debug service (core/dring.c, core/debug.c, the driver's memread.h). Run by tests/host/run.sh:
  *   test_debug <empty dir> ring|memread|proto|write|nocard|stuck|usbmtp|usbmtp_off|usbmtp_scenario|
- *   usbmtp_session */
+ *   usbmtp_session|dspcycles */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "omk_core.h"
 #include "omk_debug.h"
 #include "omk_dring.h"
+#include "omk_dsp.h"
 #include "omk_handsfree.h"
 #include "omk_log.h"
 #include "omk_shoot.h"
@@ -773,6 +774,32 @@ static void test_usbmtp_session(void)
     CHECK(host_usb_installs == installs && host_usb_mode == 0);
 }
 
+/* [debug] dsp_cycles: the core task's series of table word changes (the host's driver refuses the install: -2), N and
+ * no more, the count in the log; [debug] dsp_cpu1_inv given to the driver before its init */
+extern int host_dsp_cpu1_old;
+
+static void test_dspcycles(void)
+{
+    static const char ini[] = "[debug]\r\nenabled = on\r\ndsp_cycles = 3\r\ndsp_cycle_ms = 20\r\ndsp_cycle_start_s = 0\r\n";
+    static const char old[] = "[debug]\r\nenabled = on\r\ndsp_cpu1_inv = old\r\n";
+    const char *t;
+
+    memset(host_keep, 0, sizeof(host_keep));
+    power_on(ini);
+    dsp_start();
+    CHECK(host_dsp_cpu1_old == 0);
+    run_usb(1000);
+    t = read_log();
+    CHECK(strstr(t, "debug: dsp cycles: 3, every 20 ms") != 0);
+    CHECK(strstr(t, "debug: dsp cycle 1: install -2, restore 0") != 0);
+    CHECK(strstr(t, "debug: dsp cycles: 3 of 3 done (6 changes of the table word), 3 failed") != 0);
+    CHECK(strstr(t, "debug: dsp cycle 4:") == 0);
+    CHECK(strstr(t, "config: [debug] dsp_cycle") == 0);
+    power_on(old);
+    dsp_start();
+    CHECK(host_dsp_cpu1_old == 1);
+}
+
 /* [debug] restart_mtp = off: the restart asks for nothing (a test of the dialog by hand) */
 static void test_usbmtp_off(void)
 {
@@ -818,6 +845,8 @@ int main(int argc, char **argv)
         test_usbmtp_scenario();
     else if (!strcmp(what, "usbmtp_session"))
         test_usbmtp_session();
+    else if (!strcmp(what, "dspcycles"))
+        test_dspcycles();
     else
         failed = 1;
     if (failed)

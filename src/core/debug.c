@@ -60,6 +60,15 @@ typedef struct {
 } watch_t;
 
 static int on, write_on, card_on = 1, ptp_on, prev_valid, mtp_on, session_on;
+
+/* [debug] dsp_cycles = N: a series of the DSP service's table word changes by the core task, without USB (the camera in
+ * live view, a hand on AF): every dsp_cycle_ms our setter put in and the stub back (drv_dsp_install, drv_dsp_restore:
+ * two changes on CPU 1), N times, from dsp_cycle_start_s after the start. A reset ends it; the next start logs the run
+ * before's last change (dspdrv.c: "dsp: the run before") and begins the series again */
+#define CYCLE_MS_MIN 20
+#define CYCLE_MS_MAX 10000
+#define CYCLE_LOG_EVERY 50
+static u32 cycles, cycles_done, cycle_ms, cycle_at, cycle_fails;
 static int ring_level = OMK_LOG_DEBUG;
 static dring ring;
 static dring_bank *cur;                     /* 0: no ring */
@@ -1351,6 +1360,11 @@ void dbg_setup(const char *run)
     write_on = cfg_bool("debug", "write", 0);
     mtp_on = cfg_bool("debug", "restart_mtp", 1);
     session_on = cfg_bool("debug", "session_mtp", 1);
+    cycles = cfg_ms("dsp_cycles", 0, 1000000);
+    cycle_ms = cfg_ms("dsp_cycle_ms", 100, CYCLE_MS_MAX);
+    if (cycle_ms < CYCLE_MS_MIN)
+        cycle_ms = CYCLE_MS_MIN;
+    cycle_at = omk_ms() + 1000 * cfg_ms("dsp_cycle_start_s", 15, 600);
     card_on = cfg_bool("debug", "card_writes", 1);
     ring_level = parse_level(cfg_str("debug", "ring_level", "debug"), OMK_LOG_DEBUG);
     if (drv_keep_area(&area, &size) && !dring_open(&ring, area, size, run, 0,
@@ -1432,7 +1446,8 @@ void dbg_start(void)
                                        "fx_before", "fx_nodes", "fx_idle_ms", "fx_lease", "spare", "fx_raw",
                                        "fx_swap", "fx_hold", "fx_plain", "fx_dump", "fx_lines", "fx_lens",
                                        "fx_lens_set", "fx_trace", "restart_mtp",
-                                       "session_mtp", "dsp_cpu1_inv"};
+                                       "session_mtp", "dsp_cpu1_inv", "dsp_cycles", "dsp_cycle_ms",
+                                       "dsp_cycle_start_s"};
     const char *sec, *key, *val;
     u32 i, k, n;
     int rc = -1;
@@ -1446,6 +1461,9 @@ void dbg_start(void)
         if (k == sizeof(keys) / sizeof(keys[0]))
             log_printf(OMK_LOG_WARN, "config: [debug] %s unknown", key);
     }
+    if (on && cycles)
+        log_printf(OMK_LOG_WARN, "debug: dsp cycles: %u, every %u ms, from %u ms: our setter in and out of the DSP job's "
+                   "table word (a test key)", cycles, cycle_ms, cycle_at);
     if (!on)
         return;
     window_ms = cfg_ms("window_ms", 1000, 10000);
@@ -1482,6 +1500,26 @@ void dbg_start(void)
     ptp_on = !rc;
     log_printf(ptp_on ? OMK_LOG_INFO : OMK_LOG_WARN, ptp_on ? "debug: USB operations %x..%x ready (MTP mode)" :
                "debug: USB operations not installed (%x, %u of 3)", ptp_on ? DBG_OP_CMD : (u32)rc, ptp_on ? DBG_OP_PUT : n);
+}
+
+/* One step of the series (dsp_cycles): only while the camera runs, no power-off under way, the service started */
+static void cycle_service(u32 now)
+{
+    int a, b;
+
+    if (cycles_done >= cycles || (s32)(now - cycle_at) < 0 || !dsp_ready() || !power_running() || drv_power_pending())
+        return;
+    cycle_at = now + cycle_ms;
+    a = drv_dsp_install();
+    b = a ? 0 : drv_dsp_restore();
+    cycles_done++;
+    if (a || b) {
+        cycle_fails++;
+        log_printf(OMK_LOG_WARN, "debug: dsp cycle %u: install %d, restore %d", cycles_done, a, b);
+    }
+    if (cycles_done % CYCLE_LOG_EVERY == 0 || cycles_done == cycles)
+        log_printf(OMK_LOG_INFO, "debug: dsp cycles: %u of %u done (%u changes of the table word), %u failed",
+                   cycles_done, cycles, 2 * cycles_done, cycle_fails);
 }
 
 void dbg_service(u32 now)
@@ -1531,6 +1569,8 @@ void dbg_service(u32 now)
     if (job.state == DBG_J_QUEUED)
         job_run(now);
     restart_service(now);
+    if (cycles)
+        cycle_service(now);
     /* signed: the job just run took its time after `now` (omk_ms at its end), so wlast may be later than now - unsigned,
      * that dropped the file at once after every WBEGIN and WDATA on the camera (card155) */
     if (wfp && (s32)(now - wlast) >= WRITE_IDLE_MS && job.state != DBG_J_QUEUED) {
@@ -1543,6 +1583,8 @@ u32 dbg_tick(u32 tick)
 {
     if (on && restart_state == 1)
         return RESTART_GRACE_MS / 5;
+    if (on && cycles_done < cycles && cycle_ms < tick)
+        return cycle_ms;
     if (on && (window_until || job.state == DBG_J_QUEUED) && window_every < tick)
         return window_every;
     return tick;
