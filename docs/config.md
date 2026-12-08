@@ -317,7 +317,7 @@ black-and-white tables (no lateral colour). Lines `fx: lens ...` and, per still,
 development) with the phase. `fx_dump` (0..8, `0`) - the first N stills' bands are written to `OMKIT\FX\FXnnnnnn.BIN`:
 `fx_dump_rows` rows (2..64, `8`) of the copy at a quarter, the middle and three quarters of the picture, and the cells'
 rows under them in the small pictures, copied into memory before the lease's return and written to the card later, when
-the camera does not use it (a header of 512 bytes, then the bands); `fx_lines` - rows a request of the engine. Lines
+the camera does not use it (a header of 640 bytes - its second part Halation II's settings and whether M0's right edge was filled - then the bands); `fx_lines` - rows a request of the engine. Lines
 `fx: raw ...`. `fx_trace = on` - a debug line at each step of the phase (`fx: W`, `fx: R`, `fx: F`) and before and
 after each request of the engine, in the log at once: the RAM log outlives a reset, so a still that stops the camera
 shows the step it stopped at.
