@@ -336,7 +336,10 @@ class Camera:
         mgr = self.cc.CreateObject(api.PortableDeviceManager, interface=api.IPortableDeviceManager)
         # The manager keeps the device list it made first, for the whole process: without a refresh a camera that came
         # back after a restart may stay unseen until the cable is plugged in again
-        mgr._IPortableDeviceManager__com_RefreshDeviceList()
+        try:
+            mgr._IPortableDeviceManager__com_RefreshDeviceList()
+        except (AttributeError, OSError):   # not refreshed: the list as the manager has it, as before
+            pass
         get_devices = mgr._IPortableDeviceManager__com_GetDevices
         get_name = mgr._IPortableDeviceManager__com_GetDeviceFriendlyName
         n = ctypes.c_ulong(0)
