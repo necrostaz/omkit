@@ -122,7 +122,8 @@ case). `get` and `ls` also take a long file name as the last part: up to 39 prin
 `put` and `rm` take 8.3 file names only: the camera's file system reads long names but has no way to make, rename or
 remove a file by its long name, and it bends a longer name into an 8.3 one without an error (`KDK5222HC.ISP` would
 become `KDK5222H.CIS`). The tool and the camera refuse such a name (result 14) and nothing is written; a file of a
-long name is put or removed with a card reader. An 8.3 name that is only the short alias of a long one (FAT32 keeps
+long name is put or removed from a computer: with a card reader, or with the camera in its USB mode **Storage**
+(the card is then the computer's; `core` and this service are not at work). An 8.3 name that is only the short alias of a long one (FAT32 keeps
 `KDK522~1.ISP` beside `KDK5222HC.ISP`) is refused as well: changing the alias alone would leave the long name's
 entries behind.
 
