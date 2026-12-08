@@ -52,7 +52,8 @@ enum {                                      /* HELLO's p4 */
     DBG_F_SHOOT = 128,                      /* SHOOT: the test scenario over USB */
     DBG_F_INFO = 256,                       /* GET INFO: the build, the run */
     DBG_F_HANDS_FREE = 512,                 /* SHOOT.RUN's hands_free = on: USB held as charge only, a restart at the end */
-    DBG_F_DSP = 1024                        /* DSP: the image engine's service started */
+    DBG_F_DSP = 1024,                       /* DSP: the image engine's service started */
+    DBG_F_USB_MTP = 2048                    /* after RESTART the next start answers the camera's USB dialog with MTP */
 };
 #define DBG_STAGE 16384                     /* the most a GET of BANK or MEM sends */
 #define DBG_XFER_SIZE 65536                 /* the job buffer: READ, LIST, SNAP, WDATA pieces */
@@ -82,6 +83,13 @@ void dbg_start(void);                       /* after the log and the store: buff
 void dbg_service(u32 now);                  /* core loop, every pass while the camera runs */
 u32 dbg_tick(u32 tick);                     /* the core loop's next wait: shorter while a window or a job is on */
 void dbg_ended(void);                       /* the run reached the end of a power-off */
+/* The start after core's RESTART (handsfree.c, hf_setup, once): 1 - the run before asked for the restart over USB at
+ * most DBG_RESTART_MTP_S ago by the subprocessor clock (or the clock gives no age), so the USB dialog gets MTP; 0 - no
+ * such request; -1 - one too old (its restart did not come: an ordinary start). The request is taken once: cleared
+ * here. *age: its seconds, or DBG_AGE_UNKNOWN */
+#define DBG_RESTART_MTP_S 300
+#define DBG_AGE_UNKNOWN 0xffffffffu
+int dbg_restart_mtp(u32 *age);
 int core_card_ok(void);                     /* 0 - core writes nothing to the card ([debug] card_writes = off) */
 /* A mark, a snapshot of the watched tasks and the window of snapshots after it (core task; nothing while the service is
  * off): for another service's moments worth a look after a reset */
