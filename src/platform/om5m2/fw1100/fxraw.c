@@ -780,30 +780,62 @@ static int st_fxb(fxr_ctx_t *x, const fxlens_lk *k)
 
 /* M0's cells past FXK's read (163 vectors of 32 pixels: the cells 1304 .. 1311 of a row) are zeros: the halo of a
  * light near the frame's right edge took those zeros in (-4 .. -21 % at the edge). Before FXW each plane row's cells
- * there := its last cell read, through the window (a piece of a plane's rows within a bank, DUMP_PIECE at most): 0, or
- * 1 (M0 partly filled) */
+ * there := its last cell read, through the window: the window maps the whole bank, so one map a plane (two where the
+ * plane crosses a bank; a row whose few words cross it, word by word), and a row costs one read and four writes past
+ * the cache (a map a piece of 24 rows was 59 ms on the camera). 0, or 1 (M0 partly filled) */
 #define M0_READ (163u * 32u / FX_CELL)
+#define M0_EDGE_MS 6u                       /* its estimate for `lensl` (4 maps, 3888 rows of 5 words past the cache) */
+static int m0_win(u32 a, u32 len, u32 *w)
+{
+    u32 i;
+
+    for (i = 0; !(*w = win_map(a, len)) && i < 5; i++)
+        drv_sleep(1);
+    return !*w;
+}
+
 static int m0_edge(fxr_ctx_t *x, const fx_plan *p)
 {
-    u32 pitch = fx_plane_row(&x->g), cells = pitch / 2u, rows = x->g.h / FX_CELL, k, y, n, a, len, w, i, j, v;
+    u32 pitch = fx_plane_row(&x->g), cells = pitch / 2u, rows = x->g.h / FX_CELL, span, nw, k, y, n, a, w, i, j, v;
     volatile u32 *q;
 
-    for (k = 0; k < 4u && cells > M0_READ; k++)
+    if (cells <= M0_READ)
+        return 0;
+    nw = (cells - M0_READ) / 2u;            /* the words to fill a row; the read one before them */
+    span = 4u * (nw + 1u);
+    for (k = 0; k < 4u; k++)
         for (y = 0; y < rows; y += n) {
             a = x->base + p->m0 + k * p->plane_bytes + y * pitch + 2u * (M0_READ - 2u);
-            n = DUMP_PIECE / pitch < rows - y ? DUMP_PIECE / pitch : rows - y;
-            while (n > 1u && (a & OP_BANK_MASK) + (n - 1u) * pitch + 2u * (cells - M0_READ + 2u) > OP_BANK)
-                n--;
-            len = (n - 1u) * pitch + 2u * (cells - M0_READ + 2u);
-            for (i = 0; !(w = win_map(a, len)) && i < 5; i++)
-                drv_sleep(1);
-            if (!w)
+            if ((a & OP_BANK_MASK) + span > OP_BANK) {      /* this row's words cross the bank */
+                n = 1;
+                if (m0_win(a, 4, &w))
+                    return 1;
+                v = *(volatile u32 *)w >> 16;
+                drv_fw_win_unmap(w);
+                for (i = 1; i <= nw; i++) {
+                    if (m0_win(a + 4u * i, 4, &w))
+                        return 1;
+                    *(volatile u32 *)w = v | v << 16;
+                    drv_fw_win_unmap(w);
+                }
+                continue;
+            }
+            n = (OP_BANK - (a & OP_BANK_MASK) - span) / pitch + 1u;
+            if (n > rows - y)
+                n = rows - y;
+            if (m0_win(a, (n - 1u) * pitch + span, &w))
                 return 1;
-            for (i = 0; i < n; i++) {
-                q = (volatile u32 *)(w + i * pitch);
+            for (q = (volatile u32 *)w, i = 0; i < n; i++, q += pitch / 4u) {
                 v = q[0] >> 16;
-                for (j = 1; j <= (cells - M0_READ) / 2u; j++)
-                    q[j] = v | v << 16;
+                v |= v << 16;
+                q[1] = v;
+                if (nw == 4u) {
+                    q[2] = v;
+                    q[3] = v;
+                    q[4] = v;
+                } else
+                    for (j = 2; j <= nw; j++)
+                        q[j] = v;
             }
             drv_fw_win_unmap(w);
         }
@@ -1139,7 +1171,7 @@ static void lens_est(volatile fxr_t *f, fx_have *hv)
     if (!f->tab_key)
         return;
     up = fxlens_lensl_us(t, &lv);
-    hv->est[FX_LENSL] = (up + 999u) / 1000u | (lv + 999u) / 1000u << 16;
+    hv->est[FX_LENSL] = ((up + 999u) / 1000u + M0_EDGE_MS) | ((lv + 999u) / 1000u + M0_EDGE_MS) << 16;
     if (f->pg[FXR_P_FXB].prog && fxlens_nocore(t))
         hv->est[FX_LENSK] = FXLENS_FXB_MS;
 }
