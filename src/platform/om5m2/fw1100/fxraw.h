@@ -182,7 +182,8 @@ enum {
     FXR_H_PROW, FXR_H_SEG,
     /* the layers' inputs, so the PC's model computes the same plan (omk_fxbh.h): the job's strengths (Bloom | Halation
      * << 8), the shot (the black's mean in codes, white, white balance R, B), the settings (fxbh_set: its 23
-     * half-words, low first, in FXR_SET_WORDS words each); the frame's black as the descriptor holds it (D+240..246: R |
+     * half-words, low first, in FXR_SET_WORDS words each: Bloom's, then the first Halation's - 0 now, Halation is II
+     * in the second part); the frame's black as the descriptor holds it (D+240..246: R |
      * Gr << 16, Gb | B << 16, quarters of a code) and where the shot's black came from (FXR_BS_* | the check's
      * FXR_BLACK_* << 8: from the frame - the layers took these 4, else 4 x the mean for every plane); 0 in a header
      * without them */
@@ -196,7 +197,7 @@ enum {
     FXR_H_WORDS = 128
 };
 /* The header's second part (version 3; the words FXR_H_WORDS.. of the file, numbered from it): Halation II (omk_fxh2.h) -
- * 1 when Halation is II, its settings (fxh2_set: 27 half-words, low first); 1 when R filled M0's right edge (with or
+ * 1 when Halation is II (always now; 0 in the dumps of the first version), its settings (fxh2_set: 27 half-words, low first); 1 when R filled M0's right edge (with or
  * without the lens; the lens's word has it as bit 25 too); the rest 0 */
 enum { FXR_H_H2, FXR_H_H2SET, FXR_H_EDGE = FXR_H_H2SET + 14, FXR_H2_WORDS = FXR_DUMP_HEAD / 4u - FXR_H_WORDS };
 

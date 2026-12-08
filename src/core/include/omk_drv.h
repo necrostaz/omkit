@@ -565,22 +565,21 @@ typedef struct {
     u32 stages, ready, swap, hold, plain, dump, wait_ms, white, black;
     u32 trace;                              /* [debug] fx_trace: W's, R's and F's steps and requests to the log */
     drv_fxr_prog pg[FXR_PROGS];
-    fxbh_set bloom, halation;               /* the layers' settings (omk_fxbh.h), for the strengths 1..5 */
+    fxbh_set bloom;                         /* Bloom's settings (omk_fxbh.h), for the strengths 1..5 */
     u32 dump_buf, dump_cap, dump_rows;
     /* the lens on the mosaic: its stages (FX_BIT of FX_LENSK, FX_LENSL; 0 - none), the records of mode raw by set - 1
      * (omk_fxlens.h; the arena, kept for good, checked by core: 0 - none) and their CRC-32s (for the dump) */
     u32 lens;
     u32 lens_rec[DRV_LENS_SETS], lens_crc[DRV_LENS_SETS];
-    /* Halation II (omk_fxh2.h): h2 1 - Halation is II (its source from M0 before the lens into its own working memory,
-     * the program FXP; its settings h2set), 0 - the first version (halation above) */
-    u32 h2;
+    /* Halation (II, omk_fxh2.h: its source from M0 before the lens into its own working memory, the program FXP) - its
+     * settings */
     fxh2_set h2set;
 } drv_fxr_cfg;
 u32 drv_fxr_size(void);
 int drv_fxr_setup(const drv_fxr_cfg *c, void *mem, u32 bytes);
 void drv_fxr_service(u32 now, int busy);
 /* Core task: the look's strengths now (the optics rows of the look's chosen entry while the look is active, else 0) and
- * mono 1 when the colour tables in force are black and white (isp_mono: Halation's colour then neutral, fxbh_mono, and
+ * mono 1 when the colour tables in force are black and white (isp_mono: Halation's colour then neutral, fxh2_mono, and
  * the lens without lateral colour or tint); W keeps them for its job (the job's snapshot: a preset changed
  * while the still is processed does not change it). drv_fxr_lens: the lens's set now (lens.c's numbering; 0 - none),
  * W's snapshot the same way */

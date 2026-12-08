@@ -137,7 +137,7 @@ typedef struct {
                                                mono << 17 (the black-and-white tables in force) */
     u32 white, black;                       /* the copy's white (the sensor's: 4095); the RAW's black (a setting: the
                                                frame's own is not found in the descriptor yet) */
-    fxbh_set bloom, halation;
+    fxbh_set bloom;
     u32 snap_h[SNAPS], snap_v[SNAPS], snap_n;   /* W's: the job's handle and the strengths it was made with */
     u32 jobs, logged, lost;
     fxr_own_t own[OWN];
@@ -157,9 +157,10 @@ typedef struct {
     fxlens_ll ll;
     fxlens_lk lk;
     u32 blk[FXLENS_FXL_WORDS];
-    /* Halation II (omk_fxh2.h): on, its settings; R's: its source made (1: the plan's hsrc), the job's settings
-     * (black and white: fxh2_mono) and its plan (here, not on the job task's stack: R's frame is near its limit) */
-    u32 h2, h2ok;
+    /* Halation II (omk_fxh2.h; the only Halation): its settings; R's: its source made (1: the plan's hsrc), the job's
+     * settings (black and white: fxh2_mono) and its plan (here, not on the job task's stack: R's frame is near its
+     * limit) */
+    u32 h2ok;
     fxh2_set h2set, h2job;
     fxh2_plan_t h2plan;
     fxr_rec_t ring[RING];
@@ -761,7 +762,7 @@ static void st_h2src(fxr_ctx_t *x, const fx_plan *p)
 }
 
 /* Halation II's addition (the stage `halation`): FXU from hsrc into M, its target M after the layers before it (M0 if
- * none ended whole) - as Bloom and the first version; no source made - out */
+ * none ended whole) - as Bloom; no source made - out */
 static int st_h2add(fxr_ctx_t *x, const fx_plan *p)
 {
     volatile fxr_t *f = x->f;
@@ -788,35 +789,25 @@ static int st_h2add(fxr_ctx_t *x, const fx_plan *p)
     return 0;
 }
 
-/* A layer (Bloom or Halation: the programs FXD, FXG, FXU, their parameters by omk_fxbh.h from the settings, the job's
- * strength and the frame's white balance): its source from M after the layers before it (M0 if none ended whole), its
- * addition into M. Bloom writes M from M0 (M0 stays whole); Halation writes M in place - a failure in its last request
- * leaves M half with it, so the mix then takes no layer at all (x->m 0: the plain copy, the still without the effects).
- * The black-and-white tables: Halation's colour neutral, of the colour's luminance (omk_fxbh.h fxbh_mono) */
+/* A layer: Bloom (the programs FXD, FXG, FXU, their parameters by omk_fxbh.h from the settings, the job's strength and
+ * the frame's white balance) or Halation (II: st_h2add). Its source from M after the layers before it (M0 if none ended
+ * whole), its addition into M. Bloom writes M from M0 (M0 stays whole); a layer that writes M in place leaves it half
+ * with it after a failure in its last request, so the mix then takes no layer at all (x->m 0: the plain copy, the still
+ * without the effects) */
 static int st_layer(fxr_ctx_t *x, const fx_plan *p, u32 s)
 {
     volatile fxr_t *f = x->f;
     fxbh_reqs *q = (fxbh_reqs *)&f->reqs;
-    const fxbh_set *hs = (const fxbh_set *)&f->halation;
-    fxbh_set hm;
-    u32 i, k, n, m = x->base + p->m, in = x->m ? x->m : x->base + p->m0, st = s == FX_BLOOM ? x->look & 0xff :
-        x->look >> 8 & 0xff;
+    u32 i, k, n, m = x->base + p->m, in = x->m ? x->m : x->base + p->m0;
     volatile u32 *par;
     int rc;
 
     if (x->nolayer)
         return 1;
-    if (s == FX_HALATION && f->h2)
+    if (s == FX_HALATION)
         return st_h2add(x, p);
     /* (the settings: written at setup, read only after it) */
-    if (s == FX_HALATION && x->mono) {
-        for (i = 0; i < sizeof(hm) / 2; i++)
-            ((u16 *)&hm)[i] = ((const u16 *)hs)[i];
-        fxbh_mono(&hm);
-        hs = &hm;
-    }
-    rc = s == FX_BLOOM ? fxbh_bloom((const fxbh_set *)&f->bloom, st, &x->shot, in, m, x->base + p->scratch, q) :
-                         fxbh_halation(hs, st, &x->shot, in, m, x->base + p->scratch, q);
+    rc = fxbh_bloom((const fxbh_set *)&f->bloom, x->look & 0xff, &x->shot, in, m, x->base + p->scratch, q);
     if (rc) {
         x->r->detail = 0xbb000000u | (u32)(rc & 0xffff);
         return 1;
@@ -1179,7 +1170,7 @@ static int op_stage(void *ctx, const fx_plan *p, u32 s, u32 done_bits)
        x->r->st_us[s], x->r->lens, x->r->lrc, x->r->detail);
     if (s == FX_CELLS && !rc && (planned(p, FX_LENSL) || planned(p, FX_BLOOM) || planned(p, FX_HALATION)))
         st_edge(x, p);
-    if (s == FX_CELLS && !rc && x->f->h2 && planned(p, FX_HALATION))
+    if (s == FX_CELLS && !rc && planned(p, FX_HALATION))
         st_h2src(x, p);                     /* Halation II's source: from the cells, before the lens */
     return rc;
 }
@@ -1367,7 +1358,7 @@ u32 drv_fxr_raw(u8 *h)
             hv.heap_free = drv_fx_heap_free();
             hv.route = r->route;
             hv.debug = 1;
-            hv.hsrc = f->h2 ? FXH2_HSRC : 0u;
+            hv.hsrc = FXH2_HSRC;
             fx_plan_make(&q, &hv, &x.g, (fx_plan *)p);
             r->left = p->left;
             for (k = 0; k < FX_STAGES; k++)
@@ -1536,10 +1527,9 @@ static void dump(volatile fxr_t *f, volatile fxr_rec_t *r, volatile fxr_own_t *o
     hd[FXR_H_SHOT + 1] = f->white;
     hd[FXR_H_SHOT + 2] = o->wb & 0xffff;
     hd[FXR_H_SHOT + 3] = o->wb >> 16;
-    for (i = 0; i < sizeof(fxbh_set) / 2; i++) {    /* 23 half-words each, low first (hd is zeroed past them) */
+    for (i = 0; i < sizeof(fxbh_set) / 2; i++)     /* 23 half-words, low first (hd is zeroed past them: the second
+                                                       set, the first Halation's, stays 0) */
         hd[FXR_H_SETS + i / 2] |= (u32)((const volatile u16 *)&f->bloom)[i] << (16 * (i & 1));
-        hd[FXR_H_SETS + FXR_SET_WORDS + i / 2] |= (u32)((const volatile u16 *)&f->halation)[i] << (16 * (i & 1));
-    }
     if (fxr_dump_segs(hd, &g, f->d_rows, o->dwhat & 1, o->dwhat >> 1 & 1, o->dwhat >> 2 & 1) + FXR_DUMP_HEAD > f->d_cap) {
         r->dump = 3;
         return;
@@ -1550,7 +1540,7 @@ static void dump(volatile fxr_t *f, volatile fxr_rec_t *r, volatile fxr_own_t *o
     to += FXR_H_WORDS;
     for (i = 0; i < FXR_H2_WORDS; i++)     /* the header's second part (fxraw.h): Halation II */
         to[i] = 0;
-    to[FXR_H_H2] = f->h2;
+    to[FXR_H_H2] = 1;                       /* Halation is II (the PC's model reads it so) */
     to[FXR_H_EDGE] = o->edge;
     for (i = 0; i < sizeof(fxh2_set) / 2; i++)
         to[FXR_H_H2SET + i / 2] |= (u32)((const volatile u16 *)&f->h2set)[i] << (16 * (i & 1));
@@ -1694,8 +1684,8 @@ static int prog_ok(const drv_fxr_cfg *c)
                                           !c->pg[FXR_P_L2].prog || c->pg[FXR_P_FXW].par_bytes != FXLENS_FXW_BYTES))
         return 0;
     /* Halation II: FXP next to Bloom's programs */
-    if (c->h2 && (c->ready & FX_BIT(FX_HALATION)) && (!c->pg[FXR_P_FXP].prog ||
-                                                       c->pg[FXR_P_FXP].par_bytes != 4u * FXH2_FXP_WORDS))
+    if ((c->ready & FX_BIT(FX_HALATION)) && (!c->pg[FXR_P_FXP].prog ||
+                                              c->pg[FXR_P_FXP].par_bytes != 4u * FXH2_FXP_WORDS))
         return 0;
     /* the mix: the copy's program always (alone, or for the rows outside the area next to FXM) */
     return !(c->ready & FX_BIT(FX_MIX_STAGE)) || c->pg[FXR_P_COPY].prog;
@@ -1728,8 +1718,6 @@ int drv_fxr_setup(const drv_fxr_cfg *c, void *mem, u32 bytes)
     f->white = c->white ? c->white : FXR_MAX;
     f->black = c->black;
     words(&f->bloom, &c->bloom, sizeof(c->bloom));
-    words(&f->halation, &c->halation, sizeof(c->halation));
-    f->h2 = c->h2 ? 1u : 0u;
     words(&f->h2set, &c->h2set, sizeof(c->h2set));
     words(&f->pg, c->pg, sizeof(c->pg));
     f->d_buf = c->dump_buf;

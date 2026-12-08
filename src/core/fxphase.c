@@ -23,17 +23,14 @@
  *           input swapped. The strengths are the look's optics rows (0..5, W's snapshot of the job); a strength 0 -
  *           that layer does not run, both 0 - no phase at all. The stills of the look without grain take the plain
  *           route. Needs [optics] layer = off (the CPU's layer of the release would add them a second time).
- *           Halation's source is the frame's red; on black-and-white tables (isp_mono) its colour is neutral, of the
- *           colour's luminance (omk_fxbh.h fxbh_mono), not the tables' own mix of a red halo.
- *           The layers' settings (omk_fxbh.h; the scale v3 by default): fx_bloom = thr, cap, margin, E, sigma1,
+ *           Bloom's settings (omk_fxbh.h; the scale v3 by default): fx_bloom = thr, cap, margin, E, sigma1,
  *           sigma2, w1, w2 (permille of the range, codes, px of the pyramid's levels 1 and 2, their weights in
- *           permille), fx_bloom_sigma = 5 sigmas of level 0 (px, strengths 1..5), fx_bloom_gain = 5 gains (1/10000);
- *           fx_halation = thr, margin, E, ring, depth, R, G, B (the ring's inner sigma and depth in permille of the
- *           outer, the colour in permille), fx_halation_sigma = 5 outer sigmas, fx_halation_gain = 5 gains (these
- *           with fx_halation_model = v3, the default). Halation II (omk_fxh2.h; fx_halation_model = ii): its
- *           source from the cells before the lens (right after them, into its own 0.56 MB of the lease), the red's
- *           headroom above white kept, a compact light weighed up, a soft ceiling per plane (the program FXP.DSP
- *           next to Bloom's; without it no Halation): fx_halo2 = thr, margin, E, ring, depth, sm, mref, bmax
+ *           permille), fx_bloom_sigma = 5 sigmas of level 0 (px, strengths 1..5), fx_bloom_gain = 5 gains (1/10000).
+ *           Halation is Halation II (omk_fxh2.h; the first version's ring of two gaussians and its keys fx_halation*,
+ *           fx_halation_model are gone): its source the frame's red from the cells before the lens (right after
+ *           them, into its own 0.56 MB of the lease), the red's headroom above white kept, a compact light weighed
+ *           up, a soft ceiling per plane, neutral on black-and-white tables (fxh2_mono; the program FXP.DSP next to
+ *           Bloom's; without it no Halation): fx_halo2 = thr, margin, E, ring, depth, sm, mref, bmax
  *           (permille of the range, codes, the emission 0..15, the inner sigma and the ring's depth in permille, the
  *           weight's sigma in px, its reference in permille of a clipped cell's emission, its most 1..64),
  *           fx_halo2_sigma = 5 outer sigmas, fx_halo2_gain = 5 gains, fx_halo2_ring, fx_halo2_core = the ring's and
@@ -173,9 +170,9 @@ static void lens_keys(drv_fxr_cfg *c)
                ? "every still: fx_lens_set" : "the look's lens item");
 }
 
-/* The layers' defaults: the scale v3 (omk_fxbh.h FXBH_*_V3: even steps of the perceived effect on the PC's model) */
+/* The layers' defaults: Bloom's scale v3 (omk_fxbh.h FXBH_BLOOM_V3: even steps of the perceived effect on the PC's
+ * model), Halation II's (omk_fxh2.h FXH2_DEFAULT) */
 static const fxbh_set bloom_v3 = FXBH_BLOOM_V3;
-static const fxbh_set halation_v3 = FXBH_HALATION_V3;
 static const fxh2_set halation_ii = FXH2_DEFAULT;
 
 /* Up to n numbers of a key, comma separated, into v (the rest kept): the count read, -1 a bad one */
@@ -204,19 +201,15 @@ static int list_u16(const char *key, u16 *v, u32 n)
     return (int)k;
 }
 
-/* Halation II's model and settings (omk_fxh2.h) from their keys over its defaults: fx_halation_model = v3 (the
- * default) | ii; fx_halo2 = thr, margin, E, ring, depth, sm, mref, bmax; fx_halo2_sigma, fx_halo2_gain = 5 each;
- * fx_halo2_ring, fx_halo2_core = the colours R, G, B; fx_halo2_cap = the caps R, G, B */
+/* Halation II's settings (omk_fxh2.h) from their keys over its defaults: fx_halo2 = thr, margin, E, ring, depth, sm,
+ * mref, bmax; fx_halo2_sigma, fx_halo2_gain = 5 each; fx_halo2_ring, fx_halo2_core = the colours R, G, B; fx_halo2_cap =
+ * the caps R, G, B */
 static int h2_keys(drv_fxr_cfg *c)
 {
     fxh2_set *s = &c->h2set;
-    const char *m = cfg_str("debug", "fx_halation_model", "v3");
     u16 v[8];
 
     mem_copy(s, &halation_ii, sizeof(halation_ii));
-    if (!str_ieq(m, "ii") && !str_ieq(m, "v3"))
-        return -1;
-    c->h2 = str_ieq(m, "ii");
     v[0] = s->thr, v[1] = s->margin, v[2] = s->e, v[3] = s->ring, v[4] = s->depth, v[5] = s->sm, v[6] = s->mref;
     v[7] = s->bmax;
     if (list_u16("fx_halo2", v, 8) < 0)
@@ -228,7 +221,7 @@ static int h2_keys(drv_fxr_cfg *c)
             list_u16("fx_halo2_cap", s->cap, 3)) < 0 ? -1 : 0;
 }
 
-/* Halation II's settings to the log (the model, then each key's values; the black-and-white tables') */
+/* Halation II's settings to the log (each key's values; the black-and-white tables') */
 static void h2_log(const drv_fxr_cfg *c)
 {
     const fxh2_set *s = &c->h2set;
@@ -247,29 +240,21 @@ static void h2_log(const drv_fxr_cfg *c)
                m.colr[2], m.colc[0], m.colc[1], m.colc[2], m.cap[0], m.cap[1], m.cap[2]);
 }
 
-/* The layers' settings from their keys over the scale v3 */
+/* The layers' settings from their keys over their defaults */
 static int layer_keys(drv_fxr_cfg *c)
 {
-    fxbh_set *b = &c->bloom, *h = &c->halation;
+    fxbh_set *b = &c->bloom;
     u16 v[8];
     int n;
 
     mem_copy(b, &bloom_v3, sizeof(bloom_v3));
-    mem_copy(h, &halation_v3, sizeof(halation_v3));
     v[0] = b->thr, v[1] = b->cap, v[2] = b->margin, v[3] = b->e, v[4] = b->sigma1, v[5] = b->sigma2, v[6] = b->w1;
     v[7] = b->w2;
     if (list_u16("fx_bloom", v, 8) < 0)
         return -1;
     b->thr = v[0], b->cap = v[1], b->margin = v[2], b->e = v[3], b->sigma1 = v[4], b->sigma2 = v[5], b->w1 = v[6];
     b->w2 = v[7];
-    v[0] = h->thr, v[1] = h->margin, v[2] = h->e, v[3] = h->ring, v[4] = h->depth, v[5] = h->col[0], v[6] = h->col[1];
-    v[7] = h->col[2];
-    if (list_u16("fx_halation", v, 8) < 0)
-        return -1;
-    h->thr = v[0], h->margin = v[1], h->e = v[2], h->ring = v[3], h->depth = v[4], h->col[0] = v[5], h->col[1] = v[6];
-    h->col[2] = v[7];
-    n = list_u16("fx_bloom_sigma", b->sigma, 5) | list_u16("fx_bloom_gain", b->gain, 5) |
-        list_u16("fx_halation_sigma", h->sigma, 5) | list_u16("fx_halation_gain", h->gain, 5);
+    n = list_u16("fx_bloom_sigma", b->sigma, 5) | list_u16("fx_bloom_gain", b->gain, 5);
     if (n < 0 || h2_keys(c))
         return -1;
     if (str_ieq(cfg_str("debug", "fx_black", "auto"), "auto")) {
@@ -311,7 +296,6 @@ void fxphase_setup(void)
 {
     const char *t = cfg_str("debug", "fx_raw", "off");
     drv_fxr_cfg c;
-    fxbh_set hm;
     fx_geom g = {8384, 5240, 3912, 12, 12, 5184, 3888};
     u32 hold = 0, mode, k, lines = (u32)cfg_int("debug", "fx_lines", FXC_LINES), dump = (u32)cfg_int("debug", "fx_dump", 0);
     void *m;
@@ -353,7 +337,7 @@ void fxphase_setup(void)
         c.dump = 0;
     } else if (mode == 5) {
         if (layer_keys(&c)) {
-            log_printf(OMK_LOG_WARN, "fx: fx_bloom, fx_halation or their gains not numbers: off");
+            log_printf(OMK_LOG_WARN, "fx: fx_bloom, fx_halo2 or their lists not numbers: off");
             return;
         }
         c.plain = 1;                        /* the look's stills without grain: the plain route with the phase */
@@ -372,7 +356,7 @@ void fxphase_setup(void)
                 !prog_load(&c.pg[FXR_P_L0 + FXBH_FXG], FXG_FILE, 104, 8, FXG_MAGIC, 1) &&
                 !prog_load(&c.pg[FXR_P_L0 + FXBH_FXU], FXU_FILE, 116, 8, FXU_MAGIC, 1))
                 c.ready |= FX_BIT(FX_BLOOM) | FX_BIT(FX_HALATION);
-            if (c.h2 && (c.ready & FX_BIT(FX_HALATION)) &&
+            if ((c.ready & FX_BIT(FX_HALATION)) &&
                 prog_load(&c.pg[FXR_P_FXP], FXP_FILE, 4u * FXH2_FXP_WORDS, 8, FXP_MAGIC, 1))
                 c.ready &= ~FX_BIT(FX_HALATION);    /* Halation II without its program: no Halation */
         }
@@ -430,20 +414,7 @@ void fxphase_setup(void)
                    c.bloom.sigma[0], c.bloom.sigma[1], c.bloom.sigma[2], c.bloom.sigma[3], c.bloom.sigma[4], c.bloom.w1,
                    c.bloom.w2, c.bloom.sigma1, c.bloom.sigma2, c.bloom.gain[0], c.bloom.gain[1], c.bloom.gain[2],
                    c.bloom.gain[3], c.bloom.gain[4]);
-        if (c.h2) {
-            h2_log(&c);
-        } else {
-            mem_copy(&hm, &c.halation, sizeof(hm));
-            fxbh_mono(&hm);
-            log_printf(OMK_LOG_INFO, "fx: Halation: threshold %u, ceiling %u, margin %u, E %u, sigma %u %u %u %u %u, "
-                       "ring %u depth %u, colour %u/%u/%u; gains %u %u %u %u %u", c.halation.thr, c.halation.cap,
-                       c.halation.margin, c.halation.e, c.halation.sigma[0], c.halation.sigma[1], c.halation.sigma[2],
-                       c.halation.sigma[3], c.halation.sigma[4], c.halation.ring, c.halation.depth, c.halation.col[0],
-                       c.halation.col[1], c.halation.col[2], c.halation.gain[0], c.halation.gain[1], c.halation.gain[2],
-                       c.halation.gain[3], c.halation.gain[4]);
-            log_printf(OMK_LOG_INFO, "fx: Halation's source the frame's red; its colour on black-and-white tables "
-                       "%u/%u/%u", hm.col[0], hm.col[1], hm.col[2]);
-        }
+        h2_log(&c);
         log_printf(OMK_LOG_INFO, "fx: black %u%s, white %u", c.black == DRV_FXR_BLACK_AUTO ? 256u : c.black,
                    c.black == DRV_FXR_BLACK_AUTO ? " (auto: the frame's own per channel, if plausible)" : "", c.white);
         return;

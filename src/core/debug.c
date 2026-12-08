@@ -1435,7 +1435,7 @@ void dbg_start(void)
                                        "fx_before", "fx_nodes", "fx_idle_ms", "fx_lease", "spare", "fx_raw",
                                        "fx_swap", "fx_hold", "fx_plain", "fx_dump", "fx_lines", "fx_lens",
                                        "fx_lens_set", "fx_trace", "restart_mtp",
-                                       "session_mtp", "fx_halation_model", "fx_halo2",
+                                       "session_mtp", "fx_halo2",
                                        "fx_halo2_sigma", "fx_halo2_gain", "fx_halo2_ring", "fx_halo2_core",
                                        "fx_halo2_cap"};
     const char *sec, *key, *val;

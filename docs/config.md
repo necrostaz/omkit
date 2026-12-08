@@ -278,23 +278,21 @@ engine (the program `OMKIT\DSP\FXK.DSP`), no copy; `effects` - Bloom and Halatio
 cells, each layer (`FXD.DSP`, `FXG.DSP`, `FXU.DSP`: a source above a threshold in the frame's white-balanced light,
 blurred on grids of 16 x 16 pixels and coarser, added into the small picture), the mix into the copy (`FXM.DSP`, with
 `FXC.DSP` for the rows outside the picture). Bloom's spread is a sum of gaussians on three levels of a pyramid (its long
-tail), Halation's a ring (a gaussian less a narrower one) around the frame's red light (red lamps and neon give the
-strongest halo); Bloom's strength sets both its amount and its size, Halation's its amount (the ring keeps one size). On
-black-and-white colour tables Halation's colour is neutral, of the colour's luminance. The strengths
+tail), Halation's a ring around the frame's red light (red lamps and neon give the strongest halo; below); Bloom's
+strength sets both its amount and its size, Halation's its amount (the ring keeps one size). On black-and-white colour
+tables Halation's colour is neutral. The strengths
 are the look's optics rows (0..5, those the still was made with); a strength 0 runs no layer, both 0 no phase. It needs
 `[optics] layer = off` (otherwise the phase stays off: the effects would come twice) and takes the stills of the look
 without grain by the plain route. The layers' settings over their defaults: `fx_bloom` = threshold, ceiling (permille
 of the range white - black), knee margin (codes), emission 0..15, sigmas of the pyramid's levels 1 and 2 (pixels),
 their weights (permille) - default `120, 350, 256, 4, 500, 1200, 350, 200`; `fx_bloom_sigma` - the sigma of level 0 for
-strengths 1..5 (pixels, default `90, 100, 110, 122, 135`); `fx_halation` = threshold, knee margin, emission, the ring's
-inner sigma and depth (permille of the outer one and of the outer's weight), colour R, G, B (permille) - default `600,
-256, 8, 500, 700, 1000, 350, 150` (its source's ceiling is the white); `fx_halation_sigma` - the ring's outer sigma for
-strengths 1..5 (default `48, 48, 48, 48, 48`); `fx_bloom_gain`, `fx_halation_gain` - the gains of strengths 1..5 in
-1/10000 (default `1395, 3433, 5230, 7083, 8871` and `82, 183, 286, 411, 562`); `fx_black` (`auto`, the default - the
+strengths 1..5 (pixels, default `90, 100, 110, 122, 135`); `fx_bloom_gain` - the gains of strengths 1..5 in 1/10000
+(default `1395, 3433, 5230, 7083, 8871`); `fx_black` (`auto`, the default - the
 frame's own black level per colour, which the firmware keeps for the still and writes into the RAW file's maker notes,
 `256` when it does not look like one; or a number: that black for all colours), `fx_white` (`4095`); `fx_mark = on` - the debug band too.
-`fx_halation_model = v3 | ii` (default `v3`, the Halation above): `ii` - Halation II, its source the red of the cells
-as the RAW gives them, before the lens (right after the cells, in its own 0.56 MB of the lease, 8 blocks more), its
+Halation (Halation II; the first version, a ring of two gaussians of the red with its keys `fx_halation`,
+`fx_halation_sigma`, `fx_halation_gain` and `fx_halation_model`, is gone - those keys are now unknown): its source the
+red of the cells as the RAW gives them, before the lens (right after the cells, in its own 0.56 MB of the lease, 8 blocks more), its
 headroom above white kept, a compact light weighed up (a lamp of a few pixels gets a visible halo, the edge of a large
 window no more than its own light), a warm core inside the ring and a soft ceiling per colour; it needs
 `OMKIT\DSP\FXP.DSP` next to Bloom's programs (without it no Halation: `NO PROGRAM (FXP.DSP)` in the log). Its settings:
