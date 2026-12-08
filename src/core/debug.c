@@ -17,6 +17,11 @@
  *    word, U-Boot's bootcount); here it is DF_RESTART in this run's bank header, with the subprocessor clock's second of
  *    the request. The next start takes it once (dbg_restart_mtp) and core answers the dialog with MTP (handsfree.c), so
  *    a session needs no hands. Nothing goes to the camera's settings or to the card; an ordinary power-on finds no flag.
+ *  - [debug] session_mtp = on: a reset in the middle of a session (a crash the session hunts) needs no hands either. Every
+ *    job of the computer sets DF_SESSION in this run's bank, with the clock's second in DH_CAUSE (the same word as the
+ *    restart's: the last act of USB). The next start takes it once, only if the run before did not reach the end of a
+ *    power-off (no DF_ENDED) and the job was at most DBG_SESSION_MTP_S ago by a clock that gives an age: then the dialog
+ *    gets MTP as after a restart. A power-off or a start long after the session finds nothing.
  * Everything here is core's cached data of CPU 0: the core task and the PTP task are both tasks of CPU 0; the state they
  * share changes under drv_lock. */
 #include "omk_core.h"
@@ -54,7 +59,7 @@ typedef struct {
     u8 cpu, found;
 } watch_t;
 
-static int on, write_on, card_on = 1, ptp_on, prev_valid, mtp_on;
+static int on, write_on, card_on = 1, ptp_on, prev_valid, mtp_on, session_on;
 static int ring_level = OMK_LOG_DEBUG;
 static dring ring;
 static dring_bank *cur;                     /* 0: no ring */
@@ -827,8 +832,46 @@ static void restart_flag(int set)
         cur->h[DH_FLAGS] |= DF_RESTART;
     } else {
         cur->h[DH_FLAGS] &= ~(u32)DF_RESTART;
-        cur->h[DH_CAUSE] = 0;
+        if (!(cur->h[DH_FLAGS] & DF_SESSION))
+            cur->h[DH_CAUSE] = 0;           /* a session's mark keeps its second */
     }
+}
+
+/* DF_SESSION in this run's bank ([debug] session_mtp), at every job of the computer: its second first, then the flag. Not
+ * with a clock that gives no second (no age could be told at the next start) */
+static void session_mark(void)
+{
+    u32 sec, frac;
+
+    if (!cur || !session_on || drv_rtc(&sec, &frac))
+        return;
+    cur->h[DH_CAUSE] = sec;
+    cur->h[DH_FLAGS] |= DF_SESSION;
+}
+
+/* The run before ended in the middle of a session over USB (DF_SESSION, no DF_ENDED): 2 - its last job at most
+ * DBG_SESSION_MTP_S ago, the dialog gets MTP; 0 - not so. Taken once */
+static int session_mtp(dring_bank *b, u32 *age)
+{
+    u32 fl = b->h[DH_FLAGS], at = b->h[DH_CAUSE], sec, frac;
+
+    if (!(fl & DF_SESSION))
+        return 0;
+    b->h[DH_FLAGS] = fl & ~(u32)DF_SESSION;
+    if (!session_on || (fl & DF_ENDED))
+        return 0;                           /* off, or the run reached the end of a power-off: an ordinary start */
+    if (!at || drv_rtc(&sec, &frac) || sec < at) {
+        log_printf(OMK_LOG_INFO, "debug: the run before ended in a session over USB, the age of its last job unknown: an "
+                   "ordinary start");
+        return 0;
+    }
+    *age = sec - at;
+    if (*age > DBG_SESSION_MTP_S) {
+        log_printf(OMK_LOG_INFO, "debug: the run before ended without a power-off %u s after its last job over USB (more "
+                   "than %u s): an ordinary start", *age, DBG_SESSION_MTP_S);
+        return 0;
+    }
+    return 2;
 }
 
 int dbg_restart_mtp(u32 *age)
@@ -841,9 +884,9 @@ int dbg_restart_mtp(u32 *age)
         return 0;
     b = &ring.bank[ring.prev];
     if (!(b->h[DH_FLAGS] & DF_RESTART))
-        return 0;
+        return session_mtp(b, age);
     at = b->h[DH_CAUSE];
-    b->h[DH_FLAGS] &= ~(u32)DF_RESTART;     /* once, whatever comes of it */
+    b->h[DH_FLAGS] &= ~(u32)(DF_RESTART | DF_SESSION);  /* once, whatever comes of it */
     if (at && !drv_rtc(&sec, &frac) && sec >= at)
         *age = sec - at;                    /* the clock counts on through the power-off; one set back gives no age */
     if (*age != DBG_AGE_UNKNOWN && *age > DBG_RESTART_MTP_S) {
@@ -883,6 +926,7 @@ static void job_run(u32 now)
     if (kind != J_SNAP && kind != J_DSP)
         log_close();                        /* a file job may read or replace the log file: not while it is open */
     job.state = DBG_J_RUNNING;
+    session_mark();
     switch (kind) {
     case J_SNAP:
         job_snap();
@@ -1306,6 +1350,7 @@ void dbg_setup(const char *run)
     mem_copy(run_name, run, 8);
     write_on = cfg_bool("debug", "write", 0);
     mtp_on = cfg_bool("debug", "restart_mtp", 1);
+    session_on = cfg_bool("debug", "session_mtp", 1);
     card_on = cfg_bool("debug", "card_writes", 1);
     ring_level = parse_level(cfg_str("debug", "ring_level", "debug"), OMK_LOG_DEBUG);
     if (drv_keep_area(&area, &size) && !dring_open(&ring, area, size, run, 0,
@@ -1386,7 +1431,8 @@ void dbg_start(void)
                                        "mem_probe_lo", "mem_probe_hi", "mem_probe_pages", "dsp_spare", "fx_probe",
                                        "fx_before", "fx_nodes", "fx_idle_ms", "fx_lease", "spare", "fx_raw",
                                        "fx_swap", "fx_hold", "fx_plain", "fx_dump", "fx_lines", "fx_lens",
-                                       "fx_lens_set", "fx_trace", "restart_mtp"};
+                                       "fx_lens_set", "fx_trace", "restart_mtp",
+                                       "session_mtp", "dsp_cpu1_inv"};
     const char *sec, *key, *val;
     u32 i, k, n;
     int rc = -1;

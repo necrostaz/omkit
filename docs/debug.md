@@ -36,6 +36,8 @@ enabled = on
 | `stuck_ms` | number, ms | `1000` | the camera's application in a state that normally lasts a moment (half-press, a transition) for longer than this: snapshots every 500 ms, at most 20 |
 | `stuck_mem` | text | empty | `ADDR:LEN, ...`: up to 10 ranges of RAM (4-aligned, at most 256 bytes each, as `mem` may read them) whose words go into the log once when the application gets stuck as above - the firmware's state at that moment, kept on the card even if the RAM is lost afterwards (the battery taken out) |
 | `restart_mtp` | switch | `on` | with `write = on`: after a restart over USB the next start answers the camera's USB dialog with MTP by itself (section 6, "The USB mode after the restart"); `off` - the dialog waits for a hand, as without OMKit |
+| `session_mtp` | switch | `on` | with `write = on`: after a reset in the middle of a session over USB (the run did not end with a power-off, its last job of the computer at most 120 s before) the next start answers the USB dialog with MTP as after a restart (section 6); `off` - the dialog waits for a hand |
+| `dsp_cpu1_inv` | text | `new` | how CPU 1 drops the line of the DSP job's table word when the service puts its setter in or takes it out: `new` - write-back, the bus buffer drained, the line dropped (`0x60844232`); `old` - the drop that also discards the CPU's bus buffer (`0x608442e6`, before the fix), for an A/B of the resets on one core image |
 
 The first lines of `CORE.LOG` (or of the RAM log) say what the service found:
 
@@ -199,6 +201,14 @@ An ordinary power-on finds no flag and shows the dialog as without OMKit; so doe
 did not take (the flag is withdrawn with the warning `the reboot request was not taken`) and the start after
 `restart --ptp`, which does not go through `core`. The camera does not take pictures in the MTP mode, which is why the
 cable has to go out for the scenario - or the session goes without hands.
+
+**After a crash in a session.** A reset the session did not ask for (a crash it hunts) restarts the camera with the
+cable in as well. With `[debug] session_mtp = on` (the default) every job of the computer marks this power-on's bank,
+with the second of the job; a start after a run that did not reach the end of a power-off takes the mark once and, if
+the job was at most 120 s before by the subprocessor's clock, answers the dialog with MTP the same way:
+`debug: the start after a reset in a session over USB, its last job N s ago: MTP held for the USB dialog, at most 60 s`.
+A power-off, a later start (`... N s after its last job over USB (more than 120 s): an ordinary start`) or a clock
+without a second gives an ordinary start.
 
 **Waiting for the camera.** After the restart the tool reads Windows' device list anew at every attempt (every 2 s): a
 list kept from the program's start does not show a camera that came back. A camera that stays in the list but does not

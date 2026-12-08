@@ -208,8 +208,9 @@ static int take_connect(void)
 }
 
 /* ---- setup ---- */
-/* The start after core's RESTART over USB: MTP held for the USB dialog, at most MTP_WINDOW_MS */
-static void debug_mtp(void)
+/* The start after core's RESTART over USB (why 1), or after a reset in the middle of a session over USB (why 2,
+ * [debug] session_mtp): MTP held for the USB dialog, at most MTP_WINDOW_MS */
+static void debug_mtp(int why)
 {
     int rc;
 
@@ -225,7 +226,10 @@ static void debug_mtp(void)
     hf.usb_auto = UA_WAITING;
     hf.oks = 0;
     hf.t0 = hf.ok_t = omk_ms();
-    if (hf.age == DBG_AGE_UNKNOWN)
+    if (why == 2)
+        log_printf(OMK_LOG_INFO, "debug: the start after a reset in a session over USB, its last job %u s ago: MTP held "
+                   "for the USB dialog, at most %u s", hf.age, MTP_WINDOW_MS / 1000);
+    else if (hf.age == DBG_AGE_UNKNOWN)
         log_printf(OMK_LOG_INFO, "debug: the start after a restart over USB (its age unknown): MTP held for the USB "
                    "dialog, at most %u s", MTP_WINDOW_MS / 1000);
     else
@@ -255,7 +259,7 @@ void hf_setup(int once)
             hf.t0 = hf.ok_t = omk_ms();
             log_usb("after the scenario, MTP asked for once");
         } else if (after_restart > 0) {
-            debug_mtp();
+            debug_mtp(after_restart);
         }
         return;
     }

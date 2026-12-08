@@ -26,8 +26,10 @@ enum {
     DH_CAUSE, DH_SNAP_MS, DH_CRC, DH_SPARE, DH_WORDS
 };
 /* DH_FLAGS. DF_RESTART: the run asked for a restart over USB (debug.c); DH_CAUSE then holds the subprocessor clock's second
- * of the request (0: not readable). The next start takes it once: it answers the camera's USB dialog with MTP */
-enum { DF_ENDED = 1, DF_NO_CARD = 2, DF_WRITE = 4, DF_RESTART = 8 };
+ * of the request (0: not readable). The next start takes it once: it answers the camera's USB dialog with MTP.
+ * DF_SESSION: a job over USB came, its second in DH_CAUSE (debug.c); taken once by a start after a run that did not end
+ * with a power-off (no DF_ENDED) */
+enum { DF_ENDED = 1, DF_NO_CARD = 2, DF_WRITE = 4, DF_RESTART = 8, DF_SESSION = 16 };
 enum { DR_LOG = 1, DR_SNAP, DR_MARK, DR_MAP, DR_BOOT }; /* record types */
 
 typedef struct {

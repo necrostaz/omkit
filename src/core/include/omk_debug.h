@@ -88,6 +88,9 @@ void dbg_ended(void);                       /* the run reached the end of a powe
  * such request; -1 - one too old (its restart did not come: an ordinary start). The request is taken once: cleared
  * here. *age: its seconds, or DBG_AGE_UNKNOWN */
 #define DBG_RESTART_MTP_S 300
+/* 2 - the run before ended without a power-off in a session over USB ([debug] session_mtp), its last job at most
+ * DBG_SESSION_MTP_S ago: the dialog gets MTP too (a crash the session hunts) */
+#define DBG_SESSION_MTP_S 120
 #define DBG_AGE_UNKNOWN 0xffffffffu
 int dbg_restart_mtp(u32 *age);
 int core_card_ok(void);                     /* 0 - core writes nothing to the card ([debug] card_writes = off) */

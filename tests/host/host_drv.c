@@ -1408,6 +1408,15 @@ int drv_dsp_init(void)
     return host_dsp_init;
 }
 
+#ifdef OMK_DEBUG
+int host_dsp_cpu1_old = -1;                 /* the last [debug] dsp_cpu1_inv given to the driver: 1 old, 0 new */
+
+void drv_dsp_cpu1_old(int old)
+{
+    host_dsp_cpu1_old = old;
+}
+#endif
+
 int drv_dsp_install(void)
 {
     return -2;
