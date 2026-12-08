@@ -19,9 +19,10 @@
  *    a session needs no hands. Nothing goes to the camera's settings or to the card; an ordinary power-on finds no flag.
  *  - [debug] session_mtp = on: a reset in the middle of a session (a crash the session hunts) needs no hands either. Every
  *    job of the computer sets DF_SESSION in this run's bank, with the clock's second in DH_CAUSE (the same word as the
- *    restart's: the last act of USB). The next start takes it once, only if the run before did not reach the end of a
- *    power-off (no DF_ENDED) and the job was at most DBG_SESSION_MTP_S ago by a clock that gives an age: then the dialog
- *    gets MTP as after a restart. A power-off or a start long after the session finds nothing.
+ *    restart's: the last act of USB); a scenario without hands renews it every SESSION_HF_MS. The next start takes it
+ *    once, only if the run before did not reach the end of a power-off (no DF_ENDED) and the job was at most
+ *    DBG_SESSION_MTP_S ago by a clock that gives an age: then the dialog gets MTP as after a restart. A power-off or a
+ *    start long after the session finds nothing.
  * Everything here is core's cached data of CPU 0: the core task and the PTP task are both tasks of CPU 0; the state they
  * share changes under drv_lock. */
 #include "omk_core.h"
@@ -60,25 +61,7 @@ typedef struct {
 } watch_t;
 
 static int on, write_on, card_on = 1, ptp_on, prev_valid, mtp_on, session_on;
-
-/* [debug] dsp_cycles = N: a series of the DSP service's table word changes by the core task, without USB (the camera in
- * live view, a hand on AF): every dsp_cycle_ms our setter put in and the stub back (drv_dsp_install, drv_dsp_restore:
- * two changes on CPU 1), N times, from dsp_cycle_start_s after the start. A reset ends it; the next start logs the run
- * before's last change (dspdrv.c: "dsp: the run before") and begins the series again.
- * dsp_cycle_post = on: between the two changes the safe program is posted through our setter - one request of the
- * engine, as a run's first request makes it right after the change. dsp_cycle_burst: cycles back to back in one step.
- * dsp_cycle_hands_free = on: only while a scenario without hands holds USB as charge only (handsfree.c: the camera
- * shoots, live view on, no computer), so the start after it, back on MTP, runs no cycles. A step is skipped while the
- * camera writes a picture: a post would wait behind the firmware's own requests */
-#define CYCLE_MS_MIN 20
-#define CYCLE_MS_MAX 10000
-#define CYCLE_LOG_EVERY 50
-#define CYCLE_BURST_MAX 50
-#define CYCLE_WAIT_MS 1000                  /* the post's wait for its answer */
-#define CYCLE_REJ_SAFE 3                    /* the setter's reason for program 0 (DSP_REJ_PROG): the safe program ran */
 #define SESSION_HF_MS 10000                 /* a scenario without hands: its session's second renewed this often */
-static u32 cycles, cycles_done, cycle_ms, cycle_at, cycle_fails, cycle_burst, cycle_posts;
-static int cycle_post, cycle_hf;
 static u32 session_hf_at;
 static int ring_level = OMK_LOG_DEBUG;
 static dring ring;
@@ -750,89 +733,6 @@ static void job_shoot(void)
     job_end(rc == -2 ? DBG_E_BUSY : rc ? DBG_E_STEPS : DBG_E_OK);
 }
 
-/* One cycle: our setter put in (a change on CPU 1), with post the safe program posted through it and its answer taken,
- * the stub back (the second change). 0, or the failure's code with its step in *at (DBG_DSP_AT_*): the outcome's step
- * gives 0x100 + the outcome. A request without an answer stays pending: the stub stays too (drv_dsp_restore refuses) */
-static int dsp_cycle(int post, u32 wait_ms, u32 slot, drv_dsp_res *o, u32 *at)
-{
-    drv_dsp_req q;
-    int rc;
-
-    *at = DBG_DSP_AT_INSTALL;
-    rc = drv_dsp_install();
-    if (rc)
-        return rc;
-    if (post) {
-        mem_set(&q, 0, sizeof(q));          /* program 0: the setter refuses it and the firmware runs the safe program */
-        q.slot = slot;
-        q.wait_ms = wait_ms;
-        *at = DBG_DSP_AT_POST;
-        rc = drv_dsp_run(&q, o);
-        if (rc)
-            return rc;
-        *at = DBG_DSP_AT_OUTCOME;
-        if (o->outcome != DRV_DSP_REJECTED || o->rejected != CYCLE_REJ_SAFE)
-            return 0x100 + (int)o->outcome;
-    }
-    *at = DBG_DSP_AT_RESTORE;
-    return drv_dsp_restore();
-}
-
-static const char *cycle_at_text(u32 at)
-{
-    static const char *const names[] = {"-", "install", "post", "outcome", "restore"};
-
-    return at < sizeof(names) / sizeof(names[0]) ? names[at] : "?";
-}
-
-/* DBG_DSP_CYCLE: the cycles back to back in the job, as dsp_cycle_burst; no line per cycle (the RAM ring keeps the
- * series' last lines, the trail in the mailbox the last request) */
-static void job_dsp_cycles(u32 probe, u32 n, int post, u32 slot, u32 wait)
-{
-    drv_dsp_res o;
-    u32 i, at = 0, first_at = 0, answered = 0, slow = 0, t0 = drv_ticks();
-    int rc, first = 0;
-
-    mem_set(&o, 0, sizeof(o));
-    if (!n || n > DBG_DSP_CYCLES_MAX)
-        n = !n ? 1 : DBG_DSP_CYCLES_MAX;
-    log_printf(OMK_LOG_INFO, "dsp: probe %u: %u cycles of the table word%s", probe, n,
-               post ? " with the safe program posted between the changes" : "");
-    for (i = 0; i < n; i++) {
-        rc = dsp_cycle(post, wait, slot, &o, &at);
-        if (post && at >= DBG_DSP_AT_OUTCOME) {
-            answered++;
-            if (o.done_us > slow)
-                slow = o.done_us;
-        }
-        if (rc) {
-            first = rc, first_at = at;
-            i++;
-            break;
-        }
-    }
-    log_printf(first ? OMK_LOG_WARN : OMK_LOG_INFO, "dsp: probe %u: %u cycles done, %u posts answered (the slowest at %u "
-               "us), %u us%s%s%s", probe, i, answered, slow, drv_ticks_since(t0), first ? "; stopped at " : "",
-               first ? cycle_at_text(first_at) : "", first ? " with a code" : "");
-    if (first)
-        log_printf(OMK_LOG_WARN, "dsp: probe %u: cycle %u: %s, code %x (outcome %u, setter %u, request %u)", probe, i,
-                   cycle_at_text(first_at), (u32)first, o.outcome, o.rejected, o.seq);
-    mem_set(xfer, 0, 4 * DBG_DSP_HEAD);
-    st32(xfer, (u32)first);
-    st32(xfer + 4, first_at);
-    st32(xfer + 8, i);
-    st32(xfer + 12, answered);
-    st32(xfer + 16, o.seq);
-    st32(xfer + 20, o.outcome);
-    st32(xfer + 24, o.result);
-    st32(xfer + 28, drv_ticks_since(t0));
-    st32(xfer + 32, slow);
-    job.bytes = 4 * DBG_DSP_HEAD;
-    job.crc = crc32_update(0, xfer, job.bytes);
-    job.extra = (u32)first;
-    job_end(DBG_E_OK);
-}
-
 /* A probe of the image engine (DBG_DSP), in the core task on CPU 0 as the service wants it. One at a time by the job
  * itself; the bench (dsp_bench) refuses a post while a request given up has no answer, and keeps the probe's image,
  * parameters and buffer until the next probe - the buffer for GET MEM. The log line before the post is the probe's
@@ -861,10 +761,6 @@ static void job_dsp(void)
     b.par = dsp_par;
     b.par_len = dsp_par_len;
     dsp_par_len = 0;                        /* this probe's, taken or refused */
-    if (mode == DBG_DSP_CYCLE) {
-        job_dsp_cycles(probe, job.arg[3], (job.arg[2] & DBG_DSP_CYCLE_POST) != 0, b.slot, b.wait_ms);
-        return;
-    }
     if (mode == DBG_DSP_TABLE) {
         log_printf(OMK_LOG_INFO, "dsp: probe %u: the table word on CPU 1 and back", probe);
         rc = drv_dsp_install();
@@ -1242,7 +1138,7 @@ static void h_cmd(const drv_ptp_msg *q, drv_ptp_msg *r)
         kind = J_SHOOT, need_write = 1;
         break;
     case DBG_DSP:                           /* an engine probe changes the firmware's table: writes on, as the restart */
-        if (!dsp_ready() || (q->p[1] & 0xff) > DBG_DSP_CYCLE) {
+        if (!dsp_ready() || (q->p[1] & 0xff) > DBG_DSP_IMAGE) {
             reply(r, 0x201d, 0, 0, 0, 0);
             return;
         }
@@ -1458,17 +1354,6 @@ void dbg_setup(const char *run)
     write_on = cfg_bool("debug", "write", 0);
     mtp_on = cfg_bool("debug", "restart_mtp", 1);
     session_on = cfg_bool("debug", "session_mtp", 1);
-    cycles = cfg_ms("dsp_cycles", 0, 1000000);
-    cycle_ms = cfg_ms("dsp_cycle_ms", 100, CYCLE_MS_MAX);
-    if (cycle_ms < CYCLE_MS_MIN)
-        cycle_ms = CYCLE_MS_MIN;
-    cycle_at = omk_ms() + 1000 * cfg_ms("dsp_cycle_start_s", 15, 600);
-    cycles_done = cycle_fails = cycle_posts = 0;
-    cycle_post = cfg_bool("debug", "dsp_cycle_post", 0);
-    cycle_burst = cfg_ms("dsp_cycle_burst", 1, CYCLE_BURST_MAX);
-    if (!cycle_burst)
-        cycle_burst = 1;
-    cycle_hf = cfg_bool("debug", "dsp_cycle_hands_free", 0);
     card_on = cfg_bool("debug", "card_writes", 1);
     ring_level = parse_level(cfg_str("debug", "ring_level", "debug"), OMK_LOG_DEBUG);
     if (drv_keep_area(&area, &size) && !dring_open(&ring, area, size, run, 0,
@@ -1550,9 +1435,7 @@ void dbg_start(void)
                                        "fx_before", "fx_nodes", "fx_idle_ms", "fx_lease", "spare", "fx_raw",
                                        "fx_swap", "fx_hold", "fx_plain", "fx_dump", "fx_lines", "fx_lens",
                                        "fx_lens_set", "fx_trace", "restart_mtp",
-                                       "session_mtp", "dsp_cpu1_inv", "dsp_cycles", "dsp_cycle_ms",
-                                       "dsp_cycle_start_s", "dsp_cycle_post", "dsp_cycle_burst",
-                                       "dsp_cycle_hands_free", "fx_halation_model", "fx_halo2",
+                                       "session_mtp", "fx_halation_model", "fx_halo2",
                                        "fx_halo2_sigma", "fx_halo2_gain", "fx_halo2_ring", "fx_halo2_core",
                                        "fx_halo2_cap"};
     const char *sec, *key, *val;
@@ -1568,11 +1451,6 @@ void dbg_start(void)
         if (k == sizeof(keys) / sizeof(keys[0]))
             log_printf(OMK_LOG_WARN, "config: [debug] %s unknown", key);
     }
-    if (on && cycles)
-        log_printf(OMK_LOG_WARN, "debug: dsp cycles: %u, every %u ms by %u, from %u ms%s: our setter in and out of the "
-                   "DSP job's table word%s (a test key)", cycles, cycle_ms, cycle_burst, cycle_at,
-                   cycle_hf ? " while a scenario without hands runs" : "",
-                   cycle_post ? ", the safe program posted between" : "");
     if (!on)
         return;
     window_ms = cfg_ms("window_ms", 1000, 10000);
@@ -1609,41 +1487,6 @@ void dbg_start(void)
     ptp_on = !rc;
     log_printf(ptp_on ? OMK_LOG_INFO : OMK_LOG_WARN, ptp_on ? "debug: USB operations %x..%x ready (MTP mode)" :
                "debug: USB operations not installed (%x, %u of 3)", ptp_on ? DBG_OP_CMD : (u32)rc, ptp_on ? DBG_OP_PUT : n);
-}
-
-/* One step of the series (dsp_cycles): only while the camera runs, no power-off under way, the service started; with
- * dsp_cycle_hands_free only while a scenario without hands holds USB. A failure ends the series: a post without an answer
- * keeps our setter, and the next install would only find it in place */
-static void cycle_service(u32 now)
-{
-    drv_dsp_res o;
-    u32 k, at, was = cycles_done;
-    int rc;
-
-    if (cycles_done >= cycles || (s32)(now - cycle_at) < 0 || !dsp_ready() || !power_running() || drv_power_pending() ||
-        (cycle_hf && !hf_active()))
-        return;
-    cycle_at = now + cycle_ms;
-    if (cycle_post && drv_card_busy())
-        return;
-    for (k = 0; k < cycle_burst && cycles_done < cycles; k++) {
-        mem_set(&o, 0, sizeof(o));
-        rc = dsp_cycle(cycle_post, CYCLE_WAIT_MS, 0, &o, &at);
-        cycles_done++;
-        if (cycle_post && at >= DBG_DSP_AT_OUTCOME)
-            cycle_posts++;
-        if (rc) {
-            cycle_fails++;
-            log_printf(OMK_LOG_WARN, "debug: dsp cycle %u: %s, code %x (outcome %u, setter %u, request %u)%s", cycles_done,
-                       cycle_at_text(at), (u32)rc, o.outcome, o.rejected, o.seq, cycle_post ? ": the series ends" : "");
-            if (cycle_post)
-                cycles = cycles_done;
-            break;
-        }
-    }
-    if (cycles_done / CYCLE_LOG_EVERY != was / CYCLE_LOG_EVERY || cycles_done == cycles)
-        log_printf(OMK_LOG_INFO, "debug: dsp cycles: %u of %u done (%u changes of the table word, %u posts answered), %u "
-                   "failed", cycles_done, cycles, 2 * cycles_done, cycle_posts, cycle_fails);
 }
 
 void dbg_service(u32 now)
@@ -1693,8 +1536,6 @@ void dbg_service(u32 now)
     if (job.state == DBG_J_QUEUED)
         job_run(now);
     restart_service(now);
-    if (cycles)
-        cycle_service(now);
     if (session_on && hf_active() && (s32)(now - session_hf_at) >= 0) {
         session_hf_at = now + SESSION_HF_MS;    /* a reset in the scenario: the next start answers the dialog with MTP */
         session_mark();
@@ -1711,8 +1552,6 @@ u32 dbg_tick(u32 tick)
 {
     if (on && restart_state == 1)
         return RESTART_GRACE_MS / 5;
-    if (on && cycles_done < cycles && cycle_ms < tick)
-        return cycle_ms;
     if (on && (window_until || job.state == DBG_J_QUEUED) && window_every < tick)
         return window_every;
     return tick;

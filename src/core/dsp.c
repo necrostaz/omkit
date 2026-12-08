@@ -577,17 +577,6 @@ void dsp_start(void)
         log_printf(OMK_LOG_INFO, "dsp: the service off ([core] dsp_service)");
         return;
     }
-#ifdef OMK_DEBUG
-    {
-        /* [debug] dsp_cpu1_inv = new (0x60844232, the default) or old (0x608442e6): how CPU 1 drops the table word's line,
-         * the A/B of the resets at the first request after the change on one core image */
-        const char *v = cfg_str("debug", "dsp_cpu1_inv", "new");
-
-        if (!str_ieq(v, "new") && !str_ieq(v, "old"))
-            log_printf(OMK_LOG_WARN, "config: [debug] dsp_cpu1_inv '%s' unknown (new, old): new", v);
-        drv_dsp_cpu1_old(str_ieq(v, "old"));
-    }
-#endif
     rc = drv_dsp_init();
     started = !rc;
     if (rc)

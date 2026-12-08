@@ -801,9 +801,6 @@ int drv_dsp_install(void);
 int drv_dsp_restore(void);
 int drv_dsp_run(const drv_dsp_req *q, drv_dsp_res *o);
 int drv_dsp_pending(void);                  /* 1 - a posted request has no answer yet (one given up too): its blocks stay */
-#ifdef OMK_DEBUG
-void drv_dsp_cpu1_old(int old);             /* before drv_dsp_init: 1 - the old drop of the table line on CPU 1 (A/B) */
-#endif
 #ifdef OMK_EMU
 int drv_dsp_emu_set(void);                   /* an emulator build alone: the table word from CPU 0, no check on CPU 1 */
 int drv_dsp_emu_reset(void);                 /* an emulator build alone: the setter's reset on stand-in registers: 0 ok */

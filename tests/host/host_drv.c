@@ -1408,21 +1408,9 @@ int drv_dsp_init(void)
     return host_dsp_init;
 }
 
-#ifdef OMK_DEBUG
-int host_dsp_cpu1_old = -1;                 /* the last [debug] dsp_cpu1_inv given to the driver: 1 old, 0 new */
-
-void drv_dsp_cpu1_old(int old)
-{
-    host_dsp_cpu1_old = old;
-}
-#endif
-
-int host_dsp_install_rc = -2, host_dsp_installs;   /* drv_dsp_install: its answer, its calls */
-
 int drv_dsp_install(void)
 {
-    host_dsp_installs++;
-    return host_dsp_install_rc;
+    return -2;
 }
 
 int drv_dsp_restore(void)
@@ -1433,7 +1421,7 @@ int drv_dsp_restore(void)
 
 /* drv_dsp_run: host_dsp_run_rc (0 - "posted", the outcome host_dsp_outcome); the request copied for the test */
 int host_dsp_run_rc = -2, host_dsp_runs, host_dsp_pending;
-u32 host_dsp_outcome, host_dsp_rejected;
+u32 host_dsp_outcome;
 drv_dsp_req host_dsp_last;
 
 int drv_dsp_run(const drv_dsp_req *q, drv_dsp_res *o)
@@ -1443,7 +1431,6 @@ int drv_dsp_run(const drv_dsp_req *q, drv_dsp_res *o)
     if (host_dsp_run_rc)
         return host_dsp_run_rc;
     o->outcome = host_dsp_outcome;
-    o->rejected = host_dsp_rejected;
     o->seq = (u32)host_dsp_runs;
     return 0;
 }

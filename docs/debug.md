@@ -37,13 +37,6 @@ enabled = on
 | `stuck_mem` | text | empty | `ADDR:LEN, ...`: up to 10 ranges of RAM (4-aligned, at most 256 bytes each, as `mem` may read them) whose words go into the log once when the application gets stuck as above - the firmware's state at that moment, kept on the card even if the RAM is lost afterwards (the battery taken out) |
 | `restart_mtp` | switch | `on` | with `write = on`: after a restart over USB the next start answers the camera's USB dialog with MTP by itself (section 6, "The USB mode after the restart"); `off` - the dialog waits for a hand, as without OMKit |
 | `session_mtp` | switch | `on` | with `write = on`: after a reset in the middle of a session over USB (the run did not end with a power-off, its last job of the computer at most 120 s before) the next start answers the USB dialog with MTP as after a restart (section 6); `off` - the dialog waits for a hand |
-| `dsp_cpu1_inv` | text | `new` | how CPU 1 drops the line of the DSP job's table word when the service puts its setter in or takes it out: `new` - write-back, the bus buffer drained, the line dropped (`0x60844232`); `old` - the drop that also discards the CPU's bus buffer (`0x608442e6`, before the fix), for an A/B of the resets on one core image |
-| `dsp_cycles` | number | `0` | a test of the DSP service: the `core` task puts its setter into the DSP job's table word and takes it out again this many times per start (two changes on CPU 1 each), without USB - the camera may stay in live view; `0` - off. A reset ends the series; the next start says how far the run before got (`dsp: the run before: ...`) and begins again |
-| `dsp_cycle_ms` | number, ms | `100` | 20..10000: the time between two cycles of `dsp_cycles` |
-| `dsp_cycle_start_s` | number, s | `15` | 0..600: the first cycle this long after the start |
-| `dsp_cycle_post` | switch | `off` | `on`: between the two changes of a cycle the safe program is posted through the setter and its answer taken - one request of the image engine right after the change, as a run's first request makes it. A post that fails (no answer within 1 s, another outcome) ends the series. While the camera writes a picture the cycle waits |
-| `dsp_cycle_burst` | number | `1` | 1..50: cycles back to back at each step of `dsp_cycle_ms` |
-| `dsp_cycle_hands_free` | switch | `off` | `on`: cycles only while a scenario without hands holds USB as charge only (section 6): the camera shoots, live view on, no computer; the start after it, back on MTP, runs none |
 
 The first lines of `CORE.LOG` (or of the RAM log) say what the service found:
 
@@ -52,6 +45,7 @@ The first lines of `CORE.LOG` (or of the RAM log) say what the service found:
 | `debug: on, RAM log bank B (power-on N) of 65536 bytes, level L` | the ring is ready |
 | `debug: the run before (RUN, power-on N) did NOT end with a power-off; heartbeat ... ms, ...` | the RAM still holds the run that went down; its last log line follows |
 | `debug: no RAM log of a run before` | the last run ended with a power-off or the battery was out: RAM was cleared |
+| `dsp: the run before: step S (request or change N, ...) ...` | the DSP service's trail of the run before, kept in its mailbox outside the arena when the RAM outlived a reset: its last step (1 - the table word's change asked on CPU 1, 2 - the change seen, 3 - a request about to be posted, 4 - posted, 5 - answered), the last change of the table word and the last request with their times; two lines, before the service clears the mailbox |
 | `debug: USB operations 9e00..9e02 ready (MTP mode)` | the computer can connect |
 
 ## 2. Security
@@ -94,9 +88,6 @@ python tools/omkdebug.py restart               the camera restarts (write = on) 
 python tools/omkdebug.py shoot start "look:1, stock"   the test scenario: it waits until the cable is out
 python tools/omkdebug.py shoot status
 python tools/omkdebug.py dsp safe              the image engine: one request with the safe program (write = on)
-python tools/omkdebug.py dsp cycle --cycles 100 --post
-                                               100 cycles in one job: the setter in, the safe program posted through it,
-                                               the stub back (without --post: the two changes alone)
 python tools/omkdebug.py dsp image HALT.DSP    ... with a program image of this computer (put to OMKIT\DSP first)
 python tools/omkdebug.py dsp image LOAD.DSP --par 0,0x800 --reloc 3 --buf 4096 --seed 41 --expect-pattern
                                                ... with parameters, a data buffer of 4 KB filled with the pattern

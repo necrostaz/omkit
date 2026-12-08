@@ -64,7 +64,6 @@
 
 enum { ST_OFF, ST_READY, ST_SET, ST_BROKEN };
 enum { IB_NONE, IB_OK, IB_OTHER, IB_UNSEEN };
-#define IB_HOW_OLD 0x21444c4fu              /* "OLD!": the debug A/B's old drop (0x608442e6); any other word - 0x60844232 */
 
 typedef struct {
     volatile u32 attempt;                   /* CPU 0: the change asked, written last */
@@ -74,7 +73,6 @@ typedef struct {
     volatile u32 state;                     /* CPU 1: IB_* */
     volatile u32 cpu;                       /* CPU 1: the CPU it ran on */
     volatile u32 done;                      /* CPU 1: the attempt done, written last */
-    volatile u32 how;                       /* CPU 0: IB_HOW_OLD - a debug build's old drop of the line (A/B) */
 } dsp_inst_t;
 
 #define IB ((dsp_inst_t *)IB_AT)
@@ -97,7 +95,7 @@ typedef struct {
     volatile u32 fresh;                     /* 1 from a change of the table word up to the next request's answer */
 } dsp_trail_t;
 
-#define TRAIL_AT (IB_AT + 0x28)
+#define TRAIL_AT (IB_AT + 0x20)
 #define TRAIL ((dsp_trail_t *)TRAIL_AT)
 #define TRAIL_MAGIC 0x4c525444u             /* "DTRL" */
 
@@ -129,9 +127,6 @@ int drv_fw_cpu_call(u32 cpu, void (*fn)(void));
 u32 drv_fw_flash_read(u32 len, u32 flash, u32 dst);
 int drv_ev_iset(int id);
 int drv_dcache_wbinv_fw(u32 addr, u32 len);
-#ifdef OMK_DEBUG
-int drv_dcache_inv_fw(u32 addr, u32 len);
-#endif
 /* drv.c */
 int drv_ev_create(const char *name);
 int drv_ev_wait(int id, u32 ms);
@@ -140,7 +135,6 @@ int drv_ev_clear(int id);
 static u32 state;                           /* CPU 0 only */
 static u32 w1_word;                         /* DSP_W1_ON while core uses W1 (dsp_w1_use), CPU 0 only */
 static u32 attempts;
-static u32 how;                             /* IB_HOW_OLD by drv_dsp_cpu1_old (a debug build's A/B), else 0; CPU 0 only */
 static volatile u32 claimed;                /* a caller inside install, restore or run (dsp_claim, under drv_lock): the
                                                callers are tasks of CPU 0 - core's bench over USB and the optics worker */
 
@@ -254,12 +248,7 @@ void drv_dsp_cpu1(void)
         return;
     }
     *unc = b->want;
-#ifdef OMK_DEBUG
-    if (b->how == IB_HOW_OLD)
-        drv_dcache_inv_fw(TABLE13, 16);     /* [debug] dsp_cpu1_inv = old: the drop before the fix, for the A/B */
-    else
-#endif
-        drv_dcache_wbinv_fw(TABLE13, 16);
+    drv_dcache_wbinv_fw(TABLE13, 16);
     v = *(volatile u32 *)(uptr)TABLE13;
     b->seen = v;
     b->state = v == b->want ? IB_OK : IB_UNSEEN;
@@ -289,7 +278,6 @@ static int word_change(u32 want, u32 expect)
     b->seen = 0;
     b->state = IB_NONE;
     b->cpu = 0xff;
-    b->how = how;
     b->attempt = a;                         /* last */
     log_printf(OMK_LOG_DEBUG, "dsp: table word %08x -> %08x: the call on CPU 1", expect, want);
     trail(TR_CHANGE, a);
@@ -334,8 +322,6 @@ static void last_run(void)
     log_printf(OMK_LOG_INFO, "dsp: the run before: step %u (request or change %u, code %x, first after a change %u) at "
                "%u us; table word change %u done %u state %u seen %08x on CPU %x", t->step, t->seq, t->code, t->fresh,
                t->at, b->attempt, b->done, b->state, b->seen, b->cpu);
-    log_printf(OMK_LOG_INFO, "dsp: the run before: the table line on CPU 1 dropped by %s", b->how == IB_HOW_OLD ?
-               "0x608442e6 (old: with the bus buffer's discard)" : "0x60844232 (write-back and drain)");
     log_printf(OMK_LOG_INFO, "dsp: the run before: request %u posted at %u us, set up %u at %u us (rejected %u), answered "
                "%u at %u us (result %x)", s->posted, s->t_post, s->started, s->t_start, s->rejected, s->done, s->t_done,
                s->result);
@@ -379,11 +365,6 @@ int drv_dsp_init(void)
     }
     state = ST_READY;
     log_printf(OMK_LOG_INFO, "dsp: ready: mailbox %08x, safe program %08x, event %d", MBOX, SAFE, ev);
-#ifdef OMK_DEBUG
-    log_printf(how == IB_HOW_OLD ? OMK_LOG_WARN : OMK_LOG_INFO, "dsp: the table line on CPU 1 is dropped by %s ([debug] "
-               "dsp_cpu1_inv = %s)", how == IB_HOW_OLD ? "0x608442e6, with the bus buffer's discard" :
-               "0x60844232, write-back and drain", how == IB_HOW_OLD ? "old" : "new");
-#endif
     return 0;
 }
 
@@ -584,15 +565,6 @@ void dsp_w1_use(int on)
     if (state != ST_OFF && !drv_cpu())
         MB->w1 = w1_word;
 }
-
-#ifdef OMK_DEBUG
-/* [debug] dsp_cpu1_inv (dsp.c, before drv_dsp_init): 1 - the old drop of the table line on CPU 1 (0x608442e6, which also
- * discards CPU 1's bus buffer), 0 - 0x60844232. The same core image for both sides of an A/B on the camera */
-void drv_dsp_cpu1_old(int old)
-{
-    how = old ? IB_HOW_OLD : 0;
-}
-#endif
 
 /* The mailbox is cleared by drv_dsp_init: before it, or with the service off, nothing was posted */
 int drv_dsp_pending(void)
