@@ -87,6 +87,9 @@
 #define FXA_MAGIC 0x46584101u
 #define FXO_FILE "FXO.DSP"                  /* ... a ring on M: the taps around a circle, in place on a plane of M */
 #define FXO_MAGIC 0x46584f01u
+#define FXB_FILE "FXB.DSP"                  /* ... a record without a kernel: the area's rows black, the RAW outside */
+#define FXB_MAGIC 0x46584201u
+#define FXB_LINES 1944                      /* rows a request: two for the area */
 #define FXLENS_RES 16
 #define DUMP_ROWS 8                         /* rows of the copy a band (fxraw.h: 3 bands): ~260 KB of arena */
 #define DUMP_MAX 8
@@ -99,7 +102,8 @@ static int prog_load(drv_fxr_prog *g, const char *file, u32 par, u32 res, u32 ma
 static void lens_keys(drv_fxr_cfg *c)
 {
     const char *t = cfg_str("debug", "fx_lens", "off"), *v;
-    char type[16];
+    char type[16], path[OMK_PATH_MAX];
+    void *fp;
     u32 n, k, set;
 
     c->lens = str_ieq(t, "on") ? FX_BIT(FX_LENSK) | FX_BIT(FX_LENSL) : str_ieq(t, "kernel") ? FX_BIT(FX_LENSK) :
@@ -129,8 +133,15 @@ static void lens_keys(drv_fxr_cfg *c)
         if ((c->lens & FX_BIT(FX_LENSK)) && !prog_load(&c->pg[FXR_P_FXH], FXH_FILE, FXLENS_FXH_BYTES, FXLENS_RES,
                                                         FXH_MAGIC, 1) &&
             !prog_load(&c->pg[FXR_P_FXL], FXL_FILE, FXLENS_FXL_BYTES, FXLENS_RES, FXL_MAGIC, 1) &&
-            (c->ready & FX_BIT(FX_MIX_STAGE)))
+            (c->ready & FX_BIT(FX_MIX_STAGE))) {
             c->ready |= FX_BIT(FX_LENSK);
+            /* not on the card (no warning: it may be missing): a record without a kernel goes by FXH and FXL (the
+             * same copy, 0.2 s longer) */
+            if (omk_path(path, "DSP", FXB_FILE) == 0 && (fp = drv_fopen(path, "r")) != 0) {
+                drv_fclose(fp);
+                prog_load(&c->pg[FXR_P_FXB], FXB_FILE, FXLENS_FXB_BYTES, FXLENS_RES, FXB_MAGIC, FXB_LINES);
+            }
+        }
     }
     c->stages |= c->lens;
     v = cfg_str("debug", "fx_lens_set", 0);

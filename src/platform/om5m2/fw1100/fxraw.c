@@ -117,8 +117,10 @@ typedef struct {
     u32 black, bsrc;                        /* R: the black the layers take; FXR_BS_* | the check's FXR_BLACK_* << 8 */
     u32 bq[4];                              /* R: the layers' black per plane (R, Gr, Gb, B), quarters of a code */
     u32 lens;                               /* R: the lens's set | black and white << 8 | the kernel's bands << 16 |
-                                               its working memory in M << 24 */
+                                               its working memory in M << 24 | M0's right edge filled << 25 | the
+                                               kernel by FXB (a record without one) << 26 */
     u32 lrc;                                /* R: the lens's refusal: LR_* << 8 | omk_fxlens.h's code (8 bits) */
+    u32 est;                                /* R: the plan's estimate, ms: fast | live << 16 */
     u32 q_us[3];                            /* R: the requests' sums from the post (drv_dsp_res): to the setter, the
                                                setter to the callback (the engine), the callback to the wait's end */
 } fxr_rec_t;
@@ -757,6 +759,57 @@ static int geo_put(fxr_ctx_t *x, u32 bus)
     return 0;
 }
 
+/* The kernel of a record that keeps no light in it (fxlens_nocore): the area's rows by FXB - the planes' black in the
+ * area's columns, the RAW outside them, as FXL writes them with keep 0 - in requests of `lines` rows, the rows above and
+ * below by FXC; no FXH, no working memory */
+static int st_fxb(fxr_ctx_t *x, const fxlens_lk *k)
+{
+    volatile drv_fxr_prog *g = &x->f->pg[FXR_P_FXB];
+    u32 *blk = (u32 *)x->f->blk, i, n, first;
+
+    x->r->lens |= 1u << 26;
+    if (st_edges(x))
+        return 1;
+    for (i = 0; (n = fxr_band(x->g.h, g->lines, i, &first)); i++) {
+        fxlens_fxb_words(k, x->src, x->copy, x->g.pitch, x->g.y + first, n, x->g.x, x->g.w, blk);
+        if (req_put(x, FXR_P_FXB, blk, FXLENS_FXB_BYTES, i) || run_req(x, FXR_P_FXB, n, x->g.y + first))
+            return 1;
+    }
+    return 0;
+}
+
+/* M0's cells past FXK's read (163 vectors of 32 pixels: the cells 1304 .. 1311 of a row) are zeros: the halo of a
+ * light near the frame's right edge took those zeros in (-4 .. -21 % at the edge). Before FXW each plane row's cells
+ * there := its last cell read, through the window (a piece of a plane's rows within a bank, DUMP_PIECE at most): 0, or
+ * 1 (M0 partly filled) */
+#define M0_READ (163u * 32u / FX_CELL)
+static int m0_edge(fxr_ctx_t *x, const fx_plan *p)
+{
+    u32 pitch = fx_plane_row(&x->g), cells = pitch / 2u, rows = x->g.h / FX_CELL, k, y, n, a, len, w, i, j, v;
+    volatile u32 *q;
+
+    for (k = 0; k < 4u && cells > M0_READ; k++)
+        for (y = 0; y < rows; y += n) {
+            a = x->base + p->m0 + k * p->plane_bytes + y * pitch + 2u * (M0_READ - 2u);
+            n = DUMP_PIECE / pitch < rows - y ? DUMP_PIECE / pitch : rows - y;
+            while (n > 1u && (a & OP_BANK_MASK) + (n - 1u) * pitch + 2u * (cells - M0_READ + 2u) > OP_BANK)
+                n--;
+            len = (n - 1u) * pitch + 2u * (cells - M0_READ + 2u);
+            for (i = 0; !(w = win_map(a, len)) && i < 5; i++)
+                drv_sleep(1);
+            if (!w)
+                return 1;
+            for (i = 0; i < n; i++) {
+                q = (volatile u32 *)(w + i * pitch);
+                v = q[0] >> 16;
+                for (j = 1; j <= (cells - M0_READ) / 2u; j++)
+                    q[j] = v | v << 16;
+            }
+            drv_fw_win_unmap(w);
+        }
+    return 0;
+}
+
 /* The lens's kernel (FXH, FXL by bands; the edges by FXC) into the copy. The bands' working memory and the block of the
  * heights lie in the longest run within one bank of the bus (the window's rule, and the engine's streams kept in one
  * bank) of the scratch, or of M when the plan has a layer: no stage before this one writes M (the cells write M0
@@ -780,6 +833,8 @@ static int st_lensk(fxr_ctx_t *x, const fx_plan *p)
         r->lrc = LR_PLAN << 8 | (u32)(rc & 0xff);
         return 1;
     }
+    if (f->pg[FXR_P_FXB].prog && fxlens_nocore(t))
+        return st_fxb(x, k);
     room = fxlens_room(a, p->scratch_bytes, OP_BANK, &off);
     nb = room > FXLENS_GEO_BYTES ? fxlens_bands_for(room - FXLENS_GEO_BYTES) : 0;
     if (planned(p, FX_LENSL) || planned(p, FX_BLOOM) || planned(p, FX_HALATION)) {
@@ -885,6 +940,13 @@ static int st_lensl(fxr_ctx_t *x, const fx_plan *p)
             r->lrc = LR_WIN << 8;
             return 1;
         }
+    k = drv_ticks();
+    if (m0_edge(x, p)) {
+        r->lrc = LR_WIN << 8;
+        goto bad;
+    }
+    r->lens |= 1u << 25;
+    tr(f, "fx: R lensl: M0's right edge filled, %u us", drv_ticks_since(k));
     for (i = 0; i < ll->fxw; i++) {           /* (the mode M first: it reads M0 before FXW writes Mk there) */
         rc = fxlens_fxw_req(ll, t, i, blk, &d0, &n);
         tr(f, "fx: R lensl: FXW %u: %d, rows of D %u from %u", i, rc, n, d0);
@@ -1067,6 +1129,21 @@ static u32 lens_prep(volatile fxr_t *f, volatile fxr_rec_t *r, u32 set, u32 mono
     return 0;
 }
 
+/* The lens's stages' estimates by the record's plan (its tables made): `lensl` by its requests (fxlens_lensl_us),
+ * `lensk` by FXB's when the record keeps no light in its kernel */
+static void lens_est(volatile fxr_t *f, fx_have *hv)
+{
+    const fxlens_tab *t = (const fxlens_tab *)&f->tab;
+    u32 up, lv;
+
+    if (!f->tab_key)
+        return;
+    up = fxlens_lensl_us(t, &lv);
+    hv->est[FX_LENSL] = (up + 999u) / 1000u | (lv + 999u) / 1000u << 16;
+    if (f->pg[FXR_P_FXB].prog && fxlens_nocore(t))
+        hv->est[FX_LENSK] = FXLENS_FXB_MS;
+}
+
 /* R (thunks.s: drv_tramp_fxr_raw; the job's task) */
 u32 drv_fxr_raw(u8 *h)
 {
@@ -1135,6 +1212,9 @@ u32 drv_fxr_raw(u8 *h)
                 r->why = W_OFF;             /* nothing to do: no lease, the still as without the phase */
                 goto out;
             }
+            mem_set(&hv, 0, sizeof(hv));
+            if (q.stages & f->lens & ~k)
+                lens_est(f, &hv);
             hv.ready = f->ready;
             hv.heap_free = drv_fx_heap_free();
             hv.route = r->route;
@@ -1149,6 +1229,7 @@ u32 drv_fxr_raw(u8 *h)
             }
             for (k = 0; k < p->n; k++)
                 r->planned |= FX_BIT(p->st[k]);
+            r->est = p->fast_ms | p->live_ms << 16;
             tr(f, "fx: R job %u: planned %x, %u bytes (scratch %u at %u, M0 %u, M %u, copy %u at %u)", r->job, r->planned,
                p->bytes, p->scratch_bytes, p->scratch, p->m0, p->m, p->copy_bytes, p->copy);
         }
@@ -1594,7 +1675,8 @@ static void report(volatile fxr_rec_t *r)
                        r->total_us);
             stage_list(c, sizeof(c), r->failed | r->skipped);
             stage_times(b, sizeof(b), r);
-            log_printf(OMK_LOG_INFO, "fx: raw R job %u stages (us): %s in %u requests; failed %s", j, b, r->reqs, c);
+            log_printf(OMK_LOG_INFO, "fx: raw R job %u stages (us): %s in %u requests, plan %u/%u ms; failed %s", j, b,
+                       r->reqs, r->est & 0xffff, r->est >> 16, c);
             if (r->reqs)
                 log_printf(OMK_LOG_INFO, "fx: raw R job %u requests (us, sums): to the setter %u, the engine %u, to the "
                            "wake %u", j, r->q_us[0], r->q_us[1], r->q_us[2]);
@@ -1613,9 +1695,10 @@ static void report(volatile fxr_rec_t *r)
                        r->cross & 1 ? " scratch" : "", r->cross & 2 ? " M0" : "", r->cross & 4 ? " M" : "",
                        r->cross & 8 ? " copy" : "", r->cross & 16 ? " lensk" : "", r->cross & 32 ? " lensl" : "");
         if (r->lens || (r->lrc && r->lrc >> 8 != LR_SET))
-            log_printf(r->lrc ? OMK_LOG_WARN : OMK_LOG_INFO, "fx: raw R job %u lens: set %u%s, kernel %u bands%s%s%s%s%s",
+            log_printf(r->lrc ? OMK_LOG_WARN : OMK_LOG_INFO, "fx: raw R job %u lens: set %u%s, kernel %u bands%s%s%s%s%s%s%s",
                        j, r->lens & 0xff, r->lens >> 8 & 1 ? " (black and white)" : "", r->lens >> 16 & 0xff,
-                       r->lens >> 24 & 1 ? " in M" : "",
+                       r->lens >> 24 & 1 ? " in M" : "", r->lens >> 26 & 1 ? " (FXB: no kernel)" : "",
+                       r->lens >> 25 & 1 ? ", M0's edge filled" : "",
                        r->lrc ? "; " : "", r->lrc ? lr_text[r->lrc >> 8 < LR_COUNT ? r->lrc >> 8 : 0] : "",
                        r->lrc & 0xff ? ": " : "", r->lrc & 0xff ? fxlens_why((int)(r->lrc & 0xff) - 256) : "");
         if (r->detail >> 24 == 0xbb)

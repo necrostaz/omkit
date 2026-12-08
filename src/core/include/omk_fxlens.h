@@ -1351,4 +1351,117 @@ static inline int fxlens_fxl_words(const fxlens_lk *k, const fxlens_tab *t, u32 
     return FXLENS_OK;
 }
 
+/* ---- A record without a kernel (FXB), the time of `lensl` by its plan ---- */
+
+/* 1 - the record keeps no light in its kernel (keep 0 at every height and channel): FXL then writes the planes' black
+ * in the area's points and the RAW outside them, whatever FXH laid - FXB writes the same without FXH and FXL */
+static inline u32 fxlens_nocore(const fxlens_tab *t)
+{
+    u32 c, s, i;
+
+    for (c = 0; c < 3; c++)
+        for (s = 0; s < FXLENS_SEGS; s++)
+            for (i = 0; i < 3; i++)
+                if (t->keep[c][s][i])
+                    return 0;
+    return 1;
+}
+
+#define FXLENS_FXB_BYTES 128u               /* src, dst, step, rows - 1, parity, j0, j1, vectors, groups [2][4], masks
+                                               [2][8] */
+#define FXLENS_FXB_WORDS (FXLENS_FXB_BYTES / 4u)
+#define FXLENS_FXB_MS (31u | 59u << 16)     /* `lensk` by FXB and FXC (the PC's model, ms: fast | live << 16) */
+
+/* The byte of pixel x (even) in a row: 10 pixels of 12 bits to 16 bytes */
+static inline u32 fxlens_px_byte(u32 x)
+{
+    return 16u * (x / 10u) + 3u * (x % 10u) / 2u;
+}
+
+/* FXB's block: rows n from row y (src, dst the RAW's and the copy's row 0); in the area's columns x0 .. x0 + w - 1 the
+ * planes' black as FXL makes it with keep 0 (rnd_even(b8 / 8), at most white), the rest of the row the RAW. A row's
+ * 32-byte vectors j0 .. j1 hold the area: between them the black group twice, at them the mask (0xff - the RAW's byte) */
+static inline void fxlens_fxb_words(const fxlens_lk *k, u32 src, u32 dst, u32 pitch, u32 y, u32 n, u32 x0, u32 w,
+                                    u32 *o)
+{
+    u32 s0 = fxlens_px_byte(x0), s1 = fxlens_px_byte(x0 + w), q, i, v, b, at;
+
+    for (i = 0; i < FXLENS_FXB_WORDS; i++)
+        o[i] = 0;
+    o[0] = src + y * pitch;
+    o[1] = dst + y * pitch;
+    o[2] = pitch;
+    o[3] = n - 1u;
+    o[4] = y & 1u;
+    o[5] = s0 / 32u;
+    o[6] = (s1 - 1u) / 32u;
+    o[7] = pitch / 32u;
+    for (q = 0; q < 2; q++)
+        for (i = 0; i < 10; i++) {
+            b = k->b8[2u * q + (i & 1u)];
+            v = (b >> 3) + ((b & 7u) > 4u || ((b & 7u) == 4u && (b >> 3 & 1u)));
+            v = v < k->white ? v : k->white;
+            at = 12u * i;
+            o[8u + 4u * q + at / 32u] |= v << (at % 32u);
+            if (at % 32u > 20u)
+                o[9u + 4u * q + at / 32u] |= v >> (32u - at % 32u);
+        }
+    for (q = 0; q < 2; q++)
+        for (i = 0; i < 32u; i++) {
+            at = 32u * o[5u + q] + i;
+            if (at < s0 || at >= s1)
+                o[16u + 8u * q + i / 4u] |= 0xffu << (8u * (i % 4u));
+        }
+}
+
+/* `lensl`'s time on the PC's model of the engine (fastemu: upper, and next to the live view in *live), us, by the
+ * requests fxlens_lensl makes for the record: FXW (by the levels it sums to D) and its mode M, FXGM or FXO on 3 planes
+ * (FXO by its taps and rows), FXD, FXG by passes, FXU, FXA. The stage table's 56/77 ms is a record without M and R */
+static inline u32 fxlens_lensl_us(const fxlens_tab *t, u32 *live)
+{
+    static const u32 fxw[4][2] = {{10826u, 12130u}, {13591u, 15345u}, {16355u, 18695u}, {18980u, 21906u}};
+    static const u32 fxg[3][2] = {{3188u, 3577u}, {502u, 603u}, {130u, 159u}};   /* a pass on D, T, U */
+    u32 l, g, p, nd = 0, nt = 0, nu = 0, nm = 0, ndl, up = 0, lv = 0, v;
+
+    for (l = 0; l < t->nl; l++) {
+        g = t->grid[l];
+        p = t->passes[l];
+        if (g == FXLENS_M || g == FXLENS_R) {
+            nm = 1;
+            v = g == FXLENS_M ? 15377u * p : 3860u + 384u * t->ring_n + 526u * t->ring_dmax;
+            up += 3u * v;
+            lv += 3u * (g == FXLENS_M ? 15867u * p : v + 1214u);
+            continue;
+        }
+        nd += g == FXLENS_D;
+        nt += g == FXLENS_T;
+        nu += g == FXLENS_U;
+        if (g != FXLENS_D) {
+            up += 905u;
+            lv += 1673u;
+        }
+        if (g == FXLENS_U) {
+            up += 183u + 292u;              /* FXD to U, FXU back to T */
+            lv += 375u + 652u;
+        }
+        if (g <= FXLENS_U) {
+            up += fxg[g][0] * p;
+            lv += fxg[g][1] * p;
+        }
+    }
+    ndl = nd + nt + nu;
+    v = (nt || nu ? 1u : 0u) + (nt > 1u ? nt - 1u : 0u);    /* FXU T to D */
+    up += fxw[ndl][0] + 1347u * v;
+    lv += fxw[ndl][1] + 2679u * v;
+    v = (ndl ? 1u : 0u) + (nd > 1u ? nd - 1u : 0u);         /* FXU D to M */
+    up += 13504u * v;
+    lv += 20521u * v;
+    if (nm) {
+        up += 9885u + 14977u;               /* FXW's mode M, FXA */
+        lv += 11054u + 17310u;
+    }
+    *live = lv;
+    return up;
+}
+
 #endif

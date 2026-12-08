@@ -51,6 +51,7 @@ static u32 plan(u32 want, u32 ready, u32 heap, fx_plan *p)
     fx_have h;
 
     memset(&r, 0, sizeof(r));
+    memset(&h, 0, sizeof(h));
     r.stages = want;
     h.ready = ready;
     h.heap_free = heap;
@@ -99,6 +100,17 @@ static void test_plans(void)
     CHECK(plan(FX_EFFECTS, ALL, 4096, &p) == 6 && p.writer == FX_MIX_STAGE && p.st[5] == FX_MIX_STAGE);
     CHECK(p.fast_ms == 24 + 204 + 56 + 30 + 21 + 51 && p.live_ms == 35 + 245 + 77 + 43 + 31 + 75);
     CHECK(p.jobs == 1 + 6 + 2 + 1 + 1 + 2);
+    {   /* the lens's stages by the record's plan (fast | live << 16): the sums and the jobs by them */
+        fx_req r;
+        fx_have h = {ALL, 4096, FX_ROUTE_MASK, 1, {0}};
+
+        memset(&r, 0, sizeof(r));
+        r.stages = FX_EFFECTS;
+        h.est[FX_LENSL] = 131u | 156u << 16;
+        h.est[FX_LENSK] = 31u | 38u << 16;
+        CHECK(fx_plan_make(&r, &h, &cam, &p) == 6 && p.fast_ms == 24 + 31 + 131 + 30 + 21 + 51);
+        CHECK(p.live_ms == 35 + 38 + 156 + 43 + 31 + 75 && p.jobs == 1 + 1 + 4 + 1 + 1 + 2);
+    }
     /* not ready: left out with its reason, the rest goes */
     CHECK(plan(FX_BIT(FX_BLOOM) | FX_BIT(FX_HALATION), ALL & ~FX_BIT(FX_HALATION), 4096, &p) == 3 && !has(&p, FX_HALATION));
     CHECK(p.left == FX_BIT(FX_HALATION) && p.why[FX_HALATION] == FX_WHY_NOT_READY);
@@ -111,7 +123,7 @@ static void test_plans(void)
     /* a debug stage in a release build */
     {
         fx_req r;
-        fx_have h = {ALL, 4096, FX_ROUTE_MASK, 0};
+        fx_have h = {ALL, 4096, FX_ROUTE_MASK, 0, {0}};
 
         memset(&r, 0, sizeof(r));
         r.stages = FX_BIT(FX_MARK);
@@ -125,7 +137,7 @@ static void test_plans(void)
     CHECK(plan(FX_EFFECTS, ALL, 3534, &p) > 0);                   /* the camera's heap before the mask's development */
     {
         fx_req r;
-        fx_have h = {ALL, 880 + FX_RESERVE_PLAIN, FX_ROUTE_PLAIN, 1};
+        fx_have h = {ALL, 880 + FX_RESERVE_PLAIN, FX_ROUTE_PLAIN, 1, {0}};
 
         memset(&r, 0, sizeof(r));
         r.stages = FX_BIT(FX_BLOOM);
@@ -134,7 +146,7 @@ static void test_plans(void)
     /* a bad geometry */
     {
         fx_req r;
-        fx_have h = {ALL, 4096, FX_ROUTE_MASK, 1};
+        fx_have h = {ALL, 4096, FX_ROUTE_MASK, 1, {0}};
         fx_geom g = cam;
 
         g.h = 3887;

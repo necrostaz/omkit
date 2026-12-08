@@ -43,6 +43,11 @@ typedef struct {
     int code;
 } fxlens_vbad;
 
+typedef struct {
+    fxlens_shot shot;
+    u32 y, n, x0, w, crc;
+} fxlens_vfxb;
+
 #include "test_fxlens_vec.h"
 
 #define A_M0 0x10000000u
@@ -270,11 +275,40 @@ static void test_helpers(void)
           fxlens_place(0xd7e00000u, 10202112u, 0x08000000u, 9000000u) == 0, "the place", "bank");
 }
 
+/* `lensl`'s estimate and a record without a kernel against the model's; FXB's blocks */
+static void test_est(void)
+{
+    u32 i, up, lv, w[FXLENS_FXB_WORDS], k;
+    fxlens_rec r;
+    fxlens_tab t;
+    fxlens_lk lk;
+
+    for (i = 0; i < sizeof(fxlens_vcases) / sizeof(fxlens_vcases[0]); i++) {
+        const fxlens_vcase *c = &fxlens_vcases[i];
+
+        if (fxlens_parse(c->rec, c->rec_bytes, &r) || fxlens_tables(&r, c->mono, &t))
+            continue;
+        up = fxlens_lensl_us(&t, &lv);
+        check(up == fxlens_vest[i][0] && lv == fxlens_vest[i][1], "lensl's estimate", c->name);
+        check(fxlens_nocore(&t) == fxlens_vest[i][2], "no kernel", c->name);
+    }
+    for (i = 0; i < sizeof(fxlens_vfxb_cases) / sizeof(fxlens_vfxb_cases[0]); i++) {
+        const fxlens_vfxb *c = &fxlens_vfxb_cases[i];
+
+        for (k = 0; k < 4; k++)
+            lk.b8[k] = 2u * c->shot.black_q[k];
+        lk.white = c->shot.white;
+        fxlens_fxb_words(&lk, A_RAW, A_COPY, FXLENS_RAW_PITCH, c->y, c->n, c->x0, c->w, w);
+        check(crc32(w, FXLENS_FXB_BYTES) == c->crc, "FXB's block", "fxb");
+    }
+}
+
 int main(void)
 {
     test_cases();
     test_refusals();
     test_helpers();
+    test_est();
     if (!failed)
         printf("ok\n");
     return failed;

@@ -136,12 +136,14 @@ typedef struct {
 
 /* What is ready now: the stages whose program is loaded and whose tables are made (FX_BIT), the free blocks of the image
  * work heap at the step (0xffffffff - not known: no lease), the still's route (FX_ROUTE_*) and whether the build may run
- * a debug stage */
+ * a debug stage; est - a stage's estimate by its tables (fast | live << 16, ms; 0 - the table's: the lens's stages by
+ * the record's plan) */
 typedef struct {
     u32 ready;
     u32 heap_free;
     u32 route;
     u32 debug;
+    u32 est[FX_STAGES];
 } fx_have;
 
 /* Why a stage asked for is not in the plan */
@@ -312,9 +314,10 @@ layout:
     for (s = 0; s < FX_STAGES; s++)
         if (run >> s & 1) {
             p->st[p->n++] = (u8)s;
-            p->fast_ms += fx_stages[s].fast_ms;
-            p->live_ms += fx_stages[s].live_ms;
-            p->jobs += (fx_stages[s].live_ms + FX_JOB_MS - 1u) / FX_JOB_MS;
+            k = h->est[s] ? h->est[s] >> 16 : fx_stages[s].live_ms;
+            p->fast_ms += h->est[s] ? h->est[s] & 0xffffu : fx_stages[s].fast_ms;
+            p->live_ms += k;
+            p->jobs += (k + FX_JOB_MS - 1u) / FX_JOB_MS;
         }
     return p->n;
 }
