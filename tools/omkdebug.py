@@ -49,7 +49,10 @@ HELLO, STATUS, LEVEL, MARK, SNAP, READ, LIST, WBEGIN, WCOMMIT, WABORT, RESTART, 
                                                                                    0x22, 0x23, 0x30, 0x31)
 SHOOT_STATUS, SHOOT_START, SHOOT_STOP = 0, 1, 2
 DSP = 0x32                                  # an image engine probe (omk_debug.h DBG_DSP)
-DSP_MODES = {"table": 0, "safe": 1, "image": 2}
+DSP_MODES = {"table": 0, "safe": 1, "image": 2, "cycle": 3}
+DSP_CYCLES_MAX = 200                        # omk_debug.h DBG_DSP_CYCLES_MAX: cycles in one job
+DSP_CYCLE_POST = 1                          # ... DBG_DSP_CYCLE_POST: the safe program posted between the changes
+DSP_CYCLE_AT = ["-", "install", "post", "outcome", "restore"]   # ... DBG_DSP_AT_*: the step of the first failure
 DSP_HEAD = 14                               # the XFER record's head words (12 before the slot's reset, 9 before the
                                             # buffer's words - core of card179)
 DSP_RESET = 2                               # DSP p2: the setter resets the slot before the program
@@ -577,7 +580,8 @@ def main(argv=None) -> int:
     sh.add_argument("steps", nargs="?", default="", help="the steps (as [shoot] steps =); none: those of OMKIT.INI")
     dp = sub.add_parser("dsp", help="a probe of the image engine (debug build, writes on): one request, its outcome")
     dp.add_argument("mode", choices=list(DSP_MODES), help="table: our setter in place and back, nothing posted; safe: the "
-                    "safe program (the firmware's harness alone); image: a .DSP program")
+                    "safe program (the firmware's harness alone); image: a .DSP program; cycle: --cycles times our "
+                    "setter in and back in one job, with --post the safe program posted between")
     dp.add_argument("image", nargs="?", help="image: a .DSP file of this computer (put to OMKIT/DSP/NAME first) or a "
                     "card path OMKIT/...")
     dp.add_argument("--slot", type=int, choices=(0, 1), default=0)
@@ -594,6 +598,8 @@ def main(argv=None) -> int:
     dp.add_argument("--seed", type=lambda v: int(v, 0), default=0, help="the pattern's seed or the fill byte, 0..255")
     dp.add_argument("--reloc", type=lambda v: int(v, 0), default=0, metavar="MASK",
                     help="parameter words (bit i - word i) the buffer's address is added to")
+    dp.add_argument("--cycles", type=int, default=1, help=f"cycle: how many, 1..{DSP_CYCLES_MAX}")
+    dp.add_argument("--post", action="store_true", help="cycle: the safe program posted between the two changes")
     dp.add_argument("--dump", metavar="FILE", help="the buffer after the answer into this file (GET MEM)")
     dp.add_argument("--expect", metavar="FILE", help="compare the buffer after the answer with this file's bytes")
     dp.add_argument("--expect-pattern", action="store_true", help="compare the buffer with its fill: nothing written")
@@ -912,11 +918,28 @@ def compare(got: bytes, want: bytes) -> str:
     return f"DIFFERS: {len(bad)} of {len(want)} bytes, the first at {i:#x} (got {got[i]:02x}, want {want[i]:02x})"
 
 
+def dsp_cycles(cam, n: int, post: bool, probe: int = 0, slot: int = 0, wait: int = 1000) -> dict:
+    """DSP cycle: n cycles back to back in one job (our setter in, the safe program with post, the stub back)"""
+    n = min(max(n, 1), DSP_CYCLES_MAX)
+    st = job(cam, DSP, DSP_MODES["cycle"] | (probe & 0xFFFFFF) << 8, slot | min(max(wait, 0), 10000) << 16,
+             DSP_CYCLE_POST if post else 0, n, timeout=n * (wait / 1000 if post else 0.05) + 15)
+    rec = fetch(cam, st[2])
+    w = struct.unpack(f"<{len(rec) // 4}I", rec)
+    return {"code": w[0] - (1 << 32) if w[0] & 0x80000000 else w[0], "at": DSP_CYCLE_AT[w[1]] if w[1] < 5 else w[1],
+            "done": w[2], "answered": w[3], "request": w[4], "outcome": w[5], "result": w[6], "us": w[7], "slowest": w[8]}
+
+
 def dsp_probe(cam, p: list[int], a) -> int:
     """One probe of the image engine: the parameters (PUT DSP_PAR), the job DSP, its record from XFER, the buffer"""
     if not p[3] & F_DSP:
         raise Refused("this core has no DSP service (a release build, [core] dsp_service = off, or it did not start)")
     mode = DSP_MODES[a.mode]
+    if mode == DSP_MODES["cycle"]:
+        r = dsp_cycles(cam, a.cycles, a.post, a.probe, a.slot, a.wait)
+        print(f"{r['done']} cycles of the table word, {r['answered']} posts answered (the slowest at {r['slowest']} us), "
+              f"{r['us']} us" + (f"; stopped at {r['at']}: code {r['code']:#x} (outcome {r['outcome']}, request "
+                                 f"{r['request']})" if r["code"] else ""))
+        return 1 if r["code"] else 0
     par = dsp_params(a)
     if a.buf % 64 or not 0 <= a.buf <= DSP_BUF_MAX or not 0 <= a.seed <= 255 or len(par) % 4 or len(par) > DSP_PAR_MAX:
         raise Refused("dsp: the buffer is a multiple of 64 up to 256 KB, the seed 0..255, the parameters whole words "

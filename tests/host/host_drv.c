@@ -1417,9 +1417,12 @@ void drv_dsp_cpu1_old(int old)
 }
 #endif
 
+int host_dsp_install_rc = -2, host_dsp_installs;   /* drv_dsp_install: its answer, its calls */
+
 int drv_dsp_install(void)
 {
-    return -2;
+    host_dsp_installs++;
+    return host_dsp_install_rc;
 }
 
 int drv_dsp_restore(void)
@@ -1430,7 +1433,7 @@ int drv_dsp_restore(void)
 
 /* drv_dsp_run: host_dsp_run_rc (0 - "posted", the outcome host_dsp_outcome); the request copied for the test */
 int host_dsp_run_rc = -2, host_dsp_runs, host_dsp_pending;
-u32 host_dsp_outcome;
+u32 host_dsp_outcome, host_dsp_rejected;
 drv_dsp_req host_dsp_last;
 
 int drv_dsp_run(const drv_dsp_req *q, drv_dsp_res *o)
@@ -1440,6 +1443,7 @@ int drv_dsp_run(const drv_dsp_req *q, drv_dsp_res *o)
     if (host_dsp_run_rc)
         return host_dsp_run_rc;
     o->outcome = host_dsp_outcome;
+    o->rejected = host_dsp_rejected;
     o->seq = (u32)host_dsp_runs;
     return 0;
 }

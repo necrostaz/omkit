@@ -41,6 +41,9 @@ enabled = on
 | `dsp_cycles` | number | `0` | a test of the DSP service: the `core` task puts its setter into the DSP job's table word and takes it out again this many times per start (two changes on CPU 1 each), without USB - the camera may stay in live view; `0` - off. A reset ends the series; the next start says how far the run before got (`dsp: the run before: ...`) and begins again |
 | `dsp_cycle_ms` | number, ms | `100` | 20..10000: the time between two cycles of `dsp_cycles` |
 | `dsp_cycle_start_s` | number, s | `15` | 0..600: the first cycle this long after the start |
+| `dsp_cycle_post` | switch | `off` | `on`: between the two changes of a cycle the safe program is posted through the setter and its answer taken - one request of the image engine right after the change, as a run's first request makes it. A post that fails (no answer within 1 s, another outcome) ends the series. While the camera writes a picture the cycle waits |
+| `dsp_cycle_burst` | number | `1` | 1..50: cycles back to back at each step of `dsp_cycle_ms` |
+| `dsp_cycle_hands_free` | switch | `off` | `on`: cycles only while a scenario without hands holds USB as charge only (section 6): the camera shoots, live view on, no computer; the start after it, back on MTP, runs none |
 
 The first lines of `CORE.LOG` (or of the RAM log) say what the service found:
 
@@ -91,6 +94,9 @@ python tools/omkdebug.py restart               the camera restarts (write = on) 
 python tools/omkdebug.py shoot start "look:1, stock"   the test scenario: it waits until the cable is out
 python tools/omkdebug.py shoot status
 python tools/omkdebug.py dsp safe              the image engine: one request with the safe program (write = on)
+python tools/omkdebug.py dsp cycle --cycles 100 --post
+                                               100 cycles in one job: the setter in, the safe program posted through it,
+                                               the stub back (without --post: the two changes alone)
 python tools/omkdebug.py dsp image HALT.DSP    ... with a program image of this computer (put to OMKIT\DSP first)
 python tools/omkdebug.py dsp image LOAD.DSP --par 0,0x800 --reloc 3 --buf 4096 --seed 41 --expect-pattern
                                                ... with parameters, a data buffer of 4 KB filled with the pattern
@@ -211,7 +217,9 @@ with the second of the job; a start after a run that did not reach the end of a 
 the job was at most 120 s before by the subprocessor's clock, answers the dialog with MTP the same way:
 `debug: the start after a reset in a session over USB, its last job N s ago: MTP held for the USB dialog, at most 60 s`.
 A power-off, a later start (`... N s after its last job over USB (more than 120 s): an ordinary start`) or a clock
-without a second gives an ordinary start.
+without a second gives an ordinary start. A scenario without hands counts as a session too: while it holds USB the mark
+is renewed every 10 s, so a reset in the middle of the scenario brings the camera back on MTP without a hand, and the
+computer finds the run with the reset as the run before (`postmortem`).
 
 **Waiting for the camera.** After the restart the tool reads Windows' device list anew at every attempt (every 2 s): a
 list kept from the program's start does not show a camera that came back. A camera that stays in the list but does not

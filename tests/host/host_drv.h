@@ -97,7 +97,8 @@ extern u32 host_lens_item_entry, host_lens_item_type, host_lens_item_variant;
 extern int host_lens_item_rc;                       /* what drv_look_lens_types answers */
 extern int host_dsp_init;                 /* what drv_dsp_init answers (both builds) */
 extern int host_dsp_inits, host_dsp_restores, host_dsp_runs, host_dsp_run_rc, host_dsp_pending;
-extern u32 host_dsp_outcome;
+extern u32 host_dsp_outcome, host_dsp_rejected;   /* drv_dsp_run's answer when posted */
+extern int host_dsp_install_rc, host_dsp_installs;   /* drv_dsp_install: its answer (-2 by default), its calls */
 extern drv_dsp_req host_dsp_last;         /* the last request drv_dsp_run got */
 #ifdef OMK_DEBUG
 extern int host_optdsp_rc, host_optdsps;  /* drv_optics_dsp: its answer, its calls */

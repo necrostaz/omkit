@@ -32,8 +32,16 @@ enum { DBG_SHOOT_STATUS, DBG_SHOOT_START, DBG_SHOOT_STOP };   /* DBG_SHOOT: p2 *
  * result's words n, the buffer's address and bytes (0 - none; it stays for GET MEM until the next probe), the parameters'
  * bytes, the slot's reset (0 not asked, else the status reads, DRV_DSP_RESET_FAILED set if it did not end) and its us -
  * then n words of the engine's local memory (the image's result area). The pattern: byte i =
- * (i & 0xff) ^ ((i >> 8) * 0x9d & 0xff) ^ (seed * 0x5b & 0xff) */
-enum { DBG_DSP_TABLE, DBG_DSP_SAFE, DBG_DSP_IMAGE };
+ * (i & 0xff) ^ ((i >> 8) * 0x9d & 0xff) ^ (seed * 0x5b & 0xff).
+ * DBG_DSP_CYCLE: p4 cycles back to back (1..DBG_DSP_CYCLES_MAX) of our setter put in, with DBG_DSP_CYCLE_POST in p3 the
+ * safe program posted through it (one request of the engine, as a run's first request makes it after the change), and
+ * the stub back; the slot and the wait of p2 as above. One log line for the job, one for its first failure. Its data:
+ * DBG_DSP_HEAD words - the first failure's code (0 none), its step (DBG_DSP_AT_*), the cycles done, the posts answered,
+ * the last request's number, outcome and result, us of the job, of the slowest post's answer, the rest 0 */
+enum { DBG_DSP_TABLE, DBG_DSP_SAFE, DBG_DSP_IMAGE, DBG_DSP_CYCLE };
+enum { DBG_DSP_AT_INSTALL = 1, DBG_DSP_AT_POST, DBG_DSP_AT_OUTCOME, DBG_DSP_AT_RESTORE };
+#define DBG_DSP_CYCLES_MAX 200
+#define DBG_DSP_CYCLE_POST 1u
 #define DBG_DSP_HEAD 14
 #define DBG_DSP_RESET 2u
 #define DBG_DSP_BUF_BYTES 0xfffffu

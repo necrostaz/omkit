@@ -187,6 +187,20 @@ static drv_ptp_msg call(u32 code, u32 p1, u32 p2, u32 p3, u32 p4)
     return r;
 }
 
+/* DBG_OP_CMD with all five words: the job's command and its four parameters */
+static drv_ptp_msg call5(u32 cmd, u32 p2, u32 p3, u32 p4, u32 p5)
+{
+    drv_ptp_msg q = {DBG_OP_CMD, 5, {cmd, p2, p3, p4, p5}}, r = {0, 9, {0}};
+    const drv_ptp_fn *f = op(DBG_OP_CMD);
+
+    host_ptp_out_n = host_ptp_sends = host_ptp_total = 0;
+    if (f)
+        (*f)(&q, &r);
+    else
+        r.code = 0x2005;
+    return r;
+}
+
 static drv_ptp_msg put(u32 sub, u32 p2, const void *data, u32 len)
 {
     host_ptp_in = data;
@@ -703,6 +717,15 @@ static void test_usbmtp_scenario(void)
     CHECK(host_usb_mode == DRV_USB_CHARGE && hf_active() && info_has("\nusb_auto=scenario\n"));
     CHECK(!(bank_head(0)[DH_FLAGS] & DF_RESTART));
     CHECK(strstr(read_log(), "debug: the start after a restart over USB runs a scenario without hands") != 0);
+    /* the scenario counts as a session: a reset in it gets MTP at the next start */
+    host_rtc_ok = 1;
+    host_rtc_sec = 7000;
+    CHECK(!(bank_head(1)[DH_FLAGS] & DF_SESSION));
+    run_usb(100);
+    CHECK((bank_head(1)[DH_FLAGS] & DF_SESSION) && bank_head(1)[DH_CAUSE] == 7000);
+    host_rtc_sec = 7030;
+    run_usb(11000);
+    CHECK(!hf_active() || bank_head(1)[DH_CAUSE] == 7030);
 }
 
 /* [debug] session_mtp: a reset in the middle of a session (no power-off's end) at most 120 s after a job: MTP for the
@@ -791,13 +814,92 @@ static void test_dspcycles(void)
     run_usb(1000);
     t = read_log();
     CHECK(strstr(t, "debug: dsp cycles: 3, every 20 ms") != 0);
-    CHECK(strstr(t, "debug: dsp cycle 1: install -2, restore 0") != 0);
-    CHECK(strstr(t, "debug: dsp cycles: 3 of 3 done (6 changes of the table word), 3 failed") != 0);
+    CHECK(strstr(t, "debug: dsp cycle 1: install, code fffffffe (outcome 0, setter 0, request 0)") != 0);
+    CHECK(strstr(t, "debug: dsp cycles: 3 of 3 done (6 changes of the table word, 0 posts answered), 3 failed") != 0);
     CHECK(strstr(t, "debug: dsp cycle 4:") == 0);
     CHECK(strstr(t, "config: [debug] dsp_cycle") == 0);
     power_on(old);
     dsp_start();
     CHECK(host_dsp_cpu1_old == 1);
+}
+
+/* dsp_cycle_post: the safe program posted between the two changes (program 0), by bursts; a post that fails ends the
+ * series; dsp_cycle_hands_free: no cycle without a scenario that holds USB. DBG_DSP_CYCLE: the same cycles in one job */
+static void test_dspcycles_post(void)
+{
+    static const char ini[] = "[debug]\r\nenabled = on\r\nwrite = on\r\ndsp_cycles = 6\r\ndsp_cycle_ms = 20\r\n"
+                              "dsp_cycle_start_s = 0\r\ndsp_cycle_post = on\r\ndsp_cycle_burst = 3\r\n";
+    static const char hf[] = "[debug]\r\nenabled = on\r\ndsp_cycles = 6\r\ndsp_cycle_start_s = 0\r\n"
+                             "dsp_cycle_post = on\r\ndsp_cycle_hands_free = on\r\n";
+    static const char usb[] = "[debug]\r\nenabled = on\r\nwrite = on\r\n";
+    drv_ptp_msg r;
+    const char *t;
+    int runs;
+
+    memset(host_keep, 0, sizeof(host_keep));
+    host_dsp_install_rc = 0;
+    host_dsp_run_rc = 0;
+    host_dsp_outcome = DRV_DSP_REJECTED;
+    host_dsp_rejected = 3;
+    host_dsp_runs = host_dsp_restores = host_dsp_installs = 0;
+    power_on(ini);
+    dsp_start();
+    run_usb(1000);
+    t = read_log();
+    CHECK(strstr(t, "debug: dsp cycles: 6, every 20 ms by 3, from") != 0 && strstr(t, "the safe program posted between") != 0);
+    CHECK(strstr(t, "debug: dsp cycles: 6 of 6 done (12 changes of the table word, 6 posts answered), 0 failed") != 0);
+    CHECK(host_dsp_installs == 6 && host_dsp_runs == 6 && host_dsp_restores == 6);
+    CHECK(host_dsp_last.prog == 0 && host_dsp_last.wait_ms == 1000 && host_dsp_last.slot == 0);
+    CHECK(strstr(t, "config: [debug] dsp_cycle") == 0);
+
+    /* an answer that is not the safe program's: the series ends at its first cycle, the stub not put back */
+    host_dsp_outcome = DRV_DSP_GIVEN_UP;
+    host_dsp_runs = host_dsp_restores = 0;
+    power_on(ini);
+    dsp_start();
+    run_usb(1000);
+    t = read_log();
+    CHECK(strstr(t, "debug: dsp cycle 1: outcome, code 104 (outcome 4, setter 3, request 1): the series ends") != 0);
+    CHECK(strstr(t, "debug: dsp cycles: 1 of 1 done (2 changes of the table word, 1 posts answered), 1 failed") != 0);
+    CHECK(host_dsp_runs == 1 && host_dsp_restores == 0);
+
+    /* only while a scenario without hands holds USB: none here */
+    host_dsp_outcome = DRV_DSP_REJECTED;
+    host_dsp_runs = 0;
+    power_on(hf);
+    dsp_start();
+    run_usb(1000);
+    CHECK(!hf_active() && host_dsp_runs == 0);
+    CHECK(strstr(read_log(), "while a scenario without hands runs") != 0);
+
+    /* the job: 5 cycles with the post, its record; then one failing at the post */
+    power_on(usb);
+    dsp_start();
+    host_dsp_runs = host_dsp_restores = 0;
+    CHECK(call5(DBG_DSP, DBG_DSP_CYCLE | 7 << 8, 0, DBG_DSP_CYCLE_POST, 5).code == 0x2001 && job_wait() == 0);
+    r = call(DBG_OP_CMD, DBG_STATUS, 0, 0, 0);
+    CHECK(r.p[2] == 4 * DBG_DSP_HEAD);
+    r = call(DBG_OP_GET, DBG_XFER, 0, 4 * DBG_DSP_HEAD, 0);
+    CHECK(r.code == 0x2001 && ((u32 *)host_ptp_out)[0] == 0 && ((u32 *)host_ptp_out)[2] == 5 &&
+          ((u32 *)host_ptp_out)[3] == 5 && ((u32 *)host_ptp_out)[4] == 5 && ((u32 *)host_ptp_out)[5] == DRV_DSP_REJECTED);
+    CHECK(host_dsp_runs == 5 && host_dsp_restores == 5);
+    CHECK(strstr(read_log(), "dsp: probe 7: 5 cycles done, 5 posts answered") != 0);
+    host_dsp_run_rc = -7;
+    runs = host_dsp_runs;
+    CHECK(call5(DBG_DSP, DBG_DSP_CYCLE | 8 << 8, 0, DBG_DSP_CYCLE_POST, 5).code == 0x2001 && job_wait() == 0);
+    r = call(DBG_OP_GET, DBG_XFER, 0, 4 * DBG_DSP_HEAD, 0);
+    CHECK((s32)((u32 *)host_ptp_out)[0] == -7 && ((u32 *)host_ptp_out)[1] == DBG_DSP_AT_POST &&
+          ((u32 *)host_ptp_out)[2] == 1 && host_dsp_runs == runs + 1);
+    CHECK(strstr(read_log(), "dsp: probe 8: cycle 1: post, code fffffff9") != 0);
+    /* without the post: the changes alone; a mode past DBG_DSP_CYCLE refused */
+    runs = host_dsp_runs;
+    CHECK(call5(DBG_DSP, DBG_DSP_CYCLE, 0, 0, 3).code == 0x2001 && job_wait() == 0);
+    CHECK(host_dsp_runs == runs && strstr(read_log(), "dsp: probe 0: 3 cycles done, 0 posts answered") != 0);
+    CHECK(call5(DBG_DSP, DBG_DSP_CYCLE + 1, 0, 0, 1).code == 0x201d);
+    host_dsp_install_rc = -2;
+    host_dsp_run_rc = -2;
+    host_dsp_outcome = 0;
+    host_dsp_rejected = 0;
 }
 
 /* [debug] restart_mtp = off: the restart asks for nothing (a test of the dialog by hand) */
@@ -847,6 +949,8 @@ int main(int argc, char **argv)
         test_usbmtp_session();
     else if (!strcmp(what, "dspcycles"))
         test_dspcycles();
+    else if (!strcmp(what, "dspcycles_post"))
+        test_dspcycles_post();
     else
         failed = 1;
     if (failed)
