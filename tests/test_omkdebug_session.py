@@ -1,7 +1,10 @@
 """tools/omkdebug.py session: its steps against a simulated camera - the debug service's answers, a restart by core or by
 hand, the cable taken out for the scenario and put back (or a hub's port switched off and on), a scenario without hands
 (the cable in as charge only, a restart at its end), time limits."""
+import argparse
 import binascii
+import contextlib
+import io
 import struct
 import sys
 import tempfile
@@ -58,6 +61,7 @@ class World:
         self.usb_auto = None                # ... INFO's usb_auto after a start (None: an older core, no such line)
         self.listed = False                 # in the device list, but the device does not open (a COM error)
         self.hidden = False                 # back in MTP after a start, but Windows does not see it until a rescan
+        self.files_ok = True                # core removes files (HELLO 4096); False - an older core
         self.not_taken = 0                  # RESTART requests the firmware does not take (the camera stays on USB)
 
     def at(self, dt, what):
@@ -142,7 +146,8 @@ class FakeCam:
         self._alive()
         w, sub = self.w, p[0]
         flags = (1 | 4 | 16 | 32 | omkdebug.F_SHOOT | omkdebug.F_INFO | omkdebug.F_HANDS_FREE |
-                 (omkdebug.F_RESTART if w.restart_ok else 0) | (omkdebug.F_USB_MTP if w.usb_mtp else 0))
+                 (omkdebug.F_RESTART if w.restart_ok else 0) | (omkdebug.F_USB_MTP if w.usb_mtp else 0) |
+                 (omkdebug.F_FILES if w.files_ok else 0))
         if sub == omkdebug.HELLO:
             if w.mute:
                 raise omkdebug.Refused("WPD error 0x8007001f")
@@ -157,6 +162,15 @@ class FakeCam:
             if good:
                 w.files[self.path] = self.wbuf
             return self._job(sub, 0 if good else 5, len(self.wbuf), binascii.crc32(self.wbuf))
+        if sub == omkdebug.REMOVE:              # as core: never what it needs or a folder; not there - cannot open
+            low = self.path.lower()
+            if low in ("omkit\\omkit.ini", "omkit\\log\\core.log") or low.startswith("omkit\\core.bin") or \
+                    any(k.startswith(self.path + "\\") for k in w.files):
+                return self._job(sub, 13)
+            if self.path not in w.files:
+                return self._job(sub, 2)
+            del w.files[self.path]
+            return self._job(sub)
         if sub == omkdebug.READ:
             data = w.files.get(self.path)
             if data is None:
@@ -619,6 +633,77 @@ class SessionSteps(unittest.TestCase):
         self.assertEqual(omkdebug.usb_auto_text("waiting"), "")
         self.assertIn("no dialog", omkdebug.usb_auto_text("camera-own"))
         self.assertEqual(omkdebug.FLAGS[omkdebug.F_USB_MTP], "usb-mtp")
+
+
+class FileCommands(unittest.TestCase):
+    """put, get, ls and rm as the camera's automation uses them: long names, removal, what core refuses"""
+
+    def run_cmd(self, w, **kw):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = omkdebug.run(FakeCam(w), argparse.Namespace(**kw))
+        return rc, out.getvalue()
+
+    def test_card_path(self):
+        cp = omkdebug.card_path
+        self.assertEqual(cp("omkit/filmlook/trix.isp"), "OMKIT\\FILMLOOK\\TRIX.ISP")
+        self.assertEqual(cp("/OMKIT/FILMLOOK/KDK5222HC.ISP"), "OMKIT\\FILMLOOK\\KDK5222HC.ISP")
+        self.assertEqual(cp("omkit\\filmlook\\Kodak Tri-X 400.isp\\"), "OMKIT\\FILMLOOK\\Kodak Tri-X 400.isp")
+        self.assertEqual(cp("omkit/filmlook/kdk522~1.isp"), "OMKIT\\FILMLOOK\\KDK522~1.ISP")
+        self.assertTrue(omkdebug.is_83("A-B_C~1.X") and not omkdebug.is_83("ABCDEFGHI.X") and not omkdebug.is_83(".X"))
+        self.assertEqual(omkdebug.default_target("x/Kodak Tri-X 400.isp")[1], "OMKIT\\Kodak Tri-X 400.isp")
+
+    def test_put_8_3_long_names_read_only(self):
+        w = World()
+        w.files["OMKIT\\FILMLOOK\\Kodak Tri-X 400.ISP"] = b"long one"
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d) / "trix.isp"
+            f.write_bytes(b"preset bytes")
+            rc, out = self.run_cmd(w, cmd="put", file=str(f), path="omkit/filmlook/trix.isp")
+            self.assertEqual(rc, 0)
+            self.assertIn("OMKIT\\FILMLOOK\\TRIX.ISP: 12 bytes written and checked", out)
+            self.assertEqual(w.files["OMKIT\\FILMLOOK\\TRIX.ISP"], b"preset bytes")
+            # a long name: refused before the camera (its firmware writes 8.3 names only)
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                rc, _ = self.run_cmd(w, cmd="put", file=str(f), path="OMKIT/FILMLOOK/KDK5222HC.ISP")
+            self.assertEqual(rc, 2)
+            self.assertIn("8.3 names only", err.getvalue())
+            self.assertNotIn("OMKIT\\FILMLOOK\\KDK5222HC.ISP", w.files)
+            with self.assertRaisesRegex(omkdebug.Refused, "8.3 names only"):
+                omkdebug.put_file(FakeCam(w), b"x", "OMKIT\\FILMLOOK\\KDK5222HC.ISP")
+        rc, out = self.run_cmd(w, cmd="ls", path="OMKIT/FILMLOOK")
+        self.assertIn("Kodak Tri-X 400.ISP", out)
+        self.assertEqual(omkdebug.read_file(FakeCam(w), "omkit/filmlook/Kodak Tri-X 400.ISP"), b"long one")
+
+    def test_rm(self):
+        w = World()
+        w.files["OMKIT\\FILMLOOK\\TRIXF.ISP"] = b"x"
+        rc, out = self.run_cmd(w, cmd="rm", path="omkit/filmlook/trixf.isp")
+        self.assertEqual((rc, out.strip()), (0, "OMKIT\\FILMLOOK\\TRIXF.ISP: removed"))
+        self.assertNotIn("OMKIT\\FILMLOOK\\TRIXF.ISP", w.files)
+        with self.assertRaisesRegex(omkdebug.Refused, "cannot open"):
+            self.run_cmd(w, cmd="rm", path="OMKIT\\FILMLOOK\\TRIXF.ISP")
+
+    def test_rm_refused(self):
+        w = World()
+        w.files["OMKIT\\CORE.BIN"] = b"image"
+        w.files["OMKIT\\FILMLOOK\\A.ISP"] = b"x"
+        for p in ("OMKIT/CORE.BIN", "omkit/omkit.ini", "OMKIT\\LOG\\CORE.LOG", "OMKIT\\FILMLOOK"):
+            with self.assertRaisesRegex(omkdebug.Refused, "a file core needs, or a folder"):
+                self.run_cmd(w, cmd="rm", path=p)
+        self.assertIn("OMKIT\\CORE.BIN", w.files)
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.assertEqual(self.run_cmd(w, cmd="rm", path="DCIM/100OMSYS/P1010001.JPG")[0], 2)
+        self.assertIn("only files of the OMKit folder", err.getvalue())
+        w.files["OMKIT\\FILMLOOK\\KDK5222HCF.ISP"] = b"x"
+        with contextlib.redirect_stderr(err):
+            self.assertEqual(self.run_cmd(w, cmd="rm", path="OMKIT/FILMLOOK/KDK5222HCF.ISP")[0], 2)
+        self.assertIn("OMKIT\\FILMLOOK\\KDK5222HCF.ISP", w.files)
+        w.files_ok = False
+        with self.assertRaisesRegex(omkdebug.Refused, "cannot remove files"):
+            self.run_cmd(w, cmd="rm", path="OMKIT\\FILMLOOK\\A.ISP")
 
 
 if __name__ == "__main__":
