@@ -54,6 +54,11 @@ class World:
         self.end_restart = True             # ... core's restart at its end happens
         self.prev_run = None
         self.mute = False                   # on USB, but core does not run (came on from charging): HELLO fails
+        self.usb_mtp = False                # core answers the USB dialog with MTP after its RESTART (HELLO 2048)
+        self.usb_auto = None                # ... INFO's usb_auto after a start (None: an older core, no such line)
+        self.listed = False                 # in the device list, but the device does not open (a COM error)
+        self.hidden = False                 # back in MTP after a start, but Windows does not see it until a rescan
+        self.not_taken = 0                  # RESTART requests the firmware does not take (the camera stays on USB)
 
     def at(self, dt, what):
         self.events.append([self.now + dt, what])
@@ -82,7 +87,9 @@ class World:
         self.build = omkdebug.build_of(self.files.get(CORE_BIN, b"")) or self.build
         self.shoot = {"state": 0, "waiting": 0, "total": 0, "taken": 0}
         once = self.files.pop(SHOOT_RUN, None)
-        self.online = self.cable
+        self.online = self.cable and not self.hidden
+        if self.usb_mtp:
+            self.usb_auto = "mtp-by-core"
         if once:
             steps = [x for x in once.split(b"steps = ")[1].split(b"\r")[0].split(b",") if x.strip()]
             self.shoot.update(state=1, waiting=1, total=len(steps))
@@ -113,6 +120,8 @@ class FakeCam:
     name = "OM-5MarkII (simulated)"
 
     def __init__(self, w):
+        if w.listed:
+            raise OSError("COM error -2147024891 (the device does not open)")
         if not w.online:
             raise LookupError("no device")
         self.w, self.path, self.text, self.wbuf, self.want, self.xfer, self.bank = w, "", b"", b"", 0, b"", b""
@@ -133,7 +142,7 @@ class FakeCam:
         self._alive()
         w, sub = self.w, p[0]
         flags = (1 | 4 | 16 | 32 | omkdebug.F_SHOOT | omkdebug.F_INFO | omkdebug.F_HANDS_FREE |
-                 (omkdebug.F_RESTART if w.restart_ok else 0))
+                 (omkdebug.F_RESTART if w.restart_ok else 0) | (omkdebug.F_USB_MTP if w.usb_mtp else 0))
         if sub == omkdebug.HELLO:
             if w.mute:
                 raise omkdebug.Refused("WPD error 0x8007001f")
@@ -163,6 +172,9 @@ class FakeCam:
         if sub == omkdebug.RESTART:
             if not w.restart_ok:
                 return self._job(sub, 10)
+            if w.not_taken:                 # accepted, but the firmware does not take the request
+                w.not_taken -= 1
+                return self._job(sub, 0, 0, 0, 500)
             w.at(0.5, lambda: setattr(w, "online", False))
             w.at(12, w.boot)
             return self._job(sub, 0, 0, 0, 500)
@@ -192,7 +204,8 @@ class FakeCam:
         w = self.w
         if p[0] == omkdebug.INFO:
             st = omkdebug.SHOOT_STATES[w.shoot["state"]]
-            return 0x2001, [], f"core=1.42\nbuild={w.build}\nrun={w.run}\nshoot={st}\n".encode()
+            auto = f"usb_auto={w.usb_auto}\n" if w.usb_auto else ""
+            return 0x2001, [], f"core=1.42\nbuild={w.build}\nrun={w.run}\nshoot={st}\n{auto}".encode()
         if p[0] == omkdebug.XFER:
             return 0x2001, [], self.xfer[p[1]:p[1] + p[2]]
         if p[0] == omkdebug.BANKS:
@@ -228,7 +241,7 @@ class Args:
 
 
 class SessionSteps(unittest.TestCase):
-    def make(self, w, user=True, shell=None, on_say=None):
+    def make(self, w, user=True, shell=None, on_say=None, rescan=None):
         def say(m):
             w.said.append(m)
             if user and "take the USB cable out" in m:      # the owner: out now, back in a minute
@@ -236,7 +249,8 @@ class SessionSteps(unittest.TestCase):
                 w.at(60, w.plug)
             if on_say:
                 on_say(m)
-        return omkdebug.Session(lambda: FakeCam(w), say, clock=lambda: w.now, sleep=w.sleep, shell=shell)
+        return omkdebug.Session(lambda: FakeCam(w), say, clock=lambda: w.now, sleep=w.sleep, shell=shell,
+                                rescan=rescan)
 
     def hands(self, w, **kw):
         """A session without hands: nobody touches the cable"""
@@ -495,6 +509,99 @@ class SessionSteps(unittest.TestCase):
         self.assertIn("phase 'posting the lens's kernel (LENSK) job 37'", omkdebug.format_crumbs(bytes(b))[3])
         self.assertEqual(omkdebug.parse_mem_spec("0xa377ff80:128"), (0xA377FF80, 128))
 
+    # ---- the restart without hands: core answers the USB dialog with MTP; the wait's retries and rescan ----
+    def test_restart_mtp_by_core(self):
+        """A core with usb-mtp: no hand at the dialog, the tool says how USB came up"""
+        w = World()
+        w.usb_mtp = True
+        rc = self.make(w, user=False).run(Args(restart=True))
+        self.assertEqual(rc, 0, w.said)
+        self.assertTrue(any("core answers its USB dialog with MTP" in m for m in w.said), w.said)
+        back = [m for m in w.said if m.startswith("restart: back")]
+        self.assertTrue(back and "USB: core chose MTP in the camera's USB dialog" in back[0], w.said)
+
+    def test_restart_series(self):
+        """Ten restarts in a row without a hand"""
+        w = World()
+        w.usb_mtp = True
+        ses = self.make(w, user=False)
+        before = None
+        for i in range(10):
+            ses.cam = None
+            before = ses.wait_camera(30, "connect")
+            self.assertTrue(ses.restart(before, 120), w.said)
+        self.assertEqual(w.run, "RUN00011")
+
+    def test_restart_not_taken_once(self):
+        """The first request not taken: RESTART once more, the camera restarts"""
+        w = World()
+        w.not_taken = 1
+        rc = self.make(w).run(Args(restart=True))
+        self.assertEqual(rc, 0, w.said)
+        self.assertTrue(any("not taken; asking once more" in m for m in w.said), w.said)
+        self.assertEqual(w.run, "RUN00002")
+
+    def test_restart_not_taken_twice(self):
+        w = World()
+        w.not_taken = 2
+        rc = self.make(w).run(Args(restart=True))
+        self.assertEqual(rc, 1)
+        self.assertTrue(any("stayed on USB - the request was not taken (see" in m for m in w.said), w.said)
+
+    def test_listed_but_not_opening(self):
+        """Back in the device list, but the device does not open: the rescan once, then it opens"""
+        w = World()
+        w.usb_mtp = True
+        orig = w.boot
+        cmds = []
+
+        def boot():
+            orig()
+            w.listed = True
+
+        def shell(cmd):
+            cmds.append(cmd)
+            w.at(4, lambda: setattr(w, "listed", False))
+            return 0
+        w.boot = boot
+        rc = self.make(w, user=False, shell=shell, rescan="rescan-cmd").run(Args(restart=True))
+        self.assertEqual(rc, 0, w.said)
+        self.assertEqual(cmds, ["rescan-cmd"])
+        self.assertTrue(any("in the device list but does not open: the devices rescanned (rescan-cmd: done)" in m
+                            for m in w.said), w.said)
+
+    def test_hidden_until_rescan(self):
+        """In MTP, but Windows does not see it (as before a replug): the rescan after 40 s brings it"""
+        w = World()
+        w.usb_mtp = True
+        w.hidden = True
+
+        def shell(cmd):
+            w.hidden = False
+            w.online = True
+            return 0
+        rc = self.make(w, user=False, shell=shell, rescan="rescan-cmd").run(Args(restart=True))
+        self.assertEqual(rc, 0, w.said)
+        self.assertTrue(any("no camera in the device list for " in m and "rescanned" in m for m in w.said), w.said)
+
+    def test_rescan_refused(self):
+        """The rescan refused (no administrator): said, the wait goes on to its end with the diagnosis"""
+        w = World()
+        w.hidden = True
+        rc = self.make(w, user=False, shell=lambda cmd: 5, rescan="rescan-cmd").run(Args(restart=True,
+                                                                                           restart_timeout=90))
+        self.assertEqual(rc, 1)
+        self.assertTrue(any("exit status 5 - it may need an administrator's console" in m for m in w.said), w.said)
+        self.assertIn("no camera in 90 s (no camera in the device list at all", " ".join(w.said))
+
+    def test_listed_for_good(self):
+        w = World()
+        orig = w.boot
+        w.boot = lambda: (orig(), setattr(w, "listed", True))
+        rc = self.make(w, user=False).run(Args(restart=True, restart_timeout=60))
+        self.assertEqual(rc, 1)
+        self.assertIn("in the device list but did not open: OSError", " ".join(w.said))
+
     def test_texts(self):
         t = omkdebug.shoot_run_text("look:1, stock", 2, 0).decode()
         self.assertIn("[shoot]\r\nsteps = look:1, stock\r\nshots = 2\r\nstart_delay = 0\r\n", t)
@@ -508,6 +615,10 @@ class SessionSteps(unittest.TestCase):
         self.assertEqual(omkdebug.default_target("a.ini=omkit/ini/a.ini")[1], "OMKIT\\INI\\A.INI")
         self.assertEqual(omkdebug.parse_info("core=1.42\nbuild=b@c\n")["build"], "b@c")
         self.assertEqual(omkdebug.build_of(b"xx\nbuild=main@abcdef0\nrun="), "main@abcdef0")
+        self.assertEqual(omkdebug.usb_auto_text(None), "")
+        self.assertEqual(omkdebug.usb_auto_text("waiting"), "")
+        self.assertIn("no dialog", omkdebug.usb_auto_text("camera-own"))
+        self.assertEqual(omkdebug.FLAGS[omkdebug.F_USB_MTP], "usb-mtp")
 
 
 if __name__ == "__main__":
