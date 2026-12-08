@@ -142,6 +142,8 @@ typedef struct {
     u32 heap_free;
     u32 route;
     u32 debug;
+    u32 hsrc;                               /* bytes of Halation's own working memory (II: its source, omk_fxh2.h; 0 -
+                                               none), an area of the lease while Halation is planned */
 } fx_have;
 
 /* Why a stage asked for is not in the plan */
@@ -160,6 +162,7 @@ typedef struct {
     u32 copy, m0, m, scratch, bytes, blocks;
     u32 copy_bytes, plane_bytes, scratch_bytes;
     u32 fast_ms, live_ms, jobs;             /* the estimates of the plan */
+    u32 hsrc, hsrc_bytes;                   /* Halation's own working memory (fx_have.hsrc): its offset and bytes */
 } fx_plan;
 
 static inline u32 fx_al64(u32 n)
@@ -270,11 +273,12 @@ static inline u32 fx_plan_make(const fx_req *r, const fx_have *h, const fx_geom 
         return 0;                           /* nothing that changes the picture: the step has no work */
     }
 layout:
-    /* the lease's layout: [guard, up to the 4 KB boundary][scratch][M0][M][copy][guard]. The heap gives the lease at the
-     * top of its free node, so the copy, the largest area, lies at the top and the scratch at the bottom, where the
-     * stages use only its start (the layers' grids, 0.6 MB): a lease of 880 blocks at the heap's top (0xd7adba00,
-     * camera) has the bus's 128 MiB bank boundary 0xd8000000 5.3 MB above its start - in the scratch's unused part,
-     * so every area the engine and the CPU's window use lies in one bank */
+    /* the lease's layout: [guard, up to the 4 KB boundary][hsrc][scratch][M0][M][copy][guard]. The heap gives the
+     * lease at the top of its free node, so the copy, the largest area, lies at the top and the scratch at the bottom,
+     * where the stages use only its start (the layers' grids, 0.6 MB): a lease of 880 blocks at the heap's top
+     * (0xd7adba00, camera) has the bus's 128 MiB bank boundary 0xd8000000 5.3 MB above its start - in the scratch's
+     * unused part, so every area the engine and the CPU's window use lies in one bank. Halation II's source (0.56 MB,
+     * 8 blocks more) lies below the scratch: the boundary stays in the scratch's unused part, 5.9 MB into the lease */
     p->copy_bytes = p->writer < FX_STAGES ? fx_al64(g->pitch * g->rows) : 0;
     p->plane_bytes = fx_plane_bytes(g);
     for (s = 0; s < FX_STAGES; s++)
@@ -282,6 +286,11 @@ layout:
             scr = fx_scratch_bytes(g, fx_stages[s].scratch);
     p->scratch_bytes = scr;
     k = 0;
+    if ((run & FX_BIT(FX_HALATION)) && h->hsrc) {
+        p->hsrc = k;                        /* Halation's own (II), below the scratch: the areas above keep their places */
+        p->hsrc_bytes = (h->hsrc + FX_ALIGN - 1u) & ~(FX_ALIGN - 1u);
+        k += p->hsrc_bytes;
+    }
     if (scr) {
         p->scratch = k;
         k += scr;

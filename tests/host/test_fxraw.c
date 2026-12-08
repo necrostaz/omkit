@@ -8,6 +8,7 @@
 #include "omk_types.h"
 #include "omk_fx.h"
 #include "omk_fxbh.h"
+#include "omk_fxh2.h"
 #include "fxraw.h"
 
 static int failed;
@@ -167,13 +168,14 @@ static void test_guard_head(void)
     desc(d);
     fxr_geom(d, 0, 0, &geo);
     fxr_dump_head(hd, &geo, d, 7, 0x60, 0x60, 1, 0xd9640000u, 0xd9641000u);
-    check(hd[FXR_H_MAGIC] == FXR_DUMP_MAGIC && hd[FXR_H_VERSION] == 2 && hd[FXR_H_HEAD] == 512 &&
+    check(hd[FXR_H_MAGIC] == FXR_DUMP_MAGIC && hd[FXR_H_VERSION] == 3 && hd[FXR_H_HEAD] == 640 &&
           hd[FXR_H_PITCH] == 8384 && hd[FXR_H_ROWS] == 3912 && hd[FXR_H_JOB] == 7 && hd[FXR_H_BASE] == 0xd9641000u &&
           hd[FXR_H_DESC] == 0xb0000000u && hd[FXR_H_DESC + 2] == 0x14780107u && hd[FXR_H_X] == 12 &&
           hd[FXR_H_PROW] == 2624 && FXR_H_DESC + 16 == FXR_H_NSEG && FXR_H_SEG + 2 * FXR_SEGS <= FXR_H_LOOK &&
           FXR_H_BSRC < FXR_H_WORDS && FXR_H_SEG + 2 * FXR_SEGS <= FXR_H_LOOK && sizeof(fxbh_set) == 46 &&
           sizeof(fxbh_set) <= 4 * FXR_SET_WORDS &&
-          FXR_H_WORDS * 4 == FXR_DUMP_HEAD, "dump: the header");
+          (FXR_H_WORDS + FXR_H2_WORDS) * 4 == FXR_DUMP_HEAD && sizeof(fxh2_set) == 54 &&
+          FXR_H_H2SET + (sizeof(fxh2_set) + 3) / 4 <= FXR_H2_WORDS, "dump: the header");
 }
 
 /* The dump's bands: the copy's 3 bands (the middle one from the mark's first row), the cells' rows under them in each

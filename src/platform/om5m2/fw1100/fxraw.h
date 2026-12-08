@@ -171,8 +171,8 @@ static inline u32 fxr_guard_bad(const volatile u32 *at, u32 lease)
  * `plane_row` bytes from the plane's (rows of cells of the area, the planes p00, p01, p10, p11). The header's words
  * (little-endian) */
 #define FXR_DUMP_MAGIC 0x52584d4fu          /* "OMXR" */
-#define FXR_DUMP_VERSION 2u
-#define FXR_DUMP_HEAD 512u
+#define FXR_DUMP_VERSION 3u               /* 3: the header's second part (Halation II) */
+#define FXR_DUMP_HEAD 640u
 #define FXR_BANDS 3u
 #define FXR_SEGS (FXR_BANDS * 9u)            /* the copy's band and 4 planes of M0 and of M, a band each */
 enum { FXR_A_COPY, FXR_A_M0 = 1, FXR_A_M = 5 }; /* + the plane */
@@ -195,6 +195,9 @@ enum {
     FXR_H_LENS, FXR_H_LCRC, FXR_H_LBYTES,
     FXR_H_WORDS = 128
 };
+/* The header's second part (version 3; the words FXR_H_WORDS.. of the file, numbered from it): Halation II (omk_fxh2.h) -
+ * 1 when Halation is II, its settings (fxh2_set: 27 half-words, low first); the rest 0 */
+enum { FXR_H_H2, FXR_H_H2SET, FXR_H2_WORDS = FXR_DUMP_HEAD / 4u - FXR_H_WORDS };
 
 static inline void fxr_dump_head(u32 *hd, const fx_geom *g, const u8 *d, u32 job, u32 planned, u32 done, u32 swapped,
                                  u32 lease, u32 base)

@@ -121,6 +121,8 @@ typedef struct {
     u32 lrc;                                /* R: the lens's refusal: LR_* << 8 | omk_fxlens.h's code (8 bits) */
     u32 q_us[3];                            /* R: the requests' sums from the post (drv_dsp_res): to the setter, the
                                                setter to the callback (the engine), the callback to the wait's end */
+    u32 h2_us, h2_rc;                       /* R: Halation II's source after the cells: its time (us) and result (0
+                                               made; omk_fxh2.h's code; H2_REQ - a request failed) */
 } fxr_rec_t;
 
 typedef struct {
@@ -152,6 +154,11 @@ typedef struct {
     fxlens_ll ll;
     fxlens_lk lk;
     u32 blk[FXLENS_FXL_WORDS];
+    /* Halation II (omk_fxh2.h): on, its settings; R's: its source made (1: the plan's hsrc), the job's settings
+     * (black and white: fxh2_mono) and its plan (here, not on the job task's stack: R's frame is near its limit) */
+    u32 h2, h2ok;
+    fxh2_set h2set, h2job;
+    fxh2_plan_t h2plan;
     fxr_rec_t ring[RING];
 } fxr_t;
 
@@ -613,6 +620,86 @@ static int st_mix(fxr_ctx_t *x, const fx_plan *p, u32 in_place)
     return 0;
 }
 
+/* Halation II (omk_fxh2.h): the requests one by one (FXD, FXG, FXU by omk_fxbh.h's numbers, and FXP), each one's
+ * parameters into its program's block; `at` numbers them in the record (detail) */
+static int h2_reqs(fxr_ctx_t *x, const fxbh_reqs *q, u32 at)
+{
+    volatile fxr_t *f = x->f;
+    volatile u32 *par;
+    u32 i, k, n;
+
+    for (i = 0; i < q->n; i++) {
+        k = q->prog[i] == FXH2_FXP ? FXR_P_FXP : FXR_P_L0 + q->prog[i];
+        if (q->bytes[i] != f->pg[k].par_bytes) {
+            x->r->detail = 0xbc000000u | k << 8 | (at + i);
+            return 1;
+        }
+        par = (volatile u32 *)f->pg[k].par;
+        for (n = 0; n < q->bytes[i] / 4; n++)
+            par[n] = q->w[i][n];
+        if (run_req(x, k, 0, at + i))
+            return 1;
+    }
+    return 0;
+}
+
+#define H2_REQ 0xffffu                      /* fxr_rec_t.h2_rc: a request of the source failed (detail: which) */
+
+/* Halation II's source, right after the cells (op_stage): from M0 as the RAW gives it - before the lens's layer writes
+ * M0 in place, so the lens's own halo and blur do not feed it - into its own working memory (the plan's hsrc: R, G, B
+ * of the grid D), weighed by its compactness, blurred and shaped into the layer (6 requests; 4 with no weight); the
+ * stage `halation` adds it into M (st_h2add). The job's settings: black and white - neutral (fxh2_mono). Its time and
+ * result into the record; a failure leaves Halation out (f->h2ok 0) */
+static void st_h2src(fxr_ctx_t *x, const fx_plan *p)
+{
+    volatile fxr_t *f = x->f;
+    fxbh_reqs *q = (fxbh_reqs *)&f->reqs;
+    fxh2_set *s = (fxh2_set *)&f->h2job;
+    u32 t = drv_ticks(), i;
+    int rc;
+
+    for (i = 0; i < sizeof(*s) / 2; i++)
+        ((volatile u16 *)s)[i] = ((const volatile u16 *)&f->h2set)[i];
+    if (x->mono)
+        fxh2_mono(s);
+    rc = fxh2_source(s, x->look >> 8 & 0xff, &x->shot, x->base + p->m0, x->base + p->hsrc, (fxh2_plan_t *)&f->h2plan, q);
+    if (!rc && h2_reqs(x, q, 0x80))
+        rc = (int)H2_REQ;
+    f->h2ok = !rc;
+    x->r->h2_rc = (u32)rc & 0xffffu;
+    x->r->h2_us = drv_ticks_since(t);
+    tr(f, "fx: R halation II source: %d (%s), %u requests, %u us, hsrc %08x", rc, rc == (int)H2_REQ ? "request" :
+       fxh2_why(rc), q->n, x->r->h2_us, x->base + p->hsrc);
+}
+
+/* Halation II's addition (the stage `halation`): FXU from hsrc into M, its target M after the layers before it (M0 if
+ * none ended whole) - as Bloom and the first version; no source made - out */
+static int st_h2add(fxr_ctx_t *x, const fx_plan *p)
+{
+    volatile fxr_t *f = x->f;
+    fxbh_reqs *q = (fxbh_reqs *)&f->reqs;
+    u32 m = x->base + p->m, in = x->m ? x->m : x->base + p->m0;
+    int rc;
+
+    if (!f->h2ok) {
+        x->r->detail = 0xbd000000u | x->r->h2_rc;
+        return 1;
+    }
+    rc = fxh2_add((const fxh2_set *)&f->h2job, x->look >> 8 & 0xff, &x->shot, in, m, x->base + p->hsrc,
+                  (fxh2_plan_t *)&f->h2plan, q);
+    if (rc) {
+        x->r->detail = 0xbb000000u | (u32)(rc & 0xffff);
+        return 1;
+    }
+    if (h2_reqs(x, q, 0)) {
+        if (in == m)
+            x->m = 0;                       /* M written in place, not whole: no layer for the mix */
+        return 1;
+    }
+    x->m = m;
+    return 0;
+}
+
 /* A layer (Bloom or Halation: the programs FXD, FXG, FXU, their parameters by omk_fxbh.h from the settings, the job's
  * strength and the frame's white balance): its source from M after the layers before it (M0 if none ended whole), its
  * addition into M. Bloom writes M from M0 (M0 stays whole); Halation writes M in place - a failure in its last request
@@ -631,6 +718,8 @@ static int st_layer(fxr_ctx_t *x, const fx_plan *p, u32 s)
 
     if (x->nolayer)
         return 1;
+    if (s == FX_HALATION && f->h2)
+        return st_h2add(x, p);
     /* (the settings: written at setup, read only after it) */
     if (s == FX_HALATION && x->mono) {
         for (i = 0; i < sizeof(hm) / 2; i++)
@@ -972,6 +1061,8 @@ static int op_stage(void *ctx, const fx_plan *p, u32 s, u32 done_bits)
     x->r->st_us[s] = drv_ticks_since(t);
     tr(x->f, "fx: R stage %s: %s, %u us; lens %08x, refusal %08x, detail %08x", stage_text[s], rc ? "failed" : "done",
        x->r->st_us[s], x->r->lens, x->r->lrc, x->r->detail);
+    if (s == FX_CELLS && !rc && x->f->h2 && planned(p, FX_HALATION))
+        st_h2src(x, p);                     /* Halation II's source: from the cells, before the lens */
     return rc;
 }
 
@@ -1139,6 +1230,7 @@ u32 drv_fxr_raw(u8 *h)
             hv.heap_free = drv_fx_heap_free();
             hv.route = r->route;
             hv.debug = 1;
+            hv.hsrc = f->h2 ? FXH2_HSRC : 0u;
             fx_plan_make(&q, &hv, &x.g, (fx_plan *)p);
             r->left = p->left;
             for (k = 0; k < FX_STAGES; k++)
@@ -1187,7 +1279,8 @@ u32 drv_fxr_raw(u8 *h)
                     p->scratch_bytes) ? 1u : 0u) |
                    (why & FX_BIT(FX_CELLS) ? across(r->base + p->m0, 4u * p->plane_bytes) << 1 : 0u) |
                    (why & FX_LAYERS ? across(r->base + p->m, 4u * p->plane_bytes) << 2 : 0u) |
-                   (p->copy_bytes ? across(r->base + p->copy, p->copy_bytes) << 3 : 0u);
+                   (p->copy_bytes ? across(r->base + p->copy, p->copy_bytes) << 3 : 0u) |
+                   (p->hsrc_bytes ? across(r->base + p->hsrc, p->hsrc_bytes) << 6 : 0u);
         o->orig = r->orig;
         o->swapped = 0;
         o->blocks = p->blocks;
@@ -1209,6 +1302,7 @@ u32 drv_fxr_raw(u8 *h)
             x.copy = r->base + p->copy;
             x.m = 0;
             x.geo = x.lvoid = x.nolayer = 0;
+            f->h2ok = 0;
             for (k = 0; k < 4; k++)
                 x.shot.black_q[k] = x.ls.black_q[k] = r->bq[k];
             x.shot.white = x.ls.white = f->white;
@@ -1315,6 +1409,12 @@ static void dump(volatile fxr_t *f, volatile fxr_rec_t *r, volatile fxr_own_t *o
     for (i = 0; i < FXR_H_WORDS; i++)
         to[i] = hd[i];
     to += FXR_H_WORDS;
+    for (i = 0; i < FXR_H2_WORDS; i++)     /* the header's second part (fxraw.h): Halation II */
+        to[i] = 0;
+    to[FXR_H_H2] = f->h2;
+    for (i = 0; i < sizeof(fxh2_set) / 2; i++)
+        to[FXR_H_H2SET + i / 2] |= (u32)((const volatile u16 *)&f->h2set)[i] << (16 * (i & 1));
+    to += FXR_H2_WORDS;
     for (k = 0; k < hd[FXR_H_NSEG]; k++) {
         src = o->base + fxr_seg_src(hd, k, o->dcopy, o->dm0, o->dm, o->dplane, &bytes);
         for (off = 0; off < bytes; off += n) {
@@ -1454,6 +1554,10 @@ static int prog_ok(const drv_fxr_cfg *c)
     if ((c->ready & FX_BIT(FX_LENSL)) && (!c->pg[FXR_P_FXW].prog || !c->pg[FXR_P_L0].prog || !c->pg[FXR_P_L1].prog ||
                                           !c->pg[FXR_P_L2].prog || c->pg[FXR_P_FXW].par_bytes != FXLENS_FXW_BYTES))
         return 0;
+    /* Halation II: FXP next to Bloom's programs */
+    if (c->h2 && (c->ready & FX_BIT(FX_HALATION)) && (!c->pg[FXR_P_FXP].prog ||
+                                                       c->pg[FXR_P_FXP].par_bytes != 4u * FXH2_FXP_WORDS))
+        return 0;
     /* the mix: the copy's program always (alone, or for the rows outside the area next to FXM) */
     return !(c->ready & FX_BIT(FX_MIX_STAGE)) || c->pg[FXR_P_COPY].prog;
 }
@@ -1486,6 +1590,8 @@ int drv_fxr_setup(const drv_fxr_cfg *c, void *mem, u32 bytes)
     f->black = c->black;
     words(&f->bloom, &c->bloom, sizeof(c->bloom));
     words(&f->halation, &c->halation, sizeof(c->halation));
+    f->h2 = c->h2 ? 1u : 0u;
+    words(&f->h2set, &c->h2set, sizeof(c->h2set));
     words(&f->pg, c->pg, sizeof(c->pg));
     f->d_buf = c->dump_buf;
     f->d_cap = c->dump_cap;
@@ -1609,18 +1715,23 @@ static void report(volatile fxr_rec_t *r)
                        (int)r->dsp_rc, r->dsp_out, r->dsp_res[0], r->dsp_res[1], r->dsp_res[2], r->dsp_res[3],
                        r->detail);
         if (r->cross)
-            log_printf(OMK_LOG_INFO, "fx: raw R job %u areas across the bus's 128 MiB bank boundary:%s%s%s%s%s%s", j,
+            log_printf(OMK_LOG_INFO, "fx: raw R job %u areas across the bus's 128 MiB bank boundary:%s%s%s%s%s%s%s", j,
                        r->cross & 1 ? " scratch" : "", r->cross & 2 ? " M0" : "", r->cross & 4 ? " M" : "",
-                       r->cross & 8 ? " copy" : "", r->cross & 16 ? " lensk" : "", r->cross & 32 ? " lensl" : "");
+                       r->cross & 8 ? " copy" : "", r->cross & 16 ? " lensk" : "", r->cross & 32 ? " lensl" : "",
+                       r->cross & 64 ? " hsrc" : "");
         if (r->lens || (r->lrc && r->lrc >> 8 != LR_SET))
             log_printf(r->lrc ? OMK_LOG_WARN : OMK_LOG_INFO, "fx: raw R job %u lens: set %u%s, kernel %u bands%s%s%s%s%s",
                        j, r->lens & 0xff, r->lens >> 8 & 1 ? " (black and white)" : "", r->lens >> 16 & 0xff,
                        r->lens >> 24 & 1 ? " in M" : "",
                        r->lrc ? "; " : "", r->lrc ? lr_text[r->lrc >> 8 < LR_COUNT ? r->lrc >> 8 : 0] : "",
                        r->lrc & 0xff ? ": " : "", r->lrc & 0xff ? fxlens_why((int)(r->lrc & 0xff) - 256) : "");
+        if (r->h2_us || r->h2_rc)
+            log_printf(r->h2_rc ? OMK_LOG_WARN : OMK_LOG_INFO, "fx: raw R job %u halation II source: %u us%s%s", j,
+                       r->h2_us, r->h2_rc ? ", failed: " : "", !r->h2_rc ? "" : r->h2_rc == H2_REQ ? "a request" :
+                       fxh2_why((int)(s16)r->h2_rc));
         if (r->detail >> 24 == 0xbb)
             log_printf(OMK_LOG_WARN, "fx: raw R job %u a layer's parameters refused: %s (strengths %u/%u, white balance "
-                       "%u/%u)", j, fxbh_why((int)(s16)(r->detail & 0xffff)),
+                       "%u/%u)", j, fxh2_why((int)(s16)(r->detail & 0xffff)),
                        r->look & 0xff, r->look >> 8 & 0xff, r->wb & 0xffff, r->wb >> 16);
         else if (r->detail >> 24 == 0xbc)
             log_printf(OMK_LOG_WARN, "fx: raw R job %u a layer's request %u: its parameters not the program's (slot %u)", j,

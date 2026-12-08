@@ -56,6 +56,7 @@ static u32 plan(u32 want, u32 ready, u32 heap, fx_plan *p)
     h.heap_free = heap;
     h.route = FX_ROUTE_MASK;
     h.debug = 1;
+    h.hsrc = 0;
     return fx_plan_make(&r, &h, &cam, p);
 }
 
@@ -111,7 +112,7 @@ static void test_plans(void)
     /* a debug stage in a release build */
     {
         fx_req r;
-        fx_have h = {ALL, 4096, FX_ROUTE_MASK, 0};
+        fx_have h = {ALL, 4096, FX_ROUTE_MASK, 0, 0};
 
         memset(&r, 0, sizeof(r));
         r.stages = FX_BIT(FX_MARK);
@@ -125,16 +126,37 @@ static void test_plans(void)
     CHECK(plan(FX_EFFECTS, ALL, 3534, &p) > 0);                   /* the camera's heap before the mask's development */
     {
         fx_req r;
-        fx_have h = {ALL, 880 + FX_RESERVE_PLAIN, FX_ROUTE_PLAIN, 1};
+        fx_have h = {ALL, 880 + FX_RESERVE_PLAIN, FX_ROUTE_PLAIN, 1, 0};
 
         memset(&r, 0, sizeof(r));
         r.stages = FX_BIT(FX_BLOOM);
         CHECK(fx_plan_make(&r, &h, &cam, &p) == 3);          /* the plain route keeps less */
     }
+    /* Halation II's source (omk_fxh2.h: 3 planes of D, 562176 bytes): its own area at the lease's bottom, below the
+     * scratch, while Halation is planned - 8 blocks more; none for Bloom alone */
+    {
+        fx_req r;
+        fx_have h = {ALL, 4096, FX_ROUTE_MASK, 1, 562176u};
+        fx_plan q;
+
+        memset(&r, 0, sizeof(r));
+        r.stages = FX_BIT(FX_BLOOM) | FX_BIT(FX_HALATION);
+        CHECK(plan(r.stages, ALL, 4096, &q) == 4 && !q.hsrc_bytes);
+        CHECK(fx_plan_make(&r, &h, &cam, &p) == 4 && p.hsrc == 0 && p.hsrc_bytes == 565248u &&
+              p.scratch == q.scratch + 565248u && p.m0 == q.m0 + 565248u && p.blocks == q.blocks + 8u &&
+              p.blocks == 888u);
+        h.heap_free = 888 + FX_RESERVE_BLOCKS;
+        CHECK(fx_plan_make(&r, &h, &cam, &p) == 4);
+        h.heap_free = 887 + FX_RESERVE_BLOCKS;
+        CHECK(fx_plan_make(&r, &h, &cam, &p) == 0 && p.why[FX_HALATION] == FX_WHY_HEAP);
+        r.stages = FX_BIT(FX_BLOOM);
+        h.heap_free = 4096;
+        CHECK(fx_plan_make(&r, &h, &cam, &p) == 3 && !p.hsrc_bytes && p.blocks == 880u);
+    }
     /* a bad geometry */
     {
         fx_req r;
-        fx_have h = {ALL, 4096, FX_ROUTE_MASK, 1};
+        fx_have h = {ALL, 4096, FX_ROUTE_MASK, 1, 0};
         fx_geom g = cam;
 
         g.h = 3887;

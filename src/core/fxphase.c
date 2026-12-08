@@ -29,7 +29,15 @@
  *           sigma2, w1, w2 (permille of the range, codes, px of the pyramid's levels 1 and 2, their weights in
  *           permille), fx_bloom_sigma = 5 sigmas of level 0 (px, strengths 1..5), fx_bloom_gain = 5 gains (1/10000);
  *           fx_halation = thr, margin, E, ring, depth, R, G, B (the ring's inner sigma and depth in permille of the
- *           outer, the colour in permille), fx_halation_sigma = 5 outer sigmas, fx_halation_gain = 5 gains; fx_black
+ *           outer, the colour in permille), fx_halation_sigma = 5 outer sigmas, fx_halation_gain = 5 gains (these
+ *           with fx_halation_model = v3, the default). Halation II (omk_fxh2.h; fx_halation_model = ii): its
+ *           source from the cells before the lens (right after them, into its own 0.56 MB of the lease), the red's
+ *           headroom above white kept, a compact light weighed up, a soft ceiling per plane (the program FXP.DSP
+ *           next to Bloom's; without it no Halation): fx_halo2 = thr, margin, E, ring, depth, sm, mref, bmax
+ *           (permille of the range, codes, the emission 0..15, the inner sigma and the ring's depth in permille, the
+ *           weight's sigma in px, its reference in permille of a clipped cell's emission, its most 1..64),
+ *           fx_halo2_sigma = 5 outer sigmas, fx_halo2_gain = 5 gains, fx_halo2_ring, fx_halo2_core = the ring's and
+ *           the warm core's colour R, G, B, fx_halo2_cap = the caps R, G, B (permille of white); fx_black
  *           (auto, the default - the frame's own per channel from the RAW's descriptor, 256 when not plausible; or a
  *           black in codes for all channels), fx_white (4095); fx_mark = on - the
  *           debug mark too (after the mix). Every job's step R logs the frame's black (`black R Gr Gb B`) whatever the
@@ -87,6 +95,8 @@
 #define FXA_MAGIC 0x46584101u
 #define FXO_FILE "FXO.DSP"                  /* ... a ring on M: the taps around a circle, in place on a plane of M */
 #define FXO_MAGIC 0x46584f01u
+#define FXP_FILE "FXP.DSP"                  /* Halation II's per-cell work on D: the weight, the layer (omk_fxh2.h) */
+#define FXP_MAGIC 0x46585001u
 #define FXLENS_RES 16
 #define DUMP_ROWS 8                         /* rows of the copy a band (fxraw.h: 3 bands): ~260 KB of arena */
 #define DUMP_MAX 8
@@ -155,6 +165,7 @@ static void lens_keys(drv_fxr_cfg *c)
 /* The layers' defaults: the scale v3 (omk_fxbh.h FXBH_*_V3: even steps of the perceived effect on the PC's model) */
 static const fxbh_set bloom_v3 = FXBH_BLOOM_V3;
 static const fxbh_set halation_v3 = FXBH_HALATION_V3;
+static const fxh2_set halation_ii = FXH2_DEFAULT;
 
 /* Up to n numbers of a key, comma separated, into v (the rest kept): the count read, -1 a bad one */
 static int list_u16(const char *key, u16 *v, u32 n)
@@ -182,6 +193,49 @@ static int list_u16(const char *key, u16 *v, u32 n)
     return (int)k;
 }
 
+/* Halation II's model and settings (omk_fxh2.h) from their keys over its defaults: fx_halation_model = v3 (the
+ * default) | ii; fx_halo2 = thr, margin, E, ring, depth, sm, mref, bmax; fx_halo2_sigma, fx_halo2_gain = 5 each;
+ * fx_halo2_ring, fx_halo2_core = the colours R, G, B; fx_halo2_cap = the caps R, G, B */
+static int h2_keys(drv_fxr_cfg *c)
+{
+    fxh2_set *s = &c->h2set;
+    const char *m = cfg_str("debug", "fx_halation_model", "v3");
+    u16 v[8];
+
+    mem_copy(s, &halation_ii, sizeof(halation_ii));
+    if (!str_ieq(m, "ii") && !str_ieq(m, "v3"))
+        return -1;
+    c->h2 = str_ieq(m, "ii");
+    v[0] = s->thr, v[1] = s->margin, v[2] = s->e, v[3] = s->ring, v[4] = s->depth, v[5] = s->sm, v[6] = s->mref;
+    v[7] = s->bmax;
+    if (list_u16("fx_halo2", v, 8) < 0)
+        return -1;
+    s->thr = v[0], s->margin = v[1], s->e = v[2], s->ring = v[3], s->depth = v[4], s->sm = v[5], s->mref = v[6];
+    s->bmax = v[7];
+    return (list_u16("fx_halo2_sigma", s->sigma, 5) | list_u16("fx_halo2_gain", s->gain, 5) |
+            list_u16("fx_halo2_ring", s->colr, 3) | list_u16("fx_halo2_core", s->colc, 3) |
+            list_u16("fx_halo2_cap", s->cap, 3)) < 0 ? -1 : 0;
+}
+
+/* Halation II's settings to the log (the model, then each key's values; the black-and-white tables') */
+static void h2_log(const drv_fxr_cfg *c)
+{
+    const fxh2_set *s = &c->h2set;
+    fxh2_set m;
+
+    mem_copy(&m, s, sizeof(m));
+    fxh2_mono(&m);
+    log_printf(OMK_LOG_INFO, "fx: Halation II%s: threshold %u, margin %u, E %u, ring %u, depth %u, weight sigma %u, "
+               "reference %u, up to x%u; sigma %u %u %u %u %u; gains %u %u %u %u %u", c->ready & FX_BIT(FX_HALATION) ?
+               "" : " - NO PROGRAM (FXP.DSP): no Halation", s->thr, s->margin, s->e, s->ring, s->depth, s->sm, s->mref,
+               s->bmax, s->sigma[0], s->sigma[1], s->sigma[2], s->sigma[3], s->sigma[4], s->gain[0], s->gain[1],
+               s->gain[2], s->gain[3], s->gain[4]);
+    log_printf(OMK_LOG_INFO, "fx: Halation II: ring %u/%u/%u, core %u/%u/%u, caps %u/%u/%u; on black-and-white tables "
+               "%u/%u/%u, %u/%u/%u, %u/%u/%u; its source the frame's red before the lens", s->colr[0], s->colr[1],
+               s->colr[2], s->colc[0], s->colc[1], s->colc[2], s->cap[0], s->cap[1], s->cap[2], m.colr[0], m.colr[1],
+               m.colr[2], m.colc[0], m.colc[1], m.colc[2], m.cap[0], m.cap[1], m.cap[2]);
+}
+
 /* The layers' settings from their keys over the scale v3 */
 static int layer_keys(drv_fxr_cfg *c)
 {
@@ -205,7 +259,7 @@ static int layer_keys(drv_fxr_cfg *c)
     h->col[2] = v[7];
     n = list_u16("fx_bloom_sigma", b->sigma, 5) | list_u16("fx_bloom_gain", b->gain, 5) |
         list_u16("fx_halation_sigma", h->sigma, 5) | list_u16("fx_halation_gain", h->gain, 5);
-    if (n < 0)
+    if (n < 0 || h2_keys(c))
         return -1;
     if (str_ieq(cfg_str("debug", "fx_black", "auto"), "auto")) {
         c->black = DRV_FXR_BLACK_AUTO;      /* the frame's own (the RAW's descriptor), 256 when it is not plausible */
@@ -307,6 +361,9 @@ void fxphase_setup(void)
                 !prog_load(&c.pg[FXR_P_L0 + FXBH_FXG], FXG_FILE, 104, 8, FXG_MAGIC, 1) &&
                 !prog_load(&c.pg[FXR_P_L0 + FXBH_FXU], FXU_FILE, 116, 8, FXU_MAGIC, 1))
                 c.ready |= FX_BIT(FX_BLOOM) | FX_BIT(FX_HALATION);
+            if (c.h2 && (c.ready & FX_BIT(FX_HALATION)) &&
+                prog_load(&c.pg[FXR_P_FXP], FXP_FILE, 4u * FXH2_FXP_WORDS, 8, FXP_MAGIC, 1))
+                c.ready &= ~FX_BIT(FX_HALATION);    /* Halation II without its program: no Halation */
         }
         lens_keys(&c);
         c.wait_ms = FXC_WAIT_MS;
@@ -330,8 +387,8 @@ void fxphase_setup(void)
         c.dump_rows = (u32)cfg_int("debug", "fx_dump_rows", DUMP_ROWS) & ~1u;
         if (c.dump_rows < 2 || c.dump_rows > 64)
             c.dump_rows = DUMP_ROWS;
-        /* the most a dump takes (fxraw.h: the header FXR_DUMP_HEAD 512, fxr_dump_max - the copy's bands, planes' rows) */
-        c.dump_cap = 512u + 3u * (c.dump_rows * g.pitch + 8u * (c.dump_rows / FX_CELL ? c.dump_rows / FX_CELL : 1u) *
+        /* the most a dump takes (fxraw.h: the header FXR_DUMP_HEAD 640, fxr_dump_max - the copy's bands, planes' rows) */
+        c.dump_cap = 640u + 3u * (c.dump_rows * g.pitch + 8u * (c.dump_rows / FX_CELL ? c.dump_rows / FX_CELL : 1u) *
                                   fx_plane_row(&g));
         c.dump_buf = (u32)(uptr)mem_alloc(c.dump_cap);
         if (!c.dump_buf) {
@@ -362,16 +419,20 @@ void fxphase_setup(void)
                    c.bloom.sigma[0], c.bloom.sigma[1], c.bloom.sigma[2], c.bloom.sigma[3], c.bloom.sigma[4], c.bloom.w1,
                    c.bloom.w2, c.bloom.sigma1, c.bloom.sigma2, c.bloom.gain[0], c.bloom.gain[1], c.bloom.gain[2],
                    c.bloom.gain[3], c.bloom.gain[4]);
-        mem_copy(&hm, &c.halation, sizeof(hm));
-        fxbh_mono(&hm);
-        log_printf(OMK_LOG_INFO, "fx: Halation: threshold %u, ceiling %u, margin %u, E %u, sigma %u %u %u %u %u, ring %u "
-                   "depth %u, colour %u/%u/%u; gains %u %u %u %u %u", c.halation.thr, c.halation.cap, c.halation.margin,
-                   c.halation.e, c.halation.sigma[0], c.halation.sigma[1], c.halation.sigma[2], c.halation.sigma[3],
-                   c.halation.sigma[4], c.halation.ring, c.halation.depth, c.halation.col[0], c.halation.col[1],
-                   c.halation.col[2], c.halation.gain[0], c.halation.gain[1], c.halation.gain[2], c.halation.gain[3],
-                   c.halation.gain[4]);
-        log_printf(OMK_LOG_INFO, "fx: Halation's source the frame's red; its colour on black-and-white tables %u/%u/%u",
-                   hm.col[0], hm.col[1], hm.col[2]);
+        if (c.h2) {
+            h2_log(&c);
+        } else {
+            mem_copy(&hm, &c.halation, sizeof(hm));
+            fxbh_mono(&hm);
+            log_printf(OMK_LOG_INFO, "fx: Halation: threshold %u, ceiling %u, margin %u, E %u, sigma %u %u %u %u %u, "
+                       "ring %u depth %u, colour %u/%u/%u; gains %u %u %u %u %u", c.halation.thr, c.halation.cap,
+                       c.halation.margin, c.halation.e, c.halation.sigma[0], c.halation.sigma[1], c.halation.sigma[2],
+                       c.halation.sigma[3], c.halation.sigma[4], c.halation.ring, c.halation.depth, c.halation.col[0],
+                       c.halation.col[1], c.halation.col[2], c.halation.gain[0], c.halation.gain[1], c.halation.gain[2],
+                       c.halation.gain[3], c.halation.gain[4]);
+            log_printf(OMK_LOG_INFO, "fx: Halation's source the frame's red; its colour on black-and-white tables "
+                       "%u/%u/%u", hm.col[0], hm.col[1], hm.col[2]);
+        }
         log_printf(OMK_LOG_INFO, "fx: black %u%s, white %u", c.black == DRV_FXR_BLACK_AUTO ? 256u : c.black,
                    c.black == DRV_FXR_BLACK_AUTO ? " (auto: the frame's own per channel, if plausible)" : "", c.white);
         return;
