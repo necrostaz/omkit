@@ -802,7 +802,16 @@ static void test_spare(void)
     t = log_text();
     CHECK(t && strstr(t, " W memory: W1 (262144 bytes) left alone for this run: a range kept out (a probe's)"));
     free(t);
-    host_w1_size = 0;                                                          /* a platform without spare memory */
+#ifdef OMK_DEBUG
+    /* all of the memory kept out ([debug] spare = off, main.c): the line names the key, not a probe */
+    mem_init();
+    mem_keep_out(0, 0xffffffffu);
+    CHECK(mem_spare_add() == 0);
+    t = log_text();
+    CHECK(t && strstr(t, " W memory: W1 (262144 bytes) left alone for this run: [debug] spare = off"));
+    free(t);
+#endif
+    host_w1_size = 0;                                                         /* a platform without spare memory */
     mem_init();
     CHECK(mem_spare_add() == 0 && mem_spare(&w_total, &w_used, &w_largest) == MEM_SPARE_NONE);
     host_w1_size = 1 << 20;

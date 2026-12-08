@@ -490,6 +490,17 @@ static u32 win_map(u32 bus, u32 len)
     return w;
 }
 
+/* win_map with retries: the map does not wait (WIN_NOWAIT) and its semaphore has a few users a CPU, so a busy moment
+ * (another user's map) is tried again, up to 5 times 1 ms apart. Only from the job's task: never under a lock */
+static u32 win_wait(u32 bus, u32 len)
+{
+    u32 w, i;
+
+    for (i = 0; !(w = win_map(bus, len)) && i < 5; i++)
+        drv_sleep(1);
+    return w;
+}
+
 /* The copy (the stage `mix` with no layer: the program FXC on the engine) in requests of at most `lines` rows */
 /* One request of program k with its parameters already in its block (the caller's): the engine's answer checked - the
  * magic, and `rows` in its second word (0 - not checked); then the job's cancel. 0, or 1 (why in the record; `at` - the
@@ -656,11 +667,7 @@ static int h2_reqs(fxr_ctx_t *x, const fxbh_reqs *q, u32 at)
 #define M0_EDGE_MS 6u                       /* its estimate for `lensl` (4 maps, 3888 rows of 5 words past the cache) */
 static int m0_win(u32 a, u32 len, u32 *w)
 {
-    u32 i;
-
-    for (i = 0; !(*w = win_map(a, len)) && i < 5; i++)
-        drv_sleep(1);
-    return !*w;
+    return !(*w = win_wait(a, len));
 }
 
 static int m0_edge(fxr_ctx_t *x, const fx_plan *p)
@@ -884,8 +891,7 @@ static int win_words(u32 bus, u32 bytes, int geo)
         k = OP_BANK - ((bus + off) & OP_BANK_MASK);
         if (n > k)
             n = k;
-        for (i = 0; !(w = win_map(bus + off, n)) && i < 5; i++)
-            drv_sleep(1);
+        w = win_wait(bus + off, n);
         if (!w)
             return 1;
         for (i = 0; i < n / 4; i++) {
@@ -1200,10 +1206,11 @@ static int op_swap(void *ctx, const fx_plan *p)
 }
 
 /* One guard at `at` (FX_GUARD bytes, 64-aligned: never across a bank of the bus): written (put) or the words not as
- * written; 0x100 - not mapped */
+ * written; 0x100 - not mapped (the window stayed busy through win_wait's retries: on the camera a single try missed it in
+ * 2 of 633 F steps, the lease whole) */
 static u32 guard_one(u32 at, u32 lease, int put)
 {
-    u32 w = win_map(at, FX_GUARD), n = 0;
+    u32 w = win_wait(at, FX_GUARD), n = 0;
 
     if (!w)
         return 0x100;
@@ -1555,8 +1562,7 @@ static void dump(volatile fxr_t *f, volatile fxr_rec_t *r, volatile fxr_own_t *o
             k2 = OP_BANK - ((src + off) & OP_BANK_MASK);   /* not across a bank: a window shows one */
             if (n > k2)
                 n = k2;
-            for (i = 0; !(w = win_map(src + off, n)) && i < 5; i++)
-                drv_sleep(1);
+            w = win_wait(src + off, n);
             if (!w) {
                 r->dump = 3;
                 return;
