@@ -8,7 +8,8 @@
  * colour (no colour comes from the lens). The field's height h^2 = r^2 / R^2 in Q16 (the picture's area 5184 x 3888 at
  * (12, 12), R half its diagonal): its tables are pieces of 16 lines over 17 nodes (h^2 = 0, 1/16 .. 1) in Q14.
  *
- *   lensl  FXW: per cell of M0 the source S = min(sat(M0 - black), ceiling), M0 := black + keep(h^2) S in place (Mk) and
+ *   lensl  FXW: per cell of M0 the source S = min(sat(M0 - black), ceiling), M0 := M0 - (1 - keep(h^2)) S in place (Mk;
+ *          black + keep S only while S is below the ceiling: above it the light past the ceiling stays whole) and
  *          each level's source W_l(h^2) T(h^2) S summed to the grid D (16 x 16 pixels); then the programs of Bloom and
  *          Halation: FXD to the grids T (64) and U (256) for the levels there (rounding, FXBH_FXD_ROUND), FXG the
  *          level's gaussian, FXU from the coarsest grid up into M = Mk + the halo (the first FXU writes M from M0).
