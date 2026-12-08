@@ -5,6 +5,7 @@
 #include "omk_types.h"
 #include "omk_lensc.h"
 #include "omk_fxbh.h"
+#include "omk_fxh2.h"
 
 /* OMK_EMU - the probes for runs in an emulator - is an option of a debug build: a release image is tested as it is */
 #if defined(OMK_EMU) && !defined(OMK_DEBUG)
@@ -550,9 +551,9 @@ void drv_fx_service(u32 now);
  * records to the log */
 /* The phase's programs of the image engine: the copy (FXC), the cells (FXK), the mix with the layers (FXM), the layers'
  * (their own order: fxphase.c), the lens's (omk_fxlens.h: its layer's FXW, its kernel's FXH and FXL; a level on M's FXGM
- * and FXA; a ring on M's FXO; the kernel of a record without one, FXB) */
+ * and FXA; a ring on M's FXO; the kernel of a record without one, FXB), Halation II's FXP (omk_fxh2.h) */
 enum { FXR_P_COPY, FXR_P_CELLS, FXR_P_MIX, FXR_P_L0, FXR_P_L1, FXR_P_L2, FXR_P_FXW, FXR_P_FXH, FXR_P_FXL, FXR_P_FXGM,
-       FXR_P_FXA, FXR_P_FXO, FXR_P_FXB, FXR_PROGS };
+       FXR_P_FXA, FXR_P_FXO, FXR_P_FXB, FXR_P_FXP, FXR_PROGS };
 typedef struct {
     u32 prog, cst, cst_bytes, cst_local;    /* dsp_probe_load's blocks; prog 0 - not loaded */
     u32 par, par_local, res_local;
@@ -570,6 +571,10 @@ typedef struct {
      * (omk_fxlens.h; the arena, kept for good, checked by core: 0 - none) and their CRC-32s (for the dump) */
     u32 lens;
     u32 lens_rec[DRV_LENS_SETS], lens_crc[DRV_LENS_SETS];
+    /* Halation II (omk_fxh2.h): h2 1 - Halation is II (its source from M0 before the lens into its own working memory,
+     * the program FXP; its settings h2set), 0 - the first version (halation above) */
+    u32 h2;
+    fxh2_set h2set;
 } drv_fxr_cfg;
 u32 drv_fxr_size(void);
 int drv_fxr_setup(const drv_fxr_cfg *c, void *mem, u32 bytes);

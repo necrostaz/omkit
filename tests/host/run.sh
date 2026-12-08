@@ -228,6 +228,10 @@ if out=$("$BIN/test_fx" 2>&1) && [ "$out" = ok ]; then pass "core: effects pipel
 # the PC model's, the refusals and their codes, the integer helpers
 if out=$("$BIN/test_fxbh" 2>&1) && [ "$out" = ok ]; then pass "core: bloom and halation requests"; else fail "core: bloom and halation requests"; echo "$out" | sed 's/^/        /'; fi
 
+# Halation II's requests (src/core/include/omk_fxh2.h, tests/host/test_fxh2.c): the words of the source's and the
+# addition's requests against the PC's model, the refusals, the black-and-white tables, the rounded division
+if out=$("$BIN/test_fxh2" 2>&1) && [ "$out" = ok ]; then pass "core: halation II requests"; else fail "core: halation II requests"; echo "$out" | sed 's/^/        /'; fi
+
 # The lens on the mosaic (src/core/include/omk_fxlens.h, tests/host/test_fxlens.c): the requests of its two stages for the
 # fitted variants and every mix of the halo's grids against the PC's model, the refusals and their codes, the helpers
 if out=$("$BIN/test_fxlens" 2>&1) && [ "$out" = ok ]; then pass "core: lens requests"; else fail "core: lens requests"; echo "$out" | sed 's/^/        /'; fi

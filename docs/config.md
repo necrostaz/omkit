@@ -293,7 +293,18 @@ inner sigma and depth (permille of the outer one and of the outer's weight), col
 strengths 1..5 (default `48, 48, 48, 48, 48`); `fx_bloom_gain`, `fx_halation_gain` - the gains of strengths 1..5 in
 1/10000 (default `1395, 3433, 5230, 7083, 8871` and `82, 183, 286, 411, 562`); `fx_black` (`auto`, the default - the
 frame's own black level per colour, which the firmware keeps for the still and writes into the RAW file's maker notes,
-`256` when it does not look like one; or a number: that black for all colours), `fx_white` (`4095`); `fx_mark = on` - the debug band too. Each still's first step logs the frame's black level per colour (`fx: raw R job N
+`256` when it does not look like one; or a number: that black for all colours), `fx_white` (`4095`); `fx_mark = on` - the debug band too.
+`fx_halation_model = v3 | ii` (default `v3`, the Halation above): `ii` - Halation II, its source the red of the cells
+as the RAW gives them, before the lens (right after the cells, in its own 0.56 MB of the lease, 8 blocks more), its
+headroom above white kept, a compact light weighed up (a lamp of a few pixels gets a visible halo, the edge of a large
+window no more than its own light), a warm core inside the ring and a soft ceiling per colour; it needs
+`OMKIT\DSP\FXP.DSP` next to Bloom's programs (without it no Halation: `NO PROGRAM (FXP.DSP)` in the log). Its settings:
+`fx_halo2` = threshold, knee margin, emission, the ring's inner sigma and depth (permille), the weight's sigma (pixels),
+its reference (permille of a clipped cell's emission), its most (1..64; 1 - no weight) - default `600, 256, 8, 500,
+250, 64, 300, 32`; `fx_halo2_sigma` (default `36, 36, 36, 36, 36`), `fx_halo2_gain` (default `412, 644, 925, 1265,
+1710`); `fx_halo2_ring`, `fx_halo2_core` - the ring's and the core's colour R, G, B (permille, default `1000, 280, 100`
+and `250, 200, 90`); `fx_halo2_cap` - each colour's ceiling (permille of white, default `120, 84, 48`). Each still logs
+`fx: raw R job N halation II source: T us` (the source's part, after the cells). Each still's first step logs the frame's black level per colour (`fx: raw R job N
 black R Gr Gb B ...`) whatever the setting.
 The lens on the mosaic with `fx_raw = effects` (debug build only, off by default): `fx_lens = off | on | kernel |
 layer` - the lens's kernel on the RAW (`OMKIT\DSP\FXH.DSP`, `FXL.DSP`: the lateral colour, the softness and the light
@@ -307,7 +318,7 @@ black-and-white tables (no lateral colour). Lines `fx: lens ...` and, per still,
 development) with the phase. `fx_dump` (0..8, `0`) - the first N stills' bands are written to `OMKIT\FX\FXnnnnnn.BIN`:
 `fx_dump_rows` rows (2..64, `8`) of the copy at a quarter, the middle and three quarters of the picture, and the cells'
 rows under them in the small pictures, copied into memory before the lease's return and written to the card later, when
-the camera does not use it (a header of 512 bytes, then the bands); `fx_lines` - rows a request of the engine. Lines
+the camera does not use it (a header of 640 bytes - its second part Halation II's settings and whether M0's right edge was filled - then the bands); `fx_lines` - rows a request of the engine. Lines
 `fx: raw ...`. `fx_trace = on` - a debug line at each step of the phase (`fx: W`, `fx: R`, `fx: F`) and before and
 after each request of the engine, in the log at once: the RAM log outlives a reset, so a still that stops the camera
 shows the step it stopped at.

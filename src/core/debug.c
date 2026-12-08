@@ -1552,7 +1552,9 @@ void dbg_start(void)
                                        "fx_lens_set", "fx_trace", "restart_mtp",
                                        "session_mtp", "dsp_cpu1_inv", "dsp_cycles", "dsp_cycle_ms",
                                        "dsp_cycle_start_s", "dsp_cycle_post", "dsp_cycle_burst",
-                                       "dsp_cycle_hands_free"};
+                                       "dsp_cycle_hands_free", "fx_halation_model", "fx_halo2",
+                                       "fx_halo2_sigma", "fx_halo2_gain", "fx_halo2_ring", "fx_halo2_core",
+                                       "fx_halo2_cap"};
     const char *sec, *key, *val;
     u32 i, k, n;
     int rc = -1;
