@@ -521,14 +521,19 @@ void mem_keep_out(u32 lo, u32 hi)
     }
 }
 
-/* [lo, hi) meets a range kept out: 1 */
-static int kept_out(u8 *lo, u8 *hi)
+/* [lo, hi) meets a range kept out: why (for the log line), 0 - it does not. A range from 0 is all of the memory: [debug]
+ * spare = off (main.c); a probe's range is a window's (memprobe.c), never at 0 */
+static const char *kept_out(u8 *lo, u8 *hi)
 {
     u32 k, a = (u32)(uptr)lo, e = (u32)(uptr)hi;
 
     for (k = 0; k < nkeep; k++)
         if (a < keep_out[k][1] && e > keep_out[k][0])
-            return 1;
+#ifdef OMK_DEBUG
+            return keep_out[k][0] ? "a range kept out (a probe's)" : "[debug] spare = off";
+#else
+            return "a range kept out (a probe's)";
+#endif
     return 0;
 }
 
@@ -537,6 +542,7 @@ int mem_spare_add(void)
     drv_mem_area a;
     u32 i, k, at, got, kept, n = 0;
     volatile u32 *p[2];
+    const char *why;
     u8 *lo, *hi;
 
     if (drv_cpu() != 0)
@@ -548,9 +554,10 @@ int mem_spare_add(void)
         hi = (u8 *)(((uptr)a.base + a.size) & ~(uptr)(MEM_LINE - 1));
         if (hi - lo < 2 * MARK + 4 * HEAD)
             continue;
-        if (kept_out(lo, hi)) {
-            log_printf(OMK_LOG_WARN, "memory: %s (%u bytes) left alone for this run: a range kept out (a probe's)",
-                       a.name ? a.name : "?", (u32)(hi - lo));
+        why = kept_out(lo, hi);
+        if (why) {
+            log_printf(OMK_LOG_WARN, "memory: %s (%u bytes) left alone for this run: %s", a.name ? a.name : "?",
+                       (u32)(hi - lo), why);
             continue;
         }
         kept = marks_ok(lo, hi, &at, &got);     /* the run before's (the memory outlives a restart, not a power-off) */
