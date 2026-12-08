@@ -139,8 +139,8 @@
    "file": "KDK5222HC.ISP",
    "name": "Kodak Double-X 5222 HC",
    "size": 8976,
-   "sha256": "8762209051950d492aa678652c005db7d3b8a7a5d39aba8c0059cbc3349250cc",
-   "ispb_sha256": "2cc5f639ea840027df4a9f7df564cd1d377862ba2ad3a598c853b0a77c898563",
+   "sha256": "03a0ab379da5112e7a7544eeb2fecca6852dee6bf72a6f71b2d26b88559d7489",
+   "ispb_sha256": "eee3aeb683fcd024facba6b35f83ecec87835fb90bb397e062954533db97e238",
    "cassette": {
     "brand": "KODAK",
     "name": "DOUBLE-X HC",
@@ -283,8 +283,8 @@
    "file": "TRIX.ISP",
    "name": "Kodak Tri-X 400",
    "size": 8640,
-   "sha256": "39e789c96467a542f636838cd9e9d0ce706cac727c09ae71bdc2ea6a2862e8ab",
-   "ispb_sha256": "009aee441749d591fe79dda3c0d49bcab1ea9aa7469d2b4042e21693f9174359",
+   "sha256": "961869b7e83f35d9cd7094ddba2e54488feaa7d4bd2394b38f8738831a0e550b",
+   "ispb_sha256": "ae3ad83b2b21a15d8910299ec36fc0b2ed7329eef066e53dd44fb52b71e72f6f",
    "cassette": {
     "brand": "KODAK",
     "name": "Tri-X",
@@ -295,8 +295,8 @@
    "file": "TRIXHC.ISP",
    "name": "Kodak Tri-X 400 HC",
    "size": 8784,
-   "sha256": "0f4db415ab0b927812d3e11fd3617f9186bfb79a1cf6a23694275abd80378323",
-   "ispb_sha256": "4b058d9fc484091a43dacce59f85ebeac0d44fc243265e649461bf73518492db",
+   "sha256": "fb9db2942e7ef203d8d2a08f7ef4eeaafbc71001f9a1a1152887826732512734",
+   "ispb_sha256": "f81d27277e0c3d5beb9c642da1d3d5c9528d7fdb00b5776429c5229fb4e1bf51",
    "cassette": {
     "brand": "KODAK",
     "name": "Tri-X HC",
@@ -307,8 +307,8 @@
    "file": "TRIXSHC.ISP",
    "name": "Kodak Tri-X 400 SHC",
    "size": 8976,
-   "sha256": "dcdb8469e5e01d55e5a7215e03180148fa322d1b3cbf09e4c20d19753270b463",
-   "ispb_sha256": "748eb3485d9b6ec8c9e79bfe3d87e7bf95f0797690a411a44ba51f103d6476df",
+   "sha256": "3d469917b6ef9241e900cc9b2750f0f412d3c8807a8f2c77b95d6068e2d4da64",
+   "ispb_sha256": "47c2bce20153e57b6671057fe8a404f7c54a435e998532715f7b72373a488857",
    "cassette": {
     "brand": "KODAK",
     "name": "Tri-X SHC",
