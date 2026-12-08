@@ -30,7 +30,8 @@ int drv_check(void);                    /* 0: the firmware is the one the driver
 
 void *drv_fopen(const char *path, const char *mode);   /* wb does not truncate the file */
 /* The same for a path whose last part is a long name (FAT LFN, printable ASCII): the firmware's long-name walk. Read only:
- * the firmware is not known to create long names */
+ * that open refuses w, a and + (its own mode table), and no call of the firmware makes, renames or removes a long name.
+ * Never with the truncation flag 2: that frees the file's clusters and leaves its entry as it was (emulator) */
 void *drv_fopen_long(const char *path, const char *mode);
 u32 drv_fread(void *buf, u32 size, u32 n, void *fp);
 u32 drv_fwrite(const void *buf, u32 size, u32 n, void *fp);

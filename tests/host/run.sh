@@ -123,10 +123,11 @@ else
 fi
 
 # The debug service (tests/host/test_debug.c): the RAM ring over power-ons (a torn end, wrap, a damaged header), the
-# memory the computer may read, the USB operations and their jobs, no card writes, MTP answered after a restart over USB
-# (usbmtp, usbmtp_off, usbmtp_scenario), and after a reset in a session (usbmtp_session); each on its own empty "card"
+# memory the computer may read, the USB operations and their jobs, long names and the removal of files (files), no card
+# writes, MTP answered after a restart over USB (usbmtp, usbmtp_off, usbmtp_scenario), and after a reset in a session
+# (usbmtp_session); each on its own empty "card"
 if [ "$KIND" = debug ]; then
-for group in ring memread proto write nocard stuck usbmtp usbmtp_off usbmtp_scenario usbmtp_session; do
+for group in ring memread proto write files nocard stuck usbmtp usbmtp_off usbmtp_scenario usbmtp_session; do
     mkdir "$tmp/debug_$group"
     out=$("$BIN/test_debug" "$tmp/debug_$group" $group 2>&1)
     if [ "$out" = ok ]; then pass "debug: $group"; else fail "debug: $group"; echo "$out" | sed 's/^/        /'; fi

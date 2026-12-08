@@ -11,7 +11,10 @@
  *    its state (STATUS) and then for its result (GET XFER).
  *  - [debug] card_writes = off: neither the log nor the stores are written to the card (they stay in RAM).
  *  - [debug] write = on: files of the OMKit folder written over USB (a temporary file, its CRC-32 read back from the card,
- *    then the rename), the restart, and the test scenario started or stopped (core/shoot.c).
+ *    then the rename) or removed (never CORE.BIN, OMKIT.INI, the log or a folder), the restart, and the test scenario
+ *    started or stopped (core/shoot.c). Paths may end in a long name (up to 39 characters, the film look's rule) to read
+ *    or list a file; writes and removals take 8.3 names only: the firmware has no way to make, rename or remove a file
+ *    by its long name (its wide open reads only; its rename and remove parse 8.3 names).
  *  - After the restart the camera starts with the cable in and, its USB mode set to asking, shows its USB dialog. The
  *    usual way to tell the next boot why it restarts is a one-shot flag in memory that outlives the reset (a boot reason
  *    word, U-Boot's bootcount); here it is DF_RESTART in this run's bank header, with the subprocessor clock's second of
@@ -52,7 +55,7 @@
 #define RESTART_TAKEN_MS 5000               /* no power-off this long after the request: the firmware did not take it */
 
 enum { T_CARD_BEGIN = 1, T_CARD_END, T_WINDOW, T_CAM_BUSY, T_CAM_IDLE, T_STUCK, T_MARK, T_BOOT, T_JOB, T_EVENT };
-enum { J_NONE, J_SNAP, J_READ, J_LIST, J_WBEGIN, J_WDATA, J_WCOMMIT, J_WABORT, J_RESTART, J_SHOOT, J_DSP };
+enum { J_NONE, J_SNAP, J_READ, J_LIST, J_WBEGIN, J_WDATA, J_WCOMMIT, J_WABORT, J_RESTART, J_SHOOT, J_DSP, J_REMOVE };
 
 typedef struct {
     char name[DRV_TASK_NAME];
@@ -387,46 +390,121 @@ static void ui_check(u32 now)
     snapshot(T_STUCK, 0);
 }
 
-/* ---- jobs (core task) ---- */
+/* ---- paths (PUT PATH) ---- */
+#define P_WRITE 1                           /* a file of the OMKit folder (not the folder itself): writes, removal */
+#define P_LONG 2                            /* the last part may be a long name: read and listed; a write and a removal
+                                               refuse it in their jobs (DBG_E_LONG), with a line in the log */
+
 static int path_char(char c)
 {
-    return (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '~';
+    return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-' ||
+           c == '~';
 }
 
-/* An 8.3 path from the card's root, upper case, '\' between the parts; write - the OMKit folder only */
-static int path_ok(const char *p, int write)
+/* n characters of a path: an 8.3 part - 1 to 8 of A-Z (either case) 0-9 _ - ~, optionally a dot and 1 to 3 more */
+static int part_83(const char *p, u32 n)
 {
-    u32 i = 0, part = 0, name = 0, ext = 0, dot = 0, parts = 0;
-    char first[6];
+    u32 i, name = 0, ext = 0, dot = 0;
 
-    for (;; i++) {
-        char c = p[i];
-
-        if (c == '\\' || !c) {
-            if (!name || (dot && !ext))
+    for (i = 0; i < n; i++) {
+        if (p[i] == '.') {
+            if (dot++ || !name)
                 return 0;
-            if (!parts)
-                first[part < 6 ? part : 5] = 0;
-            parts++;
-            part = name = ext = dot = 0;
-            if (!c)
-                break;
-            continue;
-        }
-        if (!parts && part < 5)
-            first[part] = c;
-        part++;
-        if (c == '.') {
-            if (dot++)
-                return 0;
-        } else if (!path_char(c) || (dot ? ++ext > 3 : ++name > 8)) {
+        } else if (!path_char(p[i]) || (dot ? ++ext > 3 : ++name > 8)) {
             return 0;
         }
     }
-    if (str_ieq(first, "OMKIT"))
-        return !write || parts >= 2;
-    return !write && str_ieq(first, "DCIM");
+    return name && (!dot || ext);
 }
+
+/* ... a long part, the film look's rule (omk_name_long): 1 to OMK_NAME_MAX - 1 printable ASCII, none of \ / : * ? " < > |,
+ * not beginning with a dot or a space (so neither "." nor "..") and not ending with one */
+static int part_long(const char *p, u32 n)
+{
+    char a[OMK_NAME_MAX];                   /* one buffer: omk_name_long copies each character onto itself (PTP task) */
+
+    if (n >= OMK_NAME_MAX)
+        return 0;
+    mem_copy(a, p, n);
+    a[n] = 0;
+    return !omk_name_long(a, a);
+}
+
+static int part_is(const char *p, u32 n, const char *name)
+{
+    char a[8];
+
+    if (n >= sizeof(a))
+        return 0;
+    mem_copy(a, p, n);
+    a[n] = 0;
+    return str_ieq(a, name);
+}
+
+static u32 part_len(const char *p)
+{
+    u32 n = 0;
+
+    while (p[n] && p[n] != '\\')
+        n++;
+    return n;
+}
+
+/* PUT PATH's text in place: '/' made '\', the 8.3 parts in upper case (the firmware's 8.3 walk takes them so); a long part
+ * stays as given - its case is the name a new file gets */
+static void path_norm(char *p)
+{
+    u32 n, i;
+
+    for (n = 0; p[n]; n++)
+        if (p[n] == '/')
+            p[n] = '\\';
+    for (;;) {
+        n = part_len(p);
+        if (part_83(p, n))
+            for (i = 0; i < n; i++)
+                p[i] = p[i] >= 'a' && p[i] <= 'z' ? p[i] - 32 : p[i];
+        if (!p[n])
+            return;
+        p += n + 1;
+    }
+}
+
+/* A path from the card's root, '\' between the parts, every part 8.3 - the last one also a long name with P_LONG (folders
+ * stay 8.3: core makes missing ones with the firmware's 8.3 mkdir). The OMKit folder and, without P_WRITE, DCIM. No drive,
+ * no empty part, no "." or ".." (neither form takes them); its length is bounded by PUT PATH (DBG_PATH_MAX) */
+static int path_ok(const char *p, u32 mode)
+{
+    u32 n, parts = 0;
+    int omkit = 0, dcim = 0;
+
+    for (;;) {
+        n = part_len(p);
+        if (!part_83(p, n) && !(!p[n] && mode & P_LONG && part_long(p, n)))
+            return 0;
+        if (!parts++)
+            omkit = part_is(p, n, "OMKIT"), dcim = part_is(p, n, "DCIM");
+        if (!p[n])
+            break;
+        p += n + 1;
+    }
+    return mode & P_WRITE ? omkit && parts >= 2 : omkit || dcim;
+}
+
+/* The path's last part is a long name: the firmware's long-name walk opens it (drv_fopen_long), not its 8.3 one */
+static int path_long(const char *p)
+{
+    u32 n;
+
+    for (;;) {
+        n = part_len(p);
+        if (!p[n])
+            return !part_83(p, n);
+        p += n + 1;
+    }
+}
+
+/* ---- jobs (core task) ---- */
 
 static void card_path(char *out, const char *p)
 {
@@ -457,7 +535,7 @@ static void job_read(void)
     u32 n;
 
     card_path(full, path);
-    fp = drv_fopen(full, "r");
+    fp = path_long(path) ? drv_fopen_long(full, "r") : drv_fopen(full, "r");
     if (!fp) {
         job_end(DBG_E_OPEN);
         return;
@@ -606,9 +684,33 @@ static int make_dirs(const char *full)
     return 0;
 }
 
+/* A file or folder by its full path: its FAT attributes (ATTR_FOLDER), | ATTR_LONG if its name is a long one - not 8.3, or
+ * not the name asked for (then that was the 8.3 alias FAT32 keeps for a long name: the firmware's remove and rename would
+ * change the alias alone and leave the long name's entries behind, om-emu) -, or -1: not there. findfirst with the name
+ * itself as the mask compares the long name, then the 8.3 one, without case; the names of PUT PATH have no * or ? */
+#define ATTR_FOLDER 0x10
+#define ATTR_LONG 0x100
+static int entry_attr(const char *full)
+{
+    u8 e[DRV_FIND_ENTRY];
+    const char *name = full + str_len(full), *got = (const char *)e + 24;
+    int h;
+
+    while (name > full && name[-1] != drv_sep())
+        name--;
+    mem_set(e, 0, sizeof(e));
+    h = drv_findfirst(full, e);
+    if (h == -1)
+        return -1;
+    drv_findclose(h);
+    e[DRV_FIND_ENTRY - 1] = 0;
+    return e[0] | (!str_ieq(got, name) || !part_83(got, str_len(got)) ? ATTR_LONG : 0);
+}
+
 static void job_wbegin(void)
 {
     u32 k;
+    int a;
 
     if (wfp) {
         job_end(DBG_E_STATE);
@@ -620,6 +722,15 @@ static void job_wbegin(void)
         k--;
     if (str_ieq(wtarget + k, TMP_NAME) || k + sizeof(TMP_NAME) > sizeof(wtmp)) {
         job_end(DBG_E_PATH);
+        return;
+    }
+    /* The firmware makes, replaces and renames files by 8.3 names alone: its wide open (fopen flag 0x10) refuses w, a
+     * and +, and its 8.3 parser bends a longer name without an error (KDK5222HC.ISP became KDK5222H.CIS, om-emu) */
+    a = path_long(path) ? ATTR_LONG : entry_attr(wtarget);
+    if (a >= 0 && a & (ATTR_LONG | ATTR_FOLDER)) {
+        log_printf(OMK_LOG_WARN, "debug: %s NOT written: %s", wtarget,
+                   a & ATTR_FOLDER ? "a folder" : "a long name (the camera writes 8.3 names only)");
+        job_end(a & ATTR_FOLDER ? DBG_E_PATH : DBG_E_LONG);
         return;
     }
     mem_copy(wtmp, wtarget, k);
@@ -712,6 +823,62 @@ static void job_wcommit(void)
         write_drop();                       /* a failed rename keeps the checked temporary file for a look */
     else
         wtmp[0] = 0;
+    job_end(result);
+}
+
+/* Files core cannot do without, never removed over USB: the loader's image, the settings, the log core appends to. The
+ * image also under any name beginning with CORE.BIN in the OMKit folder: the loader's open takes a long name by its start
+ * (core.bin.bak was loaded on the camera, the firmware compares the name only as long as the one asked for) */
+static int path_kept(const char *p)
+{
+    static const char image[] = "OMKIT\\" CORE_NAME;
+    char a[sizeof(image)];
+    u32 i;
+
+    if (str_ieq(p, "OMKIT\\" CFG_NAME) || str_ieq(p, "OMKIT\\" LOG_DIR "\\" LOG_NAME))
+        return 1;
+    for (i = 0; i < sizeof(image) - 1 && p[i]; i++)
+        a[i] = p[i];
+    a[i] = 0;
+    if (!str_ieq(a, image))
+        return 0;
+    for (; p[i]; i++)
+        if (p[i] == '\\')
+            return 0;
+    return 1;
+}
+
+/* A file of the OMKit folder removed (REMOVE, writes on): not a folder, not a file core needs (path_kept), not one of a
+ * long name (the firmware's remove takes 8.3 names only), not while a write over USB is open; looked for again afterwards */
+static void job_remove(void)
+{
+    char full[OMK_PATH_MAX + 8];
+    int attr = -1, rc = 0;
+    u32 result = DBG_E_OK;
+
+    card_path(full, path);
+    if (wfp)
+        result = DBG_E_STATE;
+    else if (path_kept(path) || ((attr = entry_attr(full)) >= 0 && attr & ATTR_FOLDER))
+        result = DBG_E_KEPT;
+    else if (attr >= 0 && attr & ATTR_LONG)
+        result = DBG_E_LONG;
+    else if (attr < 0)
+        result = DBG_E_OPEN;
+    else {
+        core_card_write(1, full);
+        rc = drv_remove(full);
+        core_card_write(0, full);
+        if (entry_attr(full) >= 0)
+            result = DBG_E_IO;
+    }
+    if (result)
+        log_printf(OMK_LOG_WARN, "debug: %s NOT removed: %s (code %x)", full,
+                   result == DBG_E_STATE ? "a write is open" : result == DBG_E_KEPT ? "core needs it, or a folder" :
+                   result == DBG_E_OPEN ? "no such file" :
+                   result == DBG_E_LONG ? "a long name (the camera removes 8.3 names only)" : "still there", rc);
+    else
+        log_printf(OMK_LOG_INFO, "debug: %s removed", full);
     job_end(result);
 }
 
@@ -923,7 +1090,8 @@ static void job_run(u32 now)
 {
     u32 kind = job.kind;
 
-    if ((kind == J_WBEGIN || kind == J_WDATA || kind == J_WCOMMIT || kind == J_WABORT || kind == J_RESTART) &&
+    if ((kind == J_WBEGIN || kind == J_WDATA || kind == J_WCOMMIT || kind == J_WABORT || kind == J_RESTART ||
+         kind == J_REMOVE) &&
         drv_card_busy())
         return;                             /* the camera writes a picture: as every write of core, later */
     if (kind != J_SNAP && kind != J_DSP)
@@ -952,6 +1120,9 @@ static void job_run(u32 now)
     case J_WABORT:
         write_drop();
         job_end(DBG_E_OK);
+        break;
+    case J_REMOVE:
+        job_remove();
         break;
     case J_SHOOT:
         job_shoot();
@@ -1019,7 +1190,8 @@ static u32 flags(void)
     return (cur ? DBG_F_RING : 0) | (prev_valid ? DBG_F_PREV : 0) | (write_on ? DBG_F_WRITE : 0) |
            (card_on ? 0 : DBG_F_NO_CARD) | (ptp_on ? DBG_F_PTP : 0) | (stage && xfer ? DBG_F_BUFFERS : 0) | DBG_F_SHOOT |
            DBG_F_INFO | (write_on ? DBG_F_RESTART : 0) | (hf_supported() ? DBG_F_HANDS_FREE : 0) |
-           (dsp_ready() ? DBG_F_DSP : 0) | (write_on && mtp_on && cur && hf_supported() ? DBG_F_USB_MTP : 0);
+           (dsp_ready() ? DBG_F_DSP : 0) | (write_on && mtp_on && cur && hf_supported() ? DBG_F_USB_MTP : 0) |
+           DBG_F_FILES;
 }
 
 /* GET INFO: key=value lines, plain text */
@@ -1067,8 +1239,8 @@ static u32 info(void)
 
 static void h_cmd(const drv_ptp_msg *q, drv_ptp_msg *r)
 {
-    u32 sub = q->p[0], kind = J_NONE;
-    int need_path = 0, need_write = 0;
+    u32 sub = q->p[0], kind = J_NONE, need_path = 0;    /* need_path: 1 - PUT PATH is used, | P_WRITE, P_LONG */
+    int need_write = 0;
 
     reply(r, 0x2001, 0, 0, 0, 0);
     switch (sub) {
@@ -1100,13 +1272,16 @@ static void h_cmd(const drv_ptp_msg *q, drv_ptp_msg *r)
         kind = J_SNAP;
         break;
     case DBG_READ:
-        kind = J_READ, need_path = 1;
+        kind = J_READ, need_path = 1 | P_LONG << 1;
         break;
     case DBG_LIST:
-        kind = J_LIST, need_path = 2;
+        kind = J_LIST, need_path = 1 | P_LONG << 1;
         break;
     case DBG_WBEGIN:
-        kind = J_WBEGIN, need_path = 3, need_write = 1;
+        kind = J_WBEGIN, need_path = 1 | (P_WRITE | P_LONG) << 1, need_write = 1;
+        break;
+    case DBG_REMOVE:
+        kind = J_REMOVE, need_path = 1 | (P_WRITE | P_LONG) << 1, need_write = 1;
         break;
     case DBG_WCOMMIT:
         kind = J_WCOMMIT, need_write = 1;
@@ -1152,7 +1327,7 @@ static void h_cmd(const drv_ptp_msg *q, drv_ptp_msg *r)
         reply(r, 0x200f, 0, 0, 0, 0);
         return;
     }
-    if (!xfer || (need_path && !path_ok(path, need_path == 3)) || (kind == J_READ && q->p[2] > DBG_XFER_SIZE)) {
+    if (!xfer || (need_path && !path_ok(path, need_path >> 1)) || (kind == J_READ && q->p[2] > DBG_XFER_SIZE)) {
         reply(r, 0x201d, 0, 0, 0, 0);
         return;
     }
@@ -1262,8 +1437,9 @@ static void h_put(const drv_ptp_msg *q, drv_ptp_msg *r)
         if (!len || len > DBG_PATH_MAX || !drv_ptp_recv(stage, len))
             return;
         for (i = 0; i < len && stage[i]; i++)
-            path[i] = stage[i] == '/' ? '\\' : stage[i] >= 'a' && stage[i] <= 'z' ? stage[i] - 32 : stage[i];
+            path[i] = stage[i];
         path[i] = 0;
+        path_norm(path);
         reply(r, 0x2001, 0, 0, 0, 0);
         return;
     }
