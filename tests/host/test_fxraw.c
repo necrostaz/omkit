@@ -175,7 +175,7 @@ static void test_guard_head(void)
           FXR_H_BSRC < FXR_H_WORDS && FXR_H_SEG + 2 * FXR_SEGS <= FXR_H_LOOK && sizeof(fxbh_set) == 46 &&
           sizeof(fxbh_set) <= 4 * FXR_SET_WORDS &&
           (FXR_H_WORDS + FXR_H2_WORDS) * 4 == FXR_DUMP_HEAD && sizeof(fxh2_set) == 54 &&
-          FXR_H_H2SET + (sizeof(fxh2_set) + 3) / 4 <= FXR_H2_WORDS, "dump: the header");
+          FXR_H_H2SET + (sizeof(fxh2_set) + 3) / 4 <= FXR_H_EDGE && FXR_H_EDGE < FXR_H2_WORDS, "dump: the header");
 }
 
 /* The dump's bands: the copy's 3 bands (the middle one from the mark's first row), the cells' rows under them in each

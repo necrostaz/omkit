@@ -1335,7 +1335,9 @@ void dbg_start(void)
                                        "mem_probe_lo", "mem_probe_hi", "mem_probe_pages", "dsp_spare", "fx_probe",
                                        "fx_before", "fx_nodes", "fx_idle_ms", "fx_lease", "spare", "fx_raw",
                                        "fx_swap", "fx_hold", "fx_plain", "fx_dump", "fx_lines", "fx_lens",
-                                       "fx_lens_set", "fx_trace"};
+                                       "fx_lens_set", "fx_trace", "fx_halation_model", "fx_halo2",
+                                       "fx_halo2_sigma", "fx_halo2_gain", "fx_halo2_ring", "fx_halo2_core",
+                                       "fx_halo2_cap"};
     const char *sec, *key, *val;
     u32 i, k, n;
     int rc = -1;

@@ -196,8 +196,9 @@ enum {
     FXR_H_WORDS = 128
 };
 /* The header's second part (version 3; the words FXR_H_WORDS.. of the file, numbered from it): Halation II (omk_fxh2.h) -
- * 1 when Halation is II, its settings (fxh2_set: 27 half-words, low first); the rest 0 */
-enum { FXR_H_H2, FXR_H_H2SET, FXR_H2_WORDS = FXR_DUMP_HEAD / 4u - FXR_H_WORDS };
+ * 1 when Halation is II, its settings (fxh2_set: 27 half-words, low first); 1 when R filled M0's right edge (with or
+ * without the lens; the lens's word has it as bit 25 too); the rest 0 */
+enum { FXR_H_H2, FXR_H_H2SET, FXR_H_EDGE = FXR_H_H2SET + 14, FXR_H2_WORDS = FXR_DUMP_HEAD / 4u - FXR_H_WORDS };
 
 static inline void fxr_dump_head(u32 *hd, const fx_geom *g, const u8 *d, u32 job, u32 planned, u32 done, u32 swapped,
                                  u32 lease, u32 base)

@@ -93,6 +93,7 @@ typedef struct {
                                                the base, a plane's bytes */
     u32 black, ob[2], bsrc;                 /* R's black of the layers, the frame's (fxr_rec_t), for the dump */
     u32 lens, lcrc, lbytes;                 /* R's lens (fxr_rec_t), its record's CRC and bytes, for the dump */
+    u32 edge;                               /* R filled M0's right edge (st_edge), for the dump */
 } fxr_own_t;
 
 typedef struct {
@@ -643,6 +644,51 @@ static int h2_reqs(fxr_ctx_t *x, const fxbh_reqs *q, u32 at)
     return 0;
 }
 
+/* M0's cells past FXK's read (163 vectors of 32 pixels: the cells 1304 .. 1311 of a row) are zeros: the halo of a
+ * light near the frame's right edge took those zeros in (-4 .. -21 % at the edge). Before FXW each plane row's cells
+ * there := its last cell read, through the window (a piece of a plane's rows within a bank, DUMP_PIECE at most): 0, or
+ * 1 (M0 partly filled) */
+#define M0_READ (163u * 32u / FX_CELL)
+static int m0_edge(fxr_ctx_t *x, const fx_plan *p)
+{
+    u32 pitch = fx_plane_row(&x->g), cells = pitch / 2u, rows = x->g.h / FX_CELL, k, y, n, a, len, w, i, j, v;
+    volatile u32 *q;
+
+    for (k = 0; k < 4u && cells > M0_READ; k++)
+        for (y = 0; y < rows; y += n) {
+            a = x->base + p->m0 + k * p->plane_bytes + y * pitch + 2u * (M0_READ - 2u);
+            n = DUMP_PIECE / pitch < rows - y ? DUMP_PIECE / pitch : rows - y;
+            while (n > 1u && (a & OP_BANK_MASK) + (n - 1u) * pitch + 2u * (cells - M0_READ + 2u) > OP_BANK)
+                n--;
+            len = (n - 1u) * pitch + 2u * (cells - M0_READ + 2u);
+            for (i = 0; !(w = win_map(a, len)) && i < 5; i++)
+                drv_sleep(1);
+            if (!w)
+                return 1;
+            for (i = 0; i < n; i++) {
+                q = (volatile u32 *)(w + i * pitch);
+                v = q[0] >> 16;
+                for (j = 1; j <= (cells - M0_READ) / 2u; j++)
+                    q[j] = v | v << 16;
+            }
+            drv_fw_win_unmap(w);
+        }
+    return 0;
+}
+
+/* M0's right edge once a step, right after the cells, when a layer reads M0 (the lens's FXW, Bloom, Halation and
+ * Halation II's source - with or without the lens): m0_edge, its time traced; the record's lens word bit 25 tells the
+ * model. A failure leaves the zeros there (the bit clear) */
+static void st_edge(fxr_ctx_t *x, const fx_plan *p)
+{
+    u32 t = drv_ticks();
+    int rc = m0_edge(x, p);
+
+    if (!rc)
+        x->r->lens |= 1u << 25;
+    tr(x->f, "fx: R M0's right edge: %s, %u us", rc ? "failed" : "filled", drv_ticks_since(t));
+}
+
 #define H2_REQ 0xffffu                      /* fxr_rec_t.h2_rc: a request of the source failed (detail: which) */
 
 /* Halation II's source, right after the cells (op_stage): from M0 as the RAW gives it - before the lens's layer writes
@@ -1061,6 +1107,8 @@ static int op_stage(void *ctx, const fx_plan *p, u32 s, u32 done_bits)
     x->r->st_us[s] = drv_ticks_since(t);
     tr(x->f, "fx: R stage %s: %s, %u us; lens %08x, refusal %08x, detail %08x", stage_text[s], rc ? "failed" : "done",
        x->r->st_us[s], x->r->lens, x->r->lrc, x->r->detail);
+    if (s == FX_CELLS && !rc && (planned(p, FX_LENSL) || planned(p, FX_BLOOM) || planned(p, FX_HALATION)))
+        st_edge(x, p);
     if (s == FX_CELLS && !rc && x->f->h2 && planned(p, FX_HALATION))
         st_h2src(x, p);                     /* Halation II's source: from the cells, before the lens */
     return rc;
@@ -1287,7 +1335,7 @@ u32 drv_fxr_raw(u8 *h)
         o->bytes = p->bytes;
         o->job = r->job;
         o->t0 = drv_ticks();
-        o->planned = o->done = o->dwhat = o->look = o->wb = o->lens = o->lcrc = o->lbytes = 0;
+        o->planned = o->done = o->dwhat = o->look = o->wb = o->lens = o->lcrc = o->lbytes = o->edge = 0;
         if (guards(addr, r->base, p->bytes, 1)) {
             r->why = W_BANK;
             fxr_give(r, o, h, K_R);
@@ -1338,6 +1386,7 @@ u32 drv_fxr_raw(u8 *h)
             o->lens = r->planned & (FX_BIT(FX_LENSK) | FX_BIT(FX_LENSL)) ? r->lens : 0;
             o->lcrc = o->lens ? f->lcrc[(o->lens & 0xff) - 1] : 0;
             o->lbytes = o->lens ? fxlens_rd16((const u8 *)f->lrec[(o->lens & 0xff) - 1]) : 0;
+            o->edge = r->lens >> 25 & 1u;
             if (p->writer == FX_STAGES ? !(out.done & FX_BIT(FX_CELLS)) : !(out.done & FX_BIT(p->writer))) {
                 r->why = W_WRITER;          /* nothing for the development: the lease back now */
                 k = fxr_give(r, o, h, K_R);
@@ -1412,6 +1461,7 @@ static void dump(volatile fxr_t *f, volatile fxr_rec_t *r, volatile fxr_own_t *o
     for (i = 0; i < FXR_H2_WORDS; i++)     /* the header's second part (fxraw.h): Halation II */
         to[i] = 0;
     to[FXR_H_H2] = f->h2;
+    to[FXR_H_EDGE] = o->edge;
     for (i = 0; i < sizeof(fxh2_set) / 2; i++)
         to[FXR_H_H2SET + i / 2] |= (u32)((const volatile u16 *)&f->h2set)[i] << (16 * (i & 1));
     to += FXR_H2_WORDS;
@@ -1719,7 +1769,7 @@ static void report(volatile fxr_rec_t *r)
                        r->cross & 1 ? " scratch" : "", r->cross & 2 ? " M0" : "", r->cross & 4 ? " M" : "",
                        r->cross & 8 ? " copy" : "", r->cross & 16 ? " lensk" : "", r->cross & 32 ? " lensl" : "",
                        r->cross & 64 ? " hsrc" : "");
-        if (r->lens || (r->lrc && r->lrc >> 8 != LR_SET))
+        if (r->lens & ~(1u << 25) || (r->lrc && r->lrc >> 8 != LR_SET))
             log_printf(r->lrc ? OMK_LOG_WARN : OMK_LOG_INFO, "fx: raw R job %u lens: set %u%s, kernel %u bands%s%s%s%s%s",
                        j, r->lens & 0xff, r->lens >> 8 & 1 ? " (black and white)" : "", r->lens >> 16 & 0xff,
                        r->lens >> 24 & 1 ? " in M" : "",
