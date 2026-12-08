@@ -11,7 +11,7 @@
 	.global	_drv_scheap_alloc, _drv_camera_common, _drv_hfw_job_off, _drv_hfw_executor, _drv_hfw_post, _drv_fw_reset
 	.global	_drv_tramp_usb
 	.global	_drv_date
-	.global	_drv_mkdir, _drv_exists, _drv_dcache_inv_fw, _drv_fflush, _drv_remove, _drv_fseek, _drv_ftell, _drv_cpu, _drv_lock, _drv_unlock, _drv_fwheap_alloc, _drv_fwheap_free
+	.global	_drv_mkdir, _drv_exists, _drv_dcache_inv_fw, _drv_dcache_wbinv_fw, _drv_fflush, _drv_remove, _drv_fseek, _drv_ftell, _drv_cpu, _drv_lock, _drv_unlock, _drv_fwheap_alloc, _drv_fwheap_free
 	.global	_drv_tramp_pm, _drv_orig_pm, _drv_tramp_s1
 	.global	_drv_tramp_off, _drv_tramp_card, _drv_tramp_sleep, _drv_tramp_gate, _drv_tramp_wake
 	.global	_drv_tramp_take, _drv_ui_read, _drv_ui_write, _drv_ui_write4, _drv_ui_avail
@@ -114,6 +114,16 @@ _drv_findclose:
 _drv_dcache_inv_fw:
 	add	-4,sp
 	call	f_dcache_inv,[d2,d3,a2,a3],28
+	add	4,sp
+	rets
+
+# Data cache of this CPU, range: d0 address, d1 length -> d0 0, -1 at the address 0. The firmware function disables
+# interrupts itself, writes the lines of the range back, drains this CPU's bus buffer (bit 4 of 0x98100000 + 0x400 * CPU,
+# the drain of every CPU's start and of the firmware's whole-cache routine) and drops the lines (0x60844232). Unlike
+# 0x608442e6 it never discards the bus buffer (bit 0), which may still hold this CPU's writes on their way to memory
+_drv_dcache_wbinv_fw:
+	add	-4,sp
+	call	f_dcache_wbinv,[d2,d3,a2,a3],32
 	add	4,sp
 	rets
 

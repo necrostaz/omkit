@@ -18,9 +18,14 @@
  * take everything from the mailbox at a fixed address, uncached (drv.c's ARENA_TAIL keeps it out of the arena).
  *
  * The table word is read by CPU 1 through its data cache, so a write past the cache alone may not be seen there: the
- * change runs on CPU 1, writes the word past the cache, drops the line from CPU 1's cache (0x608442e6: it never holds a
- * dirty line, nobody writes these tables) and reads the word back through the cache. A setter CPU 1 did not see would
- * be the stub: it writes no program's address, and the engine would start the slot's last program with our parameters.
+ * change runs on CPU 1, writes the word past the cache, writes the line back and drops it from CPU 1's cache (0x60844232;
+ * the line is never dirty, nobody writes these tables, so the write-back writes nothing) and reads the word back through
+ * the cache. A setter CPU 1 did not see would be the stub: it writes no program's address, and the engine would start
+ * the slot's last program with our parameters. Not the bare drop 0x608442e6: for a cached address it also discards the
+ * whole bus buffer of the CPU (bit 0 of 0x98100000 + 0x400 * CPU, whatever the range), which no code of the firmware's
+ * own tasks does (only a command of the ARM helper reaches it); a write of CPU 1 still in that buffer, such as a dirty
+ * line just evicted by the call's own stack, would be lost. 0x60844232 drains the buffer instead (bit 4), as every
+ * CPU's start and the firmware's whole-cache routine do.
  *
  * One request at a time, waited for by an event with a deadline of our own; a request given up stays pending until its
  * answer (dspwork.h). A request may ask the setter to reset the slot first (DSP_F_RESET, the debug bench: the engine's
@@ -74,6 +79,41 @@ typedef struct {
 
 typedef char dsp_shared_fits[sizeof(dsp_shared_t) <= IB_AT - MBOX ? 1 : -1];
 typedef char dsp_inst_fits[sizeof(dsp_inst_t) <= SAFE - IB_AT ? 1 : -1];
+
+#ifdef OMK_DEBUG
+/* A debug build's trail of the service's steps on CPU 0, next to the change's block. The mailbox is out of the arena and
+ * nothing at start writes it before drv_dsp_init, so a reset that keeps the RAM (the debug service's RAM log next to it
+ * outlives one) keeps the trail and the last request's marks: drv_dsp_init logs them before it clears the mailbox */
+enum { TR_CHANGE = 1, TR_CHANGED, TR_POST, TR_SUBMITTED, TR_ANSWERED };
+
+typedef struct {
+    volatile u32 magic;                     /* TRAIL_MAGIC: the words below are the service's, not a power-off's noise */
+    volatile u32 step;                      /* TR_* */
+    volatile u32 seq;                       /* the request (TR_POST on), or the change's attempt */
+    volatile u32 at;                        /* drv_ticks at the step */
+    volatile u32 code;                      /* the submit's code (TR_SUBMITTED on) */
+    volatile u32 fresh;                     /* 1 from a change of the table word up to the next request's answer */
+} dsp_trail_t;
+
+#define TRAIL_AT (IB_AT + 0x20)
+#define TRAIL ((dsp_trail_t *)TRAIL_AT)
+#define TRAIL_MAGIC 0x4c525444u             /* "DTRL" */
+
+typedef char dsp_trail_after_inst[sizeof(dsp_inst_t) <= TRAIL_AT - IB_AT && TRAIL_AT + sizeof(dsp_trail_t) <= SAFE ?
+    1 : -1];
+
+static void trail(u32 step, u32 seq)
+{
+    dsp_trail_t *t = TRAIL;
+
+    t->seq = seq;
+    t->at = drv_ticks();
+    t->magic = TRAIL_MAGIC;
+    t->step = step;                         /* last */
+}
+#else
+#define trail(step, seq) ((void)0)
+#endif
 typedef char dsp_outcomes_are_the_api[(int)DSP_OK == (int)DRV_DSP_OK && (int)DSP_REJECTED == (int)DRV_DSP_REJECTED &&
     (int)DSP_ENGINE_LATE == (int)DRV_DSP_ENGINE_LATE && (int)DSP_FW_REFUSED == (int)DRV_DSP_FW_REFUSED &&
     (int)DSP_GIVEN_UP == (int)DRV_DSP_GIVEN_UP && DSP_RESET_FAILED == DRV_DSP_RESET_FAILED ? 1 : -1];
@@ -86,7 +126,7 @@ u32 drv_fw_dsp_submit(u32 slot, volatile u32 *rec);
 int drv_fw_cpu_call(u32 cpu, void (*fn)(void));
 u32 drv_fw_flash_read(u32 len, u32 flash, u32 dst);
 int drv_ev_iset(int id);
-int drv_dcache_inv_fw(u32 addr, u32 len);
+int drv_dcache_wbinv_fw(u32 addr, u32 len);
 /* drv.c */
 int drv_ev_create(const char *name);
 int drv_ev_wait(int id, u32 ms);
@@ -208,7 +248,7 @@ void drv_dsp_cpu1(void)
         return;
     }
     *unc = b->want;
-    drv_dcache_inv_fw(TABLE13, 16);
+    drv_dcache_wbinv_fw(TABLE13, 16);
     v = *(volatile u32 *)(uptr)TABLE13;
     b->seen = v;
     b->state = v == b->want ? IB_OK : IB_UNSEEN;
@@ -240,6 +280,7 @@ static int word_change(u32 want, u32 expect)
     b->cpu = 0xff;
     b->attempt = a;                         /* last */
     log_printf(OMK_LOG_DEBUG, "dsp: table word %08x -> %08x: the call on CPU 1", expect, want);
+    trail(TR_CHANGE, a);
     rc = drv_fw_cpu_call(1, drv_tramp_dsp_cpu1);
     if (rc) {
         log_printf(OMK_LOG_WARN, "dsp: the call on CPU 1 not posted (%d)", rc);
@@ -257,9 +298,35 @@ static int word_change(u32 want, u32 expect)
                    b->state == IB_OTHER ? "another value" : "not seen through the cache, read", b->seen, want);
         return -3;
     }
+    trail(TR_CHANGED, a);
+#ifdef OMK_DEBUG
+    TRAIL->fresh = 1;                       /* the trail marks the next request as the first after the change */
+#endif
     log_printf(OMK_LOG_DEBUG, "dsp: table word %08x on CPU %u after %u ms", want, b->cpu, i);
     return 0;
 }
+
+#ifdef OMK_DEBUG
+/* What the run before left in the mailbox: its last request and the last change of the table word, with the trail. Only
+ * with the trail's magic (a power-off leaves noise). A run that ended at a request tells here how far it got: posted
+ * and not set up - CPU 1's engine task never ran our setter; set up and not answered - the engine or the firmware's
+ * harness did not finish; the change not done - CPU 1 did not end the call */
+static void last_run(void)
+{
+    const dsp_shared_t *s = MB;
+    const dsp_inst_t *b = IB;
+    const dsp_trail_t *t = TRAIL;
+
+    if (t->magic != TRAIL_MAGIC)
+        return;
+    log_printf(OMK_LOG_INFO, "dsp: the run before: step %u (request or change %u, code %x, first after a change %u) at "
+               "%u us; table word change %u done %u state %u seen %08x on CPU %x", t->step, t->seq, t->code, t->fresh,
+               t->at, b->attempt, b->done, b->state, b->seen, b->cpu);
+    log_printf(OMK_LOG_INFO, "dsp: the run before: request %u posted at %u us, set up %u at %u us (rejected %u), answered "
+               "%u at %u us (result %x)", s->posted, s->t_post, s->started, s->t_start, s->rejected, s->done, s->t_done,
+               s->result);
+}
+#endif
 
 int drv_dsp_init(void)
 {
@@ -270,6 +337,9 @@ int drv_dsp_init(void)
         return -1;
     if (state != ST_OFF)
         return state == ST_BROKEN ? -5 : 0;
+#ifdef OMK_DEBUG
+    last_run();
+#endif
     for (p = (u32 *)(uptr)MBOX; p < (u32 *)(uptr)SAFE; p++)
         *(volatile u32 *)p = 0;
     MB->w1 = w1_word;                       /* W1 in core's use since before the service (drv_mem_use) */
@@ -439,7 +509,12 @@ static int run(const drv_dsp_req *q, drv_dsp_res *o)
 #ifdef OMK_EMU
     log_printf(OMK_LOG_INFO, "dsp: emu: request %u, the record's flags %x", seq, r[DSP_R_FLAGS]);
 #endif
+    trail(TR_POST, seq);
     code = drv_fw_dsp_submit(q->slot, r);
+#ifdef OMK_DEBUG
+    TRAIL->code = code;
+#endif
+    trail(TR_SUBMITTED, seq);
     if (code)
         dsp_post_failed(s, code);
     else if (!dsp_wait(s, seq, &e, 10, q->wait_ms * 1000)) {
@@ -449,6 +524,10 @@ static int run(const drv_dsp_req *q, drv_dsp_res *o)
         log_printf(OMK_LOG_WARN, "dsp: request %u on slot %u: no answer in %u ms, pending", seq, q->slot, q->wait_ms);
         return 0;
     }
+    trail(TR_ANSWERED, seq);
+#ifdef OMK_DEBUG
+    TRAIL->fresh = 0;
+#endif
     o->outcome = code ? DSP_FW_REFUSED : dsp_outcome(s);
     o->result = s->result;
     o->rejected = s->rejected;
