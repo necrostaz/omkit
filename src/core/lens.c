@@ -89,10 +89,12 @@ static const char *const prog_file[DRV_LENS_PROGS] = {"LENSC.DSP", "LENSK.DSP", 
 
 /* The types: the name (lens_list), the table's file, the variants' f-numbers x 10 and their names. The variants of
  * monocle and kolosov: f/5.6, 6, 7, 8 with the edge strength +1, +1.25, +1.5, +2 in their records; soft (a portrait
- * soft-focus lens): f/5 to f/4, its glow growing; pinhole: the hole's diameter (0.2 mm at f/250 ...), the record's
- * f-number its own; zone plate: the plate's f-number, from f/107 (the mildest) to f/38 (the haziest); sieve (a
- * soft-focus lens with a sieve stop): f/4 to f/11, its ring around the lights. Monocle and kolosov are the softest at
- * variant 1, the others at 4 */
+ * soft-focus lens): f/5 to f/4, its glow growing; pinhole: the hole's diameter, 0.3, 0.2, 0.4, 0.5 mm (f/167, f/250,
+ * f/125, f/100; the 0.2 mm hole's diffraction makes it softer than the 0.3 mm one, so the softness grows with the
+ * variant), the record's f-number its own; zone plate: the plate's f-number, from f/107 (the mildest) to f/38 (the
+ * haziest); sieve (a soft-focus lens with a sieve stop): f/4 to f/11, its ring around the lights. Monocle and kolosov
+ * are the softest at variant 1, the others at 4. A variant's record is found by its f-number, not by its place in the
+ * table */
 typedef struct {
     const char *name, *file;
     u16 n10[OMK_LENS_VARIANTS];
@@ -103,7 +105,7 @@ static const lens_type types[] = {
     {"monocle", "MONOCLE.LNS", {56, 60, 70, 80}, {"f/5.6", "f/6", "f/7", "f/8"}},
     {"kolosov", "KOLOSOV.LNS", {56, 60, 70, 80}, {"f/5.6", "f/6", "f/7", "f/8"}},
     {"soft", "SOFT.LNS", {50, 46, 43, 40}, {"f/5", "f/4.6", "f/4.3", "f/4"}},
-    {"pinhole", "PINHOLE.LNS", {2500, 1667, 1250, 1000}, {"0.2 mm", "0.3 mm", "0.4 mm", "0.5 mm"}},
+    {"pinhole", "PINHOLE.LNS", {1667, 2500, 1250, 1000}, {"0.3 mm", "0.2 mm", "0.4 mm", "0.5 mm"}},
     {"zone plate", "ZONEPL.LNS", {1066, 754, 533, 377}, {"f/107", "f/75", "f/53", "f/38"}},
     {"sieve", "SIEVE.LNS", {40, 56, 80, 110}, {"f/4", "f/5.6", "f/8", "f/11"}},
 };
