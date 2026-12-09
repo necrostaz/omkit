@@ -2,7 +2,7 @@
 
 Everything a module can use: the headers in `src/sdk/include`, the small C library in `src/sdk/lib`, and the build tools.
 The code is the reference: `src/sdk/include/omk_api.h` (the table), `src/core/api.c` (what each slot is bound to) and the
-`core` sources behind them. This page describes API level **21** (`core` 1.46 and the lens). Rules for modules: [modules.md](modules.md).
+`core` sources behind them. This page describes API level **21** (`core` 1.47 and the lens). Rules for modules: [modules.md](modules.md).
 
 ## 1. Headers
 
