@@ -71,7 +71,7 @@ B. COPY OR UPDATE OMKit ON THE CARD
  3. Copy the FILES inside this release's OMKIT folders onto the card's
     OMKIT folders, replacing old ones, OMKIT.INI too:
       OMKIT/CORE.BIN, OMKIT/OMKIT.INI, OMKIT/MODULES/*,
-      OMKIT/FILMLOOK/*, OMKIT/GRAIN/*
+      OMKIT/FILMLOOK/*, OMKIT/GRAIN/*, OMKIT/DSP/*, OMKIT/LENS/*
     (On macOS copy the files, not the folders: replacing a folder would
     delete your own presets.)
     A new OMKIT.INI may have new settings and may no longer have old
