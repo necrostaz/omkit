@@ -119,7 +119,22 @@ def find_firmware(given: str | None) -> Path | None:
     return None
 
 
+def need_tools() -> None:
+    """git and node 22 or newer (om-emu's requirement), with a clear word when one is missing"""
+    if not shutil.which("git"):
+        raise SystemExit("git not found: install it (docs/emulator.md, \"Requirements\")")
+    try:
+        out = subprocess.run([NODE, "--version"], capture_output=True, text=True, check=True).stdout.strip()
+    except (OSError, subprocess.CalledProcessError):
+        raise SystemExit(f"node not found ({NODE}): install Node.js 22 or newer and put it on PATH, or give NODE=<file> "
+                         "(docs/emulator.md, \"Requirements\")") from None
+    major = int(re.match(r"v(\d+)", out).group(1)) if re.match(r"v\d+", out) else 0
+    if major < 22:
+        raise SystemExit(f"node {out}: om-emu needs Node.js 22 or newer (docs/emulator.md, \"Requirements\")")
+
+
 def setup(firmware: str | None, download: bool = False) -> None:
+    need_tools()
     commit, url = pinned()
     mark = EMU / ".omkit-stamp"
     if not (mark.is_file() and mark.read_text(encoding="ascii").strip() == stamp()):
@@ -429,6 +444,7 @@ def report(cases, ctx: Ctx, name: str, rc) -> dict:
 
 
 def run_kind(kind: str, names: list[str]) -> list[str]:
+    need_tools()
     import cases
     ctx = Ctx(kind)
     if not ctx.core.is_file():

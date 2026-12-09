@@ -50,6 +50,11 @@ timing of the real hardware. A passing emulator run is therefore necessary but n
 | `python3` | 3.10 or newer | `tests/emu/emu.py`; standard library only |
 | disk | about 400 MB | om-emu (35 MB), the firmware file (87 MB), its unpacked blocks (37 MB), the builds and the cards |
 
+Node.js: the packages of many distributions are older than 22 (Ubuntu 24.04 has 18). Take a current release from
+[nodejs.org](https://nodejs.org/en/download) - for example the Linux x64 archive unpacked into `~/opt` - and put its
+`bin` folder on `PATH` (`export PATH="$HOME/opt/node-v22.<n>-linux-x64/bin:$PATH"`), or give the binary with
+`NODE=<file>`. `setup` and `run` stop with a message when `node` is missing or too old.
+
 Everything the tests make goes under `build/emu/` of the tree; `make clean` removes it with the rest of `build/`.
 
 ## 3. The firmware
