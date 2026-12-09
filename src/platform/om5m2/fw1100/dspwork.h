@@ -180,6 +180,27 @@ static inline void dsp_release(volatile u32 *claimed)
     *claimed = 0;
 }
 
+/* The claim for a request, with a short wait: the other holder is short - the stock setter put back before a sleep or
+ * the power-off, its change on CPU 1 bounded by a wait of its own - so a request that comes meanwhile (a still taken
+ * right before) waits for it rather than fail. try_claim: one claim under the caller's lock (dsp_claim), 1 - claimed;
+ * nap: 1 ms. At most `naps` naps: 1 - claimed, 0 - still held (the caller refuses the request). *waited: the naps */
+static inline int dsp_claim_wait(int (*try_claim)(void *), void (*nap)(void *), void *ctx, u32 naps, u32 *waited)
+{
+    u32 i;
+
+    for (i = 0;; i++) {
+        if (try_claim(ctx)) {
+            *waited = i;
+            return 1;
+        }
+        if (i == naps) {
+            *waited = i;
+            return 0;
+        }
+        nap(ctx);
+    }
+}
+
 /* The service: what an answered request means */
 static inline dsp_outcome_t dsp_outcome(const dsp_shared_t *s)
 {

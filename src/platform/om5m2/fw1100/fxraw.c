@@ -2086,7 +2086,8 @@ static void report(volatile fxr_t *f, volatile fxr_rec_t *r)
                    "failed" : fxh2_why((int)(s16)r->h2_rc));
     if (r->failed) {
         stage_list(name, sizeof(name), r->failed);
-        log_printf(OMK_LOG_WARN, "fx: a stage failed (%s): %s", name, r->dsp_rc ?
+        log_printf(OMK_LOG_WARN, "fx: a stage failed (%s): %s", name, r->dsp_rc == (u32)-7 ?
+                   "the engine's service held too long (a sleep or the power-off)" : r->dsp_rc ?
                    "the engine's service refused the request" : r->dsp_out ? (r->dsp_out & 0xff) == DRV_DSP_OK ?
                    "the engine's answer not the program's" : "the engine did not run the program" :
                    r->detail >> 24 == 0xcc ? "the job cancelled" : r->detail >> 24 == 0xbb ? "a layer's parameters "

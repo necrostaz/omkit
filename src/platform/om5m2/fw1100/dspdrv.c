@@ -147,6 +147,18 @@ static int claim(void)
     return ok;
 }
 
+static int claim_try(void *x)
+{
+    (void)x;
+    return claim();
+}
+
+static void claim_nap(void *x)
+{
+    (void)x;
+    drv_sleep(1);
+}
+
 /* ---- CPU 1 and the interrupt: constants and the mailbox only ---- */
 
 /* The areas a record's blocks may be in (dspwork.h): the arena up to the mailbox; W1 too while core uses it (its word in
@@ -546,11 +558,14 @@ static int run(const drv_dsp_req *q, drv_dsp_res *o)
 int drv_dsp_run(const drv_dsp_req *q, drv_dsp_res *o)
 {
     int rc;
+    u32 naps;
 
     if (drv_cpu())
         return -1;
-    if (!claim())
-        return -7;                          /* another task of CPU 0 is posting or changing the setter's word */
+    /* the core task may hold the service for the stock setter put back (a sleep, the power-off: up to CPU1_WAIT_MS):
+     * the request waits for it, a little longer than that */
+    if (!dsp_claim_wait(claim_try, claim_nap, 0, CPU1_WAIT_MS + 10, &naps))
+        return -7;
     rc = run(q, o);
     dsp_release(&claimed);
     return rc;
