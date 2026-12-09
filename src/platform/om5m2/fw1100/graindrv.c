@@ -201,6 +201,13 @@ enum { TG_KIND, TG_TYPE, TG_EFFECT, TG_CLASS, TG_DESC, TG_LIVE, TG_GUARD, TG_ROU
 enum { FE_DESC = 1, FE_ALIGN, FE_BOUNDS, FE_RANGE, FE_NOSRC };
 
 #define DONE_RING 4
+/* The hooks' counters for the log (the debug build's lines: log_diag, drv_grain_route_state): a release build neither
+ * writes nor reads them - the functional words (the shot number, the seed, the rows of live jobs) are not counters */
+#ifdef OMK_DEBUG
+#define TEX_COUNT(x) ((x)++)
+#else
+#define TEX_COUNT(x) ((void)sizeof(x))       /* (not evaluated: no access) */
+#endif
 
 /* A fill of a generation's texture (H2) for W, by the firmware's record it filled. One generation can have several
  * textures alive at once - the cache keys them by the job's parameters too (type, P+20, P+21, P+30), so two jobs of one
@@ -372,11 +379,11 @@ u32 drv_grain_sel(u8 *ctx, u32 stock)
     cpu = cpu_now();
     k = gate_tex(t, ctx, B, *(const u32 *)(ctx + CTX_KEY), &row);
     if (k == TG_OK) {
-        t->cnt[cpu][TC_GAVE]++;
+        TEX_COUNT(t->cnt[cpu][TC_GAVE]);
         return CASE_TEX;
     }
     if (k >= 0)
-        t->skip[cpu][k]++;
+        TEX_COUNT(t->skip[cpu][k]);
     return stock;
 }
 
@@ -410,7 +417,7 @@ void drv_grain_set(u8 *ctx, u32 kase)
     l = &t->live[row];
     e = l->entry;
     if (k != TG_OK || e >= DRV_GRAIN_GENS) {
-        t->skip[cpu][k == TG_OK ? TG_LIVE : k]++;
+        TEX_COUNT(t->skip[cpu][k == TG_OK ? TG_LIVE : k]);
         return;
     }
     gn = l->gain;
@@ -440,7 +447,7 @@ void drv_grain_set(u8 *ctx, u32 kase)
         *(u32 *)(img + BL_SEED) = 0x80000000u | ++t->seed;
     }
     *(u32 *)(img + BL_SELECT_B) = sel;
-    t->cnt[cpu][TC_WROTE]++;
+    TEX_COUNT(t->cnt[cpu][TC_WROTE]);
 }
 
 /* D (thunks.s), the pass setup's check 0x6036fbbb, any CPU: 0 - the firmware's check; 1 + the answer - the development
@@ -464,7 +471,7 @@ u32 drv_grain_detail(u8 *ctx)
         return 0;
     out = *(const u8 **)(ctx + CTX_OUT);
     cls = out ? *(const u16 *)(out + 8) >> 8 : 0;
-    t->cnt[cpu_now()][TC_DETAIL]++;
+    TEX_COUNT(t->cnt[cpu_now()][TC_DETAIL]);
     return 1 + (cls == 1 || cls == 2);
 }
 
@@ -592,7 +599,7 @@ static inline __attribute__((always_inline)) u32 tex_take(volatile tex_t *t, u8 
     r->detail = what == T_ALLOC ? drv_alloc_mode() : 0;
     r->rec = r->dx = r->dy = r->t_build = r->t_fill = r->addr = r->alloc = r->out = 0;
     if (what) {
-        t->cnt[0][TC_SKIPPED]++;
+        TEX_COUNT(t->cnt[0][TC_SKIPPED]);
         r->what = what;
         r->seq = seq + 1;
         return 0;
@@ -634,10 +641,10 @@ static inline __attribute__((always_inline)) u32 tex_take(volatile tex_t *t, u8 
     if (rec) {
         t->live[slot].ring = seq;
         t->live[slot].rec = rec;
-        t->cnt[0][what == T_BUILT ? TC_BUILT : TC_SHARED]++;
+        TEX_COUNT(t->cnt[0][what == T_BUILT ? TC_BUILT : TC_SHARED]);
     } else {
         t->live[slot].h = 0;
-        t->cnt[0][TC_FAILED]++;
+        TEX_COUNT(t->cnt[0][TC_FAILED]);
     }
     r->rec = rec;
     r->what = what;
@@ -660,12 +667,12 @@ static u32 tex_job(volatile tex_t *t, const u8 *h, u32 *cpu)
     *cpu = cpu_now();
     type = *(const u16 *)(h + H_TYPE);
     if (!type || type != t->type) {
-        t->cnt[*cpu][TC_TYPE]++;
+        TEX_COUNT(t->cnt[*cpu][TC_TYPE]);
         return 0;
     }
-    t->cnt[*cpu][TC_JOBS]++;
+    TEX_COUNT(t->cnt[*cpu][TC_JOBS]);
     if (*cpu) {
-        t->cnt[*cpu][TC_CPU]++;             /* the slot and the ring are kept under drv_lock of CPU 0 */
+        TEX_COUNT(t->cnt[*cpu][TC_CPU]);             /* the slot and the ring are kept under drv_lock of CPU 0 */
         return 0;
     }
     return type;
@@ -863,7 +870,7 @@ void drv_grain_tex_fill(u8 *sp)
             t->row_busy = 0;
         } else {
             tex_fill_direct((volatile u32 *)dst, (const volatile u32 *)en->src, side, x, y);
-            t->direct++;
+            TEX_COUNT(t->direct);
         }
     }
     /* The fill's place: the one of this record, or the next in turn (a record not seen in this generation yet). The
@@ -883,7 +890,7 @@ void drv_grain_tex_fill(u8 *sp)
     f->t_fill = drv_ticks_since(t0);
     en->builds++;
     f->rec = (u32)rec;
-    t->cnt[cpu][err ? TC_FILLERR : TC_FILLS]++;
+    TEX_COUNT(t->cnt[cpu][err ? TC_FILLERR : TC_FILLS]);
 }
 
 /* H3 (thunks.s): the job's cleanup gate, any CPU. Only the row of this job changes: its writer here. Our reference to
@@ -891,7 +898,10 @@ void drv_grain_tex_fill(u8 *sp)
 void drv_grain_tex_clean(u8 *h)
 {
     volatile tex_t *t = tex();
-    u32 i, rec, us, cpu;
+    u32 i, rec;
+#ifdef OMK_DEBUG
+    u32 us, cpu;
+#endif
 
     if (!t || !h)
         return;
@@ -900,8 +910,9 @@ void drv_grain_tex_clean(u8 *h)
         ;
     if (i == TEX_LIVE)
         return;
-    cpu = cpu_now();
     drv_optics_ended(h);                    /* the optics probe's count of the job (nothing without the probe) */
+#ifdef OMK_DEBUG
+    cpu = cpu_now();
     {
         volatile u32 *d = &t->done[cpu][t->done_n[cpu] % DONE_RING].seq;
 
@@ -914,11 +925,13 @@ void drv_grain_tex_clean(u8 *h)
         d[6] = drv_ticks_since(t->live[i].t0);
         d[0] = ++t->done_n[cpu];
     }
+#endif
     rec = t->live[i].rec;
     if (rec) {
         drv_fw_tex_release(h + H_P, rec);   /* as the stock cleanup 0x6038e8b2 */
         if (*(const u32 *)(h + H_TEX) == rec)
             *(u32 *)(h + H_TEX) = 0;
+#ifdef OMK_DEBUG
         t->cnt[cpu][TC_FREED]++;
         if (t->live[i].tag == t->tag)
             t->freed[cpu]++;
@@ -926,6 +939,7 @@ void drv_grain_tex_clean(u8 *h)
         t->t_job[cpu] = us;
         if (us > t->t_job_max[cpu])
             t->t_job_max[cpu] = us;
+#endif
     }
     t->live[i].h = 0;                       /* last */
 }
@@ -1060,12 +1074,15 @@ static const char *tex_what(u32 w)
 /* Core task: a line a shot, the allocator's mode when it changes, the counters when they change */
 static void tex_service(volatile tex_t *t)
 {
-    static u32 seen, mode_seen = 0xffffffffu, sums[CPUS], direct_seen, same_seen, aged_seen;
-    static const char *const gate[TG_OK] = {"kind", "type", "effect", "class", "desc", "not ours", "guard",
-                                            "stage not the route's"};
+    static u32 seen, same_seen, aged_seen;
     static const char *const route[3] = {"GF", "list", "mask"};
     volatile tex_shot_t *r;
-    u32 n, cpu, i, k, sum;
+    u32 n, k;
+#ifdef OMK_DEBUG
+    static u32 mode_seen = 0xffffffffu, sums[CPUS], direct_seen;
+    static const char *const gate[TG_OK] = {"kind", "type", "effect", "class", "desc", "not ours", "guard",
+                                            "stage not the route's"};
+    u32 cpu, i, sum;
 
     k = drv_alloc_mode();
     if (k != mode_seen) {
@@ -1077,6 +1094,7 @@ static void tex_service(volatile tex_t *t)
         log_diag("grain: %u fills read every word from the tile (not on cpu 0, or the row buffer in use)",
                    direct_seen);
     }
+#endif
     if (t->same_h != same_seen || t->aged != aged_seen) {
         same_seen = t->same_h;
         aged_seen = t->aged;
@@ -1116,6 +1134,7 @@ static void tex_service(volatile tex_t *t)
             log_printf(OMK_LOG_WARN, "grain: shot %u type %04x h %08x: %s %u - no grain", seen + 1, r->type, r->h,
                        tex_what(r->what), r->detail);
     }
+#ifdef OMK_DEBUG
     for (cpu = 0; cpu < CPUS; cpu++) {
         static u32 done_seen[CPUS];
         volatile u32 *d;
@@ -1150,6 +1169,7 @@ static void tex_service(volatile tex_t *t)
                 log_diag("grain: texture cpu %u: case 1 not given or set, %s: %u", cpu, gate[i],
                            t->skip[cpu][i]);
     }
+#endif
 }
 
 /* Core task: the reports, every REPORT_MS */
