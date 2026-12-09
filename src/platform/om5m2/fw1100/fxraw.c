@@ -411,7 +411,7 @@ u32 drv_fxr_w(u8 *h, u32 n)
        step_fn(h, 2), f->look, f->lset);
     if (n != 3 || step_fn(h, 0) != STEP_D248 || step_fn(h, 1) != STEP_MASK || step_fn(h, 2) != STEP_M901)
         r->why = W_LIST;
-    else if (n + 6 > STEPS)                 /* R, F, the optics steps, the pass to the outputs, the selector's */
+    else if (n + 6 > STEPS)                 /* R, F, the pass to the outputs, the selector's and room to spare */
         r->why = W_ROOM;
     else
         insert(h, n, 1, (u32)drv_tramp_fxr_raw);
@@ -426,7 +426,7 @@ u32 drv_fxr_frame_fn(void)
     return (u32)drv_tramp_fxr_frame;
 }
 
-/* graindrv.c's W before the planner (a still of the look with no grain and no optics layer): 1 - the plain route of
+/* graindrv.c's W before the planner (a still of the look with no grain): 1 - the plain route of
  * the phase ([debug] fx_plain): the trampoline calls the stock planner and then drv_fxr_plain_after */
 u32 drv_fxr_plain_want(const u8 *h)
 {

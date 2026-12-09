@@ -286,8 +286,7 @@ void core_card_write(int begin, const char *what)
     }
 }
 
-/* An event of another service of core (optics.c: a substage armed or passed, the worker task made, a job listed or
- * ended): a mark with its text, a snapshot of the watched tasks and the window of snapshots after it, as after a write
+/* An event of another service of core (none now; the CPU's optics layer's substages, core 1.4x): a mark with its text, a snapshot of the watched tasks and the window of snapshots after it, as after a write
  * to the card - a reset soon after the event leaves the tasks' last states in the RAM log. Core task only */
 void dbg_event(const char *what, const char *arg)
 {
@@ -303,8 +302,7 @@ void dbg_event(const char *what, const char *arg)
 
 /* [debug] stuck_mem: the words of the ranges given, into the log (the card's and the RAM's) once a stay - what the firmware's
  * state was when the application got stuck, for a camera whose RAM may not outlive what comes next (the battery out) - and
- * on another service's request (optics.c: after every press of its schedule, the same words in a lasting state to compare
- * with). Only memory a read cannot fault on (drv_mem_readable, as GET MEM) */
+ * on another service's request (none now; the CPU's optics layer's schedule, core 1.4x). Only memory a read cannot fault on (drv_mem_readable, as GET MEM) */
 void dbg_mem_dump(const char *why)
 {
     const volatile u8 *m;

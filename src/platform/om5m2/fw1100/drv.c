@@ -17,8 +17,8 @@
 #define ARENA_TAIL 0x20900                  /* the region's end is not the arena: the DSP service's mailbox 0xa375f700..
                                                0xa375ff00 (dspdrv.c: its setter on CPU 1 takes it as a constant), the
                                                debug service's memory 0xa375ff00..0xa377ff80 (ptp.c, drv_keep_area) and
-                                               the optics layer's crumbs 0xa377ff80..0xa3780000; a reset must not find
-                                               them overwritten by a block */
+                                               the crumbs' words 0xa377ff80..0xa3780000 (the probes' at its end, the rest
+                                               free); a reset must not find them overwritten by a block */
 #else
 #define ARENA_TAIL 0x800                    /* a release build has no debug service's memory and no crumbs: the arena
                                                takes their 128 KB and only the DSP service's mailbox stays out of it, at
@@ -179,10 +179,10 @@ int drv_probe_window(u32 i, u8 **lo, u8 **hi)
     return 1;
 }
 
-/* The memory probe's crumbs: the optics crumbs' last 4 words, which they leave unused (0xa377ff80 + 4 * 28; opticsdrv.c's
- * drv_optics_crumb clears its 28 words alone). Out of the arena (ARENA_TAIL), outlive a reset */
+/* The probes' crumbs (the memory probe's, fxprobe.c's, the phase's): the last 4 words of the crumbs' words 0xa377ff80..
+ * 0xa3780000 (the words before them were the CPU's optics layer's, free now). Out of the arena (ARENA_TAIL), outlive a
+ * reset */
 #define PROBE_CRUMB 0xa377fff0u
-typedef char probe_crumb_after_the_optics_ones[0xa377ff80u + 4 * DRV_OPTICS_CRUMB <= PROBE_CRUMB ? 1 : -1];
 
 volatile u32 *drv_probe_crumb(void)
 {

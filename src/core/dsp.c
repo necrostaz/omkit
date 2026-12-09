@@ -1,6 +1,6 @@
 /* The DSP service of core: images of our programs for the image engine (.DSP), the service's start and its power steps
- * (omk_dsp.h). The post and the wait are the driver's (drv_dsp_*). Both builds: the lens effects of the optics layer
- * (core/lens.c) post their programs through it; the probes of the engine and the bench over USB are a debug build's.
+ * (omk_dsp.h). The post and the wait are the driver's (drv_dsp_*). Both builds: the effects in RAW (core/fxphase.c,
+ * platform fxraw.c) post their programs through it; the bench over USB is a debug build's.
  * The image's check (dsp_image_parse) is plain C, run by the host test as it is. */
 #include "omk_types.h"
 #include "omk_dsp.h"
@@ -130,11 +130,6 @@ void *dsp_block(u32 size)
     return engine_block(size);
 }
 
-void *dsp_block_spare(u32 size)
-{
-    return engine_block_in(size, 1);
-}
-
 /* The block a program's image needs by its head h (got bytes of it read): DSP_IMG_LOAD_MAX, or the size the head gives
  * when that is larger, up to DSP_IMG_PROBE_MAX (the lens's programs on the mosaic are longer than 64 KB) */
 static u32 image_max(const dsp_img_head *h, u32 got)
@@ -224,7 +219,7 @@ int dsp_image_load(const char *path, dsp_image *im, void **block)
     return image_load(path, im, block, 0);
 }
 
-/* ---- the programs kept for good (the phase `raw`, fxphase.c; a debug build's optics probe) ---- */
+/* ---- the programs kept for good (the phase `raw`, fxphase.c) ---- */
 
 int dsp_prog_load(const char *name, u32 par_bytes, u32 res_bytes, u32 copy_bytes, dsp_prog_blocks *p)
 {
@@ -576,7 +571,7 @@ static int emu_bench(void)
 #endif
 
 /* A debug build at every start (the bench over USB and the probes need it), a release build when an effect needs it
- * (fxphase_setup, lens_setup: when the service is not running yet). The driver's init is once a start: a second call
+ * (fxphase_setup: when the service is not running yet). The driver's init is once a start: a second call
  * answers as the first one did */
 void dsp_start(void)
 {

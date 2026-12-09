@@ -29,16 +29,12 @@
  * card (store GRAIN) before the driver gets it, and a run that did not end with a power-off after it was armed (the
  * allocator in mode 1: a still with grain possible) marks it "reset"; after the list, `mask`. mask_run: another number
  * starts the list again.
- * With the look's lens and its grain program (lens.c, LENSG.DSP) the stills of the mask route take its list without the
- * blend, and the lens's step puts the grain on the picture after the kernel (opticsdrv.c, R22): the same tile, gain and
- * texture, weighted by the same curve (omk_gmask.h) by the Y of the picture after the kernel. Its grain is in Y alone:
- * those stills get no colour grain (R32; a line in the log). With mask = off (the grain film's list) the stills have no
- * lens step: the stock grain.
+ * The effects in RAW (core/fxphase.c: Bloom, Halation, the lens) run before the developments of the stills of the mask
+ * route and of those without grain (the plain route): the grain is blended on the development of the picture they made.
  * A release build has mask = film | flat | off and chroma; the test levels step and list, mask_test with its bisection
  * and chroma_test are a debug build's (BIS_ON) */
 #include "omk_core.h"
 #include "omk_gmask.h"
-#include "omk_lens.h"
 #include "omk_log.h"
 #include "omk_mod.h"
 #include "omk_isp.h"
@@ -50,7 +46,7 @@
                                                load after the owner, the owner's own blocks after this call and the blocks
                                                made at run time. The camera: the bundled modules end with the owner
                                                (FILMLOOK, 67 KB whole, ~20 KB of it after this call), the run's blocks
-                                               under 16 KB; with the lens the arena keeps ~430 KB after the slot. 768 KB
+                                               under 16 KB. 768 KB
                                                (up to core 1.46) was a guess of a grain probe that loaded tiles before
                                                the modules */
 #define CHUNK 4096
@@ -108,8 +104,6 @@ static struct {
     u32 level_test;                         /* [grain] level_test: the strength of a preset at Off, for tests (0 - none) */
     u32 route, ch, tag, given;              /* given to the driver */
     u32 curve, seq, warned;                 /* the curve published (LV_*, 0 none) and the tone it was built on */
-    u32 lmask;                              /* the lens's grain program's curve given (GM_* + 1, 0 - none yet) */
-    u32 lchroma;                            /* 1 - told that the lens's stills get no colour grain */
     u16 w[256];
 } mk;                                       /* mk_config fills the settings before the service starts */
 
@@ -130,14 +124,12 @@ static struct {
     u32 cap;                                /* the slot's size: the largest tile */
     s32 want, loaded, failed;               /* the tile chosen, the one in the slot (-1 none), one that did not load */
     u32 level, gain, large, look;
-    u32 optics;                             /* the optics layer's step wanted on stills without grain (given to the driver) */
-    u32 lens;                               /* the grain given to the lens (gain | strength << 16), 0 - none */
     u32 changed_ms, retry_ms;
     u32 entry;
     u32 unready;                            /* the slot is still marked ready with a tile no longer chosen (a fill was
                                                reading it when the choice changed): mark it at the next service */
     u32 spare;                              /* the slot in spare memory; 2 - its region given up since: the slot moved */
-} gl = {0, 0, 0, -1, -1, -1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+} gl = {0, 0, 0, -1, -1, -1, 0, 0, 0, 0, 0, 0, 0, 0, 0};
 
 static u32 rd16(const u8 *p)
 {
@@ -327,35 +319,14 @@ static int grn_load(u32 k, u32 *ms)
 /* The gain the look's stills get now, and the allocator's layout: to the driver when they change */
 static void gl_publish(void)
 {
-    u32 look = gl.want >= 0 && gl.level ? grn[gl.want].gain[gl.level] : 0;
-    /* with the lens and its grain program the grain is the engine's, after the kernel (R22): the stills of the mask route
-     * take its list without the blend, and the job keeps the gain, the tile and the chroma for the lens's step */
-    u32 lg = look && lens_grain() ? look | (u32)gl.level << 16 : 0, gain = look;
-    /* the optics layer on a still without grain: the mask route's list without the blend (its step is in that list) -
-     * a tile is still needed (the list's texture is built, not blended) */
-    u32 opt = !gain && gl.want >= 0 && optics_route();
+    u32 gain = gl.want >= 0 && gl.level ? grn[gl.want].gain[gl.level] : 0;
     /* the phase `raw`: the stills of the look with no grain take the plain route with it - its lease is from the heap
      * of the large layout */
-    u32 large = gl.look && (gain || opt || fxphase_plain());
+    u32 large = gl.look && (gain || fxphase_plain());
 
-    if (lg != gl.lens) {
-        gl.lens = lg;
-        /* the job's route decides which grain a still gets (graindrv.c keeps it in the job's row, the lens's step
-         * reads it there): a still listed between the two calls gets one or the other */
-        drv_optics_lens_grain(lg ? look : 0, gl.level);
-        drv_grain_look_lens(lg != 0);
-        if (lg)
-            log_printf(OMK_LOG_INFO, "grain: the lens's stills get it from the engine after the kernel (gain %u)", look);
-    }
     if (gain != gl.gain) {
         gl.gain = gain;
         drv_grain_look_gain(gain);
-    }
-    if (opt != gl.optics) {
-        gl.optics = opt;
-        drv_grain_look_optics(opt);
-        log_printf(OMK_LOG_INFO, "grain: %s", opt ? "the look's stills without grain take the mask route's list for the optics "
-                   "layer (no grain blended)" : "no optics layer on the stills without grain");
     }
     if (large != gl.large) {
         gl.large = large;
@@ -365,13 +336,6 @@ static void gl_publish(void)
             log_printf(OMK_LOG_INFO, "grain: allocator %s (picture mode rebuilt at the next UI read)",
                        large ? "large layout (mode 1): the look's stills have grain" : "back to its own choice");
     }
-}
-
-/* lens.c: the look's lens changed - the grain goes to the engine or back to the route */
-void grain_lens_changed(void)
-{
-    if (gl.on)
-        gl_publish();
 }
 
 /* ---- The tone mask: the level, its route and curve, the bisection over power-ons ---- */
@@ -551,21 +515,8 @@ static void bis_start(u32 run)
  * (until then the grain film's list, untagged): a still never gets the look's tone as its mask */
 static void mk_publish(void)
 {
-    u32 lv = mk_level(), route = mk_route(lv), ch, tag, seq = drv_isp_tone_seq(), curve, k;
-    u16 nodes[GM_NODES];
+    u32 lv = mk_level(), route = mk_route(lv), ch, tag, seq = drv_isp_tone_seq(), curve;
     int rc;
-
-    /* the lens's grain program weighs the grain by the same curve, by the Y of the picture after the kernel: its nodes
-     * to the driver, which makes the program's table with the lens's (the level is the same all the run but for a
-     * debug build's mask test) */
-    k = mk_gm(lv) + 1;
-    if (k != mk.lmask) {
-        gm_nodes(k - 1, nodes);
-        drv_optics_lens_mask(nodes);
-        mk.lmask = k;
-        log_printf(OMK_LOG_DEBUG, "grain: the lens's grain weighs by the curve %s", k - 1 == GM_FILM ? "film" :
-                   k - 1 == GM_STEP ? "step" : "flat");
-    }
 
     curve = route == DRV_GRAIN_MASK ? (lv == LV_CHROMA ? LV_FILM : lv) : 0;
     if (curve != mk.curve || (curve && seq != mk.seq)) {
@@ -596,13 +547,6 @@ static void mk_publish(void)
 #endif
     }
     ch = isp_mono() ? 0 : lv == LV_CHROMA ? mk.chroma_test : mk.chroma;
-    /* the engine's grain is in Y alone (R32): the lens's stills go without the colour grain, said once */
-    if ((gl.lens && ch) != mk.lchroma) {
-        mk.lchroma = gl.lens && ch;
-        if (mk.lchroma)
-            log_printf(OMK_LOG_INFO, "grain: the lens's stills get no colour grain (chroma %u): the engine's grain is in Y "
-                       "alone", ch);
-    }
     if (!mk.given || route != mk.route || ch != mk.ch || tag != mk.tag) {
 #ifdef OMK_DEBUG
         u32 freed, live;
@@ -690,8 +634,7 @@ u32 grain_list(omk_mod *m, char (*files)[13], u32 max)
             return 0;
         }
         mem_arena(&total, &used, &largest);
-        /* Spare memory first (the arena keeps its room for the lens and Bloom and Halation); read past the cache, as in
-         * the arena */
+        /* Spare memory first (the arena keeps its room for the effects in RAW); read past the cache, as in the arena */
         gl.slot = mem_alloc_for(MEM_OWNER_CORE, gl.cap, MEM_SPARE);
         if (gl.slot && mem_spare_block(gl.slot) <= 0) {
             mem_free(gl.slot);              /* in the arena: below, with its room kept (never touched: no cache line) */
@@ -710,8 +653,7 @@ u32 grain_list(omk_mod *m, char (*files)[13], u32 max)
         }
         if (!gl.slot) {
             log_printf(OMK_LOG_ERROR, "grain: no room for the tile slot (%u bytes; arena largest free %u, %u kept after "
-                       "it): no grain, Bloom and Halation or lens on the look's stills (they take the mask route, which "
-                       "needs a tile)", gl.cap, largest, ARENA_KEEP);
+                       "it): no grain on the look's stills", gl.cap, largest, ARENA_KEEP);
             ngrn = 0;
             return 0;
         }

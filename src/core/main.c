@@ -354,15 +354,13 @@ void core_main(void)
     log_checkpoint("boot: installing power hooks");
     power_install();
     taskdump_setup(omk_ms());               /* before the modules: its buffer is taken from the arena first */
-    optics_setup();                         /* [optics] probe: the step's block from the arena, before the modules too */
     dbg_start();                            /* its buffers too; the run before; the USB operations */
 #ifdef OMK_DEBUG
-    dsp_start();                            /* the DSP service's mailbox, event and safe program (a release build: when the
-                                               lens needs it, lens_setup) */
+    dsp_start();                            /* the DSP service's mailbox, event and safe program, for the bench too (a
+                                               release build: fxphase_setup, when the effects are on) */
 #endif
-    optics_dsp_setup();                     /* debug build: [optics] dsp_probe - its image and blocks, after the service */
-    fxphase_setup();                        /* the phase `raw`: its programs, the lens's records, the driver */
-    lens_setup();                           /* [optics] lens: the lens tables and programs, the DSP service with them */
+    fxphase_setup();                        /* the effects in RAW ([optics]): their programs, the lens's records, the
+                                               driver; before the modules (the look's owner lists the lens types) */
 #ifdef OMK_EMU
     {
         /* OMK_EMU: a build for running core in an emulator, never for a camera - a check of the thunks to the
@@ -434,6 +432,7 @@ void core_main(void)
 #ifdef OMK_DEBUG
         mem_probe_service(now);
 #endif
+        dbg_where(DBG_W_OPTICS);            /* the effects in RAW (the optics: Bloom, Halation, the lens) */
         fxphase_service(now, busy);
         dbg_where(DBG_W_STACK);
         stack_service(now);
@@ -445,8 +444,6 @@ void core_main(void)
         isp_service(now);
         dbg_where(DBG_W_GRAIN);
         grain_service(now);
-        dbg_where(DBG_W_OPTICS);
-        optics_service(now);
         dbg_where(DBG_W_MODULES);
         modules_tick(now);
         dbg_where(DBG_W_TASKDUMP);

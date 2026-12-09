@@ -1376,25 +1376,13 @@ _drv_fw_tex_release:
 	add	4,sp
 	rets
 
-# The optics layer's probe (opticsdrv.c). The step runs in the firmware's still job task; its C code keeps to the arena
-# block, the job and the stack, and calls the firmware only through the thunks below - the calls the stock CPU step
-# 0x6038c84a and the window's users (0x604258a5, 0x60425a1c) make.
-	.global	_drv_tramp_optics_step, _drv_fw_job_wait, _drv_fw_job_buf, _drv_fw_win_map, _drv_fw_win_unmap
-	.global	_drv_fw_cache_flush
-
-# A step of the job's list, called by the step executor 0x60389f71 with calls (a1), a0 = h: the return address at (sp),
-# no frame made for it (the stock step 0x6038c84a makes its own: movm [a2],(sp); add -4,sp ... ret [a2],8).
-# drv_optics_step(h) with every register kept, then d0 0 - the executor's "next step" - and rets
-_drv_tramp_optics_step:
-	movm	[d2,d3,a2,a3,other],(sp)
-	add	-12,sp
-	mov	a0,d0
-	call	_drv_optics_step,[],0
-	add	12,sp
-	movm	(sp),[d2,d3,a2,a3,other]
-	clr	d0
-	rets
-
+# The steps of our own in a still job's list (fxraw.c; a debug build's fxprobe.c): called by the step executor 0x60389f71
+# with calls (a1), a0 = h: the return address at (sp), no frame made for it (the stock CPU step 0x6038c84a makes its
+# own: movm [a2],(sp); add -4,sp ... ret [a2],8). The C function (h) with every register kept, then d0 0 - the
+# executor's "next step" - and rets. Their C code keeps to the arena, the job and the stack, and calls the firmware only
+# through the thunks below - the calls the stock CPU step 0x6038c84a and the window's users (0x604258a5, 0x60425a1c)
+# make.
+	.global	_drv_fw_job_wait, _drv_fw_win_map, _drv_fw_win_unmap, _drv_fw_job_cancel
 	.global	_drv_fw_iw_alloc, _drv_fw_iw_free
 # The image work heap's lease (fxlease.c): d0 length, d1 flags, (12,sp) name, (16,sp) tag -> d0 bus address or 0
 _drv_fw_iw_alloc:
@@ -1413,7 +1401,6 @@ _drv_fw_iw_free:
 
 	.ifdef	OMK_DEBUG				# the read-only probe's step before the mask's development (fxprobe.c)
 	.global	_drv_tramp_fx_step
-# As _drv_tramp_optics_step, for drv_fx_step(h)
 _drv_tramp_fx_step:
 	movm	[d2,d3,a2,a3,other],(sp)
 	add	-12,sp
@@ -1425,7 +1412,7 @@ _drv_tramp_fx_step:
 	rets
 	.endif
 
-# The phase `raw`'s steps (fxraw.c), as _drv_tramp_optics_step: R before the first development, F after the last
+# The phase `raw`'s steps (fxraw.c): R before the first development, F after the last
 	.global	_drv_tramp_fxr_raw, _drv_tramp_fxr_frame
 _drv_tramp_fxr_raw:
 	movm	[d2,d3,a2,a3,other],(sp)
@@ -1454,15 +1441,6 @@ _drv_fw_job_wait:
 	add	4,sp
 	rets
 
-# The job's buffer by its type, as the firmware's callers do: a0 = h, d0 the type -> d0 the slot, 48 - none. d0 h, d1 type
-_drv_fw_job_buf:
-	mov	d0,a0
-	mov	d1,d0
-	add	-4,sp
-	call	fw_job_buf,[d2],4
-	add	4,sp
-	rets
-
 # The image memory window, as 0x604258a5 maps and 0x60425a1c releases it: d0 the bus address, d1 the flags (bit 0: do
 # not wait for the window's semaphore) -> d0 the window's address, 0 - none; release: d0 the window's address -> d0, 0 -
 # not released
@@ -1476,97 +1454,6 @@ _drv_fw_win_unmap:
 	add	-4,sp
 	call	fw_win_unmap,[d2,d3,a2,a3],52
 	add	4,sp
-	rets
-
-# This CPU's data cache written back (with the system cache) and dropped, no arguments
-_drv_fw_cache_flush:
-	add	-4,sp
-	call	fw_cache_flush,[d2,d3],16
-	add	4,sp
-	rets
-
-
-# The optics layer (opticsdrv.c, Bloom and Halation): the reduction, the pass to the outputs, our last step, the size hook.
-	.global	_drv_fw_sf_down, _drv_fw_xfer, _drv_tramp_optics_final, _drv_tramp_optics_size
-
-# The reduction 0x603937f8 as 0x603938fe calls it: a0 = h -> d0 (u16) the slot of 0x1060, 48 or more - none. d0 h
-_drv_fw_sf_down:
-	mov	d0,a0
-	add	-4,sp
-	call	fw_sf_down,[d2,d3,a2,a3],24
-	add	4,sp
-	rets
-
-# The pass to the outputs 0x6038c50f as 0x603934ba calls it: a0 = h, d0 the input's slot, d1 the callback, a1 the
-# dependency word (the pass before in, the new pass out) -> d0 (u16) 0 or a code. C: h, slot, callback, &dependency
-_drv_fw_xfer:
-	mov	d0,a0
-	mov	d1,d0
-	mov	(12,sp),d1
-	mov	(16,sp),a1
-	add	-4,sp
-	call	fw_xfer,[d2,a2],12
-	add	4,sp
-	rets
-
-# Our last step (route 403), called by the step executor with calls (a1), a0 = h, as _drv_tramp_optics_step, but d0 is
-# drv_optics_final's: 0 - the next step, else the job ends with it. Every other register kept: d0 goes into the slot movm
-# saved it in (above the 48 bytes, as the grain's W trampoline does)
-_drv_tramp_optics_final:
-	add	-4,sp
-	movm	[d2,d3,a2,a3,other],(sp)
-	add	-12,sp
-	mov	a0,d0
-	call	_drv_optics_final,[],0
-	add	12,sp
-	mov	d0,(48,sp)
-	movm	(sp),[d2,d3,a2,a3,other]
-	mov	(sp),d0
-	add	4,sp
-	rets
-
-# The size hook in the reduction 0x603937f8 at 0x60393879 (a0 -> {u16 w, u16 h} of the small frame, d3 = h, a2 = its
-# descriptor R+340; d0, d1, a1 free, the flags not read after): for the job in drv_optics_hook[0] (its uncached address)
-# a0 points at our {w, h} in drv_optics_hook[1]; then the displaced mov 773,d0; movhu d0,(8,a2)
-_drv_tramp_optics_size:
-	mov	(_drv_optics_hook+0x40000000),d0
-	cmp	d0,d3
-	bne	1f
-	mov	_drv_optics_hook+0x40000004,a0
-1:
-	mov	773,d0
-	movhu	d0,(8,a2)
-	jmp	optics_size_back
-
-# The worker task of the optics probe (opticsdrv.c). Its entry, as the kernel starts a task made by acre_Task (the
-# loader's OMK_LOAD task is entered the same way): a frame for the C call, drv_optics_worker_main (it does not return;
-# if it ever does, the task ends itself as the loader's does, ext_tsk)
-	.global	_drv_tramp_optics_worker, _drv_fw_acre_task, _drv_fw_job_cancel
-_drv_tramp_optics_worker:
-	add	-12,sp
-	call	_drv_optics_worker_main,[],0
-	add	12,sp
-	call	fw_ext_tsk,[a2],8
-
-# acre_Task 0x60051d5c as the loader calls it: d0 the start (2 - now), d1 exinf, a0 name, a1 entry, (4,sp) priority,
-# (8,sp) stack size, (12,sp) the stack's base (0 - the kernel's pool; acre_tsk 0x60030b02 keeps a given one) -> d0 the
-# task id, -1 none (also when the name table is full - the task made all the same). C: d0 name, d1 entry, (12,sp)
-# priority, (16,sp) size, (20,sp) base; our frame: (0,sp) the slot call writes its return address to, (4..12,sp) the
-# arguments
-_drv_fw_acre_task:
-	add	-16,sp
-	mov	(28,sp),a0
-	mov	a0,(4,sp)
-	mov	(32,sp),a0
-	mov	a0,(8,sp)
-	mov	(36,sp),a0
-	mov	a0,(12,sp)
-	mov	d0,a0
-	mov	d1,a1
-	mov	2,d0
-	clr	d1
-	call	fw_acre_task,[d2,d3,a2,a3],56
-	add	16,sp
 	rets
 
 # The job's cancel check 0x6038a8a5 as the stock waits call it (0x60386bd6): a0 = P (h+4), a1 = h+11318 -> d0 (u8) 1 -
@@ -1813,7 +1700,7 @@ _drv_tramp_ptp_reg:
 	.ifdef	OMK_DEBUG				# the C operations of the debug service
 # A C operation, called by the dispatcher 0x614c050f with calls (a2): a0 the request, a1 the response, the return
 # address at (sp) and in mdr. drv_ptp_call(request, response) with every register kept (the dispatcher reads d2, d3
-# after the call), then rets - as the optics step's entry, which the camera runs
+# after the call), then rets - as our steps' entries (_drv_tramp_fxr_raw), which the camera runs
 _drv_ptp_entry:
 	movm	[d2,d3,a2,a3,other],(sp)
 	add	-12,sp

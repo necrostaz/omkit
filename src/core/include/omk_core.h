@@ -76,14 +76,6 @@ u32 grain_list(struct omk_mod *m, char (*files)[13], u32 max);   /* API 17: the 
 void grain_drop_module(struct omk_mod *m);  /* the owner failed module_init: no grain, the service is free */
 int grain_look(u32 entry, s32 tile, u32 level);   /* the look owner's choice (look.c checks the owner): 0, -1 bad, -2 no service */
 
-/* optics.c: the optics layer - [optics] probe, its store for the cached read (level 2); before the modules */
-void optics_setup(void);
-void optics_service(u32 now);
-#ifdef OMK_DEBUG
-void optics_dsp_setup(void);                /* after dsp_start: the probe of the image engine's image and blocks */
-#else
-#define optics_dsp_setup() ((void)0)
-#endif
 /* fxphase.c: the phase `raw` of the effects' pipeline (both build kinds: a release build's effects with their defaults,
  * a debug build's probes and keys too): its setup at start (it starts the DSP service), its service in the core loop;
  * fxphase_plain - 1: the stills of the look with no grain take the plain route with the phase (grain.c keeps the
@@ -93,14 +85,5 @@ void fxphase_setup(void);
 void fxphase_service(u32 now, int busy);   /* busy: core's card writes wait (power_writes_wait) */
 int fxphase_plain(void);
 void fxphase_look(void);
-/* 1 - the optics layer is on and the stills of the look get a strength (the rows', or a test's): grain.c gives them the
- * mask route's list even without grain */
-int optics_route(void);
-/* look.c, core task: the look's strengths (and the tables' black and white, white) to the driver now */
-void optics_strength_now(void);
-/* The optics layer's width (pixels), 0 - no layer (core/lens.c: the lens tables' records are by it) */
-u32 optics_layer_width(void);
-/* grain.c: the look's lens changed (lens.c) - the grain to the engine or back to the route */
-void grain_lens_changed(void);
 
 #endif

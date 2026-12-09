@@ -163,7 +163,7 @@ static inline int dsp_wait(const dsp_shared_t *s, u32 seq, const dsp_env_t *e, u
     }
 }
 
-/* The service's callers are tasks of one CPU (core's bench over USB, the optics worker): one at a time. The check that
+/* The service's callers are tasks of one CPU (core's bench over USB, the phase `raw`'s steps): one at a time. The check that
  * the service is free and its claim are one step under the caller's lock (the driver's drv_lock), so that a task switch
  * between them cannot let two callers fill one record or change the setter's word together; the claim is given back
  * by its holder. 1 - claimed, 0 - another caller holds it (nothing changed) */

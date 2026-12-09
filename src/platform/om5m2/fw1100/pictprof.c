@@ -3738,7 +3738,7 @@ u32 drv_row_reset(u32 item)
     return 1;
 }
 
-static int rows_wanted;                     /* core: the optics layer is on (drv_look_rows), core task only */
+static int rows_wanted;                     /* core: the effects in RAW are on (drv_look_rows), core task only */
 
 void drv_look_rows(int on)
 {

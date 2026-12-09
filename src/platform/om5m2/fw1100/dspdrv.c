@@ -1,5 +1,5 @@
 /* The DSP service: our own programs on the image engine, as job 13 of the firmware's engine harness. Both builds: the
- * lens effects of the optics layer post their programs through it. A debug build alone has the slot's reset before a
+ * effects in RAW (fxraw.c) post their programs through it. A debug build alone has the slot's reset before a
  * program (DSP_F_RESET, the bench) and the copy of the window's words in the end callback (the bench's result).
  *
  * The harness (firmware 1.100, read from its code): submit 0x6032cd5c(job, 0, record of 19 words, slot) passes a packet
@@ -135,7 +135,7 @@ static u32 state;                           /* CPU 0 only */
 static u32 w1_word;                         /* DSP_W1_ON while core uses W1 (dsp_w1_use), CPU 0 only */
 static u32 attempts;
 static volatile u32 claimed;                /* a caller inside install, restore or run (dsp_claim, under drv_lock): the
-                                               callers are tasks of CPU 0 - core's bench over USB and the optics worker */
+                                               callers are tasks of CPU 0 - core's bench over USB and the phase `raw` */
 
 /* The service taken for one caller: 1, or 0 - another task of CPU 0 is inside it */
 static int claim(void)

@@ -186,8 +186,8 @@ int look_optics(omk_mod *m, u32 entry, const u8 *strength, u32 count)
     }
     rc = drv_look_optics(entry, strength);
     if (rc && rc != optics_rc)              /* once per code */
-        log_printf(rc == -3 ? OMK_LOG_INFO : OMK_LOG_WARN, rc == -3 ? "look: optics rows off (no optics layer: [optics] "
-                   "layer)" : "look: optics rows not shown, code %d", rc);
+        log_printf(rc == -3 ? OMK_LOG_INFO : OMK_LOG_WARN, rc == -3 ? "look: optics rows off (the effects in RAW "
+                   "off: [optics] effects)" : "look: optics rows not shown, code %d", rc);
     optics_rc = rc;
     if (!same)
         log_printf(OMK_LOG_DEBUG, "look: entry %u: bloom %u, halation %u", entry + 1, strength[OMK_OPTICS_BLOOM],
@@ -196,7 +196,6 @@ int look_optics(omk_mod *m, u32 entry, const u8 *strength, u32 count)
         optics_val[i] = strength[i];
     optics_entry = entry;
     optics_known = 1;
-    optics_strength_now();                  /* the next still takes them, not only after core's next pass */
     fxphase_look();                         /* the phase `raw`'s Bloom and Halation */
     return rc;
 }
@@ -223,16 +222,6 @@ int look_lens(omk_mod *m, u32 entry, u32 type, u32 variant)
     item_rc = rc;
     log_printf(OMK_LOG_DEBUG, "look: entry %u: lens type %u, variant %u", entry + 1, type, variant);
     return 0;
-}
-
-int look_optics_chosen(u8 *out)
-{
-    u32 i;
-    int on = owner && optics_known;
-
-    for (i = 0; i < OMK_OPTICS_ROWS; i++)
-        out[i] = on ? optics_val[i] : 0;
-    return on;
 }
 
 int look_optics_now(u8 *out)

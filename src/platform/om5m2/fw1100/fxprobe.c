@@ -1,7 +1,6 @@
-/* The read-only probes for the effects' pipeline (a debug build alone; core/optics.c, [debug] fx_probe): what a still
+/* The read-only probes for the effects' pipeline (a debug build alone; core/fxphase.c, [debug] fx_probe): what a still
  * job's image work heap and RAW look like at the places where the pipeline's phases would run - before the mask's
- * development 0x60390190 (the RAW phase) and after the development 0x603902a0 (the picture's phase) - and the heap when
- * no still is being made. Nothing is written into the firmware's memory but the job's list (the step below) and the
+ * development 0x60390190 (the RAW phase) - and the heap when no still is being made. Nothing is written into the firmware's memory but the job's list (the step below) and the
  * step's own "pass not ended" word, as every step of ours does.
  *
  * What is read (firmware code; fxprobe.h has the heap's layout):
@@ -20,8 +19,6 @@
  *         and the list beginning 0x6038d248, 0x60390190, the probe's step goes in at entry 1 (graindrv.c shifts the rest);
  *   B   - that step (drv_fx_step, thunks.s drv_tramp_fx_step): the wait for the pass of the step before (0x6038a70c, as
  *         the stock seed step after 0x6038d248 does), the record, its "pass not ended" word 0, d0 0 - the next step;
- *   A   - the optics step after its wait for the development 0x901 (drv_fx_after; the step is listed with [optics]
- *         layer off at substage A, core/optics.c);
  *   I   - the core loop (drv_fx_service): the allocator's mode and flags and both heaps' free blocks every [debug]
  *         fx_idle_ms, a line when they change and once a minute.
  * The lease probe B1 ([debug] fx_lease = N bytes, at B; the one write of the probes into the firmware's state): in the
@@ -64,12 +61,12 @@
 #define QUIET_MS 60000
 #define CRUMB_MAGIC 0x42505846u             /* "FXPB" */
 #define FILE_JPEG 1                         /* C+298 */
-enum { FX_W, FX_B, FX_A };
+enum { FX_W, FX_B };
 
 typedef struct {
     u32 seq;                                /* 0 while written; the record's number + 1 when done */
     u32 kind, job, h, ticks, cpu;
-    u32 rc, wait_us;                        /* B, A: the wait's result and time; W: 1 - the step put in */
+    u32 rc, wait_us;                        /* B: the wait's result and time; W: 1 - the step put in */
     u32 mode, type, p22, d248;              /* C's mode | RAW+JPEG << 16 | file type << 24; P+16; P+22; h+11340 */
     u32 n, e[4];                            /* W: the list's steps and its first entries */
     u32 desc[16];
@@ -185,7 +182,7 @@ static void lease(volatile fx_rec_t *r, const u8 *h)
 }
 
 /* graindrv.c's W after the planner, the mask route (the creator's task, CPU 0): the list's record; 1 - put the
- * probe's step at entry 1 (the list is n steps: room for it, the optics steps, the pass to the outputs, the selector's) */
+ * probe's step at entry 1 (the list is n steps: room for it, the pass to the outputs, the selector's) */
 u32 drv_fx_w(u8 *h, u32 n)
 {
     volatile fx_t *f = fx();
@@ -236,22 +233,6 @@ u32 drv_fx_step(u8 *h)
     return 0;
 }
 
-/* The optics step, after its wait for the development 0x901 (the job's task) */
-void drv_fx_after(u8 *h, u32 rc, u32 wait_us)
-{
-    volatile fx_t *f = fx();
-    volatile fx_rec_t *r;
-
-    if (!f || !f->on || !h)
-        return;
-    r = take(f, FX_A, h);
-    r->rc = rc;
-    r->wait_us = wait_us;
-    heaps(f, r);
-    r->seq = r->job;
-    crumb(FX_A, 2, r->job, h);
-}
-
 u32 drv_fx_size(void)
 {
     return sizeof(fx_t);
@@ -300,14 +281,14 @@ static void words(u32 job, const char *what, const volatile u32 *w, u32 n)
                n > 6 ? w[6] : 0, n > 7 ? w[7] : 0, n > 8 ? w[8] : 0, n > 9 ? w[9] : 0, n > 10 ? w[10] : 0);
 }
 
-/* The record's lines (the kinds W, B, A; a walk's end FX_END_*) */
+/* The record's lines (the kinds W, B; a walk's end FX_END_*) */
 static void report(volatile fx_rec_t *r)
 {
     const volatile u32 *hp;
     u32 k, cnt, blocks, most, j = r->job;
 
     log_printf(OMK_LOG_INFO, "fx: %c job %u at %u us h %08x cpu %u type %04x: C %04x/%u/%u, P+22 %u, h+11340 %u, alloc "
-               "%08x %x", "WBA"[r->kind], j, r->ticks, r->h, r->cpu, r->type, r->mode & 0xffff, r->mode >> 16 & 0xff,
+               "%08x %x", "WB"[r->kind], j, r->ticks, r->h, r->cpu, r->type, r->mode & 0xffff, r->mode >> 16 & 0xff,
                r->mode >> 24, r->p22, r->d248, r->alloc[0], r->alloc[1] & 0xffff);
     words(j, "desc", r->desc, 8);
     if (r->kind == FX_W) {

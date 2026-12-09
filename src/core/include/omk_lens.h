@@ -1,6 +1,6 @@
-/* The lens of the look's stills (core/lens.c): lens types with their variants, their tables on the card, the image
- * engine's programs, the look owner's choice (API 21). The effect itself is the optics layer's (opticsdrv.c's worker,
- * the DSP service). */
+/* The lens of the look's stills (core/lens.c): lens types with their variants, their tables on the card, the look
+ * owner's choice (API 21). The effect itself is the phase `raw`'s (core/fxphase.c, platform fxraw.c: the lens on the
+ * mosaic, omk_fxlens.h). */
 #ifndef OMK_LENS_H
 #define OMK_LENS_H
 
@@ -49,10 +49,9 @@ int lens_table_parse(const u8 *b, u32 len, lens_table *t);
 const char *lens_table_error(int e);
 /* The record of N x 10 at the layer's width: its index, -1 - none */
 int lens_table_find(const lens_table *t, u32 n10, u32 width);
-/* The lens on the mosaic (the phase `raw`, core/fxphase.c; both build kinds). lens_raw_read - at start, before
- * lens_setup: every type's variants' records of mode raw, checked, into the arena: rec[set - 1] their addresses and
- * crc[set - 1] their CRC-32s for n sets (0 - none), the number read; the types are then listed to the look's owner and
- * lens_setup does nothing. lens_raw_find - the set of a type's name and variant 1..OMK_LENS_VARIANTS, 0 none;
+/* The lens on the mosaic (the phase `raw`, core/fxphase.c; both build kinds). lens_raw_read - at start: every type's
+ * variants' records of mode raw, checked, into the arena: rec[set - 1] their addresses and crc[set - 1] their CRC-32s
+ * for n sets (0 - none), the number read; the types are then listed to the look's owner. lens_raw_find - the set of a type's name and variant 1..OMK_LENS_VARIANTS, 0 none;
  * lens_raw_now - the set the stills get now (0 none); lens_set_name - "type variant" of a set ("" for 0). A debug
  * build's lens_raw_force - that set whatever the owner chooses ([debug] fx_lens_set; 0 - the choice) */
 u32 lens_raw_read(u32 *rec, u32 *crc, u32 n);
@@ -63,20 +62,8 @@ void lens_set_name(u32 set, char *s, u32 n);
 void lens_raw_force(u32 set);
 #endif
 
-/* Core task. lens_setup - at start, after optics_setup ([optics] lens, the optics layer on): the tables and the programs
- * read, the DSP service started; lens_service - the core loop: the look's choice to the driver, its line in the log */
-void lens_setup(void);
-void lens_service(void);
-/* optics.c, before the layer's buffer is made: the bytes of the lens's containers for the optics pool (omk_drv.h), 0 -
- * no lens can be made (the buffer as without the lens) */
-u32 lens_pool_bytes(void);
-int lens_active(void);                      /* 1 - the look's stills get a lens now (grain.c: the mask route) */
 struct omk_mod;
 u32 lens_list(struct omk_mod *m, char (*names)[OMK_LENS_NAME], u32 max);   /* API 21 */
 int lens_look(u32 entry, u32 type, u32 variant);   /* look.c checks the owner: 0, -1 bad, -2 no service */
-void lens_now(void);                        /* look.c: the choice to the driver at once (as optics_strength_now) */
-/* 1 - the look's stills get a lens and its grain program: grain.c gives the grain to the lens (the driver's
- * drv_optics_lens_grain) and none to the route */
-int lens_grain(void);
 
 #endif

@@ -68,7 +68,7 @@ enum {
 int dsp_image_parse(const u8 *b, u32 len, dsp_image *im);
 const char *dsp_image_error(int e);
 
-/* Both builds (the lens effects of the optics layer, core/lens.c). Read an image from the card into a block of the arena
+/* Both builds (the bench and its tests). Read an image from the card into a block of the arena
  * (64-aligned, uncached) and check it: 0 and *im, *block (to mem_free when no request of it is pending), or <0 (the
  * reason in the log). Core task only */
 int dsp_image_load(const char *path, dsp_image *im, void **block);
@@ -78,9 +78,8 @@ void dsp_power(u32 state);                  /* core task, at a sleep or the powe
 /* A block for the engine's parameters or data: 64-aligned at both ends, uncached, of the service's owner
  * "dsp"; 0 - no memory. Core task only */
 void *dsp_block(u32 size);
-void *dsp_block_spare(u32 size);             /* the same, spare memory first (MEM_SPARE: the owner watches mem_spare_block) */
 
-/* A program kept for good (the phase `raw`'s, core/fxphase.c; a debug build's optics probe, [optics] dsp_probe): the image
+/* A program kept for good (the phase `raw`'s, core/fxphase.c): the image
  * OMKIT\DSP\<name> (one longer than DSP_IMG_LOAD_MAX up to DSP_IMG_PROBE_MAX in a block of its size: its head is read
  * once), which must take par_bytes of parameters and give at least res_bytes of result, and the blocks of its parameters
  * and (copy_bytes > 0) of a copy - loaded at start and kept for good: a request given up may still read them. 0 and *p,

@@ -116,24 +116,15 @@ fw_art_plan = 0x6038c072;               /* the ART planner (-> 0x6038d263), call
 fw_plain_plan = 0x6039ef2d;             /* the stock planner of a still not of key 12 (-> 0x603a1708), called as 0x6038a542 does */
 fw_tex_build = 0x603a3bdb;              /* texture builder: a0 P, a1 parameters -> a0 record; [d2,d3,a2,a3],28 */
 fw_tex_release = 0x603a452a;            /* texture release: a0 P, a1 record; [a2,a3],12 */
-/* the optics layer's probe, opticsdrv.c */
-/* the image work heap of the allocator's mode (the lease probe, fxprobe.c; a debug build's) */
+/* the image work heap of the allocator's mode (the lease, fxlease.c) and our steps' calls of the firmware (fxraw.c) */
 fw_iw_alloc = 0x604132e0;               /* d0 length, d1 flags (bit 0 the free run's top end, bit 1 no wait), a0 the owner's
                                            name (15 bytes copied, never 0), a1 the owner's tag -> d0 bus address, 0 none;
                                            [],4. Under the heap lock 513 (0xa264050e bit 0, not recursive) */
 fw_iw_free = 0x604132fa;                /* d0 the address as given; no result (the heap's free count +80 tells); [],4 */
 fw_job_wait = 0x6038a70c;               /* wait for the pass of the step before: a0 h -> d0 (u16); [a2],8 (0x6038c850) */
-fw_job_buf = 0x603868ea;                /* the job's buffer by type: a0 h, d0 type -> d0 slot, 48 none; [d2],4 */
 fw_win_map = 0x60411572;                /* image memory window: d0 bus, d1 flags -> d0 window or 0; [d2,d3,a2,a3],48 */
 fw_win_unmap = 0x604116a1;              /* its release: d0 window -> d0 (0 - error); [d2,d3,a2,a3],52 */
-fw_cache_flush = 0x60069fbf;            /* this CPU's cache written back and dropped; [d2,d3],16 */
-fw_acre_task = 0x60051d5c;              /* acre_Task: the loader's task maker; [d2,d3,a2,a3],56 */
-fw_ext_tsk = 0x6003167e;                /* ext_tsk, as the loader's task ends: [a2],8 */
 fw_job_cancel = 0x6038a8a5;             /* the job's cancel check: a0 P, a1 &u16 -> d0 u8; [a2],8 */
-/* the optics layer (Bloom and Halation), opticsdrv.c */
-fw_sf_down = 0x603937f8;                /* the reduction 0x400 into 0x1060: a0 h -> d0 slot (u16); [d2,d3,a2,a3],24 */
-fw_xfer = 0x6038c50f;                   /* the pass to the outputs: a0 h, d0 slot, d1 callback, a1 &dep -> d0; [d2,a2],12 */
-optics_size_back = 0x6039387f;          /* the reduction past mov 773,d0; movhu d0,(8,a2) at 0x60393879 */
 /* The look's optics rows (pictprof.c, thunks.s) */
 item_slider_fw = 0x60e4a94a;            /* the slider rows' redraw handler (7, 8, 59, 5376), as its stub 0x60e49e16 calls it */
 fac_kind0 = 0x60e3cd53;                 /* the child factory 0x60e3ccba: mov d0,(4,sp); clr d0 (kind 0); the child */

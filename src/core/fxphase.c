@@ -2,8 +2,8 @@
  * whether it runs, its programs on the card, the lens's records, the driver's settings, its service.
  *
  * A release build: Bloom and Halation on the image engine in linear light and the lens on the mosaic, with the settings
- * of omk_fxset.h, while the CPU's optics layer is off ([optics] layer = off: that layer would add Bloom and Halation a
- * second time). The stages: the cells (FXK), each layer (FXD, FXG, FXU: its source above a threshold in the frame's
+ * of omk_fxset.h ([optics] effects = on, the default; lens = on, the default - off: no lens, Bloom and Halation stay).
+ * The stages: the cells (FXK), each layer (FXD, FXG, FXU: its source above a threshold in the frame's
  * balanced light, its blur on a grid of 16 x 16 pixels, its addition into the small picture M), the mix into the copy
  * (FXM, FXC for the rows outside the area), the development's input swapped to the copy. Bloom's settings are its scale
  * v3 (omk_fxbh.h); Halation is Halation II (omk_fxh2.h): its source the frame's red from the cells before the lens, the
@@ -16,8 +16,9 @@
  * the job): a strength 0 - that layer does not run; both 0 and no lens - no phase for the still. The stills of the look
  * without grain take the plain route. No cells' or copy's program on the card - no phase at all.
  *
- * A debug build: the same by default with [debug] fx_raw = effects (off by default), its settings changed by its keys,
- * and the probes of the phase ([debug] fx_raw = lease | copy | mark | cells, one unknown each):
+ * A debug build: the same with [debug] fx_raw = effects (without the key: effects when [optics] effects is on, as a
+ * release build), its settings changed by its keys, and the probes of the phase ([debug] fx_raw = lease | copy | mark |
+ * cells, one unknown each):
  *   lease - a lease alone (fx_hold bytes, default the copy's: 456 blocks), taken at the step before the first development
  *           and held through both, given back after the last;
  *   copy  - the copy of the RAW by the image engine (OMKIT\DSP\FXC.DSP) into the lease, then the development's input
@@ -33,8 +34,8 @@
  * fx_halo2_ring, fx_halo2_core = the ring's and the warm core's colour R, G, B, fx_halo2_cap = the caps R, G, B
  * (permille of white); fx_black (auto, the default - the frame's own per channel from the RAW's descriptor, 256 when not
  * plausible; or a black in codes for all channels), fx_white (4095); fx_mark = on - the debug mark too (after the mix);
- * fx_lens = off | on | kernel | layer (on by default, as a release build's: both stages; one alone is a probe, not the
- * lens's light), fx_lens_set = <type>,<variant 1..4> for every still. Every job's step R logs the frame's black
+ * fx_lens = off | on | kernel | layer (without the key [optics] lens's, as a release build's: both stages; one alone
+ * is a probe, not the lens's light), fx_lens_set = <type>,<variant 1..4> for every still. Every job's step R logs the frame's black
  * (`black R Gr Gb B`) whatever the mode: the probe of it against the ORF's BlackLevel2.
  * The keys of all modes: fx_plain = off | on - the probes' stills of the look with no grain take the stock plain route
  * with the phase (`effects`: always); fx_dump = 0..8 - stills whose bands are written to OMKIT\FX (fx_dump_rows rows of
@@ -43,7 +44,10 @@
  * model compares them with the ORF); fx_lines - rows a request of the engine (the probes; `cells`: rows of cells);
  * fx_trace = on - a debug line at each step of W, R and F and before and after each request of the engine, in the RAM log
  * at once (it outlives a reset: a still that stops the camera before R's record is logged). Not with [debug] fx_probe or
- * mem_probe (the same crumb words; the probe's step and the phase's take the same place). */
+ * mem_probe (the same crumb words; the probe's step and the phase's take the same place).
+ *
+ * A debug build's read-only probes of the pipeline ([debug] fx_probe = read; platform fxprobe.c) are set up here too, in
+ * place of the phase. */
 #include "omk_core.h"
 #include "omk_drv.h"
 #include "omk_log.h"
@@ -65,14 +69,54 @@ enum { MODE_OFF, MODE_LEASE, MODE_COPY, MODE_MARK, MODE_CELLS, MODE_EFFECTS };
 
 static u32 on, plain, effects, lens_told = ~0u;
 
-/* Whether the phase runs this start and how: the one condition of both build kinds. A release build's effects run while
- * the CPU's optics layer is off; a debug build's mode is [debug] fx_raw's (`effects` needing the layer off too) */
+/* A key of the CPU's optics layer (core 1.46 and before): [optics] other than effects and lens, or a set
+ * [optics.<name>] of its test schedule */
+static int old_key(const char *section, const char *key)
+{
+    static const char set[] = "optics.";
+    u32 k;
+
+    if (str_ieq(section, "optics"))
+        return !str_ieq(key, "effects") && !str_ieq(key, "lens");
+    for (k = 0; set[k] && (section[k] | 0x20) == set[k]; k++)
+        ;
+    return !set[k];
+}
+
+/* The optics layer's keys in OMKIT.INI: one line for all of them, none read (the effects' settings are fixed) */
+static void old_keys(void)
+{
+    const char *s, *q, *v, *sec = "", *key = "";
+    u32 i, n = 0;
+
+    for (i = 0; i < cfg_count(); i++) {
+        cfg_entry(i, &s, &q, &v);
+        if (old_key(s, q) && !n++) {
+            sec = s;
+            key = q;
+        }
+    }
+    if (n)
+        log_printf(OMK_LOG_WARN, "config: %u keys of the optics layer are no longer read (the first: [%s] %s); [optics] "
+                   "has effects and lens alone", n, sec, key);
+}
+
+/* [optics] effects (on by default): the effects in RAW, a release build's one switch */
+static int effects_key(void)
+{
+    return cfg_bool("optics", "effects", 1);
+}
+
+/* Whether the phase runs this start and how: the one condition of both build kinds. A release build's effects run with
+ * [optics] effects on; a debug build's mode is [debug] fx_raw's, without that key the release build's */
 static u32 fxphase_wanted(void)
 {
 #ifdef OMK_DEBUG
-    const char *t = cfg_str("debug", "fx_raw", "off");
+    const char *t = cfg_str("debug", "fx_raw", 0);
     u32 mode;
 
+    if (!t)
+        t = effects_key() ? "effects" : "off";
     if (str_ieq(t, "off"))
         return MODE_OFF;
     mode = str_ieq(t, "lease") ? MODE_LEASE : str_ieq(t, "copy") ? MODE_COPY : str_ieq(t, "mark") ? MODE_MARK :
@@ -81,18 +125,15 @@ static u32 fxphase_wanted(void)
         log_printf(OMK_LOG_WARN, "fx: fx_raw = %s unknown (off, lease, copy, mark, cells, effects): off", t);
         return MODE_OFF;
     }
-    if (mode == MODE_EFFECTS && cfg_bool("optics", "layer", 1)) {
-        log_printf(OMK_LOG_WARN, "fx: fx_raw = effects needs [optics] layer = off (the CPU's layer would add Bloom and "
-                   "Halation a second time): off");
-        return MODE_OFF;
-    }
     if (!str_ieq(cfg_str("debug", "fx_probe", "off"), "off") || !str_ieq(cfg_str("debug", "mem_probe", "off"), "off")) {
-        log_printf(OMK_LOG_WARN, "fx: fx_raw off (fx_probe or mem_probe on: the same crumbs and step)");
+        /* said when fx_raw was asked for; by default the probe simply takes the place */
+        log_printf(cfg_str("debug", "fx_raw", 0) ? OMK_LOG_WARN : OMK_LOG_DEBUG, "fx: fx_raw off (fx_probe or mem_probe "
+                   "on: the same crumbs and step)");
         return MODE_OFF;
     }
     return mode;
 #else
-    return cfg_bool("optics", "layer", 1) ? MODE_OFF : MODE_EFFECTS;
+    return effects_key() ? MODE_EFFECTS : MODE_OFF;
 #endif
 }
 
@@ -204,15 +245,16 @@ static void effects_cfg(drv_fxr_cfg *c)
     c->wait_ms = FXSET_WAIT_MS;
     c->stages = FX_BIT(FX_BLOOM) | FX_BIT(FX_HALATION) | FX_BIT(FX_MIX_STAGE);
     c->ready = FX_BIT(FX_MARK);             /* (the CPU's stage: a release build's plan never takes it) */
-    c->lens = FXSET_LENS ? FX_BIT(FX_LENSK) | FX_BIT(FX_LENSL) : 0;
+    c->lens = FXSET_LENS && cfg_bool("optics", "lens", 1) ? FX_BIT(FX_LENSK) | FX_BIT(FX_LENSL) : 0;
 }
 
 #ifdef OMK_DEBUG
 
-/* [debug] fx_lens over omk_fxset.h's lens: its stages, then the records and programs (lens_load); fx_lens_set */
+/* [debug] fx_lens over [optics] lens (effects_cfg's c->lens): its stages, then the records and programs (lens_load);
+ * fx_lens_set */
 static void lens_keys(drv_fxr_cfg *c)
 {
-    const char *t = cfg_str("debug", "fx_lens", FXSET_LENS ? "on" : "off"), *v;
+    const char *t = cfg_str("debug", "fx_lens", c->lens ? "on" : "off"), *v;
     char type[16];
     u32 n, k, set;
 
@@ -427,17 +469,68 @@ static void debug_log(const drv_fxr_cfg *c, u32 mode)
     }
 }
 
+/* [debug] fx_probe = off | read, fx_before = off | on, fx_nodes (1..16; 16), fx_idle_ms (0..600000; 5000), fx_lease
+ * (0..8 MB; 0 - none; needs fx_before: the lease probe B1 at the step before the mask's development): the read-only
+ * probes for the effects' pipeline (platform fxprobe.c). Off with [debug] mem_probe on: both keep their crumbs in the
+ * same 4 words. The phase is off while the probe is on (fxphase_wanted) */
+static u32 probe_on;
+
+static void probe_setup(void)
+{
+    const char *t = cfg_str("debug", "fx_probe", "off");
+    int before = cfg_bool("debug", "fx_before", 0), nodes = cfg_int("debug", "fx_nodes", 16),
+        idle = cfg_int("debug", "fx_idle_ms", 5000), rc = -1;
+    u32 lease = 0;
+    void *m;
+
+    if (str_ieq(t, "off"))
+        return;
+    if (!str_ieq(t, "read")) {
+        log_printf(OMK_LOG_WARN, "fx: fx_probe = %s unknown: off", t);
+        return;
+    }
+    if (!str_ieq(cfg_str("debug", "mem_probe", "off"), "off")) {
+        log_printf(OMK_LOG_WARN, "fx: fx_probe off (mem_probe on)");
+        return;
+    }
+    nodes = nodes < 1 ? 1 : nodes > 16 ? 16 : nodes;
+    idle = idle < 0 ? 0 : idle > 600000 ? 600000 : idle;
+    m = mem_alloc(drv_fx_size());
+    if (m)
+        rc = drv_fx_setup((u32)before, (u32)nodes, (u32)idle, m, drv_fx_size());
+    if (rc) {
+        log_printf(OMK_LOG_ERROR, "fx: the probe not set up (%d, %u bytes): off", rc, drv_fx_size());
+        mem_free(m);
+        return;
+    }
+    log_printf(OMK_LOG_WARN, "fx: read only probe: W%s; %u nodes, idle %u ms", before ? ", 0190" : "", (u32)nodes,
+               (u32)idle);
+    if (cfg_size("debug", "fx_lease", &lease) > 0 && lease) {
+        if (drv_fx_lease(lease))
+            log_printf(OMK_LOG_WARN, "fx: fx_lease = %u not taken (needs fx_before = on, at most 8 MB)", lease);
+        else
+            log_printf(OMK_LOG_WARN, "fx: lease probe: %u bytes of the image work heap at the step before 0190, taken "
+                       "without a wait and given back there (the JPEG's job of a plain still)", lease);
+    }
+    probe_on = 1;
+}
+
 #endif
 
 void fxphase_setup(void)
 {
     const u32 need = FX_BIT(FX_CELLS) | FX_BIT(FX_MIX_STAGE);
     drv_fxr_cfg c;
-    u32 mode = fxphase_wanted(), sets = 0;
+    u32 mode, sets = 0;
     void *m;
     int rc;
 
+    old_keys();
+    mode = fxphase_wanted();
     if (!mode) {
+#ifdef OMK_DEBUG
+        probe_setup();
+#endif
         log_diag("fx: the raw phase off");
         return;
     }
@@ -485,7 +578,7 @@ void fxphase_setup(void)
     plain = c.plain;
     effects = mode == MODE_EFFECTS;
     if (effects) {
-        drv_look_rows(1);                   /* the look's optics rows without the CPU's layer: their strengths are ours */
+        drv_look_rows(1);                   /* the look's optics rows: their strengths are the effects' */
         fxphase_look();
     }
 #ifdef OMK_DEBUG
@@ -520,6 +613,10 @@ void fxphase_look(void)
 
 void fxphase_service(u32 now, int busy)
 {
+#ifdef OMK_DEBUG
+    if (probe_on)
+        drv_fx_service(now);
+#endif
     if (!on)
         return;
     fxphase_look();                         /* also when the tables in force change without the module's call */

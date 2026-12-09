@@ -37,7 +37,7 @@ CFLAGS := -Os -ffreestanding -fno-builtin -fno-tree-loop-distribute-patterns -fn
 # report are its debug parts)
 DEBUG_OBJS := taskdump.o dring.o debug.o shoot.o handsfree.o memprobe.o
 DEBUG_DRV_OBJS := fxprobe.o
-OBJS := $(addprefix $(OUT)/,main.o clock.o mem.o cfg.o log.o store.o util.o module.o event.o api.o power.o prof.o look.o isp.o grain.o optics.o dsp.o lens.o fxphase.o $(if $(filter debug,$(BUILD)),$(DEBUG_OBJS)) drv.o pictprof.o editor.o import.o ptp.o ispdrv.o graindrv.o opticsdrv.o fxlease.o fxraw.o $(if $(filter debug,$(BUILD)),$(DEBUG_DRV_OBJS)) dspdrv.o kernel.o thunks.o)
+OBJS := $(addprefix $(OUT)/,main.o clock.o mem.o cfg.o log.o store.o util.o module.o event.o api.o power.o prof.o look.o isp.o grain.o dsp.o lens.o fxphase.o $(if $(filter debug,$(BUILD)),$(DEBUG_OBJS)) drv.o pictprof.o editor.o import.o ptp.o ispdrv.o graindrv.o fxlease.o fxraw.o $(if $(filter debug,$(BUILD)),$(DEBUG_DRV_OBJS)) dspdrv.o kernel.o thunks.o)
 LD_SCRIPTS := src/core/core.ld src/platform/$(PLATFORM)/fw.ld
 
 all: $(OUT)/CORE.BIN
@@ -96,8 +96,7 @@ $(OUT)/import.o: src/platform/$(PLATFORM)/import.c src/core/include/*.h src/sdk/
 	@mkdir -p $(OUT)
 	$(TC)gcc $(CFLAGS) -c $< -o $@
 
-# dspwork.h: the plain C part of the DSP service that the host test runs as it is (tests/host/test_dspwork.c);
-# dspprobe.h: the optics step's probe of the engine (opticsdrv.c, a debug build's; tests/host/test_dspprobe.c)
+# dspwork.h: the plain C part of the DSP service that the host test runs as it is (tests/host/test_dspwork.c)
 $(OUT)/dspdrv.o: src/platform/$(PLATFORM)/dspdrv.c src/platform/$(PLATFORM)/dspwork.h src/platform/$(PLATFORM)/regions.h src/core/include/*.h src/sdk/include/*.h
 	@mkdir -p $(OUT)
 	$(TC)gcc $(CFLAGS) -c $< -o $@
@@ -110,7 +109,7 @@ $(OUT)/ispdrv.o: src/platform/$(PLATFORM)/ispdrv.c src/core/include/*.h src/sdk/
 	@mkdir -p $(OUT)
 	$(TC)gcc $(CFLAGS) -c $< -o $@
 
-$(OUT)/graindrv.o: src/platform/$(PLATFORM)/graindrv.c src/platform/$(PLATFORM)/texfill.h src/platform/$(PLATFORM)/lensjob.h src/core/include/*.h src/sdk/include/*.h
+$(OUT)/graindrv.o: src/platform/$(PLATFORM)/graindrv.c src/platform/$(PLATFORM)/texfill.h src/core/include/*.h src/sdk/include/*.h
 	@mkdir -p $(OUT)
 	$(TC)gcc $(CFLAGS) -c $< -o $@
 
@@ -124,14 +123,9 @@ $(OUT)/fxprobe.o: src/platform/$(PLATFORM)/fxprobe.c src/platform/$(PLATFORM)/fx
 	@mkdir -p $(OUT)
 	$(TC)gcc $(CFLAGS) -c $< -o $@
 
-# fxraw.h: the plain C part of the phase `raw` the host test runs as it is
+# fxraw.h: the plain C part of the phase `raw` the host test runs as it is; optprobe.h: the bus and window checks (plain
+# C, tests/host/test_optprobe.c)
 $(OUT)/fxraw.o: src/platform/$(PLATFORM)/fxraw.c src/platform/$(PLATFORM)/fxraw.h src/platform/$(PLATFORM)/fxlease.h src/platform/$(PLATFORM)/optprobe.h src/core/include/*.h src/sdk/include/*.h
-	@mkdir -p $(OUT)
-	$(TC)gcc $(CFLAGS) -c $< -o $@
-
-# optprobe.h, optwork.h, optlayer.h: the plain C parts of the optics probe's step and of the layer, run as they are by the host
-# tests (tests/host)
-$(OUT)/opticsdrv.o: src/platform/$(PLATFORM)/opticsdrv.c src/platform/$(PLATFORM)/optprobe.h src/platform/$(PLATFORM)/optwork.h src/platform/$(PLATFORM)/optlayer.h src/platform/$(PLATFORM)/dspprobe.h src/platform/$(PLATFORM)/lensjob.h src/platform/$(PLATFORM)/lenstab.h src/core/include/*.h src/sdk/include/*.h
 	@mkdir -p $(OUT)
 	$(TC)gcc $(CFLAGS) -c $< -o $@
 
@@ -194,10 +188,9 @@ HAVE_TC = $(shell command -v $(TC)gcc 2>/dev/null)
 HAVE_NUMPY = $(shell $(PYTHON) -c "import numpy" 2>/dev/null && echo yes)
 HAVE_PIL = $(shell $(PYTHON) -c "import numpy, PIL" 2>/dev/null && echo yes)
 
-$(TEST)/test_core: $(HOST_CORE) src/core/optics.c src/core/lens.c tests/host/test_core.c $(HOST_DEPS)
+$(TEST)/test_core: $(HOST_CORE) src/core/lens.c src/core/fxphase.c tests/host/test_core.c $(HOST_DEPS)
 	@mkdir -p $(TEST)
-	$(HOST_CC) $(HOST_CFLAGS) $(HOST_INC) $(HOST_CORE) src/core/optics.c src/core/lens.c tests/host/host_drv.c \
-		tests/host/test_core.c -o $@
+	$(HOST_CC) $(HOST_CFLAGS) $(HOST_INC) $(HOST_CORE) src/core/lens.c src/core/fxphase.c tests/host/host_drv.c 		tests/host/test_core.c -o $@
 
 $(TEST)/test_shoot: $(HOST_CORE) tests/host/test_shoot.c $(HOST_DEPS)
 	@mkdir -p $(TEST)
@@ -222,7 +215,7 @@ $(TEST)/test_filmlook: $(FILMLOOK_SRC)/*.c $(FILMLOOK_SRC)/*.h tests/host/test_f
 	@mkdir -p $(TEST)
 	$(HOST_CC) $(HOST_CFLAGS) -Isrc/sdk/include -I$(FILMLOOK_SRC) $(FILMLOOK_SRC)/edits.c $(FILMLOOK_SRC)/ispfile.c tests/host/test_filmlook.c -o $@
 
-# The driver's plain C parts: the grain texture's fill, the editors' sines and the optics probe's checks and stripes
+# The driver's plain C parts: the grain texture's fill, the editors' sines and the bus and window checks (optprobe.h)
 $(TEST)/test_texfill: src/platform/$(PLATFORM)/texfill.h tests/host/test_texfill.c src/sdk/include/omk_types.h
 	@mkdir -p $(TEST)
 	$(HOST_CC) $(HOST_CFLAGS) -O1 -Isrc/sdk/include -Isrc/platform/$(PLATFORM) tests/host/test_texfill.c -o $@
@@ -230,19 +223,6 @@ $(TEST)/test_texfill: src/platform/$(PLATFORM)/texfill.h tests/host/test_texfill
 $(TEST)/test_optprobe: src/platform/$(PLATFORM)/optprobe.h tests/host/test_optprobe.c src/sdk/include/omk_types.h
 	@mkdir -p $(TEST)
 	$(HOST_CC) $(HOST_CFLAGS) -Isrc/sdk/include -Isrc/platform/$(PLATFORM) tests/host/test_optprobe.c -o $@
-
-$(TEST)/test_optwork: src/platform/$(PLATFORM)/optwork.h tests/host/test_optwork.c src/sdk/include/omk_types.h
-	@mkdir -p $(TEST)
-	$(HOST_CC) $(HOST_CFLAGS) -Isrc/sdk/include -Isrc/platform/$(PLATFORM) tests/host/test_optwork.c -o $@
-
-$(TEST)/test_optpool: src/platform/$(PLATFORM)/optpool.h tests/host/test_optpool.c src/sdk/include/omk_types.h
-	@mkdir -p $(TEST)
-	$(HOST_CC) $(HOST_CFLAGS) -Isrc/sdk/include -Isrc/platform/$(PLATFORM) tests/host/test_optpool.c -o $@
-
-# The LZ4 block decoder and the packed container's check (core/lens.c's unpack of the lens's containers)
-$(TEST)/test_lz4: src/core/include/omk_lz4.h src/core/include/omk_lensc.h tests/host/test_lz4.c tests/host/lz4_enc.h src/sdk/include/omk_types.h
-	@mkdir -p $(TEST)
-	$(HOST_CC) $(HOST_CFLAGS) -Isrc/sdk/include -Isrc/core/include tests/host/test_lz4.c -o $@
 
 # omk_fx.h: the effects' pipeline - the table of stages, the planner and the executor (tests/host/test_fx.c)
 $(TEST)/test_fx: src/core/include/omk_fx.h tests/host/test_fx.c src/sdk/include/omk_types.h
@@ -262,18 +242,13 @@ $(TEST)/test_fxh2: src/core/include/omk_fxh2.h src/core/include/omk_fxbh.h tests
 
 # omk_fxlens.h: the lens on the mosaic - its record, tables, plan and requests (tests/host/test_fxlens.c, against the
 # vectors the PC's model of the same integer plan wrote into tests/host/test_fxlens_vec.h)
-$(TEST)/test_fxlens: src/core/include/omk_fxlens.h src/core/include/omk_fxbh.h tests/host/test_fxlens.c tests/host/test_fxlens_vec.h src/sdk/include/omk_types.h
+$(TEST)/test_fxlens: src/core/include/omk_fxlens.h src/core/include/omk_fxbh.h tests/host/test_fxlens.c tests/host/test_fxlens_vt.h tests/host/test_fxlens_vec.h src/sdk/include/omk_types.h
 	@mkdir -p $(TEST)
 	$(HOST_CC) $(HOST_CFLAGS) -Isrc/sdk/include -Isrc/core/include tests/host/test_fxlens.c -o $@
 
 $(TEST)/test_dspwork: src/platform/$(PLATFORM)/dspwork.h tests/host/test_dspwork.c src/sdk/include/omk_types.h
 	@mkdir -p $(TEST)
 	$(HOST_CC) $(HOST_CFLAGS) -Isrc/sdk/include -Isrc/platform/$(PLATFORM) tests/host/test_dspwork.c -o $@
-
-$(TEST)/test_dspprobe: src/platform/$(PLATFORM)/dspprobe.h src/platform/$(PLATFORM)/optprobe.h tests/host/test_dspprobe.c \
-		src/sdk/include/omk_types.h
-	@mkdir -p $(TEST)
-	$(HOST_CC) $(HOST_CFLAGS) -Isrc/sdk/include -Isrc/platform/$(PLATFORM) tests/host/test_dspprobe.c -o $@
 
 $(TEST)/test_fxraw: src/platform/$(PLATFORM)/fxraw.h src/core/include/omk_fx.h src/core/include/omk_fxbh.h tests/host/test_fxraw.c src/sdk/include/omk_types.h
 	@mkdir -p $(TEST)
@@ -289,17 +264,10 @@ $(TEST)/test_dspimg: $(HOST_CORE) src/core/dsp.c tests/host/test_dspimg.c $(HOST
 	$(HOST_CC) $(HOST_CFLAGS) $(HOST_INC) $(filter-out src/core/dsp.c,$(HOST_CORE)) src/core/dsp.c tests/host/host_drv.c \
 		tests/host/test_dspimg.c -o $@
 
-# The lens (both kinds): its table's check, its containers (omk_lensc.h), the jobs' parameter blocks (lensjob.h), the
-# tables' block (lenstab.h), its start and choice (core/lens.c)
-$(TEST)/test_lens: $(HOST_CORE) src/core/lens.c src/platform/$(PLATFORM)/lensjob.h src/platform/$(PLATFORM)/lenstab.h \
-		tests/host/test_lens.c tests/host/lz4_enc.h $(HOST_DEPS)
+# The lens (both kinds): its table's check, its records of mode raw, the types and the look's choice (core/lens.c)
+$(TEST)/test_lens: $(HOST_CORE) src/core/lens.c tests/host/test_lens.c tests/host/test_fxlens_vt.h tests/host/test_fxlens_vec.h 		$(HOST_DEPS)
 	@mkdir -p $(TEST)
-	$(HOST_CC) $(HOST_CFLAGS) $(HOST_INC) -Isrc/platform/$(PLATFORM) $(HOST_CORE) src/core/lens.c tests/host/host_drv.c \
-		tests/host/test_lens.c -o $@
-
-$(TEST)/test_optlayer: src/platform/$(PLATFORM)/optlayer.h tests/host/test_optlayer.c tests/host/optlayer_ref.h src/sdk/include/omk_types.h
-	@mkdir -p $(TEST)
-	$(HOST_CC) $(HOST_CFLAGS) -Isrc/sdk/include -Isrc/platform/$(PLATFORM) tests/host/test_optlayer.c -o $@
+	$(HOST_CC) $(HOST_CFLAGS) $(HOST_INC) $(HOST_CORE) src/core/lens.c tests/host/host_drv.c tests/host/test_lens.c -o $@
 
 $(TEST)/test_debug: $(HOST_CORE) src/platform/$(PLATFORM)/memread.h tests/host/test_debug.c $(HOST_DEPS)
 	@mkdir -p $(TEST)
@@ -322,9 +290,9 @@ test-hello:
 	$(if $(HAVE_TC),@$(MAKE) -s -C src/modules MOD=hello BUILD=$(BUILD) OUT=$(abspath $(TEST))/modules >/dev/null)
 
 HOST_TESTS := $(TEST)/test_core $(TEST)/test_mod $(TEST)/test_ispb $(TEST)/test_ispfile $(TEST)/test_filmlook \
-              $(TEST)/test_texfill $(TEST)/test_edtrig $(TEST)/test_optprobe $(TEST)/test_optwork $(TEST)/test_optpool $(TEST)/test_dspwork $(TEST)/test_dspprobe $(TEST)/test_fxprobe $(TEST)/test_fxraw \
-              $(TEST)/test_dspimg $(TEST)/test_lens $(TEST)/test_lz4 $(TEST)/test_fx $(TEST)/test_fxbh $(TEST)/test_fxh2 $(TEST)/test_fxlens \
-              $(TEST)/test_optlayer $(TEST)/test_rowsw $(TEST)/test_dial2 $(if $(filter debug,$(BUILD)),$(TEST)/test_shoot $(TEST)/test_debug)
+              $(TEST)/test_texfill $(TEST)/test_edtrig $(TEST)/test_optprobe $(TEST)/test_dspwork $(TEST)/test_fxprobe $(TEST)/test_fxraw \
+              $(TEST)/test_dspimg $(TEST)/test_lens $(TEST)/test_fx $(TEST)/test_fxbh $(TEST)/test_fxh2 $(TEST)/test_fxlens \
+              $(TEST)/test_rowsw $(TEST)/test_dial2 $(if $(filter debug,$(BUILD)),$(TEST)/test_shoot $(TEST)/test_debug)
 
 # One kind's host tests (BUILD)
 test-host: $(HOST_TESTS) test-hello

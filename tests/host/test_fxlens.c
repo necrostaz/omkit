@@ -18,36 +18,7 @@ static void check(int ok, const char *what, const char *name)
     }
 }
 
-typedef struct {
-    u32 prog, bytes, crc;
-} fxlens_vreq;
-
-enum { V_FXD, V_FXG, V_FXU, V_FXW, V_FXH, V_FXL, V_FXGM, V_FXA, V_FXO };
-
-typedef struct {
-    const char *name;
-    const u8 *rec;
-    u32 rec_bytes, mono;
-    fxlens_shot shot;
-    u32 nb;
-    const fxlens_vreq *req;
-    u32 n, nll, m_written, lay_bytes, zeros;
-    u32 z[2][2];
-} fxlens_vcase;
-
-typedef struct {
-    const char *name;
-    const u8 *rec;
-    u32 rec_bytes, mono;
-    fxlens_shot shot;
-    int code;
-} fxlens_vbad;
-
-typedef struct {
-    fxlens_shot shot;
-    u32 y, n, x0, w, crc;
-} fxlens_vfxb;
-
+#include "test_fxlens_vt.h"
 #include "test_fxlens_vec.h"
 
 #define A_M0 0x10000000u
