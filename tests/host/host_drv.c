@@ -86,7 +86,7 @@ void host_files_stale(void)
             open_files[i].stale = 1;
 }
 
-#define HOST_STALE_RC 0x9414                /* the firmware's answer on such a file (camera, card157) */
+#define HOST_STALE_RC 0x9414                /* the firmware's answer on such a file (seen on a camera) */
 
 static FILE *host_fopen(const char *path, const char *mode);
 

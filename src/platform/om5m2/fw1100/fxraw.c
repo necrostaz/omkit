@@ -50,7 +50,7 @@
 #define H_P22 26                            /* u8 P+22: not 0 - a multi-frame job */
 #define H_RAW 36                            /* the developments' input descriptor D */
 #define D_WB_R 4466                         /* u16 D+4466, D+4468: the frame's white balance, R and B, Q7 (= the ORF's
-                                               WB_RBLevels: probe FX1) */
+                                               WB_RBLevels, read on the camera) */
 #define D_WB_B 4468
 #define H_STEPS 10984                       /* 16 x {fn, the pass's callback, the pass not ended} */
 #define H_CANCEL 11318                      /* u16: the job's cancel word (the cancel check's second argument) */

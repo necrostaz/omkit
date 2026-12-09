@@ -325,7 +325,7 @@ void shoot_abort(const char *why)
 }
 
 /* A power-off or sleep began: not the end of the scenario. The firmware begins one and cancels it in normal work - the
- * USB cable taken out in the PC mode is a power-off (reason 1) that the lever, still on, cancels (camera, card155): then the
+ * USB cable taken out in the PC mode is a power-off (reason 1) that the lever, still on, cancels (seen on a camera): then the
  * camera shoots again. So the keys are released and the scenario waits for the camera to shoot again (ARMED, a new
  * arm_wait); a picture that was under way is taken again. A real power-off ends it with the camera; after a sleep it goes
  * on. Called on every pass while the core loop does not run: acts once */

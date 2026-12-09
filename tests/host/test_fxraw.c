@@ -33,7 +33,7 @@ static void put32(u8 *p, u32 v)
     put16(p + 2, v >> 16);
 }
 
-/* The descriptor FX1 read: b0000000 00000000 14780107 0f481458 0f301440 */
+/* The descriptor a read-only probe read: b0000000 00000000 14780107 0f481458 0f301440 */
 static void desc(u8 *d)
 {
     memset(d, 0, 64);
@@ -217,7 +217,7 @@ static void test_black(void)
     u32 q[4], src, why, v;
 
     memset(d, 0, sizeof(d));
-    put16(d + 240, 1017);                   /* an FX1 still's BlackLevel2 254/257/257/254, in quarters */
+    put16(d + 240, 1017);                   /* a real still's BlackLevel2 254/257/257/254, in quarters */
     put16(d + 242, 1029);
     put16(d + 244, 1030);
     put16(d + 246, 1018);
@@ -225,7 +225,7 @@ static void test_black(void)
     fxr_black_read(d, q);
     check(q[0] == 1017 && q[1] == 1029 && q[2] == 1030 && q[3] == 1018, "black: read R, Gr, Gb, B");
     check(q[0] >> 2 == 254 && q[1] >> 2 == 257 && q[2] >> 2 == 257 && q[3] >> 2 == 254, "black: >> 2 the ORF's");
-    check(fxr_black_check(q) == FXR_BLACK_OK, "black: an FX1 still's plausible");
+    check(fxr_black_check(q) == FXR_BLACK_OK, "black: a real still's plausible");
     check(fxr_black_mean(q) == 256, "black: the mean (4094 / 16 = 255.9 -> 256)");
     v = fxr_black_pick(FXR_BLACK_DEF, 1, q, &src, &why);
     check(v == 256 && src == FXR_BS_FRAME && why == FXR_BLACK_OK, "black: auto takes the frame's");

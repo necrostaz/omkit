@@ -56,7 +56,7 @@
 #endif
 
 #define FXLENS_MODE_RAW 3u                  /* the record's mode */
-#define FXLENS_WIDTH 1312u                  /* its layer's width: M's (the K8 records are 1296 and 648 wide) */
+#define FXLENS_WIDTH 1312u                  /* its layer's width: M's (the records of the full and the quarter plane are 1296 and 648 wide) */
 #define FXLENS_LEVELS_MAX 3u
 #define FXLENS_D_LEVELS_MAX 2u
 #define FXLENS_M_LEVELS_MAX 1u              /* levels on M's cells (M or R) */

@@ -637,7 +637,7 @@ void drv_reset(u32 cause)
 #define USB_CHOICE 0x621bcb1c
 #define USB_FACTOR 0x621bcbcc               /* the start's factor (getter 0x60d12988): 4 - the cable to a host at the mount */
 #define USB_TPC_STATE 0xa23a0b04            /* u8, TPC_CAMC's state (0x614ba240 writes 2): 1 in MTP, 2 in the dialog and in charge
-                                               only (camera, card163); read past the cache, for the log */
+                                               only (seen on a camera); read past the cache, for the log */
 #define KEY_OK 0x02000004                   /* the OK key's event: code 4 "Ok" (names 0x60258ec8), as Trg1 is 0x2000100 */
 
 enum { USB_MODE, USB_HITS, USB_LAST, USB_SLOTS = 16 };
@@ -729,7 +729,7 @@ int drv_shutter(u32 key, int down, u32 path)
  * mount or an unmount of the card frees every file of the drive without writing anything (0x606b99c4: unmount 0x60698259,
  * mount 0x6068d81f) and its own check (0x606b9a5e) then refuses the pointer with 0x9414 - until the slot is given to the
  * next fopen, which takes the freed slot first (LIFO, 0x606b9821). The number tells the two apart. Static reading of
- * E148 1.1; the refusal - camera, card157 (the PC mode over USB). Read by the core task on CPU 0, where the file task runs */
+ * E148 1.1; the refusal - seen on a camera (the PC mode over USB). Read by the core task on CPU 0, where the file task runs */
 u32 drv_file_id(void *fp)
 {
     const volatile u16 *f = (const volatile u16 *)fp;

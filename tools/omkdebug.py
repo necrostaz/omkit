@@ -54,7 +54,7 @@ SHOOT_STATUS, SHOOT_START, SHOOT_STOP = 0, 1, 2
 DSP = 0x32                                  # an image engine probe (omk_debug.h DBG_DSP)
 DSP_MODES = {"table": 0, "safe": 1, "image": 2}
 DSP_HEAD = 14                               # the XFER record's head words (12 before the slot's reset, 9 before the
-                                            # buffer's words - core of card179)
+                                            # buffer's words - seen on a camera)
 DSP_RESET = 2                               # DSP p2: the setter resets the slot before the program
 DSP_RESET_FAILED = 0x80000000
 DSP_FILLS = {"byte": 0, "pattern": 1}
@@ -1043,7 +1043,7 @@ DCF_GAP = 5                                 # numbers in a row without pictures 
 
 def dcim_folders(cam) -> list[str]:
     """The DCF folders of DCIM, oldest first. The listing of core (the firmware's findfirst with the mask *.*) leaves out
-    names without a dot - the folders (camera, card155) - so DCIM lists empty: then the folders are looked for by name,
+    names without a dot - the folders (seen on a camera) - so DCIM lists empty: then the folders are looked for by name,
     NNN + OMSYS or OLYMP from 100 up, until DCF_GAP numbers in a row have no files (an empty folder looks the same)"""
     found = sorted(e["name"] for e in list_dir(cam, "DCIM") if e["dir"] and e["name"][:1].isdigit())
     if found:
@@ -1269,7 +1269,7 @@ class Session:
     def wait_camera(self, timeout: float, what: str, hint: str | None = None, other_than: str | None = None) -> dict:
         """Until a camera answers (with other_than: in another run than that one); its INFO. A camera on USB whose debug
         service does not answer for MUTE_S in a row: core does not run - the camera came on from charging by the cable
-        without a full start (camera, card163) - and the tool says how to start it"""
+        without a full start (seen on a camera) - and the tool says how to start it"""
         t0, told, mute_since, mute_told = self.clock(), False, None, False
         state_since, state, rescanned, seen = t0, None, False, set()
         old_run = 0

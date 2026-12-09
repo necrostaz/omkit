@@ -20,7 +20,7 @@
 #define HEAP_ART 0xa263fbdcu                /* the heap of mode 1 */
 #define LOCK_513 0xa264050eu                /* u8, bit 0: the allocator's lock 513 (0x60413e0d, not recursive) */
 #define LOCK_HEAP 0xa264050fu               /* u8, bit 7: the lock of the heap of mode 1 (0x380) */
-#define HEAP_BASE 0xc9dd6200u               /* the heap of mode 1 as FX1 saw it on the camera: base, block, blocks */
+#define HEAP_BASE 0xc9dd6200u               /* the heap of mode 1 as a read-only probe saw it on the camera: base, block, blocks */
 #define HEAP_BLOCKS 4096u
 
 static const char *const lease_why[FX_L_COUNT + 1] = {"", "not the JPEG's job of a plain still", "the allocator not in "
