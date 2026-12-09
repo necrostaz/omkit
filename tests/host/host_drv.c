@@ -1352,6 +1352,12 @@ __attribute__((weak)) void grain_lens_changed(void)
     host_grain_changes++;
 }
 
+/* fxphase.c's (isp.c calls it when the tables in force change between black and white and colour), for the programs
+ * without it (weak) */
+__attribute__((weak)) void fxphase_look(void)
+{
+}
+
 int drv_optics_lens_set(u32 k, const drv_lens_set *s)
 {
     if (!k || k > DRV_LENS_SETS || host_lens_set[k - 1].rec)

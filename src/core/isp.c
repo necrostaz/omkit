@@ -42,13 +42,17 @@ static int take(omk_mod *m)
 
 int isp_override(omk_mod *m, const void *block, u32 size)
 {
-    int rc = take(m);
+    int rc = take(m), k;
 
     if (rc)
         return rc;
     rc = drv_isp_set(block, size);
     if (rc >= 0) {
+        k = mono;
         mono = block ? omk_ispb_mono(block) : 0;
+        if (mono != k)
+            fxphase_look();                 /* the phase `raw`: the next still's Halation and lens by these tables now,
+                                               not at the core loop's next pass */
         white = block ? omk_ispb_white(block) : 0;
         if (rc != 2)                        /* new tables: the lens's tone from them, the worker's next block with it */
             ltone = drv_optics_lens_tone(block, &ltinfo);
@@ -116,7 +120,10 @@ void isp_drop_module(omk_mod *m)
     if (!owner || owner != m)
         return;
     owner = 0;
-    mono = 0;
+    if (mono) {
+        mono = 0;
+        fxphase_look();
+    }
     white = 0;
 #ifdef OMK_DEBUG
     drv_isp_census(0);
