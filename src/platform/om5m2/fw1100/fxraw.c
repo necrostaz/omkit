@@ -616,9 +616,9 @@ static u32 win_wait(u32 bus, u32 len)
 }
 
 /* The copy (the stage `mix` with no layer: the program FXC on the engine) in requests of at most `lines` rows */
-/* One request of program k with its parameters already in its block (the caller's): the engine's answer checked - the
- * magic, and `rows` in its second word (0 - not checked); then the job's cancel. 0, or 1 (why in the record; `at` - the
- * request's first row, for the line) */
+/* One request of program k with its parameters already in its block (the caller's): the job's cancel, the request, the
+ * engine's answer checked - the magic, and `rows` in its second word (0 - not checked); then the job's cancel again. 0,
+ * or 1 (why in the record; `at` - the request's first row, for the line) */
 static int run_req(fxr_ctx_t *x, u32 k, u32 rows, u32 at)
 {
     volatile fxr_t *f = x->f;
@@ -640,6 +640,10 @@ static int run_req(fxr_ctx_t *x, u32 k, u32 rows, u32 at)
     q.wait_ms = f->wait_ms;
     FXR_TR(f, "fx: R request %u: program %u at %08x, parameters %08x (%u bytes), rows %u, at %u", r->reqs + 1, k, q.prog,
        q.par, q.par_bytes, rows, at);
+    if (drv_fw_job_cancel(x->h + H_P, x->h + H_CANCEL)) {
+        r->detail = 0xcc000000u | at;       /* cancelled before it: no request (up to tens of ms each) */
+        return 1;
+    }
     rc = drv_dsp_run(&q, (drv_dsp_res *)&f->res);
     r->reqs++;
     FXR_TR(f, "fx: R request %u: rc %d, outcome %u (rejected %u), result %08x %08x %08x, %u us", r->reqs, rc, f->res.outcome,
