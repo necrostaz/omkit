@@ -111,7 +111,7 @@ the log names a release build and has no line of the debug level and none of the
 the case's debug run first wrote at the debug level (`D`), or that `cases.debug_line()` names, is not expected of the
 release run.
 
-A case takes 15 to 40 seconds; `make test-emu` with both kinds (136 runs of 85 cases) takes about 45 minutes,
+A case takes 15 to 40 seconds; `make test-emu` with both kinds (136 runs of 84 cases) takes about 45 minutes,
 the builds included.
 
 ## 5. Results and failures

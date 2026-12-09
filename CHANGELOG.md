@@ -9,7 +9,7 @@ and OMKit uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 
 - **Emulator tests for developers.** `make test-emu FIRMWARE=<file>` runs the loader, `core` and the modules of both
-  builds on the camera's own firmware in the om-emu emulator, pinned at a commit with our patches, and checks 85 cases:
+  builds on the camera's own firmware in the om-emu emulator, pinned at a commit with our patches, and checks 84 cases:
   the loader's refusals, settings, modules, profiles, the film look, grain, the optics rows and the effects in RAW. The
   firmware file is not included: you get the official one yourself
   ([docs/emulator.md](https://github.com/necrostaz/omkit/blob/main/docs/emulator.md)).
