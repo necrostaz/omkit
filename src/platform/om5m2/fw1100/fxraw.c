@@ -2121,6 +2121,9 @@ static void report(volatile fxr_t *f, volatile fxr_rec_t *r)
                    r->detail >> 24 == 0xcc ? "the job cancelled" : r->detail >> 24 == 0xbb ? "a layer's parameters "
                    "refused" : r->detail >> 24 == 0xbc ? "a request's parameters not the program's" : "a check of its result");
     }
+    if ((r->done & FX_BIT(FX_CELLS)) && (r->done & FX_LAYERS) && !(r->lens >> 25 & 1u))
+        log_printf(OMK_LOG_WARN, "fx: the cells' right edge not filled (no window): the layers weaker at the frame's "
+                   "right edge");          /* (st_edge; the flag stays: the still has its effects) */
     if (r->why) {
         log_printf(OMK_LOG_WARN, "fx: a still without effects: %s%s%s", why, r->why == W_LEASE ? ": " : "",
                    r->why == W_LEASE ? drv_fx_lease_why(r->detail) : "");
