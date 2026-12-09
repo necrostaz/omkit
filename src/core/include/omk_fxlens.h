@@ -49,6 +49,12 @@
 #include "omk_types.h"
 #include "omk_fxbh.h"
 
+/* OMK_FX_FN (omk_fx.h): the executor's file makes the record's parse and its tables functions of their own in both
+ * build kinds (tools/buildcheck.py --same compares their bytes) */
+#ifndef OMK_FX_FN
+#define OMK_FX_FN static inline
+#endif
+
 #define FXLENS_MODE_RAW 3u                  /* the record's mode */
 #define FXLENS_WIDTH 1312u                  /* its layer's width: M's (the K8 records are 1296 and 648 wide) */
 #define FXLENS_LEVELS_MAX 3u
@@ -160,7 +166,7 @@ static inline u32 fxlens_rec_need(u32 nl)
 }
 
 /* A record of len bytes (at least its own length, the head's first word) into r: FXLENS_OK or FXLENS_E_REC */
-static inline int fxlens_parse(const u8 *b, u32 len, fxlens_rec *r)
+OMK_FX_FN int fxlens_parse(const u8 *b, u32 len, fxlens_rec *r)
 {
     u32 n16, nl, c, l, i, at;
 
@@ -418,7 +424,7 @@ static inline int fxlens_ring(u32 r, fxlens_tab *t)
 }
 
 /* A record's tables (mono: black and white). The checks in the PC model's order, so that a refusal's code is the same */
-static inline int fxlens_tables(const fxlens_rec *r, u32 mono, fxlens_tab *t)
+OMK_FX_FN int fxlens_tables(const fxlens_rec *r, u32 mono, fxlens_tab *t)
 {
     u32 nl = r->nl, c, ci, l, n, nd = 0, nm = 0, t16[FXLENS_NODES], f, y[FXLENS_NODES], k;
     s32 t0;

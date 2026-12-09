@@ -37,6 +37,13 @@
 
 #include "omk_types.h"
 
+/* OMK_FX_FN: how the plan, the executor and the lens's record and tables are defined - static inline, or (the
+ * executor's file, before it includes this header) static and never inlined, so that they are functions of their own in
+ * both build kinds (tools/buildcheck.py --same compares their bytes) */
+#ifndef OMK_FX_FN
+#define OMK_FX_FN static inline
+#endif
+
 enum { FX_RAW, FX_FRAME };                  /* phases */
 enum { FX_SOURCE, FX_KERNEL, FX_LAYER, FX_MIX, FX_PROBE };  /* classes */
 enum { FX_CELLS, FX_LENSK, FX_LENSL, FX_BLOOM, FX_HALATION, FX_MIX_STAGE, FX_MARK, FX_STAGES };  /* stages = order */
@@ -189,7 +196,7 @@ static inline void fx_leave(fx_plan *p, u32 s, u32 why)
 
 /* The plan of the phase `raw` for the request r, what is ready (h) and the geometry g. 0 - nothing to run (p->left and
  * p->why say why the stages asked for are not there), else the number of stages */
-static inline u32 fx_plan_make(const fx_req *r, const fx_have *h, const fx_geom *g, fx_plan *p)
+OMK_FX_FN u32 fx_plan_make(const fx_req *r, const fx_have *h, const fx_geom *g, fx_plan *p)
 {
     u32 want = r->stages & (FX_BIT(FX_STAGES) - 1u), run, s, k, scr = 0, i;
 
@@ -327,7 +334,7 @@ typedef struct {
  * failing leaves every layer out (M0 and M not made); the writer failing - no swap (the RAW, never written, is developed
  * as shot); the mark failing - the copy stays good. The swap when the writer is done and an effect is (or the plan is a
  * probe of the swap). Returns 1 - swapped */
-static inline int fx_run(const fx_plan *p, const fx_ops *o, fx_out *r)
+OMK_FX_FN int fx_run(const fx_plan *p, const fx_ops *o, fx_out *r)
 {
     u32 i, s, effects = 0, writer_ok = 0, no_source = 0;
 

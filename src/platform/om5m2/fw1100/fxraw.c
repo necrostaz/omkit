@@ -33,6 +33,8 @@
  * 2 planned, 3..5 the lease's call and return (fxlease.c), 6 stages, 7 swapped, 8 the dump, 9 done), the dump, the
  * stage `mark`, the lease alone (`hold`), the full report and the fields only it reads - at the end of each structure,
  * so that the stages read the same offsets in both kinds (tools/buildcheck.py --same compares their code). */
+/* the plan, the executor and the lens's tables: functions of their own in both kinds (buildcheck.py --same) */
+#define OMK_FX_FN static __attribute__((noipa, unused))
 #include "omk_drv.h"
 #include "omk_core.h"
 #include "omk_log.h"
@@ -80,7 +82,7 @@
 #endif
 /* The stages are functions of their own in both kinds (never inlined into their caller, which differs between the
  * kinds): tools/buildcheck.py --same compares them */
-#define FXR_STAGE __attribute__((noinline))
+#define FXR_STAGE __attribute__((noipa))
 
 enum { K_W = 0, K_R = 4, K_F = 5, K_H3 = 6 };   /* the records' kinds (the crumbs' too) */
 /* Why a job's phase did not run or ended early (the record's why) */
@@ -161,7 +163,6 @@ typedef struct {
     fxbh_set bloom;
     u32 snap_h[SNAPS], snap_v[SNAPS], snap_n;   /* W's: the job's handle and the strengths it was made with */
     u32 jobs, logged, lost;
-    fxr_own_t own[OWN];
     drv_dsp_res res;                        /* the engine's answers (here, not on the job task's stack) */
     fx_plan plan;                           /* R's plan (one job in the steps at a time: the job task) */
     u32 off_told;                           /* the core task's: the phase off until the restart, said */
@@ -182,6 +183,9 @@ typedef struct {
     u32 h2ok;
     fxh2_set h2set, h2job;
     fxh2_plan_t h2plan;
+    /* the rows and records last before the debug build's tail: their sizes differ between the kinds (a debug tail each),
+     * and the stages' fields above keep their places in both (tools/buildcheck.py --same) */
+    fxr_own_t own[OWN];
     fxr_rec_t ring[RING];
 #ifdef OMK_DEBUG
     u32 hold, dump_left, trace;
