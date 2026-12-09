@@ -25,6 +25,10 @@ The install guide has a short table of its own for the install and the firmware 
 - The lines after it: `config OMKIT.INI` (or how the settings were found, [config.md section 1](config.md#1-where-the-file-comes-from)),
   one line `module NAME <version>: ...` per module, `modules: N running, M failed`, then the modules' own lines
   (`FILMLOOK: ...`) and those of the effects (`fx: ...`, `lens: ...`).
+- After the modules, one line tells who runs what: `core: services: profiles CREATPRF, look FILMLOOK, ISP FILMLOOK,
+  grain FILMLOOK; effects in RAW on, DSP on, the look's job hooks in; spare memory U of S used; arena U of S used`. A
+  service no module took shows `-`; `effects in RAW off` and `DSP off` with `spare memory untouched` mean nothing of
+  the effects was set up (no module owns the look, or `[optics] effects = off`).
 - The file holds the power-ons one after another and is never cut by OMKit: the newest power-on is at its end. Delete
   it on the computer now and then; the next start makes a new one.
 - A release logs the start, the modules, the presets, what the user chooses, warnings and errors - a few lines a
@@ -45,6 +49,7 @@ The install guide has a short table of its own for the install and the firmware 
 | `module NAME: no file MODULES\NAME.OMM` | The module's file is missing from `OMKIT\MODULES\` |
 | `module NAME: needs a newer core API, not loaded` | The module is newer than `CORE.BIN`. Update `CORE.BIN` and the files of `MODULES` together, from one release |
 | `module NAME: <other reason>, not loaded` | The file is damaged or not a module (checksum, sizes, format): copy it again from the release |
+| `module NAME: the name is core's (its folder, INI section or store), not loaded` | The name is one `core` keeps for itself ([config.md section 4](config.md#4-modules)): rename the module and rebuild it |
 | `module NAME: module_init returned N, unloaded` | The module refused to start; its own lines just before say why (for FILMLOOK, for example, a `slot` that is not allowed or another module holding the colour tables) |
 | `config: [modules] NAME = value, expected on or off` | A value other than a switch: the module is not loaded |
 | `config: N lines not understood, first at line L` | A line of `OMKIT.INI` is not `key = value`, a section or a comment. There are no comments at the end of a line ([config.md section 2](config.md#2-file-rules)) |
@@ -90,6 +95,7 @@ A still gets them only when all of these hold ([modules/filmlook/optics.md secti
 |---|---|
 | `fx: effects in RAW: Bloom, Halation, lens on (N variants); the look's strengths` | ready |
 | `fx: effects in RAW off: REASON` | none this power-on; REASON says why, for example `their programs (OMKIT\DSP) not on the card or not loaded` |
+| `fx: effects in RAW not set up: no module owns the look ([optics] effects alone does nothing)` | FILMLOOK is not loaded or did not start (section 2): the effects come with it |
 | `... Bloom not loaded`, `... Halation not loaded` in that line | the programs of that effect are missing or failed their checks |
 | `fx: the lens's programs (OMKIT\DSP: FXW, FXH, FXL) not all on the card or not loaded: ...` | no lens on any still; Bloom and Halation as usual |
 | `lens: TYPE: N of 4 variants ...` | a lens table read; a type without a line is not offered |

@@ -13,7 +13,7 @@ come with OMKit (FILMLOOK, CREATPRF, HELLO) are described in [modules/](modules/
 | Property | Value |
 |---|---|
 | File | `OMKIT\MODULES\NAME.OMM` on the card |
-| Name | 1-8 characters `A-Z 0-9 _`, not `CORE`. The name in the file must match the file name. It is also the module's config section `[NAME]`, its store `STORE\NAME.STA/.STB`, its folder `OMKIT\NAME\` and the prefix of its log lines |
+| Name | 1-8 characters `A-Z 0-9 _`, not one of the names `core` keeps for its folders, INI sections and store (`CORE`, `MODULES`, `LOG`, `STORE`, `GRAIN`, `LENS`, `DSP`, `FX`, `OPTICS`, `DEBUG`, `SHOOT`, `OMKIT`; [config.md section 4](config.md#4-modules)). The name in the file must match the file name. It is also the module's config section `[NAME]`, its store `STORE\NAME.STA/.STB`, its folder `OMKIT\NAME\` and the prefix of its log lines |
 | Enabled by | a line `NAME = on` in `[modules]` of `OMKIT.INI`; line order is load order; `enabled = off` in `[modules]` loads none |
 | Version | `major.minor` (16 bits each), given at build time (`VERSION=1.2`), shown in the log at load |
 | API level | the `OMK_API_VERSION` of the SDK it was built with, stored in the file; `core` refuses a module that needs a newer API than it has |
