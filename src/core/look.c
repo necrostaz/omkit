@@ -66,6 +66,11 @@ int look_enable(omk_mod *m, const char *slot, omk_look_fn fn, void *ctx)
     return 0;
 }
 
+const char *look_owner(void)
+{
+    return owner ? owner->name : 0;
+}
+
 int look_list(omk_mod *m, const char *const *names, u32 count, u32 current)
 {
     int rc;

@@ -225,6 +225,23 @@ void core_spare(void)
 
 /* After the modules: who holds what - core's services, the effects in RAW, the DSP service, the look's job hooks,
  * spare memory and the arena. One line: what is installed in the firmware and taken in memory, and for whom */
+static void log_scopes(void)
+{
+    u32 total, used, largest, st = 0, sp = 0, spl;
+    const char *p = prof_owner(), *l = look_owner(), *i = isp_owner(), *g = grain_owner();
+
+    mem_arena(&total, &used, &largest);
+    if (spare_state > 0 && mem_spare(&st, &sp, &spl) != MEM_SPARE_NONE)
+        log_printf(OMK_LOG_INFO, "core: services: profiles %s, look %s, ISP %s, grain %s; effects in RAW %s, DSP %s, the "
+                   "look's job hooks %s; spare memory %u of %u used; arena %u of %u used", p ? p : "-", l ? l : "-",
+                   i ? i : "-", g ? g : "-", fxphase_on() ? "on" : "off", dsp_ready() ? "on" : "off",
+                   grain_hooked() ? "in" : "out", sp, st, used, total);
+    else
+        log_printf(OMK_LOG_INFO, "core: services: profiles %s, look %s, ISP %s, grain %s; effects in RAW %s, DSP %s, the "
+                   "look's job hooks %s; spare memory %s; arena %u of %u used", p ? p : "-", l ? l : "-",
+                   i ? i : "-", g ? g : "-", fxphase_on() ? "on" : "off", dsp_ready() ? "on" : "off",
+                   grain_hooked() ? "in" : "out", spare_state ? "none" : "untouched", used, total);
+}
 
 #ifdef OMK_DEBUG
 static u32 restart_cause;                   /* the firmware's restart word, read before anything else */
@@ -400,6 +417,7 @@ void core_main(void)
     if (loaded) {
         grain_fx();                         /* the effects' hooks when the modules took no grain */
         fxphase_modules();
+        log_scopes();
         shoot_setup(omk_ms());              /* the test scenario after the modules: its presets are theirs */
     }
     log_checkpoint("boot: entering the service loop");
@@ -427,7 +445,8 @@ void core_main(void)
             if (loaded) {
                 grain_fx();
                 fxphase_modules();
-                        shoot_setup(now);
+                log_scopes();
+                shoot_setup(now);
             }
         }
         dbg_where(DBG_W_PROF);

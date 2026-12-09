@@ -196,6 +196,11 @@ int prof_picture(omk_mod *m, u32 pic, u32 w, u32 h, const u8 *pixels)
     return rc;
 }
 
+const char *prof_owner(void)
+{
+    return owner ? owner->name : 0;
+}
+
 void prof_drop_module(omk_mod *m)
 {
     if (!owner || owner != m)

@@ -657,6 +657,16 @@ void grain_fx(void)
         log_printf(OMK_LOG_INFO, "grain: no grain; the look's job hooks in for the effects in RAW");
 }
 
+int grain_hooked(void)
+{
+    return gl.hooks;
+}
+
+const char *grain_owner(void)
+{
+    return gl_owner ? gl_owner->name : 0;
+}
+
 u32 grain_list(omk_mod *m, char (*files)[13], u32 max)
 {
     u32 i, total, used, largest, after;

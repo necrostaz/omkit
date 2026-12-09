@@ -74,6 +74,8 @@ void grain_service(u32 now);
 struct omk_mod;
 u32 grain_list(struct omk_mod *m, char (*files)[13], u32 max);   /* API 17: the grain containers; the first call takes the service */
 void grain_fx(void);                        /* after the modules: the hooks for the effects in RAW when no grain put them in */
+int grain_hooked(void);                     /* 1: the look's job hooks in (by the grain or for the effects) */
+const char *grain_owner(void);              /* the grain service's module, 0 - none (core's summary, main.c) */
 void grain_drop_module(struct omk_mod *m);  /* the owner failed module_init: no grain, the service is free */
 int grain_look(u32 entry, s32 tile, u32 level);   /* the look owner's choice (look.c checks the owner): 0, -1 bad, -2 no service */
 

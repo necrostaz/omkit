@@ -94,6 +94,11 @@ int isp_mono(void)
 
 /* The owner failed module_init: its tables must not stay on the pictures (its memory is given back), and the service is
  * free for a module loaded later. The hooks stay in (drv_isp_install installs once) */
+const char *isp_owner(void)
+{
+    return owner ? owner->name : 0;
+}
+
 void isp_drop_module(omk_mod *m)
 {
     int rc;
