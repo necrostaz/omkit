@@ -1433,7 +1433,7 @@ int main(int argc, char **argv)
         test_spare();
     else if (argc > 2 && !strcmp(argv[2], "power"))
         test_power();
-    else if (argc > 3 && !strcmp(argv[2], "effects") && atoi(argv[3]) >= 1 && atoi(argv[3]) <= 7)
+    else if (argc > 3 && !strcmp(argv[2], "effects") && atoi(argv[3]) >= 1 && atoi(argv[3]) <= 9)
         test_effects(atoi(argv[3]));
     else if (argc > 2 && !strcmp(argv[2], "lever"))
         test_lever();
