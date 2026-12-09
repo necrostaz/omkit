@@ -198,6 +198,14 @@ mkdir "$tmp/lens"
 out=$("$BIN/test_lens" "$tmp/lens" 2>&1)
 if [ "$out" = ok ]; then pass "core: lens"; else fail "core: lens"; echo "$out" | sed 's/^/        /'; fi
 
+# The look's job hooks (tests/host/test_grain.c): the effects in RAW get them whatever the grain - no grain asked, an
+# empty grain folder, a container left out, with a tile (the grain's own), the install failing, the phase off
+for c in none empty bad tile fail off; do
+    mkdir "$tmp/grain_$c"
+    out=$("$BIN/test_grain" "$tmp/grain_$c" $c 2>&1)
+    if [ "$out" = ok ]; then pass "core: job hooks, $c"; else fail "core: job hooks, $c"; echo "$out" | sed 's/^/        /'; fi
+done
+
 if [ -z "$MODS" ] || [ -z "$TC" ]; then
     echo "  skip  module loader and firmware symbol checks: no MN10300 toolchain (docs/build.md)"
     exit $failed

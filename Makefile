@@ -265,6 +265,11 @@ $(TEST)/test_dspimg: $(HOST_CORE) src/core/dsp.c tests/host/test_dspimg.c $(HOST
 		tests/host/test_dspimg.c -o $@
 
 # The lens (both kinds): its table's check, its records of mode raw, the types and the look's choice (core/lens.c)
+# The look's job hooks for the effects in RAW whatever the grain (core/grain.c with the driver counted)
+$(TEST)/test_grain: $(HOST_CORE) src/core/grain.c tests/host/test_grain.c $(HOST_DEPS)
+	@mkdir -p $(TEST)
+	$(HOST_CC) $(HOST_CFLAGS) $(HOST_INC) $(HOST_CORE) src/core/grain.c tests/host/host_drv.c tests/host/test_grain.c -o $@
+
 $(TEST)/test_lens: $(HOST_CORE) src/core/lens.c tests/host/test_lens.c tests/host/test_fxlens_vt.h tests/host/test_fxlens_vec.h 		$(HOST_DEPS)
 	@mkdir -p $(TEST)
 	$(HOST_CC) $(HOST_CFLAGS) $(HOST_INC) $(HOST_CORE) src/core/lens.c tests/host/host_drv.c tests/host/test_lens.c -o $@
@@ -291,7 +296,7 @@ test-hello:
 
 HOST_TESTS := $(TEST)/test_core $(TEST)/test_mod $(TEST)/test_ispb $(TEST)/test_ispfile $(TEST)/test_filmlook \
               $(TEST)/test_texfill $(TEST)/test_edtrig $(TEST)/test_optprobe $(TEST)/test_dspwork $(TEST)/test_fxprobe $(TEST)/test_fxraw \
-              $(TEST)/test_dspimg $(TEST)/test_lens $(TEST)/test_fx $(TEST)/test_fxbh $(TEST)/test_fxh2 $(TEST)/test_fxlens \
+              $(TEST)/test_dspimg $(TEST)/test_lens $(TEST)/test_grain $(TEST)/test_fx $(TEST)/test_fxbh $(TEST)/test_fxh2 $(TEST)/test_fxlens \
               $(TEST)/test_rowsw $(TEST)/test_dial2 $(if $(filter debug,$(BUILD)),$(TEST)/test_shoot $(TEST)/test_debug)
 
 # One kind's host tests (BUILD)

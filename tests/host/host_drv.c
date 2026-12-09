@@ -836,7 +836,7 @@ void look_drop_module(omk_mod *m)
     (void)m;
 }
 
-void grain_drop_module(struct omk_mod *m)
+__attribute__((weak)) void grain_drop_module(struct omk_mod *m)   /* grain.c's (test_grain) */
 {
     (void)m;
 }
@@ -849,7 +849,7 @@ int core_in_task(void)
     return host_in_task;
 }
 
-u32 grain_list(struct omk_mod *m, char (*files)[13], u32 max)
+__attribute__((weak)) u32 grain_list(struct omk_mod *m, char (*files)[13], u32 max)
 {
     (void)m, (void)files, (void)max;
     return 0;

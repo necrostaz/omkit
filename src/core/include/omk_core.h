@@ -73,6 +73,7 @@ void core_card_write(int begin, const char *what);
 void grain_service(u32 now);
 struct omk_mod;
 u32 grain_list(struct omk_mod *m, char (*files)[13], u32 max);   /* API 17: the grain containers; the first call takes the service */
+void grain_fx(void);                        /* after the modules: the hooks for the effects in RAW when no grain put them in */
 void grain_drop_module(struct omk_mod *m);  /* the owner failed module_init: no grain, the service is free */
 int grain_look(u32 entry, s32 tile, u32 level);   /* the look owner's choice (look.c checks the owner): 0, -1 bad, -2 no service */
 
@@ -83,6 +84,7 @@ int grain_look(u32 entry, s32 tile, u32 level);   /* the look owner's choice (lo
  * white or colour) changed: to the driver now (look.c, isp.c) */
 void fxphase_setup(void);
 void fxphase_service(u32 now, int busy);   /* busy: core's card writes wait (power_writes_wait) */
+int fxphase_on(void);                       /* 1: the phase set up (its steps need the look's job hooks, grain_fx) */
 int fxphase_plain(void);
 void fxphase_look(void);
 

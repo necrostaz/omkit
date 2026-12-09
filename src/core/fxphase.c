@@ -641,6 +641,11 @@ void fxphase_service(u32 now, int busy)
     drv_fxr_service(now, busy);
 }
 
+int fxphase_on(void)
+{
+    return on;
+}
+
 int fxphase_plain(void)
 {
     return on && plain;

@@ -31,6 +31,9 @@
  * starts the list again.
  * The effects in RAW (core/fxphase.c: Bloom, Halation, the lens) run before the developments of the stills of the mask
  * route and of those without grain (the plain route): the grain is blended on the development of the picture they made.
+ * Their steps go in through these hooks (W and H3), so the hooks are the effects' too: with no grain taken - its owner
+ * without grain ([FILMLOOK] grain = off, enable_edits = off), no containers, no room for the slot - core puts them in
+ * for the effects alone after the modules (grain_fx): no slot, no tiles, the look's stills on the plain route.
  * A release build has mask = film | flat | off and chroma; the test levels step and list, mask_test with its bisection
  * and chroma_test are a debug build's (BIS_ON) */
 #include "omk_core.h"
@@ -119,7 +122,8 @@ static u32 ngrn;
 static omk_mod *gl_owner;                   /* the module that took the service in its module_init (grain_drop_module) */
 static const char *grn_names[OMK_GRAIN_TILES];
 static struct {
-    int on;                                 /* the service is taken, the hooks are in */
+    int on;                                 /* the service is taken (the tiles, the slot), the hooks are in */
+    int hooks;                              /* the hooks are in: for the grain, or for the effects in RAW alone */
     u8 *slot;
     u32 cap;                                /* the slot's size: the largest tile */
     s32 want, loaded, failed;               /* the tile chosen, the one in the slot (-1 none), one that did not load */
@@ -129,7 +133,7 @@ static struct {
     u32 unready;                            /* the slot is still marked ready with a tile no longer chosen (a fill was
                                                reading it when the choice changed): mark it at the next service */
     u32 spare;                              /* the slot in spare memory; 2 - its region given up since: the slot moved */
-} gl = {0, 0, 0, -1, -1, -1, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+} gl = {0, 0, 0, 0, -1, -1, -1, 0, 0, 0, 0, 0, 0, 0, 0, 0};
 
 static u32 rd16(const u8 *p)
 {
@@ -334,7 +338,8 @@ static void gl_publish(void)
             log_printf(OMK_LOG_ERROR, "grain: allocator layout not changed");
         else
             log_printf(OMK_LOG_INFO, "grain: allocator %s (picture mode rebuilt at the next UI read)",
-                       large ? "large layout (mode 1): the look's stills have grain" : "back to its own choice");
+                       !large ? "back to its own choice" : gain ? "large layout (mode 1): the look's stills have grain" :
+                       "large layout (mode 1): the look's stills have the effects in RAW");
     }
 }
 
@@ -617,9 +622,43 @@ static void bis_service(u32 now)
 }
 #endif
 
-u32 grain_list(omk_mod *m, char (*files)[13], u32 max)
+/* The hooks (graindrv.c), once: for the grain or the effects in RAW. 0, or the step that failed (said) */
+static int hooks_in(void)
 {
     drv_grain_cfg c;
+    int rc;
+
+    if (gl.hooks)
+        return 0;
+    c.key = MASK_KEY;                       /* the look's stills: Natural's job key */
+    c.type = 0x1000;                        /* stills (live view and video never) */
+    log_checkpoint("grain: installing the look's grain hooks");
+    rc = drv_grain_install(&c);
+    if (rc) {
+        log_printf(OMK_LOG_ERROR, "grain: the look's grain hooks not installed, step %d", rc);
+        return rc;
+    }
+    gl.hooks = 1;
+    return 0;
+}
+
+void grain_fx(void)
+{
+    static int tried;
+    int rc;
+
+    if (gl.hooks || tried || !fxphase_on())
+        return;
+    tried = 1;
+    rc = hooks_in();
+    if (rc)
+        log_printf(OMK_LOG_WARN, "fx: effects in RAW off: the look's job hooks not installed (step %d)", rc);
+    else
+        log_printf(OMK_LOG_INFO, "grain: no grain; the look's job hooks in for the effects in RAW");
+}
+
+u32 grain_list(omk_mod *m, char (*files)[13], u32 max)
+{
     u32 i, total, used, largest, after;
     int rc;
 
@@ -661,12 +700,8 @@ u32 grain_list(omk_mod *m, char (*files)[13], u32 max)
 #ifdef OMK_DEBUG
         bis_start((u32)cfg_int("grain", "mask_run", 1));   /* on the card before the hooks can use a level */
 #endif
-        c.key = MASK_KEY;                   /* the look's stills: Natural's job key */
-        c.type = 0x1000;                    /* stills (live view and video never) */
-        log_checkpoint("grain: installing the look's grain hooks");
-        rc = drv_grain_install(&c);
+        rc = hooks_in();
         if (rc) {
-            log_printf(OMK_LOG_ERROR, "grain: the look's grain hooks not installed, step %d", rc);
             ngrn = 0;
             return 0;
         }
@@ -771,12 +806,14 @@ static void gl_service(u32 now)
     s32 k;
     int rc;
 
-    if (!gl.on)
+    if (!gl.hooks)
         return;
-    if (gl.spare == 1 && mem_spare_block(gl.slot) < 0)
+    if (gl.on && gl.spare == 1 && mem_spare_block(gl.slot) < 0)
         slot_from_spare();
     gl.look = drv_look_active() != 0;
-    gl_publish();
+    gl_publish();                           /* the allocator's layout: also for the effects alone (the plain route) */
+    if (!gl.on)
+        return;
     if (gl.unready) {
         rc = drv_grain_slot_begin(&gen);
         if (rc == -1)
@@ -817,11 +854,13 @@ static void gl_service(u32 now)
 void grain_service(u32 now)
 {
     gl_service(now);
-    if (!gl.on)
+    if (!gl.hooks)
         return;
-    mk_publish();
+    if (gl.on) {
+        mk_publish();
 #ifdef OMK_DEBUG
-    bis_service(now);
+        bis_service(now);
 #endif
+    }
     drv_grain_service(now);
 }

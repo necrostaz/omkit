@@ -381,8 +381,10 @@ void core_main(void)
     else
         loaded = 0;                         /* power-off already under way: load only if it does not happen */
     log_printf(OMK_LOG_INFO, "ready, api %u", omk_api_get()->version);
-    if (loaded)
+    if (loaded) {
+        grain_fx();                         /* the effects' hooks when the modules took no grain */
         shoot_setup(omk_ms());              /* the test scenario after the modules: its presets are theirs */
+    }
     log_checkpoint("boot: entering the service loop");
     if (power_running())
         log_flush();
@@ -405,8 +407,10 @@ void core_main(void)
         }
         if (!loaded) {
             loaded = modules_load();
-            if (loaded)
+            if (loaded) {
+                grain_fx();
                 shoot_setup(now);
+            }
         }
         dbg_where(DBG_W_PROF);
         prof_service(now);                  /* first: a new profile's live view block is published right after a wake-up by
