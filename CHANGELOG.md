@@ -6,6 +6,8 @@ and OMKit uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-09
+
 ### Added
 
 - **Bloom, Halation and lenses made from the RAW.** The film look's effects are now made on the camera's image engine
