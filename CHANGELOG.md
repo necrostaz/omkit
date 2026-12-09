@@ -6,6 +6,11 @@ and OMKit uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- **Black-and-white presets with a better tone.** Tri-X 400 SHC: no tone ripple. Tri-X 400, Tri-X 400 HC, Tri-X 400
+  SHC, Double-X 5222 HC: deeper black with a smooth toe, shadow detail kept.
+
 ## [0.2.0] - 2026-11-27
 
 ### Added
