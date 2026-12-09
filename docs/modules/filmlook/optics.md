@@ -1,34 +1,40 @@
-# Bloom and Halation
+# Bloom, Halation and lenses
 
-Two optical effects for the stills of the film look, set per preset in the look's column of the picture mode screen:
+Optical effects for the stills of the film look, set per preset in the look's column of the picture mode screen:
 
-- **Bloom** - the soft glow of a diffusion filter in front of the lens:
-  bright parts of the picture glow into the darker ones around them, with a long and faint tail, in the colour of their
-  light.
+- **Bloom** - the soft glow of a diffusion filter in front of the lens: bright parts of the picture glow into the
+  darker ones around them, with a long and faint tail, in the colour of their light.
 - **Halation** - the halo of a colour film without an anti-halation layer (for example motion picture film used in a
   still camera): light that went through the film is reflected back from its base and exposes the red layer again
-  around the brightest points. Lamps, flames and street lights get a red edge that turns orange where it is
-  strong; the lamp's own core stays white.
+  around the brightest points. Lamps, flames and street lights get a red to orange ring; the lamp's own core stays
+  warm white.
+- **Lens** - the look of an old or a special lens: a monocle, a soft-focus portrait lens, a pinhole, a zone plate or a
+  photon sieve, each in four variants.
 
-Both are made by OMKit's `core` (its optics layer) on the look's stills; FILMLOOK gives the user the two rows to set
-them.
+OMKit's `core` makes them on the camera's image engine from the still's RAW, before the camera develops it; FILMLOOK
+gives the user the rows and the item to set them.
 
 | Page | Contents |
 |---|---|
 | [README.md](README.md) | the film look: presets, editors, settings, store, log |
-| this page | Bloom and Halation: the rows, what the pictures get, the limitations, the `[optics]` settings |
+| this page | Bloom, Halation and the lens: turning them on, the camera's screen, what the pictures get, the limitations, the log and the EXIF flag |
+| [../../config.md section 6](../../config.md#6-optics) | the `[optics]` section of `OMKIT.INI` and the files the effects need on the card |
 
 ## 1. Turning them on
 
-Bloom and Halation need:
+They need:
 
-- a `core` with the optics layer (core API 20) and FILMLOOK with the optics rows;
-- `layer = on` in the `[optics]` section of `OMKIT.INI` (section 6);
-- in `[FILMLOOK]`: `optics = on` and `enable_edits = on` (both are the defaults,
-  [README.md section 5](README.md#5-settings)).
+- `core` 1.47 or later (core API 21) and FILMLOOK 1.14 or later;
+- in `OMKIT.INI`, `[optics] effects = on`; the lens also needs `[optics] lens = on`. Both are the defaults
+  ([../../config.md section 6](../../config.md#6-optics));
+- the programs of the image engine in `OMKIT\DSP` and the lens tables in `OMKIT\LENS`. A release and the card bundle
+  carry them all;
+- in `[FILMLOOK]`, `optics = on` for the Bloom and Halation rows and `lens = on` for the lens item, with `enable_edits =
+  on`. All three are the defaults ([README.md section 5](README.md#5-settings)).
 
-Without one of them the rows are not shown and no still gets the effects. Every preset starts with both rows at 0: the
-effects are off until they are turned up.
+Without one of them the rows or the item are not shown, and no still gets those effects. **Every preset starts with
+Bloom and Halation at 0 and the lens Off** (unless `lens_default` is set). The pictures do not change until a preset's
+row or lens is turned up.
 
 ## 2. On the camera
 
@@ -37,165 +43,166 @@ effects are off until they are turned up.
 *The Bloom row and the Halation row of the look's column, both at 0 (as drawn by the emulator: live view is black
 there).*
 
-The look's column has two more rows after the lens item (after the tone curve when there is no lens item), before the
-grain item: **B - Bloom** and **H - Halation**. Their signs are a letter in a disc, like the **G** of the grain item.
-With the lens item and the grain item shown the column takes two pages: Bloom ends the first one, Halation and the grain
-item are on the second (step down from Bloom); without the lens item both rows are on the first page and the grain item
-is alone on the second ([README.md section 2.3](README.md#23-the-editors)).
+The look's column has, after the tone curve:
 
-- **Strength 0..5** on a slider, as the camera's own sliders (sharpness, contrast): the dials or the arrow keys move it,
-  and the number next to the sign shows it (`±0` at 0, `+1`..`+5`). **0 is off**; 1 is subtle, 5 is strong.
-- **Long OK** on a row sets it back to 0 (the slider shows "Reset" while it is not 0). On a row already at 0 a long OK
-  closes the screen, as on the camera's own items.
-- **Per preset.** Each preset keeps its own Bloom and Halation, like its tone curve and grain: a warm tungsten preset may
-  have Halation 3, a black-and-white one Bloom 2, another none. They are stored with the preset's edits and come back at
-  the next power-on ([README.md section 6](README.md#6-what-is-kept-and-when-edits-are-dropped)). When the dials step to
-  another preset, the rows show its strengths at once.
-- **The same look on every preset.** Film presets end their tone curve at different whites (a print white of the film:
-  from code 204 to 255 among the bundled presets). The effects read the picture on the preset's own scale, from black to
-  its white, so one strength looks alike on a preset with a dim white and on one with a full white, and a bright
-  sharpening edge past the white is not taken for a lamp. The white of a preset is computed from its tables, edits of
-  the tone curve included.
-- **Black-and-white presets** get both effects without colour: Bloom is a grey glow, Halation a bright halo with no red
-  ([README.md section 2.5](README.md#25-black-and-white-or-colour) says which presets are black and white).
-- **EXIF.** With `exif = on` in `[FILMLOOK]` the strengths are written into the JPEG's UserComment as ` o=B,H` (Bloom,
-  Halation) when either is not 0 ([README.md section 7](README.md#7-exif-text-exif--on)).
+- the **lens item** (sign L);
+- the rows **B - Bloom** and **H - Halation**;
+- the grain item (G).
+
+With all of them shown the column takes two pages. The first page ends with Bloom; Halation and the grain item are on
+the second ([README.md section 2.3](README.md#23-the-editors)).
+
+- **Bloom and Halation: strength 0..5** on a slider, like the camera's own sliders (sharpness, contrast). The dials or
+  the arrow keys move it, and the number next to the sign shows it: `±0` at 0, `+1`..`+5`. **0 is off**; 1 is subtle,
+  5 is strong.
+- **The lens: a type and a variant.**
+  - The front dial chooses the type; the rear dial chooses the variant Off, 1, 2, 3, 4.
+  - The item shows the type's name and the variant framed in yellow.
+  - A type keeps its variant when the front dial goes on to another type.
+- **Long OK** sets a row back to 0, or the lens back to Off. On a row already at 0, a long OK closes the screen, as on
+  the camera's own items.
+- **Per preset.** Each preset keeps its own Bloom, Halation and lens, like its tone curve and grain. For example, a warm
+  tungsten preset may have Halation 3 and a monocle, a black-and-white one Bloom 2, another none.
+  - They are stored with the preset's edits and come back at the next power-on
+    ([README.md section 6](README.md#6-what-is-kept-and-when-edits-are-dropped)).
+  - When the dials step to another preset, the column shows its values at once.
+- **Black-and-white presets** get every effect without colour: Bloom is a grey glow, Halation a bright halo with no red,
+  and the lens has no colour fringes ([README.md section 2.5](README.md#25-black-and-white-or-colour) says which presets
+  are black and white).
+- **EXIF.** With `exif = on` in `[FILMLOOK]`, the JPEG's UserComment carries:
+  - ` o=B,H` - the strengths, when either is not 0;
+  - ` L=TYPE,VARIANT` - the lens, when it is not Off;
+  - at its end, the result of the effects (section 5.1).
+
+  See [README.md section 7](README.md#7-exif-text-exif--on).
 
 ### 2.1. What each effect does
 
 | | Bloom | Halation |
 |---|---|---|
-| Glows from | bright parts of the picture: lamps and windows, but also white paper, a shirt, clouds; more from the brighter ones | only the brightest points: lamps, flames, street lights, specular highlights at the white of the preset |
-| Shape | a near glow and a long, faint tail around it | a narrow halo hugging the source |
-| Colour | the colour of the light that glows (warm around a tungsten lamp); grey on black-and-white presets | red at the faint edge, orange where strong, the core white; none on black-and-white presets |
-| On bright places | less: already-bright areas are lifted only a little, the dark ones around them more | none on white |
-| Steps | about x1.5 from one step to the next | 1-3 subtle, 4 and 5 clearly stronger |
+| Glows from | bright parts of the picture: lamps and windows, but also white paper, a shirt, clouds; more from the brighter ones | the brightest points: lamps, flames, street lights, sun glints. A small lamp of a few pixels gets a visible ring; a large bright area, such as a window, adds no more than its own light |
+| Shape | a near glow and a long, faint tail around it; a higher strength makes it both brighter and wider | a ring around the source with a warm core inside it; the ring keeps one size, the strength sets its amount |
+| Colour | the colour of the light that glows (warm around a tungsten lamp); grey on black-and-white presets | red to orange: red lamps and neon give the strongest halo; neutral on black-and-white presets |
+
+**Both are computed in the RAW's light.** The RAW still holds the difference between a lamp and a white wall that a
+JPEG clips to the same white. A lamp therefore gets the effect, and a sunlit white surface much less of it. This holds
+whatever the preset's tone curve.
+
+**The lens types** (the types offered are the tables in `OMKIT\LENS`; a release has all six):
+
+| Type | The lens |
+|---|---|
+| `MONOCLE` | a single-element meniscus lens |
+| `KOLOSOV` | a soft-focus portrait lens |
+| `SOFT` | a soft-focus lens |
+| `PINHOLE` | a pinhole; the variants are hole sizes |
+| `ZONEPL` | a zone plate |
+| `SIEVE` | a photon sieve |
+
+Each type is the light of that lens: how much of it stays sharp, how far the rest spreads, and its colour fringes.
+Each type has four variants, for example a lens's aperture or a pinhole's size. The log names the chosen one: `fx:
+lens TYPE VARIANT on the stills`. The lens comes first, and Bloom and Halation then take the light the lens gives.
 
 ## 3. What the pictures get
 
-| | Bloom and Halation |
+| | Bloom, Halation, lens |
 |---|---|
 | live view, the shooting screen | **never** (section 4) |
-| stills of the look (JPEG) | yes, when the preset's strength is not 0 |
-| RAW (ORF) | never: a RAW file has no picture processing |
-| RAW+JPEG | the JPEG only; the preview inside the ORF is without them (setting `jobs`, section 6) |
+| stills of the look (JPEG) | yes, when the preset's strength is not 0 or its lens is not Off |
+| RAW (ORF) | never: the RAW file stays the camera's RAW |
+| RAW+JPEG | the JPEG only; the preview inside the ORF is the camera's own, without them |
+| only RAW | nothing |
 | playback on the camera | as the JPEG: with them |
-| burst | every frame |
-| multi-frame shots (High Res Shot and the like), video | never |
+| burst | every frame (section 4) |
+| multi-frame shots (High Res Shot, Live ND, Pro Capture and the like), video | never |
 | other picture modes, CREATPRF profiles | never: only the film look's stills |
+| `[grain] mask = off` | never ([../../config.md section 5](../../config.md#5-grain)) |
 
 ## 4. Limitations
 
-- **Only on the still, not in live view.** The effects are computed from the developed picture after the shot; live view
-  and the shooting screen do not show them. Check them in playback.
-- **A still with them is written later.** The computation takes a few tenths of a second on the camera's processor per
-  picture, so the picture is on the card about 2.3-2.9 s after the shutter release, against about 1.6-1.9 s without
-  them. Bursts are taken as usual, only writing them takes longer.
-- **A lamp and a blown white look the same in a JPEG.** The effects see the picture after the tone curve, where a lamp
-  and white paper in the sun are both at the white of the preset. So bright white surfaces in sunlight get a faint edge
-  of Halation too, and a light source that is not near white in the picture (underexposed) gets none. Halation is tuned
-  to look acceptable in both cases: orange, with a white core.
-- **RAW+JPEG: only the JPEG.** The RAW file never carries the effects, and the preview inside the ORF (what a computer
-  shows for the RAW file before converting it) is without them. The camera's playback shows the JPEG, with them.
-- **Going back to an older FILMLOOK loses the edits.** FILMLOOK with the optics rows stores a preset's edits in a new
-  format (its tone curve, grain and Bloom and Halation together). An earlier FILMLOOK does not know that format: at its
-  start it drops such edits - all of them, the tone curve and the grain too - with the line `NAME: edits of an older
-  FILMLOOK dropped`, and removes them from the store, so they do not come back with the newer version either. Edits of
-  presets not changed since the update are kept.
+- **Only on the still, not in live view.** The effects are made from the RAW after the shot, so live view and the
+  shooting screen do not show them. Check them in playback.
+- **A still with them is written later.** The image engine needs about 0.3 to 0.6 s more per still for the effects. Bursts are taken as usual and only written more slowly. The log gives each still's time.
+- **A still may go without them.** For each such still `core` leases a block of the camera's image memory (tens of MB)
+  and gives it back when the still is developed. When the camera has no room for it, the still is written without the
+  effects, with a warning in the log and the reason in the EXIF flag (section 5.1). The camera runs out of room in a
+  long burst of RAW+JPEG that fills its buffer. The same happens when the camera cancels the still's processing, for
+  example when it is switched off while writing.
+- **Going back to an older FILMLOOK loses the edits.** A FILMLOOK with these rows and the lens item stores a preset's
+  edits in a newer format. An earlier FILMLOOK does not know that format:
+  - at its start it drops such edits, all of them, the tone curve and the grain too, with the line `NAME: edits of an
+    older FILMLOOK dropped`;
+  - it removes them from the store, so they do not come back with the newer version either.
+
+  Edits of presets not changed since the update are kept.
 
 ## 5. Log lines
 
 | Line | Meaning |
 |---|---|
-| `FILMLOOK: optics rows: on` | the module shows the rows; `off (optics or enable_edits)` or `core before API 20` - not, and why |
-| `FILMLOOK: preset N: bloom V`, `... halation V` | a strength set on the camera |
-| `look: optics rows off (no optics layer: [optics] layer)` | `layer = off`: the rows are not shown |
-| `look: optics rows not shown, code N` | the rows could not be put in the column on this firmware; the stills still get the chosen preset's stored strengths, which the column then does not show (set them to 0 with a FILMLOOK that shows the rows, or `[optics] layer = off`) |
-| `optics: the look's strengths now: Bloom B, Halation H` | the strengths the next stills take (the chosen preset's); `black and white (the halation without colour)` for a black-and-white preset; `(no step in its stills)` when both are 0 |
-| `optics: the look's white now: code W (...)` | the white of the preset in force (section 2) |
-| `optics: KEY = N out of LO..HI, D taken` | a value of `[optics]` out of its range |
+| `fx: effects in RAW: Bloom, Halation, lens on (N variants); the look's strengths` | at power-on: the effects are ready; `not loaded` after a part whose programs are missing, `lens none` with `[optics] lens = off` |
+| `fx: effects in RAW off: REASON` | at power-on: no effects this time (their programs not on the card, the image engine service not started) |
+| `lens: TYPE: N of 4 variants ...` | at power-on: a lens table read |
+| `fx: lens TYPE VARIANT on the stills (the phase raw)`, `fx: lens none` | the lens the next stills take (the chosen preset's) |
+| `FILMLOOK: optics rows: on` | the module shows the Bloom and Halation rows; `off (optics or enable_edits)` or `core before API 20` - it does not, and why |
+| `look: optics rows off (the effects in RAW off: [optics] effects)` | `effects = off`: the rows are not shown |
+| `look: optics rows not shown, code N` | the rows could not be put in the column on this firmware; the stills still get the chosen preset's stored strengths |
+| `fx: still: Bloom B, Halation H, lens L; T ms` | a still made with its effects, and the time they took |
+| `fx: a still without effects: REASON`, `fx: STAGE left out: REASON`, `fx: lens: REASON`, `fx: a stage failed (STAGES): REASON` | a still that went without its effects, or without a part of them |
+| `config: N keys of the optics layer are no longer read ...` | `OMKIT.INI` still has keys of OMKit 0.2.0's `[optics]` ([../../config.md section 6](../../config.md#6-optics)) |
 
-## 6. Settings: `[optics]`
+### 5.1. The result in EXIF
 
-`core` reads the section `[optics]` of `OMKIT.INI` at power-on (rules of the file: [../../config.md](../../config.md)).
-The defaults below are the tuning OMKit is released with; a key left out keeps its default. The settings act on every
-preset: the per-preset choice is the strength of the rows, and the gains below are those of strength 5.
+With `exif = on` in `[FILMLOOK]`, a still that asked for Bloom, Halation or a lens ends its UserComment with the
+result, in its last 9 characters:
 
-Change them only to tune the look of the effects; write only the keys you change (the file takes at most 128 entries).
-A number out of range is clamped, with a warning in the log. This page lists the keys most worth changing; the full set
-a release reads - also `bloom_haze`, `emission`, `halation_first`, the day scene's `day_*` and the second Gaussians
-`*_sigma2`, `*_mix` - is in [../../config.md section 6](../../config.md#6-optics). Keys on neither page are a debug
-build's, for development: a release build does not read them.
+| Text | Meaning |
+|---|---|
+| ` RAWFX=ok` | the still got every effect it asked for |
+| ` RAWFX=30` | a stage of the effects failed |
+| ` RAWFX=31` | a stage was left out: its program not loaded, or no room for it |
+| ` RAWFX=32` | the lens was refused; the log says why |
+| ` RAWFX=NN`, another number | the still went without the effects, or a fault came after they were made; the log line of that still says why in words |
 
-### 6.1. On and off
+A text that reaches into those 9 characters is cut before them and ends in `~`. Of a RAW+JPEG press the ORF carries the
+same text: it describes the JPEG. A still that asked for nothing gets no flag.
 
-| Key | Default | Values | Effect |
-|---|---|---|---|
-| `layer` | `on` | switch | `off` - no Bloom and no Halation, and no rows in the look's column |
-| `jobs` | `first` | `first`, `both` | RAW+JPEG: `first` - the effects only on the JPEG; `both` - also on the preview inside the ORF, at the cost of a second computation per press (the picture is written even later) |
-| `white` | `auto` | `auto`, `table`, `layer`, `off`, 160..255 | the scale the codes below are read on: `auto` - from black to the white of the preset (section 2), computed from its tables or, for tables without a tone curve, found in the picture (`table`, `layer` - only one of the two); `off` - the codes as they are, 0..255; a number - that code is white for every preset |
+## 6. Settings
 
-### 6.2. Bloom
+`[optics]` in `OMKIT.INI` has two switches, `effects` and `lens`
+([../../config.md section 6](../../config.md#6-optics)). The tuning of the effects is fixed in `core`. The per-preset
+choice is the strength of the rows and the lens item.
 
-| Key | Default | Range | Effect, and when to change it |
-|---|---|---|---|
-| `bloom_gain` | `110` | 0..5000 | the strength of Bloom at 5, percent. The main control: lower it if 1 is already too much, raise it if 5 is not enough |
-| `bloom_steps` | `20, 32, 50, 71, 100` | five numbers 0..200 | strengths 1..5 in percent of `bloom_gain` |
-| `bloom_threshold` | `180` | 0..254 | the code (on the preset's scale) from which a place glows. Higher - only the brightest places glow, bright surfaces stay clean |
-| `bloom_emission` | `4` | 0..64 | how much brighter than white a blown place is taken to be: higher - lamps glow much more than white paper; 0 - the glow is just the excess over the threshold |
-| `bloom_sigma` | `90` | 0..1000 | the size of the near glow, pixels of the picture (a Gaussian's sigma on a 5184-pixel-wide picture). The layer gives sigmas from about 35 to about 510: one below comes out as about 35, one above as about 510 (each with a warning) |
-| `bloom_tail` | `50` | 0..90 | the share of Bloom's light in the long tail, percent. 0 - no tail, only the near glow |
-| `bloom_tail_sigma` | `400` | 0..1000 | the size of the tail, pixels of the picture |
-| `bloom_dark` | `80` | 0..100 | how much less Bloom is added on bright places, percent: 100 - none on white, 0 - as on dark places (the picture gets flatter and lighter) |
-| `bloom_toe` | `0` | 0..50 | a toe for the added light, percent of white: a weaker glow than this mostly disappears (against glints) |
-| `bloom_max` | `38` | 0..200 | a ceiling for the added light, percent of white: the glow approaches it softly and never passes it; 0 - no ceiling |
-| `bloom_colour` | `300` | 0..400 | the colour of the glow, percent of its sources' colour; 0 - a neutral glow. Above 100 because the blown core of a lamp is white and gives no colour: the colour comes from its edge |
-
-### 6.3. Halation
-
-| Key | Default | Range | Effect, and when to change it |
-|---|---|---|---|
-| `halation_gain` | `220` | 0..5000 | the strength of Halation at 5, percent: the main control |
-| `halation_steps` | `10, 19, 34, 80, 140` | five numbers 0..200 | strengths 1..5 in percent of `halation_gain` (steps 4 and 5 are meant to be clearly stronger) |
-| `halation_threshold` | `240` | 0..254 | the code (on the preset's scale) from which a place gives a halo. Lower it to have less bright lights glow, at the cost of more halo on white surfaces |
-| `halation_emission` | `32` | 0..64 | as `bloom_emission`, for Halation: higher - lamps much stronger than other bright places |
-| `halation_sigma` | `45` | 0..1000 | the width of the halo, pixels of the picture (about 35 to about 510, as `bloom_sigma`) |
-| `halation_dark` | `100` | 0..100 | how much less Halation is added on bright places, percent (100 - none on white) |
-| `halation_toe` | `3` | 0..50 | a toe for the halo's light, percent of white: weak halos from small glints disappear |
-| `halation_max` | `60` | 0..200 | a ceiling for the halo's light, percent of white: a strong halo stays soft, without a flat disc around a lamp |
-| `halation_cb`, `halation_cr` | `-24`, `42` | -200..200 | the colour of a strong halo: blue-difference and red-difference added per unit of the halo's brightness, percent (negative Cb and positive Cr - orange to red) |
-| `halation_edge_cb`, `halation_edge_cr` | `-40`, `75` | -200..200 | the colour of the halo's faint edge (more red than the strong part) |
-| `halation_edge_code` | `70` | 0..255 | the halo's brightness (in codes added) at which its colour has gone from the edge's to the strong one's; 0 - one colour, `halation_cb`, `halation_cr` |
-| `halation_core` | `1` | 0, 1 | 1 - the colour fades towards the lamp's core, which stays white; 0 - the core is coloured too |
-
-On a black-and-white preset the halation's colour keys and `bloom_colour` are not used.
-
-### 6.4. Example
-
-A softer Bloom and a stronger Halation than the defaults:
-
-```ini
-[optics]
-layer = on
-bloom_gain = 80
-halation_gain = 300
-```
+**From OMKit 0.2.0.** Its `[optics]` keys (`layer`, `bloom_*`, `halation_*`, `jobs`, `white` and the others) are no
+longer read; one log line names how many there are. Delete them, or leave them: they change nothing.
 
 ## 7. For module developers
 
-- The rows belong to the film look service: the look's owner shows them with the editor group `OMK_EDIT_OPTICS` in
-  `look_edits`, gives each entry's strengths with `look_optics` (all entries at its start, the chosen one last), and gets
-  a change on the camera as the event `OMK_LOOK_EDIT` of that group; the pictures of the signs are `OMK_LOOK_PIC_BLOOM`
-  and `OMK_LOOK_PIC_HALATION`. `core` takes the chosen entry's strengths for the stills, and the white of the tables in
-  force (`omk_ispb_white`) for the scale: [../../sdk.md](../../sdk.md#412-film-look-one-owner).
-- A module does not compute the effects; any look module that uses the rows gets them, with the same `[optics]`
-  settings.
-- How it works, in short: after the camera develops a still of the look, `core` computes a small layer - one point per
-  16 x 16 pixels of the picture - from the developed picture: the light of its sources (read from the picture's own rows,
-  in linear light, on the preset's white scale), blurred with Gaussians, with Bloom's tail on a plane 4 times smaller and
-  its colour taken from the sources. The camera's image processor then enlarges the layer to the picture's size and adds
-  it to the picture, on a path the camera has for its own soft-focus art filter. If anything in this fails, the picture
-  is written without the effects and the log says why.
-- Source: `src/core/optics.c` (the settings), `src/platform/om5m2/fw1100/opticsdrv.c` and `optlayer.h` (the
-  computation), `src/platform/om5m2/fw1100/pictprof.c` (the rows), `src/modules/filmlook/filmlook.c` (the strengths per
-  preset).
+- **The rows belong to the film look service.** The look's owner:
+  - shows them with the editor group `OMK_EDIT_OPTICS` in `look_edits`;
+  - gives each entry's strengths with `look_optics` (all entries at its start, the chosen one last);
+  - gets a change made on the camera as the event `OMK_LOOK_EDIT` of that group.
+
+  The pictures of the signs are `OMK_LOOK_PIC_BLOOM` and `OMK_LOOK_PIC_HALATION`
+  ([../../sdk.md](../../sdk.md#412-film-look-one-owner)).
+- **The lens** (API 21): `lens_list` gives the types' names and `look_lens` the entry's type and variant. The item is the
+  editor group `OMK_EDIT_LENS`.
+- A module does not compute the effects. Any look module that uses the rows and the item gets them.
+- **How it works, in short.** Before the camera develops a still of the look, `core` leases image memory and copies
+  the RAW there. On the camera's image engine (its DSP), it then:
+  1. sums the RAW in cells of 16 x 16 pixels per colour, in the frame's white-balanced linear light;
+  2. applies the lens's kernel to the copy and its halo on the cells;
+  3. builds Bloom's and Halation's layers on the cells: blurred sources above a threshold, on grids of 16 x 16 pixels
+     and coarser;
+  4. enlarges the layers and adds them into the copy.
+
+  The camera then develops the copy instead of the RAW, so the effects pass through the preset's colour and tone like
+  real light. The RAW in memory and the RAW file are never changed. If anything fails, the still is developed from its
+  own RAW without the effects, and the log says why.
+- **Source:**
+  - `src/core/fxphase.c` - the settings and the start;
+  - `src/core/lens.c` - the lens tables;
+  - `src/platform/om5m2/fw1100/fxraw.c` - the phase on each still;
+  - `src/platform/om5m2/fw1100/pictprof.c` - the rows and the item;
+  - `src/modules/filmlook/filmlook.c` - the values per preset;
+  - [../../formats/dsp.md](../../formats/dsp.md) - the formats of the programs and tables.

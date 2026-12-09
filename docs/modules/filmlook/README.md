@@ -1,6 +1,6 @@
 # FILMLOOK: film looks in the picture mode screen
 
-FILMLOOK (version 1.13, needs core API 20: it is built with that SDK level) puts a film look into the
+FILMLOOK (version 1.14, needs core API 21: it is built with that SDK level) puts a film look into the
 camera's picture mode screen. One stock picture mode of the strip - the **slot**, i-Enhance by default - is replaced by
 the look. In its place the user steps with the dials through **presets**: `.ISP` files on the card, each a set of colour
 tables for the camera's image processor, usually made to look like one film. Live view and the pictures take the chosen
@@ -83,7 +83,7 @@ tiles) drops out; the others keep their order.
 |---|---|---|---|---|---|
 | Tone curve | the preset has a gamma and a tone curve (every bundled one does) | the highlights ("Hi", the right label), as in the camera's Highlight & Shadow screen | the shadows ("Sh", the left label) | both dials edit the mid tones; again - back | all three back to 0 |
 | Lens | `lens = on` and lens types from core (`[optics] lens = on`, the lens tables and programs on the card) | the variant Off, 1, 2, 3, 4 ("Level") | the lens type ("Lens") | - | Off |
-| Bloom, Halation | `optics = on` and `[optics] layer = on` in `OMKIT.INI` | the strength 0..5 on a slider | the same | - | 0 (off) |
+| Bloom, Halation | `optics = on` and the effects in RAW on in core (`[optics] effects = on` and their programs on the card) | the strength 0..5 on a slider | the same | - | 0 (off) |
 | Film grain | `grain = on` and at least one valid tile in `OMKIT\GRAIN\` | the strength Off, Low, Med, High ("Level") | the tile ("Tile") | - | strength Off |
 
 - **Tone curve.** The drawing shows the preset's own curve with three points: shadows, mid tones, highlights. Each point
@@ -127,7 +127,7 @@ versions are dropped (section 6).
 | the preset's colour tables, with the tone curve edit | yes, with `scope = both` or `live` | yes, with `scope = both` or `stills` |
 | grain | never | when the strength is not Off; not on multi-frame shots (High Res Shot and the like) |
 | colour grain (`[grain] chroma`) | never | colour presets only |
-| Bloom and Halation | never | when the preset's strength is not 0; the JPEG only, without colour on a black-and-white preset ([optics.md](optics.md#3-what-the-pictures-get)) |
+| Bloom, Halation, lens | never | when the preset's strength is not 0 or its lens not Off; the JPEG only, without colour on a black-and-white preset ([optics.md](optics.md#3-what-the-pictures-get)) |
 
 The camera's other settings of Natural (sharpness, contrast, noise filter and so on) stay as they are. Which stills get
 grain in detail: [../../platform/om5m2/grain.md](../../platform/om5m2/grain.md#31-which-stills-get-grain).
@@ -214,8 +214,8 @@ case as below.
 | `save_preset_edits` | `on` | switch | `on` - every preset keeps its edits across preset changes and power-offs. `off` - an edit lasts only while its preset stays chosen: choosing another preset resets the edits (the grain too), and nothing is stored |
 | `grain` | `on` | switch | `off` - no grain item and no grain. The grain also needs `enable_edits = on` |
 | `grain_tile` | empty | a tile's file name, with or without `.GRN` (`CLASS400`) | the tile of a preset not edited yet. Empty, or a tile that is not there (a warning): the first tile by file name |
-| `optics` | `on` | switch | `off` - no Bloom and Halation rows. The rows also need `enable_edits = on`, core API 20 and `[optics] layer = on` ([optics.md](optics.md#1-turning-them-on)) |
-| `lens` | `on` | switch | `off` - no lens on the presets and no lens item. The lens also needs `enable_edits = on` for the item, core API 21 and the lens tables and programs on the card ([../../config.md](../../config.md#61-the-lens)) |
+| `optics` | `on` | switch | `off` - no Bloom and Halation rows. The rows also need `enable_edits = on`, core API 20 and the effects in RAW on in core (`[optics] effects = on`, [optics.md](optics.md#1-turning-them-on)) |
+| `lens` | `on` | switch | `off` - no lens on the presets and no lens item. The lens also needs `enable_edits = on` for the item, core API 21 and the lens tables and programs on the card ([../../config.md](../../config.md#6-optics)) |
 | `lens_default` | empty | a type and its variant 1..4 (`monocle,3`) | the lens of a preset not edited. Empty, or a type core does not have (a warning): Off |
 | `exif` | `off` | switch | `on` - write the preset, its edits and its matrix into the JPEG's UserComment (section 7). For checking a preset on the computer |
 
@@ -314,7 +314,7 @@ FILMLOOK writes its lines to `OMKIT\LOG\CORE.LOG` with the prefix `FILMLOOK:`. T
 | `NAME: no room for its edits in the store` | 64 presets on the card already have stored edits |
 
 `core`'s own lines about the look start with `look:` (for example `look: no slot 'x' here; slots: ...`, `look: entry N:
-cassette picture refused: <reason>`), its grain lines with `grain:`, its Bloom and Halation lines with `optics:`
+cassette picture refused: <reason>`), its grain lines with `grain:`, its lines of Bloom, Halation and the lens with `fx:` and `lens:`
 ([optics.md](optics.md#5-log-lines)). More detail with `log_level = debug` in `[core]`, in a debug build of `core` and of
 the module only (`BUILD=debug`).
 
