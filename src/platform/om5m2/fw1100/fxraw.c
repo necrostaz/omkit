@@ -960,11 +960,11 @@ static u32 across(u32 a, u32 n);
 #endif
 static u32 planned(const fx_plan *p, u32 s);
 
-enum { LR_NONE, LR_SET, LR_REC, LR_TABLES, LR_PLAN, LR_ROOM, LR_WIN, LR_ADDR, LR_ABSENT, LR_COUNT };
+enum { LR_NONE, LR_SET, LR_REC, LR_TABLES, LR_PLAN, LR_ROOM, LR_WIN, LR_ADDR, LR_ABSENT, LR_PROG, LR_COUNT };
 static const char *const lr_text[LR_COUNT] = {"?", "no set", "its record refused", "its tables refused",
                                               "the still's plan refused", "no room in the scratch",
                                               "no window for its blocks", "a request refused",
-                                              "its table not on the card"};
+                                              "its table not on the card", "its programs not all loaded"};
 
 /* bytes at bus through the window, in pieces of a bank each and DUMP_PIECE at most: the lens's block of the heights
  * (geo 1: the words of fxlens_geo_word from its start), else zeros. 0, or 1 (no window) */
@@ -1340,7 +1340,9 @@ static u32 guards(u32 lease, u32 base, u32 bytes, int put)
 }
 
 /* R: the lens's tables for the job's set and colour (W's snapshot; f->tab, made again only for another set or colour).
- * FX_BIT of the lens's stages that cannot run: no set, the record or its tables refused (r->lrc) */
+ * FX_BIT of the lens's stages that cannot run: no set, the record or its tables refused, a stage of the lens without
+ * its programs (r->lrc). The lens goes whole or not at all: its kernel without its layer leaves a dark picture (a
+ * pinhole's black), its layer without its kernel adds its halo over the RAW's light */
 static u32 lens_prep(volatile fxr_t *f, volatile fxr_rec_t *r, u32 set, u32 mono)
 {
     u32 key = set | mono << 8 | 1u << 16;
@@ -1355,6 +1357,10 @@ static u32 lens_prep(volatile fxr_t *f, volatile fxr_rec_t *r, u32 set, u32 mono
     }
     if (!set || set > DRV_LENS_SETS || !f->lrec[set - 1]) {
         r->lrc = LR_SET << 8;
+        return f->lens;
+    }
+    if ((f->ready & f->lens) != f->lens) {  /* FXW, FXH or FXL not loaded (fxphase.c says it at the start) */
+        r->lrc = LR_PROG << 8;
         return f->lens;
     }
     r->lens = set | mono << 8;

@@ -286,7 +286,8 @@ static void lens_keys(drv_fxr_cfg *c)
     }
     log_printf(OMK_LOG_WARN, "fx: the lens on the mosaic (debug): %s%s, %u variants; %s", c->lens == FX_BIT(FX_LENSK) ?
                "the kernel alone" : c->lens == FX_BIT(FX_LENSL) ? "the layer alone" : "kernel and layer",
-               (c->ready & c->lens) == c->lens ? "" : " - NO PROGRAM for a stage: it does not run", n, v && lens_raw_now()
+               (c->ready & c->lens) == c->lens ? "" : " - NO PROGRAM for a stage: every still's lens refused", n,
+               v && lens_raw_now()
                ? "every still: fx_lens_set" : "the look's lens item");
 }
 
@@ -574,6 +575,9 @@ void fxphase_setup(void)
                        "the card or not loaded" : "the DSP service not started");
             return;
         }
+        if (c.lens && (c.ready & c.lens) != c.lens)     /* the stills' lens refused (fxraw.c lens_prep) */
+            log_printf(OMK_LOG_WARN, "fx: the lens's programs (OMKIT\\DSP: FXW, FXH, FXL) not all on the card or not "
+                       "loaded: the stills that ask for a lens get none, refused");
 #endif
     }
     m = mem_alloc(drv_fxr_size());
@@ -598,7 +602,7 @@ void fxphase_setup(void)
 #else
     log_printf(OMK_LOG_INFO, "fx: effects in RAW: Bloom%s, Halation%s, lens %s (%u variants); the look's strengths",
                c.ready & FX_BIT(FX_BLOOM) ? "" : " not loaded", c.ready & FX_BIT(FX_HALATION) ? "" : " not loaded",
-               !c.lens ? "none" : (c.ready & c.lens) == c.lens ? "on" : "not loaded", sets);
+               !c.lens ? "none" : (c.ready & c.lens) == c.lens ? "on" : "refused (programs)", sets);
 #endif
 }
 
