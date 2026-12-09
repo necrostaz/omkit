@@ -339,10 +339,11 @@ test-image:
 		$(PYTHON) tools/stackcheck.py $(TEST)/image, \
 		@echo "  skip  the camera image check ($(BUILD) build): no MN10300 toolchain")
 
-# Both kinds, each into its own folder
+# Both kinds, each into its own folder; then the RAW phase's stage functions the same bytes in both (buildcheck.py --same)
 test-kinds:
 	@$(MAKE) --no-print-directory BUILD=release OUT=$(OUT)/kinds/release test-host test-image
 	@$(MAKE) --no-print-directory BUILD=debug OUT=$(OUT)/kinds/debug test-host test-image
+	$(if $(HAVE_TC),@echo "the RAW phase in both kinds:" && 		$(PYTHON) tools/buildcheck.py --same $(OUT)/kinds/release/test/image/core.map $(OUT)/kinds/debug/test/image/core.map, 		@echo "  skip  the RAW phase's stages in both kinds: no MN10300 toolchain")
 
 test-tools: test-hello
 	@echo "tools/mkmod.py:"
