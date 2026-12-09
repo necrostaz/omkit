@@ -23,7 +23,8 @@ and OMKit uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
   - Off by default.
 
   The front dial chooses the type, the rear dial the variant; a long OK turns it Off. `[FILMLOOK] lens_default`
-  gives presets not edited a lens. With `exif = on` the JPEG's UserComment carries ` L=TYPE,VARIANT`.
+  gives presets not edited a lens. With `exif = on` the JPEG's UserComment carries ` L=TYPE,VARIANT`. A preset whose
+  lens table is gone from the card goes without the lens, with a warning and ` RAWFX=32`.
 - **The result of the effects in EXIF.** With `[FILMLOOK] exif = on`, a still that asked for Bloom, Halation or a lens
   ends its UserComment with ` RAWFX=ok`, or ` RAWFX=NN` with the reason when it went without them
   ([docs/modules/filmlook/optics.md](https://github.com/necrostaz/omkit/blob/main/docs/modules/filmlook/optics.md#51-the-result-in-exif)).

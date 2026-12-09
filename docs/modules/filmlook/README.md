@@ -101,7 +101,8 @@ tiles) drops out; the others keep their order.
   with the type's name (`MONOCLE`, `KOLOSOV`) and a strip of five pictograms Off, 1, 2, 3, 4 with the chosen variant
   framed in yellow, and "n / N" of the type. The front dial steps the type round through the types; the rear dial steps
   the variant, which stops at Off and 4. The type keeps its variant when it changes. A preset never edited starts at
-  `lens_default`. On the **stills only**.
+  `lens_default`. On the **stills only**. A preset whose lens type is no longer on the card (its table removed) shows
+  Off and its stills go without the lens: a warning in the log, and ` RAWFX=32` with `exif = on`.
 - **Bloom and Halation.** Two rows after the lens item (after the tone curve when there is no lens item), signs B and H
   (the grain item's sign is G): the glow of a diffusion filter and the red halo of a film without an anti-halation
   layer, strength 0 (off) to 5 per preset. On the **stills only**, like the grain. Details, and the limitations:

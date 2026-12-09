@@ -149,6 +149,7 @@ lens TYPE VARIANT on the stills`. The lens comes first, and Bloom and Halation t
 | `look: optics rows not shown, code N` | the rows could not be put in the column on this firmware; the stills still get the chosen preset's stored strengths |
 | `fx: still: Bloom B, Halation H, lens L; T ms` | a still made with its effects, and the time they took |
 | `fx: a still without effects: REASON`, `fx: STAGE left out: REASON`, `fx: lens: REASON`, `fx: a stage failed (STAGES): REASON` | a still that went without its effects, or without a part of them |
+| `fx: lens not on the card (its table in OMKIT\LENS): ...`, `FILMLOOK: preset N: lens TYPE not on the card ...` | the chosen preset's lens type has no table on the card: its stills go without the lens, Bloom and Halation as usual |
 | `config: N keys of the optics layer are no longer read ...` | `OMKIT.INI` still has keys of OMKit 0.2.0's `[optics]` ([../../config.md section 6](../../config.md#6-optics)) |
 
 ### 5.1. The result in EXIF
@@ -161,7 +162,7 @@ result, in its last 9 characters:
 | ` RAWFX=ok` | the still got every effect it asked for |
 | ` RAWFX=30` | a stage of the effects failed |
 | ` RAWFX=31` | a stage was left out: its program not loaded, or no room for it |
-| ` RAWFX=32` | the lens was refused; the log says why |
+| ` RAWFX=32` | the lens was refused: its table is no longer on the card, or the camera could not make it; the log says why |
 | ` RAWFX=NN`, another number | the still went without the effects, or a fault came after they were made; the log line of that still says why in words |
 
 A text that reaches into those 9 characters is cut before them and ends in `~`. Of a RAW+JPEG press the ORF carries the
@@ -186,7 +187,8 @@ longer read; one log line names how many there are. Delete them, or leave them: 
   The pictures of the signs are `OMK_LOOK_PIC_BLOOM` and `OMK_LOOK_PIC_HALATION`
   ([../../sdk.md](../../sdk.md#412-film-look-one-owner)).
 - **The lens** (API 21): `lens_list` gives the types' names and `look_lens` the entry's type and variant. The item is the
-  editor group `OMK_EDIT_LENS`.
+  editor group `OMK_EDIT_LENS`. An entry whose lens type is not in `lens_list` (its table gone from the card) is given
+  as `OMK_LENS_ABSENT` with its variant: the item shows Off, and its stills are flagged as the lens refused.
 - A module does not compute the effects. Any look module that uses the rows and the item gets them.
 - **How it works, in short.** Before the camera develops a still of the look, `core` leases image memory and copies
   the RAW there. On the camera's image engine (its DSP), it then:

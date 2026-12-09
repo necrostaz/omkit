@@ -304,7 +304,7 @@ variants; the owner chooses a type and a variant per entry.
 | Function | L | Meaning |
 |---|---|---|
 | `u32 lens_list(omk_mod *m, char (*names)[OMK_LENS_NAME], u32 max)` | 21 | the types' names (lower case, e.g. `monocle`, `kolosov`) in order - a type's number is its index here; returns how many (at most `OMK_LENS_TYPES` 8). The first call, **init only**, takes the service. 0 - no types: the effects in RAW off, `[optics] lens = off`, no lens tables, or no image engine service (the log says why) |
-| `int look_lens(omk_mod *m, u32 entry, u32 type, u32 variant)` | 21 | the type and the variant 0..4 (0 - Off) of entry `entry`, the one the UI shows; `core` keeps the last one given as the chosen entry's for the look's stills. 0; -1 - not the owner or bad; -2 - no lens service |
+| `int look_lens(omk_mod *m, u32 entry, u32 type, u32 variant)` | 21 | the type and the variant 0..4 (0 - Off) of entry `entry`, the one the UI shows; `core` keeps the last one given as the chosen entry's for the look's stills. Type `OMK_LENS_ABSENT` (0xff) with a variant 1..4: the entry's lens is a type `core` does not have (its table gone from the card) - the item shows Off, the stills go without a lens and their EXIF flag says it was refused. 0; -1 - not the owner or bad; -2 - no lens service |
 
 The lens item's events are `OMK_EDIT_LENS` 5: index 0 - the type (its number in `lens_list`; the front dial), index 1 -
 the variant 0..4 (the rear dial; a long OK on the item: 0). The bit `1 << OMK_EDIT_LENS` in `look_edits`' groups
