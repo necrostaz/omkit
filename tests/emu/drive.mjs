@@ -4,7 +4,9 @@
 // scenario: {model, main?, record?, playArgs?, breaks: [addr...], watches: [{addr, len, kind, action}],
 //            steps: [{input: {...}} | {debug: {...}} | {token: '...'} | {frame: 'file.png'} | {sleep: ms}]}
 // main: the patched firmware file (the update file a camera would take), given to the player as --main; a path relative
-// to the scenario's folder, or OMK_EMU_MAIN. The player runs with --nvram off: no camera state is kept between sessions.
+// to the scenario's folder, or OMK_EMU_MAIN. The player runs with --nvram off: no camera state is kept between sessions,
+// and with --cpu-faults strict: a divide by zero, an undefined flag read or a store into the flash view stops the
+// session, as the emulator did by default before 2026-12-02, instead of being counted and run past.
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 
@@ -13,7 +15,7 @@ const scen = JSON.parse(fs.readFileSync(scenFile, 'utf8'));
 const rel = (p) => new URL(p, `file://${scenFile}`).pathname;
 const mainBin = process.env.OMK_EMU_MAIN || (scen.main ? rel(scen.main) : null);
 const child = spawn(process.execPath, ['emu/bin/play.mjs', '--model', scen.model, '--no-browser', '--debug-api', '--idle', 'off',
-  '--nvram', 'off', ...(mainBin ? ['--main', mainBin] : []), ...(scen.playArgs ?? [])],
+  '--nvram', 'off', '--cpu-faults', 'strict', ...(mainBin ? ['--main', mainBin] : []), ...(scen.playArgs ?? [])],
   { cwd: dir, stdio: ['ignore', 'pipe', 'pipe'], env: process.env });
 let base = null, token = null, out = '';
 const ready = new Promise((resolve, reject) => {

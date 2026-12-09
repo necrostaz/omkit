@@ -33,6 +33,7 @@ What a case sees:
 | the menus and editors that `core` and the modules add, as the keys and dials drive them | the firmware's UI state, words of memory, pictures drawn, screenshots |
 | a store through the cached view into the memory the camera's guard watches, a misaligned access | the emulator's strict mode, on in every run |
 | the firmware asking for a restart, or its NMI handler | a tripwire (one of our patches) stops the session |
+| a divide by zero, a read of a flag the instruction before left undefined, a store into the flash view | the emulator's CPU strictness faults (`--cpu-faults strict`, which `drive.mjs` gives): the session stops |
 
 What it does not show (the camera does): the memory guard itself, the data caches and the second and third processor
 cores, so no fault that comes from caches or from another core; no image processing of a shot (a still's jobs do not
