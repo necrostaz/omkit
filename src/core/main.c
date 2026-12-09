@@ -183,6 +183,8 @@ static void setup_log(int cfg_state)
 #endif
 }
 
+static int spare_state;                     /* core_spare: 0 - not asked for, 1 - added, -1 - none to add */
+
 /* Firmware heap as a reserve for module data: only with fw_heap = on and a limit set */
 static void setup_memory(void)
 {
@@ -204,12 +206,25 @@ static void setup_memory(void)
         mem_keep_out(0, 0xffffffffu);
         log_printf(OMK_LOG_WARN, "memory: spare memory left alone for this run ([debug] spare = off)");
     }
+    if (fxphase_early() || cfg_bool("debug", "dsp_spare", 0))
+        core_spare();                       /* a debug build's probes and bench at start, without a look */
 #endif
-    /* Spare memory (omk_drv.h DRV_MEM_SPARE), if the platform lends any: the grain's tile there for good, so that the
-     * general regions keep room for the modules and the image engine's blocks */
-    if (!mem_spare_add())
+}
+
+/* Spare memory (omk_drv.h DRV_MEM_SPARE), if the platform lends any: the grain's tile there for good, so that the
+ * general regions keep room for the modules and the image engine's blocks. Its users are the look's alone (the grain,
+ * the effects in RAW): taken when a module takes the look (look_enable), never marked or watched without one. Once */
+void core_spare(void)
+{
+    if (spare_state)
+        return;
+    spare_state = mem_spare_add() ? 1 : -1;
+    if (spare_state < 0)
         log_printf(OMK_LOG_INFO, "memory: no spare memory: the general regions alone");
 }
+
+/* After the modules: who holds what - core's services, the effects in RAW, the DSP service, the look's job hooks,
+ * spare memory and the arena. One line: what is installed in the firmware and taken in memory, and for whom */
 
 #ifdef OMK_DEBUG
 static u32 restart_cause;                   /* the firmware's restart word, read before anything else */
@@ -355,11 +370,12 @@ void core_main(void)
     taskdump_setup(omk_ms());               /* before the modules: its buffer is taken from the arena first */
     dbg_start();                            /* its buffers too; the run before; the USB operations */
 #ifdef OMK_DEBUG
-    dsp_start();                            /* the DSP service's mailbox, event and safe program, for the bench too (a
-                                               release build: fxphase_setup, when the effects are on) */
+    if (cfg_bool("debug", "dsp_bench", 1))
+        dsp_start();                        /* the DSP service's mailbox, event and safe program for the bench over USB
+                                               (a release build: fxphase_setup, when the look's owner takes the effects) */
 #endif
-    fxphase_setup();                        /* the effects in RAW ([optics]): their programs, the lens's records, the
-                                               driver; before the modules (the look's owner lists the lens types) */
+    fxphase_boot();                         /* the effects in RAW ([optics]) are the look's: set up when a module takes
+                                               the look (look_enable); here their keys alone, a debug build's probes */
 #ifdef OMK_EMU
     {
         /* OMK_EMU: a build for running core in an emulator, never for a camera - a check of the thunks to the
@@ -383,6 +399,7 @@ void core_main(void)
     log_printf(OMK_LOG_INFO, "ready, api %u", omk_api_get()->version);
     if (loaded) {
         grain_fx();                         /* the effects' hooks when the modules took no grain */
+        fxphase_modules();
         shoot_setup(omk_ms());              /* the test scenario after the modules: its presets are theirs */
     }
     log_checkpoint("boot: entering the service loop");
@@ -409,7 +426,8 @@ void core_main(void)
             loaded = modules_load();
             if (loaded) {
                 grain_fx();
-                shoot_setup(now);
+                fxphase_modules();
+                        shoot_setup(now);
             }
         }
         dbg_where(DBG_W_PROF);

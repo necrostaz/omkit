@@ -78,11 +78,20 @@ void grain_drop_module(struct omk_mod *m);  /* the owner failed module_init: no 
 int grain_look(u32 entry, s32 tile, u32 level);   /* the look owner's choice (look.c checks the owner): 0, -1 bad, -2 no service */
 
 /* fxphase.c: the phase `raw` of the effects' pipeline (both build kinds: a release build's effects with their defaults,
- * a debug build's probes and keys too): its setup at start (it starts the DSP service), its service in the core loop;
- * fxphase_plain - 1: the stills of the look with no grain take the plain route with the phase (grain.c keeps the
- * allocator's large layout for them); fxphase_look - the look's strengths or lens, or the ISP block in force (black and
- * white or colour) changed: to the driver now (look.c, isp.c) */
+ * a debug build's probes and keys too). The effects are the look's: fxphase_boot at start reads the keys alone (a debug
+ * build's probes and early modes set up there); fxphase_setup - once, from look_enable before the look's hooks (it
+ * starts the DSP service, loads the programs and the lens's records); fxphase_lost - the look's hooks failed after it:
+ * the phase off; fxphase_modules - after the modules: the effects asked for but no module owns the look (one line);
+ * fxphase_early - 1: a debug build's keys want the phase or a probe at start, without a look (main.c: spare memory at
+ * start too). Its service in the core loop; fxphase_plain - 1: the stills of the look with no grain take the plain
+ * route with the phase (grain.c keeps the allocator's large layout for them); fxphase_look - the look's strengths or
+ * lens, or the ISP block in force (black and white or colour) changed: to the driver now (look.c, isp.c) */
+void core_spare(void);                      /* main.c: spare memory taken, once (look_enable; a debug build's probes) */
+void fxphase_boot(void);
 void fxphase_setup(void);
+void fxphase_lost(void);
+void fxphase_modules(void);
+int fxphase_early(void);
 void fxphase_service(u32 now, int busy);   /* busy: core's card writes wait (power_writes_wait) */
 int fxphase_on(void);                       /* 1: the phase set up (its steps need the look's job hooks, grain_fx) */
 int fxphase_plain(void);

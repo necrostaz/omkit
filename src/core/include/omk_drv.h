@@ -177,6 +177,7 @@ typedef struct {
 } drv_look_info;
 int drv_look_install(int cache_inv, const char *slot);
 const char *drv_look_slots(void);
+int drv_look_slot(const char *slot);        /* 1: a slot of that name here (drv_look_install would not answer -1) */
 u32 drv_look_mode(void);                    /* the slot's picture mode (the UI's number) */
 void drv_look_set(int on);
 int drv_look_active(void);
