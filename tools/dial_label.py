@@ -247,6 +247,19 @@ def g_S(x):
     return [top, bot, spine]
 
 
+def g_s(x):
+    """The S at the x-height: the same two half bowls and spine, their offsets scaled to the lower case (0.7 of S's)"""
+    w = 8.4
+    cx = x + w / 2
+    yc = (XH + BASE) / 2
+    top = ring(x, XH - OVER, x + w, yc + 0.8, keep=lambda px, py: not (px > cx + 0.6 and XH + 1.6 < py < yc - 2.1)
+               and not (px > cx and py > yc - 2.4) and not (px < cx - 0.4 and py > yc))
+    bot = ring(x, yc - 0.8, x + w, BASE + OVER, keep=lambda px, py: not (px < cx - 0.6 and yc + 2.1 < py < BASE - 1.6)
+               and not (px < cx and py < yc + 2.4) and not (px > cx + 0.4 and py < yc))
+    spine = poly([(x + 0.7, yc - 3.1), (x + 3.2, yc - 3.1), (x + w - 0.7, yc + 3.1), (x + w - 3.2, yc + 3.1)])
+    return [top, bot, spine]
+
+
 # character: (ink width, left side, right side, shapes)
 GLYPHS = {
     "C": (11.3, "r", "r", g_C), "F": (9.0, "s", "d", g_F), "H": (12.25, "s", "s", g_H), "L": (9.0, "s", "d", g_L),
@@ -254,7 +267,8 @@ GLYPHS = {
     "T": (11.0, "d", "d", g_T), "V": (13.6, "d", "d", g_V),
     "d": (10.0, "r", "s", g_d), "e": (10.8, "r", "r", g_e), "h": (9.5, "s", "s", g_h), "i": (STEM, "s", "s", g_i),
     "k": (9.6, "s", "d", g_k), "l": (STEM, "s", "s", g_l), "m": (16.2, "s", "s", g_m), "n": (9.5, "s", "s", g_n),
-    "o": (11.3, "r", "r", g_o), "r": (6.6, "s", "d", g_r), "t": (7.0, "d", "r", g_t), "u": (9.5, "s", "s", g_u),
+    "o": (11.3, "r", "r", g_o), "r": (6.6, "s", "d", g_r), "s": (8.4, "r", "r", g_s), "t": (7.0, "d", "r", g_t),
+    "u": (9.5, "s", "s", g_u),
     "v": (10.0, "d", "d", g_v), "x": (10.0, "d", "d", g_x),
 }
 

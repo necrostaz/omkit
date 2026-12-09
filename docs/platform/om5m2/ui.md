@@ -78,7 +78,7 @@ The column function picks the item list by the UI's picture mode through a jump 
 | Color Creator (21) | 111, 5029 | unchanged | firmware code, static analysis |
 | colour profile 1..3 | 111, 5374, 5375, 5376, 7, 8 | 111, 5374, 5375, 7, 8 (shading removed: the firmware drops a colour profile's shading) | firmware code; emulator |
 | monochrome profile 1..3 | 111, 5373, 5375, 5376, 7, 8, 5377, 131 | unchanged | firmware code |
-| film look slot | the slot mode's own list | 111, 5029 and, as the module asks, 5375 (curve) and 5374 (Color/Vivid, Color/Level or the grain item) | OMKit code; emulator |
+| film look slot | the slot mode's own list | 111, 5029 and, as the module asks, 5375 (curve), the lens item, the Bloom and Halation rows and 5374 (Color/Vivid, Color/Level or the grain item) last - section 4.4 | OMKit code; emulator |
 
 The list is built only when the screen opens and after a step of the strip - not on a dial step of an item, up/down, INFO
 or long OK (emulator). A list that has to change without a mode change (the film look stepping from a colour preset to a
@@ -231,13 +231,15 @@ profile 1, so the native code works on that profile's cells; on the look's edito
 answered from the shadow and every write of a profile cell (904..1033, 2189..2204, the ids 5413..5428, setting 0) is
 swallowed - the stored settings do not change (OMKit code; emulator). Item 5374 is Color/Vivid for a colour preset, Color/Level
 for a black-and-white one (the rear dial steps the filter by place on the ring, the front dial the level) or, when neither
-is shown, the grain item (rear dial: the tile; front dial: Off, Low, Med, High; long OK: Off). Its picture changes with it
-through a picture number of its own (section 5.3).
+is shown, the grain item (front dial: the tile; rear dial: Off, Low, Med, High; long OK: Off). Its picture changes with it
+through a picture number of its own (section 5.3). On the grain and lens items the driver turns the native code's writes
+around: a change of the cell under the cursor (the front dial) steps the choice - the tile, the lens type - round, a move
+of the cursor 2201 (the rear dial) steps the strength or the variant and stops at its ends (OMKit code; emulator).
 
-With the optics layer on (`[optics] layer = on`), two rows follow the grain item: Bloom (item 5372) and Halation (item
-5370), each a slider 0..5 per preset ([modules/filmlook/optics.md](../../modules/filmlook/optics.md)). The column is then
-`[111, 5029, 5375, 5374, Bloom, Halation]` and takes two pages: **Bloom is the last row of the first page, Halation is
-alone on the second**. The firmware has no way to register an item, so the rows are items of OMKit's own: hooks of the
+With the optics layer on (`[optics] layer = on`), two rows come before the grain item: Bloom (item 5372) and Halation
+(item 5370), each a slider 0..5 per preset ([modules/filmlook/optics.md](../../modules/filmlook/optics.md)). The column is
+then `[111, 5029, 5375, Bloom, Halation, 5374]` and takes two pages (five lines a page, the strip and the look's item
+included): **Halation is the last row of the first page, the grain item is alone on the second**. The firmware has no way to register an item, so the rows are items of OMKit's own: hooks of the
 item lookup find OMKit's descriptors before the stock ones, the rows' keys take free entries of the firmware's switch
 tables, and three methods of the settings object answer the rows' setting ids (`0x7e00 + row`, values 0..5). The number
 next to the sign is the camera's own (`±0`, `+1`..`+5`); a long OK on a row sets it to 0, on a row at 0 it closes the
@@ -245,6 +247,20 @@ screen as on the stock items. The signs left of the number are the look's pictur
 cursor item (2148) is stored as 111 when it is a row, so the stored settings never hold an OMKit item id. The driver
 keeps every preset's strengths, so the column drawn at a preset step already shows the new preset's (OMKit code;
 emulator, camera).
+
+With lens types from core (core API 21: `[optics] lens = on`, the lens tables and programs on the card) and FILMLOOK's
+`lens = on`, the **lens item** (item 5358) follows the tone curve: the column is `[111, 5029, 5375, Lens, Bloom,
+Halation, 5374]`, five items on the first page (up to Bloom) and Halation and the grain item on the second. Items not shown
+drop out, the others keep this order; the column keeps no item's place, the cursor's memory is the item's id. The lens
+item works like the grain item - front dial: the lens type (`MONOCLE`, `KOLOSOV`, ...); rear dial: Off, 1, 2, 3, 4; long
+OK: Off - and is an
+item of 5374's own kind with an id of its own: its descriptor is a copy of 5374's with OMKit's picture record, its keys in
+the switches take 5374's cases (its redraw case: 5374's handler, then the lens's drawing), and the code that tells 5374 by
+its number (the redraw's editor branch without the strip and title, the redraw's end, INFO, the column's start on an item,
+the long OK, the left cell's number tables) takes the lens item as 5374 through hooks. As on the rows, the remembered
+cursor item is stored as 111 while it is the lens item. The drawing is the grain item's cassette with the type's name and
+the five variants; the dial labels are "Lens" over the type (right, the front dial) and "Level" over the variant (left,
+the rear dial) (OMKit code; emulator).
 
 ### 4.5. Dial labels and other widgets
 
@@ -254,8 +270,8 @@ The editors use the Color Creator layout's widgets (screen coordinates of this c
 |---|---|---|---|---|
 | 0x181, left dial pictogram | (456, 65), 30 x 20 | 10922, the rear dial's | on the curve (also after INFO) 10923, the front dial's | firmware data; emulator |
 | 0x3d8, right dial pictogram | (552, 65), 30 x 20 | 10923, the front dial's | on the curve (also after INFO) 10922 | as above |
-| 0x3d9, left dial label | (403, 85), 56 x 24 | 4221 "Color" | "Color" also on Color/Level, "Sh" (4216) on the curve, "Mid" (4339) after INFO, "Prev" (4234) on the look, "Tile" (4240) on the grain item | firmware data; measured on the camera |
-| 0x3db, right dial label | (499, 85), 56 x 24 | 4222 "Vivid" | "Level" (4224) on Color/Level, "Hi" (4215), "Mid", "Next" (4235), "Level" (4241) on the grain item | as above |
+| 0x3d9, left dial label | (403, 85), 56 x 24 | 4221 "Color" | "Color" also on Color/Level, "Sh" (4216) on the curve, "Mid" (4339) after INFO, "Prev" (4234) on the look, "Level" (4241) on the grain and lens items (over the rear dial: the strength, the variant) | firmware data; measured on the camera |
+| 0x3db, right dial label | (499, 85), 56 x 24 | 4222 "Vivid" | "Level" (4224) on Color/Level, "Hi" (4215), "Mid", "Next" (4235), "Tile" (4240) on the grain item and "Lens" (4245) on the lens item (over the front dial: the tile, the type) | as above |
 | 0x3da, colour sample | after "Color" | 4227..4233 (by hue group) | the empty stub 4236 on the look's items | as above |
 | 0xf6d, comma | after the sample: (546, 85), 10 x 24 | 10834 | the empty stub 4236 on every OMKit editor item (5373, 5374, 5375 of a profile or of the look, and the look's item); stock on the native Color Creator item | firmware data; emulator; measured on the camera |
 | 0x3dc, rear dial's value | right of the label | text "+-0" | emptied on the look's item | firmware code; OMKit code |
@@ -375,6 +391,8 @@ picture: the selected cell of the strip is highlighted by the camera.
 | 10922, 10923 | the rear and the front dial's pictograms (30 x 20), swapped on the curve item | the firmware's own | firmware data |
 | 4234, 4235; 4238..4241 | the look's "Prev", "Next"; Color/Level item, grain item, the grain item's dial labels ("Tile", "Level") | module (`OMK_LOOK_PIC_*`) | firmware data |
 | 4236 | an empty stub | blanks widgets | firmware data |
+| 4242, 4243 | the optics rows' signs (Bloom, Halation) | module (`OMK_LOOK_PIC_BLOOM`, `_HALATION`) | firmware data |
+| 4244, 4245 | the lens item's picture and its type dial's label ("Lens") | module (`OMK_LOOK_PIC_LENS`, `_LENS_TYPE`) | firmware data |
 | 4237 | item 5374's picture | the camera's "Color Vivid" (11397), the look's Color/Level or grain picture | firmware data; emulator |
 | look slot's own numbers | strip, large, menu line, SCP cell, shooting sign of the slot mode (for i-Enhance 6408, 6678, 6596, 10584, 11226) | module (`OMK_LOOK_PIC_MODE` .. `_SHOOT`), only while the look is active | firmware data |
 
@@ -390,7 +408,7 @@ The height is exact; the width is exact where marked, otherwise an upper limit (
 
 | Place | Size | Width | Alignment |
 |---|---|---|---|
-| strip icon / column item / grain item | 66 x 50 | exact | - |
+| strip icon / column item / grain item / lens item | 66 x 50 | exact | - |
 | large icon / grain choice bar | 80 x 60 | exact for the large icon | - |
 | menu line "Picture Mode" | 124 x 39 | up to | - |
 | SCP cell | 128 x 39 | up to | centred |

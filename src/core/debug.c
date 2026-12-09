@@ -12,10 +12,22 @@
  *  - [debug] card_writes = off: neither the log nor the stores are written to the card (they stay in RAM).
  *  - [debug] write = on: files of the OMKit folder written over USB (a temporary file, its CRC-32 read back from the card,
  *    then the rename), the restart, and the test scenario started or stopped (core/shoot.c).
+ *  - After the restart the camera starts with the cable in and, its USB mode set to asking, shows its USB dialog. The
+ *    usual way to tell the next boot why it restarts is a one-shot flag in memory that outlives the reset (a boot reason
+ *    word, U-Boot's bootcount); here it is DF_RESTART in this run's bank header, with the subprocessor clock's second of
+ *    the request. The next start takes it once (dbg_restart_mtp) and core answers the dialog with MTP (handsfree.c), so
+ *    a session needs no hands. Nothing goes to the camera's settings or to the card; an ordinary power-on finds no flag.
+ *  - [debug] session_mtp = on: a reset in the middle of a session (a crash the session hunts) needs no hands either. Every
+ *    job of the computer sets DF_SESSION in this run's bank, with the clock's second in DH_CAUSE (the same word as the
+ *    restart's: the last act of USB); a scenario without hands renews it every SESSION_HF_MS. The next start takes it
+ *    once, only if the run before did not reach the end of a power-off (no DF_ENDED) and the job was at most
+ *    DBG_SESSION_MTP_S ago by a clock that gives an age: then the dialog gets MTP as after a restart. A power-off or a
+ *    start long after the session finds nothing.
  * Everything here is core's cached data of CPU 0: the core task and the PTP task are both tasks of CPU 0; the state they
  * share changes under drv_lock. */
 #include "omk_core.h"
 #include "omk_debug.h"
+#include "omk_dsp.h"
 #include "omk_dring.h"
 #include "omk_handsfree.h"
 #include "omk_log.h"
@@ -40,7 +52,7 @@
 #define RESTART_TAKEN_MS 5000               /* no power-off this long after the request: the firmware did not take it */
 
 enum { T_CARD_BEGIN = 1, T_CARD_END, T_WINDOW, T_CAM_BUSY, T_CAM_IDLE, T_STUCK, T_MARK, T_BOOT, T_JOB, T_EVENT };
-enum { J_NONE, J_SNAP, J_READ, J_LIST, J_WBEGIN, J_WDATA, J_WCOMMIT, J_WABORT, J_RESTART, J_SHOOT };
+enum { J_NONE, J_SNAP, J_READ, J_LIST, J_WBEGIN, J_WDATA, J_WCOMMIT, J_WABORT, J_RESTART, J_SHOOT, J_DSP };
 
 typedef struct {
     char name[DRV_TASK_NAME];
@@ -48,7 +60,9 @@ typedef struct {
     u8 cpu, found;
 } watch_t;
 
-static int on, write_on, card_on = 1, ptp_on, prev_valid;
+static int on, write_on, card_on = 1, ptp_on, prev_valid, mtp_on, session_on;
+#define SESSION_HF_MS 10000                 /* a scenario without hands: its session's second renewed this often */
+static u32 session_hf_at;
 static int ring_level = OMK_LOG_DEBUG;
 static dring ring;
 static dring_bank *cur;                     /* 0: no ring */
@@ -66,10 +80,12 @@ static u32 stuck_mem[STUCK_MEM_MAX][2], n_stuck_mem;   /* [debug] stuck_mem: add
 /* The job: started by a handler (state QUEUED), done by the core task */
 static struct {
     volatile u32 state;
-    u32 kind, seq, arg[3], result, bytes, crc, extra;
+    u32 kind, seq, arg[4], result, bytes, crc, extra;
 } job;
 static char path[DBG_PATH_MAX + 1];         /* from PUT PATH */
 static char text_arg[DBG_TEXT_MAX + 1];     /* from PUT TEXT: the steps of the next SHOOT START */
+static u8 *dsp_par;                         /* from PUT DSP_PAR: the next DSP probe's parameters (arena, ALIGN_PTP) */
+static u32 dsp_par_len;                     /* their bytes; every DSP probe takes them (0 after it) */
 static char run_name[9];
 static char wtarget[OMK_PATH_MAX + 8], wtmp[OMK_PATH_MAX + 8];
 static void *wfp;
@@ -717,6 +733,71 @@ static void job_shoot(void)
     job_end(rc == -2 ? DBG_E_BUSY : rc ? DBG_E_STEPS : DBG_E_OK);
 }
 
+/* A probe of the image engine (DBG_DSP), in the core task on CPU 0 as the service wants it. One at a time by the job
+ * itself; the bench (dsp_bench) refuses a post while a request given up has no answer, and keeps the probe's image,
+ * parameters and buffer until the next probe - the buffer for GET MEM. The log line before the post is the probe's
+ * crumb: the RAM ring outlives the reset a hung engine leaves no other way out of. The parameters of PUT DSP_PAR are for
+ * this probe only */
+static void job_dsp(void)
+{
+    u32 mode = job.arg[0] & 0xff, probe = job.arg[0] >> 8, wait = job.arg[1] >> 16, i;
+    dsp_bench_req b;
+    dsp_bench_out x;
+    drv_dsp_res o;
+    char full[OMK_PATH_MAX + 8];
+    int rc;
+
+    mem_set(&b, 0, sizeof(b));
+    mem_set(&x, 0, sizeof(x));
+    mem_set(&o, 0, sizeof(o));
+    b.slot = job.arg[1] & 1;
+    b.reset = (job.arg[1] & DBG_DSP_RESET) != 0;
+    b.wait_ms = !wait ? 1000 : wait > 10000 ? 10000 : wait;
+    b.probe = probe;
+    b.buf_bytes = job.arg[2] & DBG_DSP_BUF_BYTES;
+    b.fill = job.arg[2] >> DBG_DSP_BUF_FILL_SHIFT & 0xf;
+    b.seed = job.arg[2] >> DBG_DSP_BUF_SEED_SHIFT;
+    b.reloc = job.arg[3];
+    b.par = dsp_par;
+    b.par_len = dsp_par_len;
+    dsp_par_len = 0;                        /* this probe's, taken or refused */
+    if (mode == DBG_DSP_TABLE) {
+        log_printf(OMK_LOG_INFO, "dsp: probe %u: the table word on CPU 1 and back", probe);
+        rc = drv_dsp_install();
+        if (!rc)
+            rc = drv_dsp_restore();
+    } else if (mode == DBG_DSP_SAFE || mode == DBG_DSP_IMAGE) {
+        if (mode == DBG_DSP_IMAGE) {
+            card_path(full, path);          /* PATH is the card's path without its root, as for READ */
+            b.path = full;
+        }
+        rc = dsp_bench(&b, &o, &x);
+    } else {
+        job_end(DBG_E_STATE);
+        return;
+    }
+    st32(xfer, (u32)rc);
+    st32(xfer + 4, o.outcome);
+    st32(xfer + 8, o.result);
+    st32(xfer + 12, o.rejected);
+    st32(xfer + 16, o.seq);
+    st32(xfer + 20, o.start_us);
+    st32(xfer + 24, o.done_us);
+    st32(xfer + 28, o.waited_us);
+    st32(xfer + 32, o.res_n);
+    st32(xfer + 36, (u32)(uptr)x.buf);
+    st32(xfer + 40, x.buf_bytes);
+    st32(xfer + 44, x.par_bytes);
+    st32(xfer + 48, o.reset);
+    st32(xfer + 52, o.reset_us);
+    for (i = 0; i < o.res_n; i++)
+        st32(xfer + 4 * (DBG_DSP_HEAD + i), o.res[i]);
+    job.bytes = 4 * (DBG_DSP_HEAD + o.res_n);
+    job.crc = crc32_update(0, xfer, job.bytes);
+    job.extra = (u32)rc;
+    job_end(DBG_E_OK);
+}
+
 /* The restart: refused while a file is being written, a scenario presses keys, or a power-off or sleep is under way; else
  * the job ends at once and the firmware's reboot request follows RESTART_GRACE_MS later (dbg_service). The power-off it
  * leads to is an ordinary one, in the application's task: the power hooks, the card-off gate and the last save as for the
@@ -741,16 +822,98 @@ static void job_restart(u32 now)
     job_end(DBG_E_OK);
 }
 
+/* DF_RESTART in this run's bank, for the next start ([debug] restart_mtp): the request's second first, then the flag.
+ * The header is RAM that outlives the restart; nothing else is written */
+static void restart_flag(int set)
+{
+    u32 sec, frac;
+
+    if (!cur || !mtp_on)
+        return;
+    if (set) {
+        cur->h[DH_CAUSE] = drv_rtc(&sec, &frac) ? 0 : sec;
+        cur->h[DH_FLAGS] |= DF_RESTART;
+    } else {
+        cur->h[DH_FLAGS] &= ~(u32)DF_RESTART;
+        if (!(cur->h[DH_FLAGS] & DF_SESSION))
+            cur->h[DH_CAUSE] = 0;           /* a session's mark keeps its second */
+    }
+}
+
+/* DF_SESSION in this run's bank ([debug] session_mtp), at every job of the computer: its second first, then the flag. Not
+ * with a clock that gives no second (no age could be told at the next start) */
+static void session_mark(void)
+{
+    u32 sec, frac;
+
+    if (!cur || !session_on || drv_rtc(&sec, &frac))
+        return;
+    cur->h[DH_CAUSE] = sec;
+    cur->h[DH_FLAGS] |= DF_SESSION;
+}
+
+/* The run before ended in the middle of a session over USB (DF_SESSION, no DF_ENDED): 2 - its last job at most
+ * DBG_SESSION_MTP_S ago, the dialog gets MTP; 0 - not so. Taken once */
+static int session_mtp(dring_bank *b, u32 *age)
+{
+    u32 fl = b->h[DH_FLAGS], at = b->h[DH_CAUSE], sec, frac;
+
+    if (!(fl & DF_SESSION))
+        return 0;
+    b->h[DH_FLAGS] = fl & ~(u32)DF_SESSION;
+    if (!session_on || (fl & DF_ENDED))
+        return 0;                           /* off, or the run reached the end of a power-off: an ordinary start */
+    if (!at || drv_rtc(&sec, &frac) || sec < at) {
+        log_printf(OMK_LOG_INFO, "debug: the run before ended in a session over USB, the age of its last job unknown: an "
+                   "ordinary start");
+        return 0;
+    }
+    *age = sec - at;
+    if (*age > DBG_SESSION_MTP_S) {
+        log_printf(OMK_LOG_INFO, "debug: the run before ended without a power-off %u s after its last job over USB (more "
+                   "than %u s): an ordinary start", *age, DBG_SESSION_MTP_S);
+        return 0;
+    }
+    return 2;
+}
+
+int dbg_restart_mtp(u32 *age)
+{
+    dring_bank *b;
+    u32 at, sec, frac;
+
+    *age = DBG_AGE_UNKNOWN;
+    if (!on || !cur || !prev_valid)
+        return 0;
+    b = &ring.bank[ring.prev];
+    if (!(b->h[DH_FLAGS] & DF_RESTART))
+        return session_mtp(b, age);
+    at = b->h[DH_CAUSE];
+    b->h[DH_FLAGS] &= ~(u32)(DF_RESTART | DF_SESSION);  /* once, whatever comes of it */
+    if (at && !drv_rtc(&sec, &frac) && sec >= at)
+        *age = sec - at;                    /* the clock counts on through the power-off; one set back gives no age */
+    if (*age != DBG_AGE_UNKNOWN && *age > DBG_RESTART_MTP_S) {
+        log_printf(OMK_LOG_INFO, "debug: the run before asked for a restart over USB %u s ago (more than %u s): its "
+                   "restart did not come, an ordinary start - the USB dialog is the camera's own", *age,
+                   DBG_RESTART_MTP_S);
+        return -1;
+    }
+    return 1;
+}
+
 static void restart_service(u32 now)
 {
     if (restart_state == 1 && (s32)(now - restart_t) >= 0) {
         restart_state = 2;
         restart_t = now;
         mark("restart request", 0);
+        restart_flag(1);
         drv_restart_request();
-        log_printf(OMK_LOG_INFO, "debug: the reboot request posted, waiting for the power-off");
+        log_printf(OMK_LOG_INFO, "debug: the reboot request posted, waiting for the power-off%s",
+                   mtp_on && cur ? "; the next start answers the USB dialog with MTP" : "");
     } else if (restart_state == 2 && now - restart_t >= RESTART_TAKEN_MS) {
         restart_state = 0;                  /* the service runs only while the camera does: no power-off came */
+        restart_flag(0);                    /* a later power-on by hand is an ordinary one */
         log_printf(OMK_LOG_WARN, "debug: the reboot request was not taken in %u ms (the camera not in the PC mode of USB?), "
                    "running on", RESTART_TAKEN_MS);
     }
@@ -763,9 +926,10 @@ static void job_run(u32 now)
     if ((kind == J_WBEGIN || kind == J_WDATA || kind == J_WCOMMIT || kind == J_WABORT || kind == J_RESTART) &&
         drv_card_busy())
         return;                             /* the camera writes a picture: as every write of core, later */
-    if (kind != J_SNAP)
+    if (kind != J_SNAP && kind != J_DSP)
         log_close();                        /* a file job may read or replace the log file: not while it is open */
     job.state = DBG_J_RUNNING;
+    session_mark();
     switch (kind) {
     case J_SNAP:
         job_snap();
@@ -795,6 +959,9 @@ static void job_run(u32 now)
     case J_RESTART:
         job_restart(now);
         break;
+    case J_DSP:
+        job_dsp();
+        break;
     default:
         job_end(DBG_E_STATE);
         break;
@@ -811,7 +978,7 @@ static void reply(drv_ptp_msg *r, u32 code, u32 n, u32 p0, u32 p1, u32 p2)
     r->p[2] = p2;
 }
 
-static int start_job(u32 kind, u32 a0, u32 a1)
+static int start_job(u32 kind, u32 a0, u32 a1, u32 a2, u32 a3)
 {
     u32 st = drv_lock();
     int ok = job.state != DBG_J_QUEUED && job.state != DBG_J_RUNNING;
@@ -820,6 +987,8 @@ static int start_job(u32 kind, u32 a0, u32 a1)
         job.kind = kind;
         job.arg[0] = a0;
         job.arg[1] = a1;
+        job.arg[2] = a2;
+        job.arg[3] = a3;
         job.result = job.bytes = job.crc = job.extra = 0;
         job.seq++;
         job.state = DBG_J_QUEUED;
@@ -849,7 +1018,8 @@ static u32 flags(void)
 {
     return (cur ? DBG_F_RING : 0) | (prev_valid ? DBG_F_PREV : 0) | (write_on ? DBG_F_WRITE : 0) |
            (card_on ? 0 : DBG_F_NO_CARD) | (ptp_on ? DBG_F_PTP : 0) | (stage && xfer ? DBG_F_BUFFERS : 0) | DBG_F_SHOOT |
-           DBG_F_INFO | (write_on ? DBG_F_RESTART : 0) | (hf_supported() ? DBG_F_HANDS_FREE : 0);
+           DBG_F_INFO | (write_on ? DBG_F_RESTART : 0) | (hf_supported() ? DBG_F_HANDS_FREE : 0) |
+           (dsp_ready() ? DBG_F_DSP : 0) | (write_on && mtp_on && cur && hf_supported() ? DBG_F_USB_MTP : 0);
 }
 
 /* GET INFO: key=value lines, plain text */
@@ -891,6 +1061,7 @@ static u32 info(void)
     at = info_num(info_str(at, "\nshoot_total="), si.total);
     at = info_num(info_str(at, "\nshoot_step="), si.state == SHOOT_RUNNING ? si.step + 1 : 0);
     at = info_num(info_str(at, "\nshoot_steps="), si.steps);
+    at = info_str(info_str(at, "\nusb_auto="), hf_usb_auto());
     return info_str(at, "\nkind=" OMK_BUILD "\n");   /* the build's kind: this service is a debug build's */
 }
 
@@ -966,6 +1137,13 @@ static void h_cmd(const drv_ptp_msg *q, drv_ptp_msg *r)
         }
         kind = J_SHOOT, need_write = 1;
         break;
+    case DBG_DSP:                           /* an engine probe changes the firmware's table: writes on, as the restart */
+        if (!dsp_ready() || (q->p[1] & 0xff) > DBG_DSP_IMAGE) {
+            reply(r, 0x201d, 0, 0, 0, 0);
+            return;
+        }
+        kind = J_DSP, need_write = 1, need_path = (q->p[1] & 0xff) == DBG_DSP_IMAGE;
+        break;
     default:                                /* camera control (0x40..0x4f) and anything else: not done */
         reply(r, 0x2005, 0, 0, 0, 0);
         return;
@@ -978,7 +1156,7 @@ static void h_cmd(const drv_ptp_msg *q, drv_ptp_msg *r)
         reply(r, 0x201d, 0, 0, 0, 0);
         return;
     }
-    if (!start_job(kind, q->p[1], q->p[2]))
+    if (!start_job(kind, q->p[1], q->p[2], q->p[3], q->p[4]))
         reply(r, 0x2019, 0, 0, 0, 0);
     else
         reply(r, 0x2001, 1, job.seq, 0, 0);
@@ -1103,6 +1281,15 @@ static void h_put(const drv_ptp_msg *q, drv_ptp_msg *r)
         reply(r, 0x2001, 0, 0, 0, 0);
         return;
     }
+    if (sub == DBG_DSP_PAR) {               /* words, up to the window's part the setter writes; empty clears them */
+        len = drv_ptp_recv_len();
+        dsp_par_len = 0;
+        if (!dsp_par || len > DSP_PAR_MAX || (len & 3) || (len && !drv_ptp_recv(dsp_par, len)))
+            return;
+        dsp_par_len = len;
+        reply(r, 0x2001, 0, 0, 0, 0);
+        return;
+    }
     if (sub != DBG_WDATA) {
         r->code = 0x2005;
         return;
@@ -1114,7 +1301,7 @@ static void h_put(const drv_ptp_msg *q, drv_ptp_msg *r)
     len = drv_ptp_recv_len();
     if (!wfp || q->p[1] != wdone || !len || len > DBG_XFER_SIZE || len > wsize - wdone || !drv_ptp_recv(xfer, len))
         return;
-    if (start_job(J_WDATA, q->p[1], len))
+    if (start_job(J_WDATA, q->p[1], len, 0, 0))
         reply(r, 0x2001, 1, job.seq, 0, 0);
 }
 
@@ -1165,6 +1352,8 @@ void dbg_setup(const char *run)
         return;
     mem_copy(run_name, run, 8);
     write_on = cfg_bool("debug", "write", 0);
+    mtp_on = cfg_bool("debug", "restart_mtp", 1);
+    session_on = cfg_bool("debug", "session_mtp", 1);
     card_on = cfg_bool("debug", "card_writes", 1);
     ring_level = parse_level(cfg_str("debug", "ring_level", "debug"), OMK_LOG_DEBUG);
     if (drv_keep_area(&area, &size) && !dring_open(&ring, area, size, run, 0,
@@ -1241,7 +1430,14 @@ static u8 *alloc_aligned(u32 size)
 void dbg_start(void)
 {
     static const char *const keys[] = {"enabled", "write", "card_writes", "ring_level", "tasks", "window_ms",
-                                       "window_every", "stuck_ms", "stuck_mem", "emu_restart"};
+                                       "window_every", "stuck_ms", "stuck_mem", "emu_restart", "mem_probe",
+                                       "mem_probe_lo", "mem_probe_hi", "mem_probe_pages", "dsp_spare", "fx_probe",
+                                       "fx_before", "fx_nodes", "fx_idle_ms", "fx_lease", "spare", "fx_raw",
+                                       "fx_swap", "fx_hold", "fx_plain", "fx_dump", "fx_lines", "fx_lens",
+                                       "fx_lens_set", "fx_trace", "restart_mtp",
+                                       "session_mtp", "fx_halo2",
+                                       "fx_halo2_sigma", "fx_halo2_gain", "fx_halo2_ring", "fx_halo2_core",
+                                       "fx_halo2_cap"};
     const char *sec, *key, *val;
     u32 i, k, n;
     int rc = -1;
@@ -1270,6 +1466,7 @@ void dbg_start(void)
     core_id = drv_task_current(0);
     stage = alloc_aligned(DBG_STAGE);
     xfer = alloc_aligned(DBG_XFER_SIZE);
+    dsp_par = alloc_aligned(DSP_PAR_MAX);   /* the DSP bench's parameters: no probe takes any without it */
     if (!cur) {
         log_printf(OMK_LOG_WARN, "debug: no RAM log on this platform");
     } else {
@@ -1333,12 +1530,16 @@ void dbg_service(u32 now)
     }
     ui_check(now);
 #ifdef OMK_EMU
-    if (emu_restart_ms && (s32)(now - emu_restart_ms) >= 0 && start_job(J_RESTART, DBG_RESTART_KEY, 0))
+    if (emu_restart_ms && (s32)(now - emu_restart_ms) >= 0 && start_job(J_RESTART, DBG_RESTART_KEY, 0, 0, 0))
         emu_restart_ms = 0;
 #endif
     if (job.state == DBG_J_QUEUED)
         job_run(now);
     restart_service(now);
+    if (session_on && hf_active() && (s32)(now - session_hf_at) >= 0) {
+        session_hf_at = now + SESSION_HF_MS;    /* a reset in the scenario: the next start answers the dialog with MTP */
+        session_mark();
+    }
     /* signed: the job just run took its time after `now` (omk_ms at its end), so wlast may be later than now - unsigned,
      * that dropped the file at once after every WBEGIN and WDATA on the camera (card155) */
     if (wfp && (s32)(now - wlast) >= WRITE_IDLE_MS && job.state != DBG_J_QUEUED) {

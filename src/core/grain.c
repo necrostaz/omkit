@@ -29,9 +29,16 @@
  * card (store GRAIN) before the driver gets it, and a run that did not end with a power-off after it was armed (the
  * allocator in mode 1: a still with grain possible) marks it "reset"; after the list, `mask`. mask_run: another number
  * starts the list again.
+ * With the look's lens and its grain program (lens.c, LENSG.DSP) the stills of the mask route take its list without the
+ * blend, and the lens's step puts the grain on the picture after the kernel (opticsdrv.c, R22): the same tile, gain and
+ * texture, weighted by the same curve (omk_gmask.h) by the Y of the picture after the kernel. Its grain is in Y alone:
+ * those stills get no colour grain (R32; a line in the log). With mask = off (the grain film's list) the stills have no
+ * lens step: the stock grain.
  * A release build has mask = film | flat | off and chroma; the test levels step and list, mask_test with its bisection
  * and chroma_test are a debug build's (BIS_ON) */
 #include "omk_core.h"
+#include "omk_gmask.h"
+#include "omk_lens.h"
 #include "omk_log.h"
 #include "omk_mod.h"
 #include "omk_isp.h"
@@ -39,8 +46,13 @@
 #include "omk_store.h"
 
 #define TILE_DIR "GRAIN"
-#define ARENA_KEEP (768u * 1024)            /* the largest free piece of the arena left after the slot: the modules that
-                                               load after the owner need room too */
+#define ARENA_KEEP (256u * 1024)            /* the largest free piece of the arena left after the slot: for the modules that
+                                               load after the owner, the owner's own blocks after this call and the blocks
+                                               made at run time. The camera: the bundled modules end with the owner
+                                               (FILMLOOK, 67 KB whole, ~20 KB of it after this call), the run's blocks
+                                               under 16 KB; with the lens the arena keeps ~430 KB after the slot. 768 KB
+                                               (up to core 1.46) was a guess of a grain probe that loaded tiles before
+                                               the modules */
 #define CHUNK 4096
 #define NAME 13                             /* 8.3 and the terminator */
 
@@ -57,8 +69,6 @@ static u8 chunk[CHUNK];
 enum { LV_OFF, LV_LIST, LV_FLAT, LV_STEP, LV_FILM, LV_CHROMA, LV_N };
 static const char *const lv_names[LV_N] = {"off", "list", "flat", "step", "film", "chroma"};
 #define MASK_KEY 2                          /* the job key of the look's stills (Natural's) */
-#define FILM_STEP 50                        /* the archive's bands: Y 0-50, 50-100, ..., their middles 25, 75, ... */
-static const u16 film_w[5] = {481, 921, 1054, 962, 573};   /* x 1023: 0.47, 0.90, 1.03, 0.94, 0.56 (52 sec. 16) */
 
 #ifdef OMK_DEBUG
 #define BIS_STORE "GRAIN"
@@ -98,6 +108,8 @@ static struct {
     u32 level_test;                         /* [grain] level_test: the strength of a preset at Off, for tests (0 - none) */
     u32 route, ch, tag, given;              /* given to the driver */
     u32 curve, seq, warned;                 /* the curve published (LV_*, 0 none) and the tone it was built on */
+    u32 lmask;                              /* the lens's grain program's curve given (GM_* + 1, 0 - none yet) */
+    u32 lchroma;                            /* 1 - told that the lens's stills get no colour grain */
     u16 w[256];
 } mk;                                       /* mk_config fills the settings before the service starts */
 
@@ -119,11 +131,13 @@ static struct {
     s32 want, loaded, failed;               /* the tile chosen, the one in the slot (-1 none), one that did not load */
     u32 level, gain, large, look;
     u32 optics;                             /* the optics layer's step wanted on stills without grain (given to the driver) */
+    u32 lens;                               /* the grain given to the lens (gain | strength << 16), 0 - none */
     u32 changed_ms, retry_ms;
     u32 entry;
     u32 unready;                            /* the slot is still marked ready with a tile no longer chosen (a fill was
                                                reading it when the choice changed): mark it at the next service */
-} gl = {0, 0, 0, -1, -1, -1, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+    u32 spare;                              /* the slot in spare memory; 2 - its region given up since: the slot moved */
+} gl = {0, 0, 0, -1, -1, -1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
 
 static u32 rd16(const u8 *p)
 {
@@ -313,11 +327,26 @@ static int grn_load(u32 k, u32 *ms)
 /* The gain the look's stills get now, and the allocator's layout: to the driver when they change */
 static void gl_publish(void)
 {
-    u32 gain = gl.want >= 0 && gl.level ? grn[gl.want].gain[gl.level] : 0;
+    u32 look = gl.want >= 0 && gl.level ? grn[gl.want].gain[gl.level] : 0;
+    /* with the lens and its grain program the grain is the engine's, after the kernel (R22): the stills of the mask route
+     * take its list without the blend, and the job keeps the gain, the tile and the chroma for the lens's step */
+    u32 lg = look && lens_grain() ? look | (u32)gl.level << 16 : 0, gain = look;
     /* the optics layer on a still without grain: the mask route's list without the blend (its step is in that list) -
      * a tile is still needed (the list's texture is built, not blended) */
-    u32 opt = !gain && gl.want >= 0 && optics_route(), large = gl.look && (gain || opt);
+    u32 opt = !gain && gl.want >= 0 && optics_route();
+    /* [debug] fx_plain: the stills of the look with no grain take the plain route with the phase `raw` - its lease is
+     * from the heap of the large layout */
+    u32 large = gl.look && (gain || opt || fxphase_plain());
 
+    if (lg != gl.lens) {
+        gl.lens = lg;
+        /* the job's route decides which grain a still gets (graindrv.c keeps it in the job's row, the lens's step
+         * reads it there): a still listed between the two calls gets one or the other */
+        drv_optics_lens_grain(lg ? look : 0, gl.level);
+        drv_grain_look_lens(lg != 0);
+        if (lg)
+            log_printf(OMK_LOG_INFO, "grain: the lens's stills get it from the engine after the kernel (gain %u)", look);
+    }
     if (gain != gl.gain) {
         gl.gain = gain;
         drv_grain_look_gain(gain);
@@ -336,6 +365,13 @@ static void gl_publish(void)
             log_printf(OMK_LOG_INFO, "grain: allocator %s (picture mode rebuilt at the next UI read)",
                        large ? "large layout (mode 1): the look's stills have grain" : "back to its own choice");
     }
+}
+
+/* lens.c: the look's lens changed - the grain goes to the engine or back to the route */
+void grain_lens_changed(void)
+{
+    if (gl.on)
+        gl_publish();
 }
 
 /* ---- The tone mask: the level, its route and curve, the bisection over power-ons ---- */
@@ -434,25 +470,10 @@ static u32 mk_route(u32 lv)
     return lv == LV_OFF ? DRV_GRAIN_GF : lv == LV_LIST ? DRV_GRAIN_LIST : DRV_GRAIN_MASK;
 }
 
-/* The weight by the picture's Y after the tone, 0..1023 */
-static void mk_curve(u32 lv, u16 *w)
+/* The curve of a level (omk_gmask.h): flat, step, film; the levels without a mask (off, list) flat, chroma film */
+static u32 mk_gm(u32 lv)
 {
-    u32 y, k, x;
-    s32 v;
-
-    for (y = 0; y < 256; y++) {
-        if (lv == LV_FLAT) {
-            v = 1023;
-        } else if (lv == LV_STEP) {
-            v = y < 128 ? 0 : 1023;
-        } else {                            /* film: constant outside the middles 25 and 225, linear between them */
-            x = y < FILM_STEP / 2 ? 0 : y > FILM_STEP / 2 + 4 * FILM_STEP ? 4 * FILM_STEP : y - FILM_STEP / 2;
-            k = x / FILM_STEP;
-            v = k < 4 ? film_w[k] + ((s32)film_w[k + 1] - (s32)film_w[k]) * (s32)(x - k * FILM_STEP) / FILM_STEP :
-                film_w[4];
-        }
-        w[y] = (u16)(v > 1023 ? 1023 : v);
-    }
+    return lv == LV_STEP ? GM_STEP : lv == LV_FILM || lv == LV_CHROMA ? GM_FILM : GM_FLAT;
 }
 
 #ifdef OMK_DEBUG
@@ -530,13 +551,26 @@ static void bis_start(u32 run)
  * (until then the grain film's list, untagged): a still never gets the look's tone as its mask */
 static void mk_publish(void)
 {
-    u32 lv = mk_level(), route = mk_route(lv), ch, tag, seq = drv_isp_tone_seq(), curve;
+    u32 lv = mk_level(), route = mk_route(lv), ch, tag, seq = drv_isp_tone_seq(), curve, k;
+    u16 nodes[GM_NODES];
     int rc;
+
+    /* the lens's grain program weighs the grain by the same curve, by the Y of the picture after the kernel: its nodes
+     * to the driver, which makes the program's table with the lens's (the level is the same all the run but for a
+     * debug build's mask test) */
+    k = mk_gm(lv) + 1;
+    if (k != mk.lmask) {
+        gm_nodes(k - 1, nodes);
+        drv_optics_lens_mask(nodes);
+        mk.lmask = k;
+        log_printf(OMK_LOG_DEBUG, "grain: the lens's grain weighs by the curve %s", k - 1 == GM_FILM ? "film" :
+                   k - 1 == GM_STEP ? "step" : "flat");
+    }
 
     curve = route == DRV_GRAIN_MASK ? (lv == LV_CHROMA ? LV_FILM : lv) : 0;
     if (curve != mk.curve || (curve && seq != mk.seq)) {
         if (curve)
-            mk_curve(curve, mk.w);
+            gm_curve(mk_gm(curve), mk.w);
         rc = drv_isp_grain_mask(MASK_KEY, curve ? mk.w : 0);
         if (!rc) {
             if (curve != mk.curve)
@@ -562,6 +596,13 @@ static void mk_publish(void)
 #endif
     }
     ch = isp_mono() ? 0 : lv == LV_CHROMA ? mk.chroma_test : mk.chroma;
+    /* the engine's grain is in Y alone (R32): the lens's stills go without the colour grain, said once */
+    if ((gl.lens && ch) != mk.lchroma) {
+        mk.lchroma = gl.lens && ch;
+        if (mk.lchroma)
+            log_printf(OMK_LOG_INFO, "grain: the lens's stills get no colour grain (chroma %u): the engine's grain is in Y "
+                       "alone", ch);
+    }
     if (!mk.given || route != mk.route || ch != mk.ch || tag != mk.tag) {
 #ifdef OMK_DEBUG
         u32 freed, live;
@@ -635,7 +676,7 @@ static void bis_service(u32 now)
 u32 grain_list(omk_mod *m, char (*files)[13], u32 max)
 {
     drv_grain_cfg c;
-    u32 i, total, used, largest;
+    u32 i, total, used, largest, after;
     int rc;
 
     if (!m)
@@ -649,9 +690,28 @@ u32 grain_list(omk_mod *m, char (*files)[13], u32 max)
             return 0;
         }
         mem_arena(&total, &used, &largest);
-        if (largest < gl.cap + ARENA_KEEP || !(gl.slot = mem_alloc(gl.cap))) {
-            log_printf(OMK_LOG_ERROR, "grain: no room for the tile slot (%u bytes; arena largest free %u, %u kept)", gl.cap,
-                       largest, ARENA_KEEP);
+        /* Spare memory first (the arena keeps its room for the lens and Bloom and Halation); read past the cache, as in
+         * the arena */
+        gl.slot = mem_alloc_for(MEM_OWNER_CORE, gl.cap, MEM_SPARE);
+        if (gl.slot && mem_spare_block(gl.slot) <= 0) {
+            mem_free(gl.slot);              /* in the arena: below, with its room kept (never touched: no cache line) */
+            gl.slot = 0;
+        }
+        gl.spare = gl.slot != 0;
+        after = largest;
+        if (!gl.slot)
+            gl.slot = largest >= gl.cap ? mem_alloc(gl.cap) : 0;
+        if (gl.slot && !gl.spare) {         /* the piece left after it, wherever first fit put it */
+            mem_arena(&total, &used, &after);
+            if (after < ARENA_KEEP) {
+                mem_free(gl.slot);          /* (never touched: no line of it in a cache) */
+                gl.slot = 0;
+            }
+        }
+        if (!gl.slot) {
+            log_printf(OMK_LOG_ERROR, "grain: no room for the tile slot (%u bytes; arena largest free %u, %u kept after "
+                       "it): no grain, Bloom and Halation or lens on the look's stills (they take the mask route, which "
+                       "needs a tile)", gl.cap, largest, ARENA_KEEP);
             ngrn = 0;
             return 0;
         }
@@ -672,8 +732,8 @@ u32 grain_list(omk_mod *m, char (*files)[13], u32 max)
         if (rc)
             log_printf(OMK_LOG_WARN, "grain: the grain item has no tiles, code %d", rc);
         gl.on = 1;
-        log_printf(OMK_LOG_INFO, "grain: the look's grain by %s: %u tiles, slot %u bytes, allocator mode %u", m->name, ngrn,
-                   gl.cap, drv_alloc_mode());
+        log_printf(OMK_LOG_INFO, "grain: the look's grain by %s: %u tiles, slot %u bytes%s (arena largest free %u after "
+                   "it), allocator mode %u", m->name, ngrn, gl.cap, gl.spare ? " in spare memory" : "", after, drv_alloc_mode());
     }
     if (!gl_owner && m->state == MOD_LOADING)
         gl_owner = m;                       /* also after an owner that failed to start: the hooks and the slot stay */
@@ -741,6 +801,28 @@ int grain_look(u32 entry, s32 tile, u32 level)
     return 0;
 }
 
+/* The spare region of the slot given up: the slot not ready from now on, a new one from the arena (the tile loaded again
+ * into it), or no grain if the arena has no room. The old block stays: whoever writes the region now may use it */
+static void slot_from_spare(void)
+{
+    u32 gen, total, used, largest;
+
+    gl.spare = 2;
+    if (gl.loaded >= 0) {
+        gl.unready = drv_grain_slot_begin(&gen) == -1;
+        gl.loaded = -1;
+    }
+    gl.failed = -1;
+    mem_arena(&total, &used, &largest);
+    gl.slot = largest >= gl.cap ? mem_alloc(gl.cap) : 0;
+    if (gl.slot)
+        log_printf(OMK_LOG_ERROR, "grain: spare memory given up: the tile slot moved to the arena, the tile is loaded "
+                   "again");
+    else
+        log_printf(OMK_LOG_ERROR, "grain: spare memory given up and no room for the tile slot in the arena (%u bytes, largest "
+                   "free %u): no grain until a restart", gl.cap, largest);
+}
+
 static void gl_service(u32 now)
 {
     u32 gen, ms;
@@ -749,6 +831,8 @@ static void gl_service(u32 now)
 
     if (!gl.on)
         return;
+    if (gl.spare == 1 && mem_spare_block(gl.slot) < 0)
+        slot_from_spare();
     gl.look = drv_look_active() != 0;
     gl_publish();
     if (gl.unready) {
@@ -758,7 +842,7 @@ static void gl_service(u32 now)
         gl.unready = 0;
     }
     k = gl.want;
-    if (k < 0 || k == gl.loaded || k == gl.failed || now - gl.changed_ms < LOAD_DELAY_MS ||
+    if (!gl.slot || k < 0 || k == gl.loaded || k == gl.failed || now - gl.changed_ms < LOAD_DELAY_MS ||
         (gl.retry_ms && now - gl.retry_ms < LOAD_RETRY_MS))
         return;
     if (drv_card_busy()) {                  /* a picture is being written: the card after it */

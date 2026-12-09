@@ -13,6 +13,9 @@
 #include "omk_debug.h"
 #include "omk_shoot.h"
 #include "omk_handsfree.h"
+#include "omk_dsp.h"
+#include "omk_lens.h"
+#include "omk_memprobe.h"
 
 #define SERVICE_MS 250
 #define CORE_STORE_SIZE 256
@@ -75,7 +78,7 @@ static const char *const level_names[] = {"off", "error", "warn", "info", "debug
 /* run_logs: a log file per power-on, dropped (a file made at every start); still known, so that an old
  * OMKIT.INI gets no warning, and ignored. The keys of the second list are a debug build's: a release build does not
  * know them ("[core] KEY unknown") and reads none */
-static const char *const core_keys[] = {"log", "log_level", "run_logs", "fw_heap", "fw_heap_limit",
+static const char *const core_keys[] = {"log", "log_level", "run_logs", "fw_heap", "fw_heap_limit", "dsp_service",
 #ifdef OMK_DEBUG
                                          "core_events", "fw_cache_inv", "taskdump", "taskdump_every", "taskdump_base",
                                          "taskdump_stuck", "power_rescue",
@@ -196,6 +199,17 @@ static void setup_memory(void)
     mem_setup(on, limit);
     if (on)
         log_printf(OMK_LOG_INFO, "memory: firmware heap allowed, limit %u", limit);
+#ifdef OMK_DEBUG
+    mem_probe_setup();                      /* [debug] mem_probe: its range is kept out of the spare memory */
+    if (!cfg_bool("debug", "spare", 1)) {   /* a probe of something else on the camera without spare memory's unknowns */
+        mem_keep_out(0, 0xffffffffu);
+        log_printf(OMK_LOG_WARN, "memory: spare memory left alone for this run ([debug] spare = off)");
+    }
+#endif
+    /* Spare memory (omk_drv.h DRV_MEM_SPARE), if the platform lends any: the lens's containers and tables and the grain's
+     * tile there for good, so that the general regions keep room for Bloom and Halation's buffer next to the lens */
+    if (!mem_spare_add())
+        log_printf(OMK_LOG_INFO, "memory: no spare memory: the general regions alone");
 }
 
 #ifdef OMK_DEBUG
@@ -342,6 +356,13 @@ void core_main(void)
     taskdump_setup(omk_ms());               /* before the modules: its buffer is taken from the arena first */
     optics_setup();                         /* [optics] probe: the step's block from the arena, before the modules too */
     dbg_start();                            /* its buffers too; the run before; the USB operations */
+#ifdef OMK_DEBUG
+    dsp_start();                            /* the DSP service's mailbox, event and safe program (a release build: when the
+                                               lens needs it, lens_setup) */
+#endif
+    optics_dsp_setup();                     /* debug build: [optics] dsp_probe - its image and blocks, after the service */
+    fxphase_setup();                        /* debug build: [debug] fx_raw - the copy's program and the driver, after it */
+    lens_setup();                           /* [optics] lens: the lens tables and programs, the DSP service with them */
 #ifdef OMK_EMU
     {
         /* OMK_EMU: a build for running core in an emulator, never for a camera - a check of the thunks to the
@@ -410,6 +431,10 @@ void core_main(void)
             store_service(now);
         dbg_where(DBG_W_MEM);
         mem_service(now);
+#ifdef OMK_DEBUG
+        mem_probe_service(now);
+        fxphase_service(now, busy);
+#endif
         dbg_where(DBG_W_STACK);
         stack_service(now);
         dbg_where(DBG_W_EV);

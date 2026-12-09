@@ -35,6 +35,8 @@ enabled = on
 | `window_every` | number, ms | `50` | 10..1000: ... this often (only changes are kept) |
 | `stuck_ms` | number, ms | `1000` | the camera's application in a state that normally lasts a moment (half-press, a transition) for longer than this: snapshots every 500 ms, at most 20 |
 | `stuck_mem` | text | empty | `ADDR:LEN, ...`: up to 10 ranges of RAM (4-aligned, at most 256 bytes each, as `mem` may read them) whose words go into the log once when the application gets stuck as above - the firmware's state at that moment, kept on the card even if the RAM is lost afterwards (the battery taken out) |
+| `restart_mtp` | switch | `on` | with `write = on`: after a restart over USB the next start answers the camera's USB dialog with MTP by itself (section 6, "The USB mode after the restart"); `off` - the dialog waits for a hand, as without OMKit |
+| `session_mtp` | switch | `on` | with `write = on`: after a reset in the middle of a session over USB (the run did not end with a power-off, its last job of the computer at most 120 s before) the next start answers the USB dialog with MTP as after a restart (section 6); `off` - the dialog waits for a hand |
 
 The first lines of `CORE.LOG` (or of the RAM log) say what the service found:
 
@@ -43,6 +45,7 @@ The first lines of `CORE.LOG` (or of the RAM log) say what the service found:
 | `debug: on, RAM log bank B (power-on N) of 65536 bytes, level L` | the ring is ready |
 | `debug: the run before (RUN, power-on N) did NOT end with a power-off; heartbeat ... ms, ...` | the RAM still holds the run that went down; its last log line follows |
 | `debug: no RAM log of a run before` | the last run ended with a power-off or the battery was out: RAM was cleared |
+| `dsp: the run before: step S (request or change N, ...) ...` | the DSP service's trail of the run before, kept in its mailbox outside the arena when the RAM outlived a reset: its last step (1 - the table word's change asked on CPU 1, 2 - the change seen, 3 - a request about to be posted, 4 - posted, 5 - answered), the last change of the table word and the last request with their times; two lines, before the service clears the mailbox |
 | `debug: USB operations 9e00..9e02 ready (MTP mode)` | the computer can connect |
 
 ## 2. Security
@@ -84,6 +87,15 @@ python tools/omkdebug.py info                  the build that runs (branch@commi
 python tools/omkdebug.py restart               the camera restarts (write = on) and the tool waits for its new run
 python tools/omkdebug.py shoot start "look:1, stock"   the test scenario: it waits until the cable is out
 python tools/omkdebug.py shoot status
+python tools/omkdebug.py dsp safe              the image engine: one request with the safe program (write = on)
+python tools/omkdebug.py dsp image HALT.DSP    ... with a program image of this computer (put to OMKIT\DSP first)
+python tools/omkdebug.py dsp image LOAD.DSP --par 0,0x800 --reloc 3 --buf 4096 --seed 41 --expect-pattern
+                                               ... with parameters, a data buffer of 4 KB filled with the pattern
+                                               (both parameter words get its address added) and the buffer read back
+python tools/omkdebug.py dsp image K6.DSP ... --reset
+                                               ... the engine's slot reset first, as the firmware recovers a slot after
+                                               a job's deadline (with a bound on its wait); the answer says whether the
+                                               reset ended, after how many status reads and in how many us
 python tools/omkdebug.py session --help        a whole test session (section 6)
 ```
 
@@ -106,14 +118,27 @@ for its state (`STATUS`) and then for its result.
 
 | Operation | Sub-commands (`p1`) |
 |---|---|
-| `0x9E00` (no data) | 1 `HELLO` (p1 `OMKD`, p2 protocol 1, p3 core version, p4 flags: 64 `RESTART` works, 128 `SHOOT`, 256 `INFO`; p5 power-on), 2 `STATUS` (p1 job, state, number; p2 result; p3 bytes; p4 CRC-32; p5 extra), 3 `LEVEL`, 4 `MARK`, 5 `SNAP`, 0x10 `READ` (offset, length), 0x11 `LIST` (from), 0x20 `WBEGIN` (size, CRC-32), 0x22 `WCOMMIT`, 0x23 `WABORT`, 0x30 `RESTART` (p2 `RBT!`; the job ends, the request follows 500 ms later: p5 of `STATUS`), 0x31 `SHOOT` (p2 0 state - at once: p1 state and waiting << 8, p2 pictures planned, p3 made, p4 not seen made, p5 step and steps << 16; 1 start, 2 stop - jobs); 0x40-0x4F kept free for camera control |
-| `0x9E01` (to the computer) | 1 `BANKS` (both RAM bank headers), 2 `BANK` (bank, position, length: raw records), 3 `MEM` (address, length up to 16 KB), 4 `HIST`, 5 `XFER` (offset, length: a job's result), 6 `INFO` (text, `key=value` lines: `core`, `build`, `run`, `power-on`, `restart`, `shoot`...) |
-| `0x9E02` (from the computer) | 1 `PATH` (the card path of the next job), 2 `TEXT` (the steps of the next `SHOOT` start, up to 255 printable characters), 0x21 `WDATA` (offset: a piece of the file being written) |
+| `0x9E00` (no data) | 1 `HELLO` (p1 `OMKD`, p2 protocol 1, p3 core version, p4 flags: 64 `RESTART` works, 128 `SHOOT`, 256 `INFO`, 2048 `usb-mtp` - the start after `RESTART` answers the USB dialog with MTP; p5 power-on), 2 `STATUS` (p1 job, state, number; p2 result; p3 bytes; p4 CRC-32; p5 extra), 3 `LEVEL`, 4 `MARK`, 5 `SNAP`, 0x10 `READ` (offset, length), 0x11 `LIST` (from), 0x20 `WBEGIN` (size, CRC-32), 0x22 `WCOMMIT`, 0x23 `WABORT`, 0x30 `RESTART` (p2 `RBT!`; the job ends, the request follows 500 ms later: p5 of `STATUS`), 0x31 `SHOOT` (p2 0 state - at once: p1 state and waiting << 8, p2 pictures planned, p3 made, p4 not seen made, p5 step and steps << 16; 1 start, 2 stop - jobs), 0x32 `DSP` (a debug build with the image engine service, `hello` flag 1024 `dsp`; writes on: p1 mode - 0 our setter of the engine's job put in place and taken back, 1 the safe program, 2 the image at `PATH` - and the probe's number << 8, p2 slot and our wait in ms << 16, p3 the data buffer - its bytes (0 none, else a multiple of 64 up to 256 KB), its fill << 20 (0 a byte, 1 the pattern), the byte or the pattern's seed << 24 - and p4 the parameter words (bit i - word i) the buffer's address is added to; a job, its data by `XFER`: the service's code, the outcome, the firmware's result, the setter's verdict, the request's number, us to the setter, to the callback and to the wait's end, the number of result words, the buffer's address and bytes, the parameters' bytes, then the result words - see "The DSP bench" below); 0x40-0x4F kept free for camera control |
+| `0x9E01` (to the computer) | 1 `BANKS` (both RAM bank headers), 2 `BANK` (bank, position, length: raw records), 3 `MEM` (address, length up to 16 KB), 4 `HIST`, 5 `XFER` (offset, length: a job's result), 6 `INFO` (text, `key=value` lines: `core`, `build`, `run`, `power-on`, `restart`, `shoot`..., `usb_auto` - how this start's USB came up after a restart over USB: `none`, `waiting`, `mtp-by-core`, `camera-own`, `timeout`, `scenario`, `too-old`, `no-hook`) |
+| `0x9E02` (from the computer) | 1 `PATH` (the card path of the next job), 2 `TEXT` (the steps of the next `SHOOT` start, up to 255 printable characters), 3 `DSP_PAR` (the next `DSP` probe's parameters: whole words, up to 0x1700 bytes; empty clears them), 0x21 `WDATA` (offset: a piece of the file being written) |
 
 Responses: `0x2001` OK, `0x2002` failed, `0x2005` no such sub-command, `0x200F` the write key is off, `0x2019` a job is
 running, `0x201D` a parameter out of range. Job results (`STATUS` p2): 0 ok, 1 bad path, 2 cannot open, 3 card i/o, 4 size
 differs, 5 CRC differs, 6 rename failed, 7 wrong state (a file open, a power-off or a restart under way), 8 timeout, 9
 card, 10 restart not available (core 1.40-1.42), 11 a step not understood, 12 busy (a scenario runs or shoots).
+
+**The DSP bench** (a debug build). A `DSP` probe of an image takes the parameters of the last `DSP_PAR`, which must
+be exactly the image's parameter bytes; every `DSP` probe uses them up. With `p3` it also gets a data buffer in the
+arena, 64-byte aligned at both ends and uncached, filled before the post with a byte or with the pattern, byte i =
+`(i & 0xff) ^ ((i >> 8) * 0x9d & 0xff) ^ (seed * 0x5b & 0xff)`. The buffer's address is added to the parameter words
+`p4` names, so the computer gives offsets in the buffer (a relocation), and the program finds it wherever the arena put
+it. After the answer, the `XFER` record gives the buffer's address and size; `GET MEM` reads it (16 KB at a time) until
+the next probe, which frees the image, the parameters and the buffer. While a request has no answer (a probe given up
+by our wait) they all stay, and every new probe is refused with -7: the engine may still read or write them. Codes of a
+refused probe: -8 the parameters (not the image's size, or a relocated word past them), -9 the buffer (its size, fill
+or seed; a relocation without a buffer; parameters or a buffer for the safe program), -10 no memory. With
+`[debug] dsp_spare = on` the image, the parameters and the buffer are made in the platform's spare memory alone (the
+engine's first programs and data there); no room there - -10.
 
 The formats of the RAM banks, records and snapshots are described in `src/core/include/omk_dring.h` and `omk_debug.h`;
 `tools/omkdebug.py` reads them all. Since ring version 2 every record carries a CRC-32: a reader skips a damaged place
@@ -153,10 +178,46 @@ firmware's own request without `core`. Switching the camera off with its lever w
 it: with a charging source the camera only stops and charges, and the lever brings it back without a new start; take the
 battery out for a cold start.
 
-**The USB mode after the restart.** The camera comes back with the cable in, so it shows its USB dialog again: choose
-MTP (the tool waits and reminds you). With the camera's USB mode set to MTP rather than to asking, it should connect
-without the dialog (not tried yet). It does not take pictures in the MTP mode, which is why the cable has to go out for
-the scenario - or the session goes without hands.
+**The USB mode after the restart.** The camera comes back with the cable in, so with its USB mode set to asking it
+shows its USB dialog again. A debug build answers it by itself (`hello` lists the flag `usb-mtp`; `[debug] restart_mtp
+= off` turns it off): when `core` posts the restart request it sets a one-shot flag, with the time of the request, in
+the header of this power-on's RAM log bank - memory that outlives the restart; nothing goes to the card or to the
+camera's settings. The next start takes the flag (and clears it), holds the USB choice at MTP the way a scenario
+without hands holds it at charge only, and presses OK in the dialog, up to five times, 3 s apart; whichever item is
+under the cursor becomes MTP. The hold is let go at the first choice, when the camera chose its mode itself (its USB
+mode set to MTP or Storage: no dialog) or after 60 s. The log says which:
+
+| Log line | Meaning |
+|---|---|
+| `debug: the start after a restart over USB N s ago: MTP held for the USB dialog, at most 60 s` | the flag was found |
+| `debug: the USB dialog: OK pressed (1 of 5), the hook makes it MTP` | `core` answered the dialog |
+| `debug: the USB dialog: MTP chosen after the debug restart (OK pressed 1 of 5, hook 1 times, ...)` | the camera is in MTP; the hold let go |
+| `debug: after the debug restart MTP came without core's OK (the camera's USB mode, or a hand; ...)` | no dialog to answer |
+| `debug: after the debug restart no USB choice in 60 s (...)` | the dialog was not answered: choose by hand |
+| `debug: the run before asked for a restart over USB N s ago (more than 300 s): ...` | the request is older than 5 minutes - its restart did not come and the camera was switched on by hand: an ordinary start |
+| `debug: the start after a restart over USB runs a scenario without hands: ...` | `SHOOT.RUN` with `hands_free = on` comes first: charge only |
+
+An ordinary power-on finds no flag and shows the dialog as without OMKit; so does the start after a request the firmware
+did not take (the flag is withdrawn with the warning `the reboot request was not taken`) and the start after
+`restart --ptp`, which does not go through `core`. The camera does not take pictures in the MTP mode, which is why the
+cable has to go out for the scenario - or the session goes without hands.
+
+**After a crash in a session.** A reset the session did not ask for (a crash it hunts) restarts the camera with the
+cable in as well. With `[debug] session_mtp = on` (the default) every job of the computer marks this power-on's bank,
+with the second of the job; a start after a run that did not reach the end of a power-off takes the mark once and, if
+the job was at most 120 s before by the subprocessor's clock, answers the dialog with MTP the same way:
+`debug: the start after a reset in a session over USB, its last job N s ago: MTP held for the USB dialog, at most 60 s`.
+A power-off, a later start (`... N s after its last job over USB (more than 120 s): an ordinary start`) or a clock
+without a second gives an ordinary start. A scenario without hands counts as a session too: while it holds USB the mark
+is renewed every 10 s, so a reset in the middle of the scenario brings the camera back on MTP without a hand, and the
+computer finds the run with the reset as the run before (`postmortem`).
+
+**Waiting for the camera.** After the restart the tool reads Windows' device list anew at every attempt (every 2 s): a
+list kept from the program's start does not show a camera that came back. A camera that stays in the list but does not
+open for 20 s, or no camera in the list for 40 s, gets one rescan of the devices per wait (`--rescan CMD`, by default
+`pnputil /scan-devices`, which needs an administrator's console; `--rescan ""` for none). A request the firmware did not
+take is sent once more. When the camera does not come back, the failure says what the tool saw: no camera in the list
+at all, one in the list that did not open, one whose `core` did not answer, or one still in the run before.
 
 **Without hands.** `--hands-free` needs `--scenario` and a `core` that has it (`hello` lists the flag `hands-free`, or
 put such a `CORE.BIN` in the same session):
@@ -178,7 +239,7 @@ scenario ends at once (the tool says so). The tool's verdicts:
 |---|---|
 | `scenario: done: N of N pictures made` | all well; exit status 0 |
 | `scenario: failed: ... (why)` | the scenario ended badly (`why` from the camera); the logs are pulled all the same |
-| `the camera stayed on USB - the restart request was not taken` | the first restart did not happen |
+| `the camera stayed on USB - the restart request was not taken` | the first restart did not happen (`--restart`: not even at the second request) |
 | `the camera did not restart at the end` | `core` kept the camera on: it was connected to the computer before USB could be held |
 | `the camera came up connected to the computer with the scenario waiting` | a `core` that did not hold USB; the scenario is stopped |
 | `the camera is on USB but OMKit does not answer` | `core` does not run: the camera came on from charging by the cable without a full start (any step of any session says this after 15 s); switch it off with the lever and on again |

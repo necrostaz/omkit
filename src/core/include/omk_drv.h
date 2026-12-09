@@ -3,6 +3,9 @@
 #define OMK_DRV_H
 
 #include "omk_types.h"
+#include "omk_lensc.h"
+#include "omk_fxbh.h"
+#include "omk_fxh2.h"
 
 /* OMK_EMU - the probes for runs in an emulator - is an option of a debug build: a release image is tested as it is */
 #if defined(OMK_EMU) && !defined(OMK_DEBUG)
@@ -78,8 +81,32 @@ u32 drv_cpu(void);
 u32 drv_lock(void);
 void drv_unlock(u32 state);
 
-/* Memory regions for core and modules: uncached addresses, visible to all CPUs, owned by nobody. 0 - no more regions */
-int drv_mem_region(u32 i, void **base, u32 *size);
+/* The memory core hands out (core/mem.c): regions at uncached addresses, visible to all CPUs, owned by nobody. The map of
+ * memory is the platform's and the firmware's alone - another firmware has its own - so core and the modules never name
+ * a region or an address: they ask for memory by what it is for (omk_mem.h's MEM_*), and the region's attributes here
+ * tell where that may be.
+ * DRV_MEM_ANY - anything: code (written here, run at drv_exec_addr), core's and the modules' data;
+ * DRV_MEM_ENGINE - the image engine may read and write it (the DSP service's setter takes a request's blocks there);
+ * DRV_MEM_SPARE - lent, not given: memory the firmware's code does not name, for large data blocks whose owner can do
+ *   without them (MEM_SPARE). Core marks both its ends and checks the marks and its own block headers now and then; at
+ *   the first sign of another user it gives the region up for the run (drv_mem_use(i, 0)).
+ * drv_mem_region: region i (0, 1, ...), name for the log (a few letters); 0 - no more regions.
+ * drv_mem_use: core uses region i from now on (on 1), or gave it up (on 0) - for the driver's own users of the memory (the
+ * DSP setter's areas). Core task, also before drv_dsp_init */
+#define DRV_MEM_ANY 1
+#define DRV_MEM_ENGINE 2
+#define DRV_MEM_SPARE 4
+typedef struct {
+    void *base;
+    u32 size, attr;                         /* attr: DRV_MEM_* */
+    const char *name;
+} drv_mem_area;
+int drv_mem_region(u32 i, drv_mem_area *a);
+void drv_mem_use(u32 i, int on);
+/* A debug build's memory probe: the windows it may read and write ([lo, hi), uncached; 0 - no more), and its 4 crumb
+ * words (outlive a reset, uncached). A probe's range is kept out of core's regions for the run (mem_keep_out) */
+int drv_probe_window(u32 i, u8 **lo, u8 **hi);
+volatile u32 *drv_probe_crumb(void);
 /* Firmware heap, classes in ascending block size: block size, block count, currently free. 0 - no more classes.
  * Allocation and release only from CPU 0; the memory is visible to all CPUs. core keeps the reserve for the firmware */
 int drv_fwheap_class(u32 i, u32 *block, u32 *total, u32 *free);
@@ -171,6 +198,14 @@ u32 drv_look_edit_take(u32 *ev, u32 max, u32 *lost);
  * 0, -1 bad, -2 not available */
 int drv_look_grain_tiles(const char *const *names, u32 count);
 int drv_look_grain(u32 entry, s32 tile, u32 level);
+/* The look's lens item (API 21, platform pictprof.c): drv_look_lens_types - the lens types' names (copied), how many
+ * (0..OMK_LENS_TYPES); with any the item is installed in the column (0; -1 bad or no look; -2 memory; -3 the item not
+ * installed: the column has none). drv_look_lens - entry's type (an index of the types) and variant 0..OMK_LENS_VARIANTS
+ * to show; another entry than the UI shows: dropped (0); -1 bad, -2 not available. drv_look_lens_labels: 1 - the lens
+ * item's dial label pictures are in place. Core task */
+int drv_look_lens_types(const char *const *names, u32 count);
+int drv_look_lens(u32 entry, u32 type, u32 variant);
+int drv_look_lens_labels(void);
 /* The look's optics rows (API 20, platform pictprof.c): drv_look_optics - entry's strengths (OMK_OPTICS_ROWS of
  * 0..OMK_OPTICS_MAX) to show; another entry than the UI shows: dropped (0). 0, -1 bad, -2 the rows are not available
  * (not installed on this firmware). Core task */
@@ -233,6 +268,10 @@ void drv_grain_look_gain(u32 gain);
 /* The optics layer without grain (core task): with gain 0 and on 1 the look's stills still go the mask route's work list,
  * as DRV_GRAIN_LIST (no grain blended), so that the layer's step is in it */
 void drv_grain_look_optics(u32 on);
+/* The lens's grain (core task): with on 1 the look's stills of the mask route that have a gain take its list without the
+ * blend (as DRV_GRAIN_LIST) and keep the gain, the chroma and the texture for the lens's step, which puts the grain on
+ * the picture after the lens's kernel (the image engine's program LENSG) */
+void drv_grain_look_lens(u32 on);
 /* The route of the next stills (core 1.21): DRV_GRAIN_GF - the grain film's work list (texture blend on the development,
  * stage 0x100); DRV_GRAIN_LIST - the monochrome profile's list (key 12: mask development 0x900, development 0x901) with the
  * texture built but no blend; DRV_GRAIN_MASK - that list, the texture blended on 0x901 with the mask as its weight. chroma:
@@ -338,6 +377,9 @@ typedef struct {
     u32 hcode;                              /* the halation's code from which it has the strong colour (0 - one colour) */
     u32 hcore;                              /* 1 - its colour weighted by darkness once more (a white core) */
     u32 bcol;                               /* Bloom's colour: the share of its sources' chromaticity, Q8 (0 - neutral) */
+    u32 pool;                               /* the first set's alone: the bytes of the lens's containers (lens_pool_bytes),
+                                               0 - none: the worker's buffer is made that large at least and becomes the
+                                               optics pool (drv_optics_pool) */
 } drv_optics_layer_cfg;
 #define DRV_OPTICS_WHITE_OFF 0
 #define DRV_OPTICS_WHITE_AUTO 1
@@ -360,6 +402,80 @@ void drv_optics_set(u32 k);                 /* 0 - the first set ([optics]), 1..
  * and-white film; its light kept), white - the tables' white (isp_white: a code of Y, 0 - not known). A job takes those in
  * force when it is listed (with its set, as drv_optics_set); mono and white hold for a test's strengths too */
 void drv_optics_strength(u32 bloom, u32 halation, u32 mono, u32 white);
+/* The lens of the layer (core/lens.c; opticsdrv.c, lensjob.h, lenstab.h): the image engine's programs instead of the
+ * CPU's work. A job listed with a lens asks the reduction for the lens's layer (its width, the height by the picture's
+ * aspect), then its worker posts the jobs of the lens's containers (omk_lensc.h) one request at a time on slot 0: the
+ * cells (LENSC), the kernel band by band (LENSK), the grain (LENSG, when the lens has the look's grain: the route then
+ * blends none), the layer (LENSL). Bloom and Halation of that job are not made - the layer is the lens's. Every check
+ * comes before the first job (the planes against the containers' geometry, the tables made for the job's set): a
+ * refusal there, or of the cells - the chain left out, the picture as without the layer. After the kernel's first job
+ * the kernel goes on to its end (a job given up is waited for while the step waits); a failure then - the picture as
+ * it is, the layer left out, a warning. Core task, before any job is listed: drv_optics_lens_progs - the containers by
+ * kind (DRV_LENS_CELLS ..; cont 0 - none: without the cells or the layer no job gets the lens, without the kernel or the
+ * grain those steps are left out), checked and kept for good with the blocks the worker writes (the jobs' parameters,
+ * the tables, the preset words: a request given up may still read them), and the layer's width; drv_optics_lens_set -
+ * set k (1..DRV_LENS_SETS) once: the variant's record (the arena, kept for good, checked against the containers) and
+ * its name for the log; drv_optics_lens: the set of the jobs listed from now on (0 - none); drv_optics_lens_grain: the
+ * look's grain for those jobs (gain 0 - none; which still gets it from the engine: its route's, drv_grain_look_lens) */
+#define DRV_LENS_SETS 24
+#define DRV_LENS_NAME 20
+enum { DRV_LENS_CELLS, DRV_LENS_KERNEL, DRV_LENS_GRAIN, DRV_LENS_LAYER, DRV_LENS_PROGS };   /* lensjob.h's LJ_* */
+typedef struct {
+    u32 cont, cont_bytes;                   /* the group's container in the arena (64-aligned), checked; 0 - none */
+    lc_info info;                           /* its check's numbers: the geometry, the jobs, the preset words */
+    u32 preset_at;                          /* its first preset word in the block of the preset words */
+    u32 recipe;                             /* 1 - its tables' recipe is made; 0 - the same as an earlier group's */
+} drv_lens_prog;
+typedef struct {
+    drv_lens_prog g[DRV_LENS_PROGS];        /* by kind */
+    u32 par, par_bytes;                     /* the jobs' block (one request at a time), its bytes: the largest job's */
+    u32 tables, tables_vectors;             /* the tables' block (64 bytes a vector), made for a set by the worker */
+    u32 preset, presets;                    /* the preset words' block (u32), all the groups' */
+    u32 width;                              /* the lens's layer width */
+    u32 y_flat;                             /* 1 - the layer's Y blended as it is, without the offset -128 (a debug
+                                               build's [optics] lens_y_signed = off, for an L2 that writes Y without its
+                                               offset); a release build gives 0: the offset always */
+    u32 stop;                               /* a debug build's [optics] lens_jobs: the jobs of a still posted at most, in
+                                               the groups' order (0 - all); a release build gives 0 and never reads it */
+} drv_lens_progs;
+typedef struct {
+    u32 rec, rec_bytes;                     /* the variant's record of the lens table (arena) */
+    char name[DRV_LENS_NAME];               /* for the job's line: "monocle f/7" */
+} drv_lens_set;
+int drv_optics_lens_progs(const drv_lens_progs *p);
+/* The optics pool (opticsdrv.c, optpool.h): with the lens the worker's buffer of the CPU layer is one block for both
+ * users - the layer's planes (Bloom, Halation) and the lens's containers - and holds one of them at a time: a still with
+ * a lens gets no Bloom and Halation, one without gets no engine work, and the arena has no room for both next to the
+ * grain's tile slot. A job is listed with the lens only while the pool holds the containers, with Bloom and Halation
+ * only while it holds the layer's buffer; the worker takes it for a job's work and checks it again. Core task:
+ * drv_optics_pool - the block (uncached) and its bytes, 0 - no pool; drv_optics_pool_release - what it holds given up
+ * (no job gets it from then on): FREE - nobody uses it (the core task may write it), BUSY - jobs listed with it not
+ * ended (rows 1) or the worker on it, ENGINE - a request of the engine pending (the lens's programs may still be read):
+ * asked again later; drv_optics_pool_give - after FREE: what it holds from then on (LENS: the containers written in
+ * again at their places of drv_optics_lens_progs) */
+enum { DRV_POOL_NONE, DRV_POOL_LAYER, DRV_POOL_LENS };
+enum { DRV_POOL_FREE, DRV_POOL_BUSY, DRV_POOL_ENGINE };
+u8 *drv_optics_pool(u32 *bytes);
+u32 drv_optics_pool_release(u32 rows, u32 *was);
+void drv_optics_pool_give(u32 what);
+int drv_optics_lens_set(u32 k, const drv_lens_set *s);
+void drv_optics_lens(u32 k);
+void drv_optics_lens_grain(u32 gain, u32 level);
+/* Core task: the lens's grain weight by the picture's Y (omk_gmask.h's GM_NODES nodes, 0..1023, of core's mask curve) for
+ * the grain program's table (the tables' section LC_TAB_GMASK); the worker makes the tables' block anew for its next job.
+ * Until it is given: 1023 everywhere */
+void drv_optics_lens_mask(const u16 *nodes);
+/* Core task, at every change of the colour tables in force (isp_override; 0 - the camera's own again): the lens's tone
+ * from them, the code -> linear light curve of its tables' block (the look's gamma and tone, lenstab.h's lt_look). The
+ * worker makes the block anew for its next job. DRV_LENS_TONE_LOOK - the look's curve; else the sRGB curve: _NONE - the
+ * tables set not both the gamma and the tone, _DIP - the curve falls too far below what it reached, _WHITE - its white
+ * below 160 or its black not below half the white. *t: the white (the curve at full light), the black and the deepest
+ * fall, codes x 16 */
+enum { DRV_LENS_TONE_LOOK, DRV_LENS_TONE_NONE = 7, DRV_LENS_TONE_DIP, DRV_LENS_TONE_WHITE };   /* lenstab.h's LT_* */
+typedef struct {
+    u32 white, black, dip;
+} drv_lens_tone;
+int drv_optics_lens_tone(const void *block, drv_lens_tone *t);
 /* The layer's state for the log: the smallest sigma (pixels) the transport gives a picture W wide, 0 - no layer; *wsize
  * the worker's buffer, *wbuf its address (the cached one) */
 u32 drv_optics_layer_floor(u32 W, u32 *wsize, u32 *wbuf);
@@ -384,6 +500,97 @@ int drv_optics_worker(u32 *tid);
 int drv_optics_worker_test(u32 *us, u32 *work, u32 *state);
 const char *drv_optics_sub_name(u32 sub);
 const char *drv_optics_phase(u32 phase);
+#ifdef OMK_DEBUG
+/* The step's probe of the image engine on the still's picture (a debug build's; opticsdrv.c, dspprobe.h): in every job
+ * of ours the step hands a band of rows of the picture 0x1000 to the worker task before the layer; the worker adds the
+ * band's bytes up on the CPU, posts the program (the DSP service, drv_dsp_run) - which reads a copy of the band in the
+ * arena (COPY) or the picture by its bus address (FRAME) - and the job's record in the ring gets both sums and the
+ * verdict. drv_optics_dsp - core task, after drv_optics_install, before the jobs get it: the settings and the blocks
+ * (the arena's, uncached, kept for good: a request given up may still read them). 0, or -1 no step installed, -2 a bad
+ * setting */
+#define DRV_OPTICS_DSP_COPY 1
+#define DRV_OPTICS_DSP_FRAME 2
+#define DRV_OPTICS_DSP_RAW 3                /* the job's RAW by the developments' input (h+36), not the picture */
+#define DRV_OPTICS_DSP_MIDDLE 0xffffffffu  /* y: the picture's middle */
+typedef struct {
+    u32 mode;                               /* DRV_OPTICS_DSP_* */
+    u32 rows, y;                            /* the band: 1..256 rows (COPY: 1..64) from row y */
+    u32 prog, cst, cst_bytes, cst_local;    /* the program's rows and constants (the image's, dsp_image) */
+    u32 par, par_local;                     /* the parameters' block (12 bytes, 64-aligned) and their place in the window */
+    u32 res_local;                          /* the result's place in the window (4 words) */
+    u32 copy, copy_bytes;                   /* COPY: the block the band is copied into, rows x 10368 bytes */
+    u32 wait_ms;                            /* the wait for the engine's answer */
+} drv_optics_dsp_cfg;
+int drv_optics_dsp(const drv_optics_dsp_cfg *c);
+/* A debug build's read-only probes for the effects' pipeline ([debug] fx_probe; fxprobe.c): the still job's image work
+ * heap and RAW descriptor at W, at a step of its own before the mask's development (before: 1) and after the
+ * development (the optics step), and the heap in the core loop every idle_ms (0 - never); the walk of the heap's nodes
+ * reads at most max (1..16) of them. drv_fx_setup - core task at start, mem an arena block of drv_fx_size() bytes:
+ * 0, or -2 a bad setting; drv_fx_service - core loop: the records to the log */
+u32 drv_fx_size(void);
+int drv_fx_setup(u32 before, u32 max, u32 idle_ms, void *mem, u32 bytes);
+/* The lease probe B1 (after drv_fx_setup with before on): at the step before the mask's development the JPEG's job of a
+ * plain still takes a block of `bytes` of the image work heap without a wait and gives it back there. 0, or -2 */
+int drv_fx_lease(u32 bytes);
+void drv_fx_service(u32 now);
+/* The phase `raw` of the effects' pipeline (fxraw.c; core/fxphase.c, [debug] fx_raw): the executor of omk_fx.h in the
+ * JPEG's job of a plain still of the look - a step before the first development leases a block of the image work heap,
+ * runs the stages into a copy of the RAW there and gives the developments the copy for their input; a step after the
+ * last development (or the job's cleanup gate) gives the input and the lease back. stages: FX_BIT of the stages asked
+ * for, ready: of those the phase can run (FX_MIX_STAGE - the copy's program below, FX_MARK); swap 0 - the copy is made
+ * but the development keeps the RAW; hold - bytes of a lease alone held through the developments, no stage (0 - the
+ * stages); plain - the stills of the look with no grain and no optics layer take the stock plain route with the phase;
+ * dump - stills whose bands (fxraw.h: dump_rows rows of the copy at 3 heights, the cells' rows under them in M0 and
+ * M) the step after the development copies into the block dump_buf of dump_cap bytes (arena, uncached) before the
+ * lease's return, and the core task writes to the card (OMKIT\FX\FXnnnnnn.BIN) when the camera does not use it. The copy's program: its blocks (dsp_probe_load), 16 bytes of
+ * parameters (source, destination, row step, rows - 1), 4 words of result (magic, rows, two sums), at most `lines`
+ * rows a request. The source's program (FX_CELLS, the probe R7) the same way: 20 bytes of parameters (the band's first
+ * RAW row, the plane p00's row, the plane's row pitch, the plane stride, rows of cells - 1), 6 words of result (magic,
+ * rows of cells, the planes' lane sums), at most `klines` rows of cells a request. drv_fxr_setup - core task, at start, mem an arena block of drv_fxr_size() bytes: 0, or -2;
+ * drv_fxr_service - core loop: the dump handed over (written only when busy is 0: core's card writes may go), the
+ * records to the log */
+/* The phase's programs of the image engine: the copy (FXC), the cells (FXK), the mix with the layers (FXM), the layers'
+ * (their own order: fxphase.c), the lens's (omk_fxlens.h: its layer's FXW, its kernel's FXH and FXL; a level on M's FXGM
+ * and FXA; a ring on M's FXO; the kernel of a record without one, FXB), Halation II's FXP (omk_fxh2.h) */
+enum { FXR_P_COPY, FXR_P_CELLS, FXR_P_MIX, FXR_P_L0, FXR_P_L1, FXR_P_L2, FXR_P_FXW, FXR_P_FXH, FXR_P_FXL, FXR_P_FXGM,
+       FXR_P_FXA, FXR_P_FXO, FXR_P_FXB, FXR_P_FXP, FXR_PROGS };
+typedef struct {
+    u32 prog, cst, cst_bytes, cst_local;    /* dsp_probe_load's blocks; prog 0 - not loaded */
+    u32 par, par_local, res_local;
+    u32 par_bytes, res_words, magic, lines; /* its parameters' and result's size, the result's first word, rows a request */
+} drv_fxr_prog;
+/* drv_fxr_cfg.black: the frame's own black (the RAW's descriptor), the setting's 256 when it is not plausible */
+#define DRV_FXR_BLACK_AUTO 0x10000u
+typedef struct {
+    u32 stages, ready, swap, hold, plain, dump, wait_ms, white, black;
+    u32 trace;                              /* [debug] fx_trace: W's, R's and F's steps and requests to the log */
+    drv_fxr_prog pg[FXR_PROGS];
+    fxbh_set bloom;                         /* Bloom's settings (omk_fxbh.h), for the strengths 1..5 */
+    u32 dump_buf, dump_cap, dump_rows;
+    /* the lens on the mosaic: its stages (FX_BIT of FX_LENSK, FX_LENSL; 0 - none), the records of mode raw by set - 1
+     * (omk_fxlens.h; the arena, kept for good, checked by core: 0 - none) and their CRC-32s (for the dump) */
+    u32 lens;
+    u32 lens_rec[DRV_LENS_SETS], lens_crc[DRV_LENS_SETS];
+    /* Halation (II, omk_fxh2.h: its source from M0 before the lens into its own working memory, the program FXP) - its
+     * settings */
+    fxh2_set h2set;
+} drv_fxr_cfg;
+u32 drv_fxr_size(void);
+int drv_fxr_setup(const drv_fxr_cfg *c, void *mem, u32 bytes);
+void drv_fxr_service(u32 now, int busy);
+/* Core task: the look's strengths now (the optics rows of the look's chosen entry while the look is active, else 0) and
+ * mono 1 when the colour tables in force are black and white (isp_mono: Halation's colour then neutral, fxh2_mono, and
+ * the lens without lateral colour or tint); W keeps them for its job (the job's snapshot: a preset changed
+ * while the still is processed does not change it). drv_fxr_lens: the lens's set now (lens.c's numbering; 0 - none),
+ * W's snapshot the same way */
+void drv_fxr_look(u32 bloom, u32 halation, u32 mono);
+void drv_fxr_lens(u32 set);
+#ifdef OMK_EMU
+/* An emulator build alone (the emulator runs no still's development, so no step of ours): the step's hand-over and the
+ * worker's probe on a picture of `rows` + 8 rows made in the arena, its record into the ring as a job's. 0, or -1 */
+int drv_optics_dsp_emu(void);
+#endif
+#endif
 /* The image memory allocator in its large layout (mode 1, as for the ART filters) or not: the allocator setup hook
  * (platform pictprof.c) installed if needed; a change asks the GUI task for a picture mode rebuild (at the next UI read of
  * 111 or write). 0, or a code. drv_alloc_mode: the mode now (any task, any CPU) */
@@ -551,5 +758,51 @@ u32 drv_usb_hold_get(void);
 u32 drv_usb_hold_hits(void);                /* choices the hook changed since the start */
 void drv_usb_probe(drv_usb_info *u);
 int drv_ok_key(int down);                   /* the OK key, by the keys' own path (as the shutter button): 0 - taken */
+
+/* The DSP service (platform dspdrv.c; both builds - the lens effects of the optics layer use it): our programs on the
+ * image engine as job 13 of the firmware's engine harness. All calls from a task of CPU 0; negative codes: -1 not CPU 0, -2 not ready,
+ * -3 the table word's change failed, -4 a bad request, -5 the service broken at start, -6 job 13's setter not the stock
+ * stub, -7 the last request has no answer yet, or another task of CPU 0 is inside the service (one caller at a time).
+ * drv_dsp_init - once: the mailbox, the event, the safe program; drv_dsp_install - our setter in place (drv_dsp_run does
+ * it too); drv_dsp_restore - the stock setter back, before a sleep or the power off; drv_dsp_run - post one request and
+ * wait for it. Every address is in a region of DRV_MEM_ENGINE that core uses (drv_mem_use), uncached; prog at a 64-byte
+ * boundary */
+typedef struct {
+    u32 prog;                               /* the program's rows (an image's block + its head); 0 - the safe program
+                                               (job 13's stock one, it only stops): the setter is meant to refuse */
+    u32 par, par_bytes, par_local;          /* parameters into the window at par_local (bytes; 0 bytes - none) */
+    u32 cst, cst_bytes, cst_local;          /* the program's constants, the same way */
+    u32 res_local, res_words;               /* words of the window the callback copies back (<= 64) */
+    u32 slot;                               /* the engine's slot, 0 or 1 */
+    u32 wait_ms;                            /* our deadline: the engine's 100 ms and the slot's queue */
+    u32 reset;                              /* 1 - the setter resets the slot before the program (the firmware's
+                                               reset of a slot, bounded; the debug bench's alone: a release build
+                                               refuses it, -4, and res_words too - its callback copies no words) */
+} drv_dsp_req;
+typedef struct drv_dsp_res_s {              /* tagged: omk_dsp.h names it without this header */
+    u32 outcome;                            /* DRV_DSP_* */
+    u32 result;                             /* the firmware's result */
+    u32 rejected;                           /* the setter's reason (DSP_REJ_*) */
+    u32 reset;                              /* the setter's reset: 0 not asked, else status reads (bit 31: not ended) */
+    u32 reset_us;
+    u32 seq;
+    u32 start_us, done_us, waited_us;       /* since the post: the setter, the callback, the end of the wait */
+    u32 res_n;                              /* words of the window copied back (the request's res_words, if answered) */
+    u32 res[64];
+} drv_dsp_res;
+/* drv_dsp_res.outcome: the program ran to its end; the setter refused the record and the safe program ran; the engine's
+ * deadline passed (the firmware recovered the slot); the firmware refused the post on the way; no answer within our
+ * wait (the request stays pending) */
+enum { DRV_DSP_OK, DRV_DSP_REJECTED, DRV_DSP_ENGINE_LATE, DRV_DSP_FW_REFUSED, DRV_DSP_GIVEN_UP };
+#define DRV_DSP_RESET_FAILED 0x80000000u    /* drv_dsp_res.reset: the slot's reset did not end within its bound */
+int drv_dsp_init(void);
+int drv_dsp_install(void);
+int drv_dsp_restore(void);
+int drv_dsp_run(const drv_dsp_req *q, drv_dsp_res *o);
+int drv_dsp_pending(void);                  /* 1 - a posted request has no answer yet (one given up too): its blocks stay */
+#ifdef OMK_EMU
+int drv_dsp_emu_set(void);                   /* an emulator build alone: the table word from CPU 0, no check on CPU 1 */
+int drv_dsp_emu_reset(void);                 /* an emulator build alone: the setter's reset on stand-in registers: 0 ok */
+#endif
 
 #endif

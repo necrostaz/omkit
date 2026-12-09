@@ -101,6 +101,9 @@ static u8 last_optics[OMK_OPTICS_ROWS];     /* the last strengths given to core 
 static u8 optics_of[OMK_LOOK_MAX][OMK_OPTICS_ROWS];    /* ... the last ones of each entry, and how often given */
 static u32 optics_n[OMK_LOOK_MAX];
 static void (*tick_fn)(void *);
+static u32 lens_types;                      /* the lens types the stand-in's lens_list gives (0 - none: core before it) */
+static const char *cfg_lens_default = "";
+static u32 lens_n, lens_entry, lens_type, lens_variant;    /* look_lens: calls, the last one's values */
 
 static void f_log(omk_mod *m, int level, const char *fmt, ...)
 {
@@ -118,7 +121,7 @@ static void f_log(omk_mod *m, int level, const char *fmt, ...)
 static const char *f_cfg_str(omk_mod *m, const char *key, const char *def)
 {
     (void)m;
-    return !strcmp(key, "presets") ? cfg_presets : def;
+    return !strcmp(key, "presets") ? cfg_presets : !strcmp(key, "lens_default") ? cfg_lens_default : def;
 }
 
 static int f_cfg_bool(omk_mod *m, const char *key, int def)
@@ -433,6 +436,27 @@ static u32 f_grain_list(omk_mod *m, char (*files)[13], u32 max)
     return 0;
 }
 
+static u32 f_lens_list(omk_mod *m, char (*names)[OMK_LENS_NAME], u32 max)
+{
+    static const char *const t[2] = {"monocle", "kolosov"};
+    u32 i;
+
+    (void)m;
+    for (i = 0; i < lens_types && i < max; i++)
+        strcpy(names[i], t[i]);
+    return lens_types < max ? lens_types : max;
+}
+
+static int f_look_lens(omk_mod *m, u32 entry, u32 type, u32 variant)
+{
+    (void)m;
+    lens_n++;
+    lens_entry = entry;
+    lens_type = type;
+    lens_variant = variant;
+    return type < lens_types && variant <= OMK_LENS_VARIANTS ? 0 : -1;
+}
+
 static omk_api fake;
 
 static void fake_init(void)
@@ -470,6 +494,8 @@ static void fake_init(void)
     fake.look_edits = f_look_edits;
     fake.grain_list = f_grain_list;
     fake.look_optics = f_look_optics;
+    fake.lens_list = f_lens_list;
+    fake.look_lens = f_look_lens;
 }
 
 /* ---- the reference: the bit-wise CRC-32 FILMLOOK had ---- */
@@ -743,6 +769,44 @@ int main(int argc, char **argv)
         run_first();
     } else if (!strcmp(argv[3], "edits")) {
         run_edits();
+    } else if (!strcmp(argv[3], "lens")) {
+        /* API 21: two lens types from core; a preset not edited takes lens_default (kolosov f/7); the rear dial's step
+         * names the type (the variant kept), the front dial's the variant, a long OK Off; kept with the preset's edits */
+        lens_types = 2;
+        cfg_lens_default = "kolosov,3";
+        CHECK(module_init(&fake, (omk_mod *)&fake) == 0);
+        CHECK(nltypes == 2 && ldef_type == 1 && ldef_v == 3 && strstr(logtext, "lens: 2 types (the first monocle)"));
+        look_active = 1;
+        on_look(OMK_LOOK_ON, CHOSEN, 0);
+        CHECK(lens_n >= 1 && lens_entry == CHOSEN && lens_type == 1 && lens_variant == 3);
+        CHECK(last_edits.groups >> OMK_EDIT_LENS & 1 && !(edits_changed(&presets[CHOSEN].e) >> OMK_EDIT_LENS & 1));
+        on_look(OMK_LOOK_EDIT, OMK_EDIT_EVENT(OMK_EDIT_LENS, 0, 0), 0);
+        CHECK(lens_type == 0 && lens_variant == 3 && !strcmp(presets[CHOSEN].e.lens, "monocle") &&
+              presets[CHOSEN].e.lens_v == 3 && presets[CHOSEN].key);
+        on_look(OMK_LOOK_EDIT, OMK_EDIT_EVENT(OMK_EDIT_LENS, 1, 4), 0);
+        CHECK(lens_type == 0 && lens_variant == 4);
+        on_look(OMK_LOOK_EDIT, OMK_EDIT_EVENT(OMK_EDIT_LENS, 1, 5), 0);    /* past the last variant: not taken */
+        on_look(OMK_LOOK_EDIT, OMK_EDIT_EVENT(OMK_EDIT_LENS, 0, 2), 0);    /* past the last type: not taken */
+        CHECK(lens_type == 0 && lens_variant == 4 && strstr(logtext, "preset 6: lens monocle, variant 4"));
+        on_look(OMK_LOOK_EDIT, OMK_EDIT_EVENT(OMK_EDIT_LENS, 1, 0), 0);    /* the long OK: Off, the type kept */
+        CHECK(lens_type == 0 && lens_variant == 0 && edits_changed(&presets[CHOSEN].e) >> OMK_EDIT_LENS & 1);
+        {
+            edit_rec r;
+
+            CHECK(rec_get(presets[CHOSEN].key - KEY_EDIT, &r) && r.e.format == EDITS_FORMAT &&
+                  !strcmp(r.e.lens, "monocle") && r.e.lens_v == 0);
+        }
+        edits_reset(&presets[CHOSEN].e, OMK_EDIT_LENS);     /* back to the default */
+        CHECK(lens_of(&presets[CHOSEN], &lens_variant) == 1 && lens_variant == 3);
+    } else if (!strcmp(argv[3], "nolens")) {
+        /* no lens types from core: no lens item, no call; a default set anyway is not used */
+        cfg_lens_default = "monocle,2";
+        CHECK(module_init(&fake, (omk_mod *)&fake) == 0);
+        look_active = 1;
+        on_look(OMK_LOOK_ON, CHOSEN, 0);
+        on_look(OMK_LOOK_EDIT, OMK_EDIT_EVENT(OMK_EDIT_LENS, 1, 2), 0);
+        CHECK(!nltypes && !lens_n && !(last_edits.groups >> OMK_EDIT_LENS & 1) && !presets[CHOSEN].e.lens[0]);
+        CHECK(strstr(logtext, "lens: no lens types from core"));
     } else if (!strcmp(argv[3], "leftlook")) {
         /* the user leaves the look while the presets are read: the stand-in's look_get says so from the start (the
          * module asks only at the end of module_init) */

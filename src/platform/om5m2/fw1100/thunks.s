@@ -11,7 +11,7 @@
 	.global	_drv_scheap_alloc, _drv_camera_common, _drv_hfw_job_off, _drv_hfw_executor, _drv_hfw_post, _drv_fw_reset
 	.global	_drv_tramp_usb
 	.global	_drv_date
-	.global	_drv_mkdir, _drv_exists, _drv_dcache_inv_fw, _drv_fflush, _drv_remove, _drv_fseek, _drv_ftell, _drv_cpu, _drv_lock, _drv_unlock, _drv_fwheap_alloc, _drv_fwheap_free
+	.global	_drv_mkdir, _drv_exists, _drv_dcache_inv_fw, _drv_dcache_wbinv_fw, _drv_fflush, _drv_remove, _drv_fseek, _drv_ftell, _drv_cpu, _drv_lock, _drv_unlock, _drv_fwheap_alloc, _drv_fwheap_free
 	.global	_drv_tramp_pm, _drv_orig_pm, _drv_tramp_s1
 	.global	_drv_tramp_off, _drv_tramp_card, _drv_tramp_sleep, _drv_tramp_gate, _drv_tramp_wake
 	.global	_drv_tramp_take, _drv_ui_read, _drv_ui_write, _drv_ui_write4, _drv_ui_avail
@@ -114,6 +114,16 @@ _drv_findclose:
 _drv_dcache_inv_fw:
 	add	-4,sp
 	call	f_dcache_inv,[d2,d3,a2,a3],28
+	add	4,sp
+	rets
+
+# Data cache of this CPU, range: d0 address, d1 length -> d0 0, -1 at the address 0. The firmware function disables
+# interrupts itself, writes the lines of the range back, drains this CPU's bus buffer (bit 4 of 0x98100000 + 0x400 * CPU,
+# the drain of every CPU's start and of the firmware's whole-cache routine) and drops the lines (0x60844232). Unlike
+# 0x608442e6 it never discards the bus buffer (bit 0), which may still hold this CPU's writes on their way to memory
+_drv_dcache_wbinv_fw:
+	add	-4,sp
+	call	f_dcache_wbinv,[d2,d3,a2,a3],32
 	add	4,sp
 	rets
 
@@ -1286,6 +1296,10 @@ _drv_tramp_grain_wl:
 	cmp	12,d0
 	jmp	grain_wl_back
 1:
+	.ifdef	OMK_DEBUG
+	cmp	2,d0
+	beq	2f
+	.endif
 	mov	a2,a0
 	add	-4,sp
 	call	fw_art_plan,[],4
@@ -1300,6 +1314,26 @@ _drv_tramp_grain_wl:
 	mov	(sp),d0
 	add	4,sp
 	jmp	grain_wl_after
+	.ifdef	OMK_DEBUG
+# 2 - the phase `raw` on the plain route ([debug] fx_plain, fxraw.c): the stock planner 0x6039ef2d as 0x6038a542 calls it
+# (the key is the job's own, not changed), then drv_fxr_plain_after(h) puts the phase's steps into its list, and the
+# selector goes on at 0x6038a549 with the planner's result in d0, as after its own call
+2:
+	mov	a2,a0
+	add	-4,sp
+	call	fw_plain_plan,[],4
+	add	4,sp
+	mov	d0,(sp)
+	movm	[d2,d3,a2,a3,other],(sp)
+	add	-12,sp
+	mov	a2,d0
+	call	_drv_fxr_plain_after,[],0
+	add	12,sp
+	movm	(sp),[d2,d3,a2,a3,other]
+	mov	(sp),d0
+	add	4,sp
+	jmp	grain_wl_after
+	.endif
 
 # D, the pass setup's check 0x6036fbbb (its caller 0x6036f7a1 made the frame: call ...,[d2],4; a0 = ctx; the answer in
 # d0, retf [d2],4): drv_grain_detail(ctx) 0 - the stock check (the displaced mov (24,a0),a1; mov 1,d2, then the rest of
@@ -1364,6 +1398,54 @@ _drv_tramp_optics_step:
 	movm	(sp),[d2,d3,a2,a3,other]
 	clr	d0
 	rets
+
+	.ifdef	OMK_DEBUG				# the read-only probe's step before the mask's development (fxprobe.c)
+	.global	_drv_tramp_fx_step, _drv_fw_iw_alloc, _drv_fw_iw_free
+# The image work heap's lease (fxprobe.c): d0 length, d1 flags, (12,sp) name, (16,sp) tag -> d0 bus address or 0
+_drv_fw_iw_alloc:
+	mov	(12,sp),a0
+	mov	(16,sp),a1
+	add	-4,sp
+	call	fw_iw_alloc,[],4
+	add	4,sp
+	rets
+# ... its return: d0 the address
+_drv_fw_iw_free:
+	add	-4,sp
+	call	fw_iw_free,[],4
+	add	4,sp
+	rets
+# As _drv_tramp_optics_step, for drv_fx_step(h)
+_drv_tramp_fx_step:
+	movm	[d2,d3,a2,a3,other],(sp)
+	add	-12,sp
+	mov	a0,d0
+	call	_drv_fx_step,[],0
+	add	12,sp
+	movm	(sp),[d2,d3,a2,a3,other]
+	clr	d0
+	rets
+# The phase `raw`'s steps (fxraw.c), as _drv_tramp_optics_step: R before the first development, F after the last
+	.global	_drv_tramp_fxr_raw, _drv_tramp_fxr_frame
+_drv_tramp_fxr_raw:
+	movm	[d2,d3,a2,a3,other],(sp)
+	add	-12,sp
+	mov	a0,d0
+	call	_drv_fxr_raw,[],0
+	add	12,sp
+	movm	(sp),[d2,d3,a2,a3,other]
+	clr	d0
+	rets
+_drv_tramp_fxr_frame:
+	movm	[d2,d3,a2,a3,other],(sp)
+	add	-12,sp
+	mov	a0,d0
+	call	_drv_fxr_frame,[],0
+	add	12,sp
+	movm	(sp),[d2,d3,a2,a3,other]
+	clr	d0
+	rets
+	.endif
 
 # The wait for the pass of the step before, as 0x6038c850 calls it: a0 = h -> d0 (u16; 0 - the pass ended well). d0 h
 _drv_fw_job_wait:
@@ -1509,15 +1591,21 @@ _drv_fw_job_cancel:
 	.equ	ROW_SEND, 0x7e02
 	.equ	ROW_N, 6
 	.equ	ROW_STR, 0x7f00
+	.equ	LENS_I, 5358			# the lens item (pictprof.c ITEM_LENS): its descriptor is the third of drv_row_desc
 	.global	_drv_row_find1, _drv_row_find2, _drv_row_fac0, _drv_row_fac1, _drv_row_bar, _drv_row_hold
 	.global	_drv_row_stop, _drv_row_order, _drv_row_sign, _drv_row_digit, _drv_row_str
 	.global	_drv_ui_count, _drv_ui_byidx, _drv_ui_selectable
 
-# The redraw's item table search, 0x60e49d6b (mov d3,a0; movhu (a0),d2; mov 0x611b50f8,a0): our descriptors first
+# The redraw's item table search, 0x60e49d6b (mov d3,a0; movhu (a0),d2; mov 0x611b50f8,a0): our descriptors first (the
+# rows', the lens item's)
 _drv_row_find1:
 	mov	d3,a0
 	movhu	(a0),d2
 	mov	_drv_row_desc,a0
+	movhu	(a0),d0
+	cmp	d2,d0
+	beq	1f
+	add	40,a0
 	movhu	(a0),d0
 	cmp	d2,d0
 	beq	1f
@@ -1535,6 +1623,10 @@ _drv_row_find2:
 	exthu	d3
 	clr	d1
 	mov	_drv_row_desc,a3
+	movhu	(a3),d0
+	cmp	d3,d0
+	beq	1f
+	add	40,a3
 	movhu	(a3),d0
 	cmp	d3,d0
 	beq	1f
@@ -1568,15 +1660,19 @@ _drv_row_bar:
 	jmp	item_back
 
 # The column's long OK (0x903e), 0x60e3ca64 (exthu d0; cmp 5029,d0), d0 the item under the cursor, a3 the column + 72:
-# our rows are reset here (drv_row_reset(item) -> 1, the column's result in d2), then the row's child reads its value
+# our rows are reset here (drv_row_reset(item) -> 1, the column's result in d2), then the row's child reads its value; the
+# lens item as 5374: the event to its child (0x60e3ca7d)
 _drv_row_hold:
 	exthu	d0
 	cmp	ROW_I0,d0
 	beq	1f
 	cmp	ROW_I1,d0
 	beq	1f
+	cmp	LENS_I,d0
+	beq	3f
 	cmp	5029,d0
 	jmp	hold_back
+3:	jmp	hold_editor
 1:	add	-32,sp
 	call	_drv_row_reset,[],0
 	add	32,sp
@@ -1623,13 +1719,16 @@ _drv_row_order:
 	jmp	order_back
 
 # The left cell's readout: the sign (0x60e4b02c) and digit (0x60e4b09d) lookups pick a table by the item; ours take item
-# 5376's -5..+5 tables. At 0x60e4b043 / 0x60e4b0b4 (cmp 5376,d0; beq <5376's case>), the beq said again with absolute jumps
+# 5376's -5..+5 tables (the lens item: 5374's, the same case). At 0x60e4b043 / 0x60e4b0b4 (cmp 5376,d0; beq <5376's case>),
+# the beq said again with absolute jumps
 _drv_row_sign:
 	cmp	5376,d0
 	beq	1f
 	cmp	ROW_I0,d0
 	beq	1f
 	cmp	ROW_I1,d0
+	beq	1f
+	cmp	LENS_I,d0
 	beq	1f
 	jmp	sign_back
 1:	jmp	sign_11
@@ -1639,6 +1738,8 @@ _drv_row_digit:
 	cmp	ROW_I0,d0
 	beq	1f
 	cmp	ROW_I1,d0
+	beq	1f
+	cmp	LENS_I,d0
 	beq	1f
 	jmp	digit_back
 1:	jmp	digit_11
@@ -1768,3 +1869,148 @@ _drv_rename:
 	add	4,sp
 	rets
 	.endif
+
+# ---------------------------------------------------------------------------------------------------------------
+# The DSP service (dspdrv.c), both builds. The firmware calls the setter, the end callback and the function of a call on another CPU
+# with calls, and keeps d2, d3, a2, a3 (the setter's caller also its own (4,sp), the start flag): each entry saves them
+# and gives the C function a frame of its own (the slot call writes its return address to and the spill slots of d0, d1).
+	.global	_drv_tramp_dsp_setter, _drv_tramp_dsp_done, _drv_tramp_dsp_cpu1
+	.global	_drv_fw_dsp_submit, _drv_fw_cpu_call, _drv_fw_flash_read, _drv_ev_iset
+
+# The setter of job 13 (0x6032dd54 calls it before it starts the engine): a0 the record from its word 2 -> C d0
+_drv_tramp_dsp_setter:
+	movm	[d2,d3,a2,a3],(sp)
+	add	-16,sp
+	mov	a0,d0
+	call	_drv_dsp_setter,[],0
+	add	16,sp
+	ret	[d2,d3,a2,a3],16
+
+# The end callback (an interrupt handler on the CPU that posted): a0 the context (the mailbox), d0 the result -> C d0
+_drv_tramp_dsp_done:
+	movm	[d2,d3,a2,a3],(sp)
+	add	-16,sp
+	call	_drv_dsp_done,[],0
+	add	16,sp
+	ret	[d2,d3,a2,a3],16
+
+# The function 0x60056757 runs in the task CPUCALL_CPU1: a0 its argument (unused: the mailbox is a constant)
+_drv_tramp_dsp_cpu1:
+	movm	[d2,d3,a2,a3],(sp)
+	add	-16,sp
+	call	_drv_dsp_cpu1,[],0
+	add	16,sp
+	ret	[d2,d3,a2,a3],16
+
+# submit 0x6032cd5c, job 13 only: d0 slot, d1 the record -> d0 (u16) 0, or the firmware's refusal (0xa100)
+_drv_fw_dsp_submit:
+	mov	d1,a0
+	mov	d0,a1
+	mov	13,d0
+	clr	d1
+	add	-4,sp
+	call	f_dsp_submit,[d2,d3,a2,a3],40
+	add	4,sp
+	exthu	d0
+	rets
+
+# 0x60056757: d0 the CPU, d1 the function (an entry for calls), argument 0 -> d0 0 posted, -1 not. It does not wait for the
+# function, and a full ring or queue of the target loses the call with 0 (the firmware's code)
+_drv_fw_cpu_call:
+	mov	d1,a0
+	mov	0,a1
+	add	-4,sp
+	call	f_cpu_call,[d2,d3,a2,a3],56
+	add	4,sp
+	rets
+
+# 0x60179b28: d0 length, d1 flash address, (12,sp) dst -> d0 dst (rounded up to 16) or 0. Synchronous, a task only (it
+# takes the flash's semaphore); the CPU copies, so dst is an uncached address
+_drv_fw_flash_read:
+	mov	d1,a0
+	mov	(12,sp),a1
+	mov	1,d1
+	add	-4,sp
+	call	f_flash_read,[d2,d3,a2,a3],24
+	add	4,sp
+	mov	a0,d0
+	rets
+
+# iOlyEvSt 0x600510e8 in an interrupt handler: d0 flag, bit 0 set
+_drv_ev_iset:
+	exth	d0
+	mov	1,d1
+	add	-4,sp
+	call	f_ev_iset,[d2,d3,a2],28
+	add	4,sp
+	rets
+
+# ------------------------------------------------------------------------------------------------------------------
+# The lens item (pictprof.c, "The look's optics rows": ITEM_LENS as 5374). GUI task, CPU 0
+	.global	_drv_item_lens, _drv_lens_redraw, _drv_lens_panel, _drv_lens_info, _drv_lens_open
+
+# Its redraw case (switch 0x611b79a8): as _drv_item_vivid - item 5374's own handler (its child, cells and dial labels' place),
+# then the lens's drawing (drv_edp_lens, editor.c) and the Color Creator item's "background", so the GUI frame orders
+# the Color Creator drawing for it
+_drv_item_lens:
+	mov	a3,a0
+	mov	a0,a1
+	call	item_vivid_fw,[d2,d3,a2,a3],68
+	add	-32,sp
+	call	_drv_edp_lens,[],0
+	add	32,sp
+	mov	4278,a0
+	add	a3,a0
+	movbu	d0,(8,a0)			# the "Reset OK Hold" hint: 1 - not Off
+	clr	d0
+	movbu	d0,(9,a0)
+	mov	0xfff8,d0
+	movhu	d0,(10,a0)
+	mov	1,d0
+	movbu	d0,(12,a0)
+	movbu	d0,(17,a3)
+	jmp	item_back
+
+# The redraw's "editor" branch, 0x60e49d90 (movhu (a0),d0; cmp 5029,d0; then beq 0x60e49db0 for 5029, 662, 5374, 5373):
+# the lens item takes it too (no strip of modes, no title)
+_drv_lens_redraw:
+	movhu	(a0),d0
+	cmp	LENS_I,d0
+	beq	1f
+	cmp	5029,d0
+	jmp	lens_redraw_back		# its beq, on these flags
+1:	jmp	lens_redraw_editor
+
+# The redraw's end, 0x60e4a5a4 (movhu (4456,a0),d0; cmp 662,d0; then beq 0x60e4a5fe for 662, 5374, 5373, 5375: +809 = 2)
+_drv_lens_panel:
+	movhu	(4456,a0),d0
+	cmp	LENS_I,d0
+	beq	1f
+	cmp	662,d0
+	jmp	lens_panel_back
+1:	jmp	lens_panel_editor
+
+# The column's INFO (36884), 0x60e3caa4 (exthu d0; cmp 5374,d0; then beq 0x60e3cab1 for 5374, 5375: to the child)
+_drv_lens_info:
+	exthu	d0
+	cmp	LENS_I,d0
+	beq	1f
+	cmp	5374,d0
+	jmp	lens_info_back
+1:	jmp	lens_info_child
+
+# The column's start on its item, 0x60e3c4b2 (mov (a2),d1; exthu d0; mov d1,a0; mov (a0),a1; then mov (16,a1),a1;
+# calls (a1) - the item at the cursor -> d0; exthu d0; cmp 5029,d0 ...: +84 = 0 for 5029, 662, 5373, 5374, 5375): the
+# call made here, the lens item to their case
+_drv_lens_open:
+	mov	(a2),d1
+	exthu	d0
+	mov	d1,a0
+	mov	(a0),a1
+	mov	(16,a1),a1
+	calls	(a1)
+	exthu	d0
+	cmp	LENS_I,d0
+	beq	1f
+	jmp	lens_open_back			# cmp 5029,d0 and on
+1:	jmp	lens_open_editor		# clr d0: +84 = 0

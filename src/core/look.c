@@ -5,6 +5,7 @@
 #include "omk_log.h"
 #include "omk_mod.h"
 #include "omk_look.h"
+#include "omk_lens.h"
 #include "omk_prof.h"
 
 /* [core] fw_cache_inv: the firmware's own cache invalidation in the hooks of the picture mode screen instead of the read
@@ -196,7 +197,42 @@ int look_optics(omk_mod *m, u32 entry, const u8 *strength, u32 count)
     optics_entry = entry;
     optics_known = 1;
     optics_strength_now();                  /* the next still takes them, not only after core's next pass */
+    fxphase_look();                         /* (a debug build: the phase `raw`'s Bloom and Halation, [debug] fx_raw) */
     return rc;
+}
+
+/* API 21: the lens type and variant of entry `entry` (lens.c keeps the chosen entry's for the look's stills; the lens
+ * item shows them while the UI is at that entry) */
+int look_lens(omk_mod *m, u32 entry, u32 type, u32 variant)
+{
+    static int lens_rc, item_rc;
+    int rc;
+
+    if (!m || m != owner)
+        return -1;
+    rc = lens_look(entry, type, variant);
+    if (rc && rc != lens_rc)                /* once per code */
+        log_printf(OMK_LOG_WARN, "look: lens not set, code %d", rc);
+    lens_rc = rc;
+    if (rc)
+        return rc;
+    fxphase_look();                         /* (a debug build: the phase `raw`'s lens on the mosaic, [debug] fx_lens) */
+    rc = drv_look_lens(entry, type, variant);
+    if (rc && rc != item_rc)                /* once per code: the stills have the lens all the same */
+        log_printf(OMK_LOG_WARN, "look: lens item not shown, code %d", rc);
+    item_rc = rc;
+    log_printf(OMK_LOG_DEBUG, "look: entry %u: lens type %u, variant %u", entry + 1, type, variant);
+    return 0;
+}
+
+int look_optics_chosen(u8 *out)
+{
+    u32 i;
+    int on = owner && optics_known;
+
+    for (i = 0; i < OMK_OPTICS_ROWS; i++)
+        out[i] = on ? optics_val[i] : 0;
+    return on;
 }
 
 int look_optics_now(u8 *out)

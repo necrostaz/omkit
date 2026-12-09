@@ -7,10 +7,12 @@
 #include "omk_ispb.h"
 
 #define ISPB_SIZE OMK_ISPB_SIZE
-#define EDITS_FORMAT 3                      /* 3: with the optics rows' strengths; 2: with the grain (FILMLOOK 1.5), taken with
-                                               the optics rows at 0; 1: Color/Vivid a shift from the preset's saturation (1.3),
-                                               taken with the grain Off; 0 - its replacement (1.2), not taken */
+#define EDITS_FORMAT 4                      /* 4: with the lens (API 21); 3: with the optics rows' strengths, taken with no
+                                               lens edit; 2: with the grain (FILMLOOK 1.5), taken with the optics rows at 0;
+                                               1: Color/Vivid a shift from the preset's saturation (1.3), taken with the
+                                               grain Off; 0 - its replacement (1.2), not taken */
 #define GRAIN_FILE 13                       /* a grain container's 8.3 file name with its terminator */
+#define LENS_TYPE 12                        /* a lens type's name with its terminator, as kept (core's are shorter) */
 
 typedef struct {
     signed char tone[3];                    /* shadows, middle, highlights: -7..7, 0 - the preset's curve */
@@ -23,6 +25,10 @@ typedef struct {
     char tile[GRAIN_FILE];                  /* the grain tile's container file; "" - the module's default tile */
     /* format 3 (in the two bytes a format 2 record kept as padding: the record's size is the same) */
     u8 optics[OMK_OPTICS_ROWS];             /* the optics rows' strengths 0..OMK_OPTICS_MAX: Bloom, Halation; 0 - off */
+    /* format 4: the lens item (API 21). Not edited ("" ): the module's default lens (lens_default); edited: the type by
+     * its name (core's lens_list; a type core does not have now - no lens) and its variant, 0 Off */
+    char lens[LENS_TYPE];
+    u8 lens_v;                              /* 0 Off, 1..OMK_LENS_VARIANTS */
 } edits_t;
 #define EDITS_V1_SIZE 20                    /* sizeof(edits_t) of format 1: the fields up to vivid_set */
 

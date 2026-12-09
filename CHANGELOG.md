@@ -8,6 +8,14 @@ and OMKit uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **The film look's column in a new order.** After the look's item and the tone curve come the lens item, the Bloom
+  and Halation rows and, last, the grain item (G). Items that are not shown drop out; the others keep this order. With
+  every item shown the first page ends with Bloom, and Halation and the grain item are on the second
+  ([docs/modules/filmlook/README.md](https://github.com/necrostaz/omkit/blob/main/docs/modules/filmlook/README.md#23-the-editors)).
+  The stored edits are not touched.
+- **The dials of the grain and lens items swapped.** The front dial now chooses the grain tile or the lens type
+  ("Tile", "Lens", the right label) and the rear dial sets the strength Off, Low, Med, High or the variant Off, 1..4
+  ("Level", the left label). A long OK still turns the strength or the variant Off.
 - **Black-and-white presets with a better tone.** Tri-X 400 SHC: no tone ripple. Tri-X 400, Tri-X 400 HC, Tri-X 400
   SHC, Double-X 5222 HC: deeper black with a smooth toe, shadow detail kept.
 

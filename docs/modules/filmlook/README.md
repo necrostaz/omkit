@@ -75,13 +75,16 @@ curve's window does (core 1.29).
 ### 2.3. The editors
 
 With `enable_edits = on` (the default) the look's item is followed by editors of the chosen preset. They change a copy
-of the preset in memory, never the file, and are kept per preset (section 6).
+of the preset in memory, never the file, and are kept per preset (section 6). They come in this order: the tone curve,
+the lens, Bloom, Halation and, last, the film grain. An item that is not shown (its key off, no lens types, no grain
+tiles) drops out; the others keep their order.
 
 | Item | Shown when | Rear dial | Front dial | INFO | Long OK |
 |---|---|---|---|---|---|
 | Tone curve | the preset has a gamma and a tone curve (every bundled one does) | the highlights ("Hi", the right label), as in the camera's Highlight & Shadow screen | the shadows ("Sh", the left label) | both dials edit the mid tones; again - back | all three back to 0 |
-| Film grain | `grain = on` and at least one valid tile in `OMKIT\GRAIN\` | the tile ("Tile") | the strength Off, Low, Med, High ("Level") | - | strength Off |
+| Lens | `lens = on` and lens types from core (`[optics] lens = on`, the lens tables and programs on the card) | the variant Off, 1, 2, 3, 4 ("Level") | the lens type ("Lens") | - | Off |
 | Bloom, Halation | `optics = on` and `[optics] layer = on` in `OMKIT.INI` | the strength 0..5 on a slider | the same | - | 0 (off) |
+| Film grain | `grain = on` and at least one valid tile in `OMKIT\GRAIN\` | the strength Off, Low, Med, High ("Level") | the tile ("Tile") | - | strength Off |
 
 - **Tone curve.** The drawing shows the preset's own curve with three points: shadows, mid tones, highlights. Each point
   moves -7..+7 steps; a step lifts or lowers the curve's output at that point by about 2 % of the range, smoothly to both
@@ -90,15 +93,28 @@ of the preset in memory, never the file, and are kept per preset (section 6).
   that edits it; after INFO both read "Mid" (core 1.28; before it "Hi" stood on the left).
 - **Dial labels.** Every label over the dials is in the camera's own face and size, at the same place under its dial
   pictogram as the camera's "Color" and "Vivid" (FILMLOOK 1.10, core 1.29). The grain item's read "Tile" and "Level":
-  "Type" and "Strength" of FILMLOOK 1.9 do not fit that size.
-- **Film grain.** The drawing is a cassette with the tile's name, a strip of four pictograms Off, Low, Med, High with the
-  chosen one framed in yellow, and "n / N" of the tile. The tile steps round through all tiles; the strength stops at Off
-  and High. Grain goes on **stills only**, never on live view or video; the shooting screen does not change. A preset
-  never edited starts at Off with the default tile (`grain_tile`). Details: [grain.md](grain.md).
-- **Bloom and Halation.** Two rows after the grain item, signs B and H (the grain item's sign is G): the glow of a
-  diffusion filter and the red halo of a film without an anti-halation layer, strength 0 (off) to 5 per preset. On the
-  **stills only**, like the grain. The column then takes two pages: Halation is on the second. Details, and the
-  limitations: [optics.md](optics.md).
+  "Type" and "Strength" of FILMLOOK 1.9 do not fit that size. On the grain and lens items the front dial chooses (the
+  tile, the lens type) and the rear dial sets the strength or the variant, so "Level" stands on the left, over the rear
+  dial's pictogram, and "Tile" or "Lens" on the right, over the front dial's (FILMLOOK 1.13 and earlier had the dials
+  the other way round).
+- **Lens.** One item right after the tone curve for every lens type, sign L: the drawing is the grain item's cassette
+  with the type's name (`MONOCLE`, `KOLOSOV`) and a strip of five pictograms Off, 1, 2, 3, 4 with the chosen variant
+  framed in yellow, and "n / N" of the type. The front dial steps the type round through the types; the rear dial steps
+  the variant, which stops at Off and 4. The type keeps its variant when it changes. A preset never edited starts at
+  `lens_default`. On the **stills only**.
+- **Bloom and Halation.** Two rows after the lens item (after the tone curve when there is no lens item), signs B and H
+  (the grain item's sign is G): the glow of a diffusion filter and the red halo of a film without an anti-halation
+  layer, strength 0 (off) to 5 per preset. On the **stills only**, like the grain. Details, and the limitations:
+  [optics.md](optics.md).
+- **Film grain.** The last item of the column, sign G. The drawing is a cassette with the tile's name, a strip of four
+  pictograms Off, Low, Med, High with the chosen one framed in yellow, and "n / N" of the tile. The front dial steps the
+  tile round through all tiles; the rear dial steps the strength, which stops at Off and High. Grain goes on **stills
+  only**, never on live view or video; the shooting screen does not change. A preset never edited starts at Off with the
+  default tile (`grain_tile`). Details: [grain.md](grain.md).
+- **Pages.** The screen shows five lines of the column a page, the strip of picture modes and the look's item included.
+  With every item shown the first page ends with Bloom, and Halation and the grain item are on the second; without the
+  lens item the first page ends with Halation and the grain item is alone on the second; without the Bloom and Halation
+  rows the column fits one page. The cursor comes back to the item it was on when the screen is opened again.
 
 **Not shown.** The code also holds a saturation editor per colour sector (Color/Vivid) and a black-and-white filter
 editor (Color/Level), but both are taken out in this version: they are not shown, and edits of them stored by earlier
@@ -199,6 +215,8 @@ case as below.
 | `grain` | `on` | switch | `off` - no grain item and no grain. The grain also needs `enable_edits = on` |
 | `grain_tile` | empty | a tile's file name, with or without `.GRN` (`CLASS400`) | the tile of a preset not edited yet. Empty, or a tile that is not there (a warning): the first tile by file name |
 | `optics` | `on` | switch | `off` - no Bloom and Halation rows. The rows also need `enable_edits = on`, core API 20 and `[optics] layer = on` ([optics.md](optics.md#1-turning-them-on)) |
+| `lens` | `on` | switch | `off` - no lens on the presets and no lens item. The lens also needs `enable_edits = on` for the item, core API 21 and the lens tables and programs on the card ([../../config.md](../../config.md#61-the-lens)) |
+| `lens_default` | empty | a type and its variant 1..4 (`monocle,3`) | the lens of a preset not edited. Empty, or a type core does not have (a warning): Off |
 | `exif` | `off` | switch | `on` - write the preset, its edits and its matrix into the JPEG's UserComment (section 7). For checking a preset on the computer |
 
 Two more keys are read by `core` for every module (`memory`, `event_<event>`): [../../config.md](../../config.md#8-keys-core-reads-in-every-modules-section).
@@ -241,7 +259,7 @@ everything the module keeps, delete `FILMLOOK.STA` and `FILMLOOK.STB` from `OMKI
 With `exif = on` every JPEG taken with the look carries a text in its EXIF UserComment (at most 117 characters):
 
 ```
-FILMLOOK <file> CRC <crc> [E [t=<shadows>,<mid>,<highlights>] [g=<tile>,<strength>] [o=<bloom>,<halation>]] [F <matrix>] '<profile name>'
+FILMLOOK <file> CRC <crc> [E [t=<shadows>,<mid>,<highlights>] [g=<tile>,<strength>] [o=<bloom>,<halation>]] [L=<lens>,<variant>] [F <matrix>] '<profile name>'
 ```
 
 | Part | Meaning |
@@ -249,6 +267,7 @@ FILMLOOK <file> CRC <crc> [E [t=<shadows>,<mid>,<highlights>] [g=<tile>,<strengt
 | `<file>` | the preset's file name; spaces in it are written as `_` |
 | `CRC <crc>` | the CRC-32 of the whole file, 8 hex digits: tells which version of the file it was |
 | `E ...` | present only when the preset is edited: `t=` the tone curve's points -7..7, `g=` the grain tile (file name without `.GRN`) and strength 1 Low, 2 Med, 3 High, `o=` the Bloom and Halation strengths 0..5 (when either is not 0) |
+| `L=<lens>,<variant>` | the preset's lens type and variant 1..4, when not Off (edited or `lens_default`) |
 | `F <matrix>` | the preset's colour matrix, 9 numbers in three groups (rows), 128 = 1.0 |
 | `'<profile name>'` | the name in the file's header |
 

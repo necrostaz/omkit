@@ -19,7 +19,7 @@ u32 host_ticks;
 u32 host_cpu;
 u32 host_region_size = 1 << 20;
 const char *host_dir = ".";
-static unsigned char heap[1 << 20] __attribute__((aligned(16)));
+unsigned char host_heap[1 << 20] __attribute__((aligned(16)));   /* the arena (tests may look into it) */
 
 static const u32 fw_block[3] = {128, 2048, 16384};
 u32 host_fw_total[3] = {8, 4, 4};
@@ -90,8 +90,11 @@ void host_files_stale(void)
 
 static FILE *host_fopen(const char *path, const char *mode);
 
+u32 host_file_opens;                        /* drv_fopen calls (a test sees whether the card was read) */
+
 void *drv_fopen(const char *path, const char *mode)
 {
+    host_file_opens++;
     return opened(host_fopen(path, mode));
 }
 
@@ -224,13 +227,50 @@ void drv_unlock(u32 state)
         fprintf(stderr, "unlock with a foreign state\n");
 }
 
-int drv_mem_region(u32 i, void **base, u32 *size)
+unsigned char host_w1[1 << 20] __attribute__((aligned(4096)));   /* whole pages: the memory probe's range */
+u32 host_w1_size = 1 << 20;
+u32 host_probe_crumb[4];
+int host_mem_use[4] = {-1, -1, -1, -1};
+
+/* Region 0: the arena (anything, the engine); region 1: the stand-in of the spare region (spare, the engine), while
+ * host_w1_size is not 0 */
+int drv_mem_region(u32 i, drv_mem_area *a)
+{
+    if (i == 0) {
+        a->base = host_heap + 8;                 /* unaligned start: core aligns it itself */
+        a->size = host_region_size - 8;
+        a->attr = DRV_MEM_ANY | DRV_MEM_ENGINE;
+        a->name = "arena";
+        return 1;
+    }
+    if (i == 1 && host_w1_size) {
+        a->base = host_w1;
+        a->size = host_w1_size;
+        a->attr = DRV_MEM_SPARE | DRV_MEM_ENGINE;
+        a->name = "W1";
+        return 1;
+    }
+    return 0;
+}
+
+void drv_mem_use(u32 i, int on)
+{
+    if (i < 4)
+        host_mem_use[i] = on;
+}
+
+int drv_probe_window(u32 i, u8 **lo, u8 **hi)
 {
     if (i)
         return 0;
-    *base = heap + 8;                       /* unaligned start: core aligns it itself */
-    *size = host_region_size - 8;
+    *lo = host_w1;
+    *hi = host_w1 + sizeof(host_w1);
     return 1;
+}
+
+volatile u32 *drv_probe_crumb(void)
+{
+    return host_probe_crumb;
 }
 
 int drv_fwheap_class(u32 i, u32 *block, u32 *total, u32 *free)
@@ -771,6 +811,18 @@ int look_optics(omk_mod *m, u32 entry, const u8 *strength, u32 count)
     return -2;
 }
 
+/* core/optics.c's, for the programs without it (weak: test_core's optics.c and test_lens give their own) */
+__attribute__((weak)) u32 optics_layer_width(void)
+{
+    return 0;
+}
+
+int look_lens(omk_mod *m, u32 entry, u32 type, u32 variant)
+{
+    (void)m, (void)entry, (void)type, (void)variant;
+    return -2;
+}
+
 void look_drop_module(omk_mod *m)
 {
     (void)m;
@@ -924,6 +976,13 @@ u32 host_opt_str = 0xffffffffu, host_opt_strs;
 int host_look_rows;
 
 int look_optics_now(u8 *out)
+{
+    out[0] = host_look_str_on ? host_look_str[0] : 0;
+    out[1] = host_look_str_on ? host_look_str[1] : 0;
+    return host_look_str_on;
+}
+
+int look_optics_chosen(u8 *out)            /* (the look active or not) */
 {
     out[0] = host_look_str_on ? host_look_str[0] : 0;
     out[1] = host_look_str_on ? host_look_str[1] : 0;
@@ -1208,3 +1267,217 @@ void drv_reset(u32 cause)
     host_resets++;
     host_reset_cause = cause;
 }
+
+/* The film look's state and the lens of the optics layer (opticsdrv.c; core/lens.c): what core gives, for the tests */
+int host_look_active = 1;
+
+int drv_look_active(void)
+{
+    return host_look_active;
+}
+
+drv_lens_progs host_lens_progs;
+int host_lens_progs_calls, host_lens_progs_rc;
+u32 host_lens_progs_have;                   /* bit k: the program of kind k given */
+u32 host_lens_width;
+drv_lens_set host_lens_set[DRV_LENS_SETS];
+u32 host_lens_sets, host_lens_now = 0xffff, host_lens_grain, host_lens_grains, host_grain_changes;
+
+int drv_optics_lens_progs(const drv_lens_progs *p)
+{
+    u32 k;
+
+    host_lens_progs_calls++;
+    host_lens_progs_have = 0;
+    host_lens_width = p->width;
+    host_lens_progs = *p;
+    for (k = 0; k < DRV_LENS_PROGS; k++)
+        host_lens_progs_have |= p->g[k].cont ? 1u << k : 0;
+    return host_lens_progs_rc;
+}
+
+/* The optics pool (opticsdrv.c, optpool.h): the block the test gives (host_pool, 0 - none), what it holds, the answer of
+ * a release (host_pool_rc, DRV_POOL_*), the releases asked and the rows flag of the last */
+u8 *host_pool;
+u32 host_pool_bytes, host_pool_holds = DRV_POOL_LAYER, host_pool_last = DRV_POOL_LAYER, host_pool_rc, host_pool_releases;
+u32 host_pool_rows, host_pool_gives;
+
+u8 *drv_optics_pool(u32 *bytes)
+{
+    *bytes = host_pool ? host_pool_bytes : 0;
+    return host_pool;
+}
+
+u32 drv_optics_pool_release(u32 rows, u32 *was)
+{
+    host_pool_releases++;
+    host_pool_rows = rows;
+    if (host_pool_holds != DRV_POOL_NONE) {
+        host_pool_last = host_pool_holds;
+        host_pool_holds = DRV_POOL_NONE;
+    }
+    *was = host_pool_last;
+    return host_pool_rc;
+}
+
+void drv_optics_pool_give(u32 what)
+{
+    host_pool_gives++;
+    host_pool_holds = host_pool_last = what;
+}
+
+void drv_optics_lens_grain(u32 gain, u32 level)
+{
+    host_lens_grains++;
+    host_lens_grain = gain | level << 16;
+}
+
+/* grain.c's, for the programs without it (weak) */
+__attribute__((weak)) void grain_lens_changed(void)
+{
+    host_grain_changes++;
+}
+
+int drv_optics_lens_set(u32 k, const drv_lens_set *s)
+{
+    if (!k || k > DRV_LENS_SETS || host_lens_set[k - 1].rec)
+        return -1;
+    host_lens_set[k - 1] = *s;
+    host_lens_sets |= 1u << (k - 1);
+    return 0;
+}
+
+void drv_optics_lens(u32 k)
+{
+    host_lens_now = k;
+}
+
+/* The lens's tone (opticsdrv.c): the blocks given and the answer host_lens_tone_rc with host_lens_tone_info */
+u32 host_lens_tones;
+const void *host_lens_tone_block;
+int host_lens_tone_rc = DRV_LENS_TONE_NONE;
+drv_lens_tone host_lens_tone_info;
+
+int drv_optics_lens_tone(const void *block, drv_lens_tone *t)
+{
+    host_lens_tones++;
+    host_lens_tone_block = block;
+    if (t)
+        *t = host_lens_tone_info;
+    return host_lens_tone_rc;
+}
+
+/* The look's lens item (pictprof.c): the types given, the last values; host_lens_item_rc - the answer of the types */
+char host_lens_item[HOST_LENS_TYPES][HOST_LENS_NAME];
+u32 host_lens_items = ~0u, host_lens_item_calls, host_lens_item_entry, host_lens_item_type, host_lens_item_variant;
+int host_lens_item_rc;
+
+int drv_look_lens_types(const char *const *names, u32 count)
+{
+    u32 i, k;
+
+    host_lens_item_calls++;
+    host_lens_items = count;
+    for (i = 0; i < count && i < HOST_LENS_TYPES; i++) {
+        for (k = 0; names[i][k] && k < HOST_LENS_NAME - 1; k++)
+            host_lens_item[i][k] = names[i][k];
+        host_lens_item[i][k] = 0;
+    }
+    return host_lens_item_rc;
+}
+
+int drv_look_lens(u32 entry, u32 type, u32 variant)
+{
+    host_lens_item_entry = entry;
+    host_lens_item_type = type;
+    host_lens_item_variant = variant;
+    return 0;
+}
+
+int drv_look_lens_labels(void)
+{
+    return 0;
+}
+
+/* The DSP service's driver (both builds): the host has no image engine. Counts for the tests; init answers host_dsp_init */
+int host_dsp_init, host_dsp_inits, host_dsp_restores;
+
+int drv_dsp_init(void)
+{
+    host_dsp_inits++;
+    return host_dsp_init;
+}
+
+int drv_dsp_install(void)
+{
+    return -2;
+}
+
+int drv_dsp_restore(void)
+{
+    host_dsp_restores++;
+    return 0;
+}
+
+/* drv_dsp_run: host_dsp_run_rc (0 - "posted", the outcome host_dsp_outcome); the request copied for the test */
+int host_dsp_run_rc = -2, host_dsp_runs, host_dsp_pending;
+u32 host_dsp_outcome;
+drv_dsp_req host_dsp_last;
+
+int drv_dsp_run(const drv_dsp_req *q, drv_dsp_res *o)
+{
+    host_dsp_runs++;
+    host_dsp_last = *q;
+    if (host_dsp_run_rc)
+        return host_dsp_run_rc;
+    o->outcome = host_dsp_outcome;
+    o->seq = (u32)host_dsp_runs;
+    return 0;
+}
+
+int drv_dsp_pending(void)
+{
+    return host_dsp_pending;
+}
+
+
+#ifdef OMK_DEBUG
+/* The optics step's probe of the image engine: the settings core gives, for the test to look at; answers host_optdsp_rc */
+int host_optdsp_rc, host_optdsps;
+drv_optics_dsp_cfg host_optdsp;
+
+int drv_optics_dsp(const drv_optics_dsp_cfg *c)
+{
+    host_optdsps++;
+    host_optdsp = *c;
+    return host_optdsp_rc;
+}
+
+/* The read-only probes for the effects' pipeline (fxprobe.c): set up as asked, the service does nothing on the host */
+u32 drv_fx_size(void)
+{
+    return 4096;
+}
+
+int drv_fx_setup(u32 before, u32 max, u32 idle_ms, void *mem, u32 bytes)
+{
+    (void)before;
+    (void)idle_ms;
+    return mem && bytes >= drv_fx_size() && max && max <= 16 ? 0 : -2;
+}
+
+u32 host_fx_lease;
+
+int drv_fx_lease(u32 bytes)
+{
+    if (bytes > (8u << 20))
+        return -2;
+    host_fx_lease = bytes;
+    return 0;
+}
+
+void drv_fx_service(u32 now)
+{
+    (void)now;
+}
+#endif

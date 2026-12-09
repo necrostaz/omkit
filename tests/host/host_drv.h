@@ -5,6 +5,12 @@ extern u32 host_ticks;                  /* microseconds, like drv_ticks on the c
 extern u32 host_cpu;                    /* what drv_cpu returns */
 extern int host_task;                   /* what drv_task_current returns: the "task" the test runs as */
 extern u32 host_region_size;            /* arena size before mem_init, at most 1 MiB */
+extern unsigned char host_heap[1 << 20];   /* the arena's memory (drv_mem_region) */
+extern unsigned char host_w1[1 << 20];     /* the spare region's memory (drv_mem_region 1; the memory probe's window too) */
+extern u32 host_w1_size;                    /* its size (0 - none on this "platform") */
+extern u32 host_probe_crumb[4];             /* drv_probe_crumb */
+extern int host_mem_use[4];                 /* drv_mem_use's last word per region (-1 never called) */
+extern u32 host_file_opens;                 /* drv_fopen calls */
 extern u32 host_fw_total[3], host_fw_out[3];   /* firmware heap: blocks per class and blocks handed out */
 extern const char *host_dir;
 extern int host_canvas_ok;               /* 0 - no screen */
@@ -69,5 +75,33 @@ extern u32 host_ok_presses, host_hfw_posts, host_resets, host_reset_cause;
 extern u32 host_ui_reads;                  /* drv_ui_state's reads (both builds) */
 extern u32 host_probes, host_rtc_reads;    /* the stub's counts: a release build of core must leave them at 0 */
 void host_usb_take(u32 choice);           /* the firmware applies a USB choice (the hook's place) */
+extern int host_look_active;              /* what drv_look_active answers (1) */
+extern drv_lens_progs host_lens_progs;     /* drv_optics_lens_progs: what it got last, its calls, which */
+extern int host_lens_progs_calls, host_lens_progs_rc;
+extern u32 host_lens_progs_have, host_lens_width;
+extern u32 host_lens_grain, host_lens_grains, host_grain_changes;   /* drv_optics_lens_grain, grain_lens_changed */
+extern drv_lens_set host_lens_set[DRV_LENS_SETS];   /* drv_optics_lens_set: the sets given (bits in host_lens_sets) */
+extern u32 host_lens_sets, host_lens_now;           /* drv_optics_lens: the set now (0xffff - never called) */
+extern u8 *host_pool;                               /* the optics pool: the block (0 - none), its bytes, what it */
+extern u32 host_pool_bytes, host_pool_holds, host_pool_last;   /* holds (DRV_POOL_*), the release's answer, the */
+extern u32 host_pool_rc, host_pool_releases, host_pool_rows, host_pool_gives;   /* calls, the last rows flag */
+extern u32 host_lens_tones;                         /* drv_optics_lens_tone: calls, the last block, the answer */
+extern const void *host_lens_tone_block;
+extern int host_lens_tone_rc;
+extern drv_lens_tone host_lens_tone_info;
+#define HOST_LENS_TYPES 8                         /* OMK_LENS_TYPES, OMK_LENS_NAME of omk_api.h */
+#define HOST_LENS_NAME 16
+extern char host_lens_item[HOST_LENS_TYPES][HOST_LENS_NAME];   /* drv_look_lens_types: the types given, how many (~0 never), */
+extern u32 host_lens_items, host_lens_item_calls;   /* the calls; drv_look_lens: the last entry, type, variant */
+extern u32 host_lens_item_entry, host_lens_item_type, host_lens_item_variant;
+extern int host_lens_item_rc;                       /* what drv_look_lens_types answers */
+extern int host_dsp_init;                 /* what drv_dsp_init answers (both builds) */
+extern int host_dsp_inits, host_dsp_restores, host_dsp_runs, host_dsp_run_rc, host_dsp_pending;
+extern u32 host_dsp_outcome;
+extern drv_dsp_req host_dsp_last;         /* the last request drv_dsp_run got */
+#ifdef OMK_DEBUG
+extern int host_optdsp_rc, host_optdsps;  /* drv_optics_dsp: its answer, its calls */
+extern drv_optics_dsp_cfg host_optdsp;    /* ... the settings it got last */
+#endif
 
 #endif

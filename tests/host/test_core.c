@@ -12,6 +12,8 @@
 #include "omk_isp.h"
 #include "omk_ispb.h"
 #include "omk_mod.h"
+#include "omk_dsp.h"
+#include "omk_memprobe.h"
 
 static int failed;
 
@@ -710,6 +712,229 @@ static void test_mem(void)
     mem_arena(&total, &used, &largest);
     CHECK(used == 0 && largest == full);
 }
+
+/* Spare memory (both kinds): the driver's spare region apart from the arena, MEM_SPARE blocks there first, its marks and
+ * headers watched, given up for the run when one is not as written (the driver told); a new start finds the run before's
+ * marks; a range kept out (a memory probe's) leaves the region alone */
+static void test_spare(void)
+{
+    u32 total, used, largest, w_total, w_used, w_largest, *mark;
+    void *a, *w, *w2, *e, *f;
+    char *t;
+
+    host_region_size = 64 * 1024;
+    host_w1_size = 256 * 1024;
+    memset(host_w1, 0, sizeof(host_w1));
+    host_mem_use[0] = host_mem_use[1] = -1;
+    mem_init();
+    log_setup(1, OMK_LOG_DEBUG);
+    CHECK(host_mem_use[0] == 1 && host_mem_use[1] == -1);                    /* the arena at once, spare memory not yet */
+    mem_arena(&total, &used, &largest);
+    CHECK(mem_spare(&w_total, &w_used, &w_largest) == MEM_SPARE_NONE && w_total == 0);
+    w = mem_alloc_for(MEM_OWNER_CORE, 100, MEM_SPARE);                       /* none yet: the arena */
+    CHECK(w && (u8 *)w >= host_heap && (u8 *)w < host_heap + sizeof(host_heap) && mem_spare_block(w) == 0);
+    mem_free(w);
+    CHECK(mem_spare_add() == 1 && host_mem_use[1] == 1);
+    CHECK(mem_spare(&w_total, &w_used, &w_largest) == MEM_SPARE_ON);
+    CHECK(w_total == 256 * 1024 - 2 * 64 - 16 && w_used == 0 && w_largest == w_total - 16);
+    mem_arena(&w_total, &w_used, &w_largest);
+    CHECK(w_total == total && w_used == used && w_largest == largest);         /* the arena's figures: spare apart */
+    a = mem_alloc_for(MEM_OWNER_CORE, 1000, MEM_LINES);
+    e = mem_alloc_for(MEM_OWNER_CORE, 1000, MEM_LINES | MEM_ENGINE);           /* the engine's, not spare: the arena */
+    w = mem_alloc_for(MEM_OWNER_CORE, 1000, MEM_LINES | MEM_ENGINE | MEM_SPARE);
+    w2 = mem_alloc_for(MEM_OWNER_CORE, 200000, MEM_SPARE);                     /* larger than the arena */
+    CHECK(a && (u8 *)a >= host_heap && (u8 *)a < host_heap + sizeof(host_heap) && mem_spare_block(a) == 0);
+    CHECK(e && (u8 *)e >= host_heap && (u8 *)e < host_heap + sizeof(host_heap));
+    CHECK(w && (u8 *)w >= host_w1 + 64 && (u8 *)w < host_w1 + 256 * 1024 - 64 && !((uptr)w & 63));
+    CHECK(w2 && (u8 *)w2 > (u8 *)w && (u8 *)w2 + 200000 <= host_w1 + 256 * 1024 - 64);
+    CHECK(mem_spare_block(w) == 1 && !strcmp(mem_where(w), "W1") && !strcmp(mem_where(a), "arena"));
+    f = mem_alloc_for(MEM_OWNER_CORE, 100, MEM_SPARE | MEM_IMAGE);             /* no image in spare memory: the arena */
+    CHECK(f && mem_spare_block(f) == 0);
+    mem_free(f);
+    f = mem_alloc_for(MEM_OWNER_CORE, 100000, MEM_SPARE);                      /* spare memory full: the arena is smaller */
+    CHECK(!f);
+    mem_spare(&w_total, &w_used, &w_largest);
+    CHECK(w_used == 1024 + 16 + 200000 + 16);
+    mem_arena(&total, &used, &largest);
+    CHECK(used == 2 * (1024 + 16));
+    mark = (u32 *)host_w1;
+    CHECK(mark[0] == (0x4b4d3157u ^ (u32)(uptr)mark) && mem_spare_check() == 0);
+    mem_free(w);
+    mem_spare(&w_total, &w_used, &w_largest);
+    CHECK(w_used == 200000 + 16 && mem_spare_check() == 0);
+    /* a header written over: given up, the driver told, nothing more made there; the arena goes on */
+    ((u32 *)w2)[-1] ^= 1;                                                      /* its magic */
+    CHECK(mem_spare_check() == -1 && host_mem_use[1] == 0 && mem_spare_block(w2) == -1);
+    CHECK(mem_spare(&w_total, &w_used, &w_largest) == MEM_SPARE_LOST && w_largest == 0);
+    w = mem_alloc_for(MEM_OWNER_CORE, 100, MEM_SPARE);
+    CHECK(w && mem_spare_block(w) == 0);                                       /* the arena now */
+    ((u32 *)w2)[-1] ^= 1;
+    t = log_text();
+    CHECK(t && strstr(t, " E memory: W1: the block header at ") && strstr(t, "is not as made: W1 given up for this run"));
+    CHECK(t && strstr(t, " I memory: W1, spare memory for the image engine too: 262000 bytes"));
+    free(t);
+    /* a new start (a restart: RAM kept): the run before's marks found; a mark written over is found by mem_service's
+     * check every 10 s */
+    mem_init();
+    CHECK(mem_spare_add() == 1);
+    t = log_text();
+    CHECK(t && strstr(t, "its marks of the run before found whole"));
+    free(t);
+    mem_service(omk_ms() + 5000);
+    CHECK(mem_spare(&w_total, &w_used, &w_largest) == MEM_SPARE_ON);
+    mark[16 * 1024 * 4 - 1] = 0;                                               /* the last word of the end's mark */
+    mem_service(omk_ms() + 9000);
+    CHECK(mem_spare(&w_total, &w_used, &w_largest) == MEM_SPARE_ON);           /* not yet: 10 s */
+    mem_service(omk_ms() + 11000);
+    CHECK(mem_spare(&w_total, &w_used, &w_largest) == MEM_SPARE_LOST);
+    t = log_text();
+    CHECK(t && strstr(t, " E memory: W1: its mark at ") && strstr(t, " is 00000000, not "));
+    free(t);
+    mem_init();
+    CHECK(mem_spare_add() == 1);
+    t = log_text();
+    CHECK(t && strstr(t, "its marks of the run before not there"));            /* a mark not whole: not "kept" */
+    free(t);
+    /* a range kept out (a memory probe's): the region left alone */
+    mem_init();
+    mem_keep_out((u32)(uptr)host_w1 + 0x1000, (u32)(uptr)host_w1 + 0x2000);
+    CHECK(mem_spare_add() == 0 && mem_spare(&w_total, &w_used, &w_largest) == MEM_SPARE_NONE);
+    t = log_text();
+    CHECK(t && strstr(t, " W memory: W1 (262144 bytes) left alone for this run: a range kept out (a probe's)"));
+    free(t);
+#ifdef OMK_DEBUG
+    /* all of the memory kept out ([debug] spare = off, main.c): the line names the key, not a probe */
+    mem_init();
+    mem_keep_out(0, 0xffffffffu);
+    CHECK(mem_spare_add() == 0);
+    t = log_text();
+    CHECK(t && strstr(t, " W memory: W1 (262144 bytes) left alone for this run: [debug] spare = off"));
+    free(t);
+#endif
+    host_w1_size = 0;                                                         /* a platform without spare memory */
+    mem_init();
+    CHECK(mem_spare_add() == 0 && mem_spare(&w_total, &w_used, &w_largest) == MEM_SPARE_NONE);
+    host_w1_size = 1 << 20;
+}
+
+#ifdef OMK_DEBUG
+/* The memory probe (memprobe.c): read - hashes, then the pages that change; sample - written, the pages not as written,
+ * the next run's count of pages that kept it; the range and W1's refusals; its crumbs */
+static void probe_ini(const char *mode, u32 lo, u32 hi)
+{
+    char b[256];
+
+    snprintf(b, sizeof(b), "[debug]\nmem_probe = %s\nmem_probe_lo = 0x%08x\nmem_probe_hi = 0x%08x\nmem_probe_pages = 3\n",
+             mode, lo, hi);
+    write_file("OMKIT.INI", b);
+    CHECK(cfg_load() == 1);
+}
+
+static u32 probe_now;
+
+static void probe_sweeps(u32 n)                /* n chunks: a chunk every 250 ms at most */
+{
+    u32 i;
+
+    for (i = 0; i < n; i++) {
+        probe_now += 250;
+        mem_probe_service(probe_now);
+        mem_probe_service(probe_now + 100);     /* too soon: nothing */
+    }
+}
+
+static void test_memprobe(void)
+{
+    u32 lo = (u32)(uptr)host_w1 + 0x1000, i;
+    u32 *w = (u32 *)(host_w1 + 0x1000);
+    char *t;
+
+    host_region_size = 64 * 1024;
+    host_w1_size = 256 * 1024;
+    mem_init();
+    log_setup(1, OMK_LOG_DEBUG);
+    memset(host_w1, 0x5a, sizeof(host_w1));
+    memset(host_probe_crumb, 0, sizeof(host_probe_crumb));
+    /* read: 8 pages, 3 a pass - sweep 0 in 3 passes */
+    probe_ini("read", lo, lo + 0x8000);
+    mem_probe_setup();
+    probe_sweeps(3);
+    CHECK(host_probe_crumb[0] == 0x4250524du && host_probe_crumb[1] == (1u << 28 | 1));
+    for (i = 0; i < 0x8000 / 4; i++)
+        CHECK(w[i] == 0x5a5a5a5au);                                           /* nothing written */
+    w[0x1000 / 4 + 5] = 1;                                                    /* pages 1 and 2, and 7 */
+    w[0x2000 / 4] = 2;
+    w[0x7000 / 4 + 1023] = 3;
+    probe_sweeps(3);
+    w[0x1000 / 4 + 5] = 4;                                                    /* page 1 again: a change, not a new page */
+    probe_sweeps(3);
+    t = log_text();
+    CHECK(t && strstr(t, " W mem probe: read ") && strstr(t, "(8 pages, 32768 bytes), 3 pages every 250 ms: nothing "
+                                                           "written"));
+    CHECK(t && strstr(t, "mem probe: sweep 0 at ") && strstr(t, "8 page hashes taken, digest "));
+    {
+        char want[96];
+
+        snprintf(want, sizeof(want), "changed for the first time %08x..%08x %08x..%08x", lo + 0x1000, lo + 0x2fff,
+                 lo + 0x7000, lo + 0x7fff);
+        CHECK(t && strstr(t, want));
+    }
+    CHECK(t && strstr(t, ": 3 pages new, 3 of 8 pages changed so far (3 changes)"));
+    CHECK(t && strstr(t, ": 0 pages new, 3 of 8 pages changed so far (4 changes)") == 0);   /* quiet: no line yet */
+    free(t);
+    /* sample: written at sweep 0 (none of it there before), then a word written over */
+    mem_init();
+    probe_ini("sample", lo, lo + 0x8000);
+    mem_probe_setup();
+    t = log_text();
+    CHECK(t && strstr(t, "mem probe: crumbs of the run before: read, sweep 3, digest "));
+    free(t);
+    probe_sweeps(3);
+    for (i = 0; i < 0x8000 / 4; i++)
+        if (w[i] != mp_word(lo + 4 * i))
+            break;
+    CHECK(i == 0x8000 / 4 && w[0] && host_probe_crumb[1] == (2u << 28 | 1));
+    w[0x3000 / 4 + 7] ^= 0x100;
+    probe_sweeps(3);
+    t = log_text();
+    CHECK(t && strstr(t, "mem probe: sweep 0 at ") && strstr(t, "the sample written, 0 of 8 pages held it from the run "
+                                                                "before"));
+    {
+        char want[128];
+
+        snprintf(want, sizeof(want), "mem probe: page %08x: 1 words not as written, the first at %08x: %08x, not %08x",
+                 lo + 0x3000, lo + 0x301c, mp_word(lo + 0x301c) ^ 0x100, mp_word(lo + 0x301c));
+        CHECK(t && strstr(t, want));
+    }
+    CHECK(t && strstr(t, ": 1 pages new, 1 of 8 pages not as written so far"));
+    free(t);
+    CHECK(host_probe_crumb[2] == 1);
+    /* the next run: 7 of 8 pages kept the sample */
+    mem_init();
+    mem_probe_setup();
+    probe_sweeps(3);
+    t = log_text();
+    CHECK(t && strstr(t, "the sample written, 7 of 8 pages held it from the run before"));
+    free(t);
+    /* refused: a range out of the window, not whole pages; a probe keeps its range out of core's spare memory */
+    mem_init();
+    probe_ini("sample", lo - 0x2000, lo);
+    mem_probe_setup();
+    probe_ini("read", lo + 4, lo + 0x1000);
+    mem_probe_setup();
+    t = log_text();
+    CHECK(t && strstr(t, "is not whole pages inside a window the driver allows (at most 1024 pages): no probe"));
+    free(t);
+    mem_init();
+    probe_ini("read", lo, lo + 0x1000);
+    mem_probe_setup();
+    CHECK(mem_spare_add() == 0);
+    t = log_text();
+    CHECK(t && strstr(t, "memory: W1 (262144 bytes) left alone for this run: a range kept out (a probe's)"));
+    free(t);
+    host_w1_size = 1 << 20;
+}
+#endif
 
 static u32 now_after(u32 ms)
 {
@@ -1457,6 +1682,115 @@ static void test_layer_sets(void)
     free(t);
 }
 
+#ifdef OMK_DEBUG
+/* A .DSP image (core/dsp.c's format) of one row, parameters of par bytes at 0x1600, a result of res bytes at 0x1f00 */
+static void write_dsp(const char *name, u32 par, u32 res)
+{
+    static unsigned char b[128];
+    char p[512];
+    u32 crc, i;
+    FILE *f;
+
+    memset(b, 0, sizeof(b));
+    memcpy(b, "OMKD", 4);
+    b[4] = 1;                               /* format */
+    b[6] = 64;                              /* head */
+    b[8] = 1;                               /* words */
+    b[12] = 64;                             /* row */
+    b[14] = 40;                             /* word */
+    b[16] = (unsigned char)par;
+    b[18] = 0x00, b[19] = 0x16;             /* param_local 0x1600 */
+    b[24] = (unsigned char)res;
+    b[26] = 0x00, b[27] = 0x1f;             /* result_local 0x1f00 */
+    memcpy(b + 40, "K4F", 3);
+    b[64] = 0x11;                           /* the word: any bytes, its row's tail zero */
+    crc = crc32_update(0, b, sizeof(b));
+    for (i = 0; i < 4; i++)
+        b[36 + i] = (unsigned char)(crc >> 8 * i);
+    omk_dir("DSP");
+    snprintf(p, sizeof(p), "%s/DSP/%s", host_dir, name);
+    f = fopen(p, "wb");
+    fwrite(b, 1, sizeof(b), f);
+    fclose(f);
+}
+
+/* [optics] dsp_probe, dsp_rows, dsp_y (a debug build's): the keys, the step installed with the layer off (substage A),
+ * the image and its blocks given to the driver after the DSP service's start; each failure turns the probe off and the
+ * step with it. Phases, each on its own empty "card": 1 - copy, dsp_rows above the copy's limit, a row given, the service
+ * not started; 2 - frame, the defaults, the image on the card; 3 - copy, the image's parameters not the probe's;
+ * 4 - an unknown kind; 5 - copy with the image: the copy's block */
+static void test_dsp_probe(int phase)
+{
+    static const char *const ini[5] = {
+        "[optics]\nlayer = off\ndsp_probe = copy\ndsp_rows = 100\ndsp_y = 50\n",
+        "[optics]\nlayer = off\ndsp_probe = frame\n",
+        "[optics]\nlayer = off\ndsp_probe = copy\n",
+        "[optics]\nlayer = off\ndsp_probe = both\n",
+        "[optics]\nlayer = off\ndsp_probe = copy\ndsp_rows = 8\n",
+    };
+    long n;
+    char *t;
+
+    omk_dir(LOG_DIR);
+    write_file("OMKIT.INI", ini[phase - 1]);
+    if (phase == 2 || phase == 5)
+        write_dsp("K4F.DSP", 12, 16);
+    if (phase == 3)
+        write_dsp("K4F.DSP", 8, 16);
+    CHECK(cfg_load() == 1);
+    log_setup(1, OMK_LOG_INFO);
+    host_opt_sub = 99;
+    host_opt_installs = 0;
+    host_optdsps = 0;
+    optics_setup();
+    if (phase == 4) {
+        CHECK(host_opt_installs == 0 && host_opt_sub == 99);
+    } else {
+        CHECK(host_opt_installs == 1 && host_opt_level == 0 && host_opt_sub == DRV_OPTICS_A);
+    }
+    host_dsp_init = 0;
+    if (phase != 1)
+        dsp_start();
+    optics_dsp_setup();
+    log_flush();
+    t = read_file("LOG/CORE.LOG", &n);
+    CHECK(t != 0);
+    if (!t)
+        return;
+    switch (phase) {
+    case 1:
+        CHECK(strstr(t, "optics: dsp_rows = 100 out of 1..64, 64 taken"));
+        CHECK(strstr(t, "optics: dsp probe copy: 64 rows from row 50 (-1: the middle)"));
+        CHECK(strstr(t, "dsp: K4F.DSP: the service not started: no probe"));
+        CHECK(strstr(t, "optics: dsp probe off (code -2): the stills get no step of ours"));
+        CHECK(host_optdsps == 0 && host_opt_sub == DRV_OPTICS_N);
+        break;
+    case 2:
+        CHECK(strstr(t, "optics: dsp probe frame: 16 rows from row -1 (-1: the middle)"));
+        CHECK(strstr(t, "dsp: K4F.DSP kept for the optics probe: program "));
+        CHECK(strstr(t, "optics: dsp probe on: job 13's setter NOT in place (-2)"));   /* the host's driver: -2 */
+        CHECK(host_optdsps == 1 && host_optdsp.mode == DRV_OPTICS_DSP_FRAME && host_optdsp.rows == 16);
+        CHECK(host_optdsp.y == DRV_OPTICS_DSP_MIDDLE && host_optdsp.wait_ms == 200 && !host_optdsp.copy);
+        CHECK(host_optdsp.par && !(host_optdsp.par & 63) && host_optdsp.prog && !(host_optdsp.prog & 63));
+        CHECK(host_optdsp.par_local == 0x1600 && host_optdsp.res_local == 0x1f00 && host_opt_sub == DRV_OPTICS_A);
+        break;
+    case 3:
+        CHECK(strstr(t, "dsp: K4F.DSP: parameters 8 bytes and result 16, the probe wants 12 and 16: no probe"));
+        CHECK(strstr(t, "optics: dsp probe off (code -8)") && host_optdsps == 0 && host_opt_sub == DRV_OPTICS_N);
+        break;
+    case 4:
+        CHECK(strstr(t, "optics: dsp_probe = both unknown (0, copy, frame, raw): no probe"));
+        CHECK(!strstr(t, "optics: dsp probe ") && host_optdsps == 0);
+        break;
+    case 5:
+        CHECK(host_optdsps == 1 && host_optdsp.mode == DRV_OPTICS_DSP_COPY && host_optdsp.rows == 8);
+        CHECK(host_optdsp.copy && !(host_optdsp.copy & 63) && host_optdsp.copy_bytes == 8 * 10368);
+        break;
+    }
+    free(t);
+}
+#endif
+
 /* The hold of core's card writes in a half-press or a transition (power_ui_hold), both builds (the owner's decision
  * 2026-11-27): held from the first pass in the state, UI_SETTLE_MS (0.5 s) after it, at most UI_HOLD_MAX_MS (6 s) of a
  * state that lasts (a stuck camera: its lines go to the card); the state read from RAM words only (drv_ui_state) - never
@@ -1658,6 +1992,8 @@ int main(int argc, char **argv)
         test_cfg_parse();
     else if (argc > 2 && !strcmp(argv[2], "mem"))
         test_mem();
+    else if (argc > 2 && !strcmp(argv[2], "spare"))
+        test_spare();
     else if (argc > 2 && !strcmp(argv[2], "power"))
         test_power();
     else if (argc > 3 && !strcmp(argv[2], "optics"))
@@ -1678,6 +2014,12 @@ int main(int argc, char **argv)
         test_lever();
     else if (argc > 2 && !strcmp(argv[2], "uihold"))
         test_ui_hold();
+#ifdef OMK_DEBUG
+    else if (argc > 3 && !strcmp(argv[2], "dsp_probe"))
+        test_dsp_probe(atoi(argv[3]));
+    else if (argc > 2 && !strcmp(argv[2], "memprobe"))
+        test_memprobe();
+#endif
     else {
         test_cfg_template();
         test_log();

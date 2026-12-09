@@ -23,6 +23,7 @@
 #include "omk_mod.h"
 #include "omk_power.h"
 #include "omk_store.h"
+#include "omk_dsp.h"
 
 #define TIMED_OUT 0xffffffffu                /* reason of POWER_RUN set by power_service, not by a hook */
 #define REASON_AT_START 0x100               /* power-off reasons found by core itself, not by the firmware hook */
@@ -236,6 +237,7 @@ static void handle(u32 s, u32 r, u32 now)
         else
             log_printf(OMK_LOG_INFO, "power-off: reason %u, %u ms after the hook", r, ms_since(since_ticks));
         modules_power(OMK_POWER_OFF);       /* they update their stores in memory: the card-off gate saves them */
+        dsp_power(s);                       /* the image engine's stock setter of job 13 back (when the service runs) */
         log_close();                        /* no card writes until the card-off gate, which opens it once more */
         break;
     case POWER_SLEEP:
@@ -246,6 +248,7 @@ static void handle(u32 s, u32 r, u32 now)
 #endif
         log_printf(OMK_LOG_INFO, "sleep: card writes stopped, %u ms after the hook", ms_since(since_ticks));
         modules_power(OMK_POWER_SLEEP);
+        dsp_power(s);
         log_close();                        /* the card may be away after the sleep */
         break;
     default:

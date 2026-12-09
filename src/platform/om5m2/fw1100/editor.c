@@ -42,8 +42,10 @@
 #define EDP_GAP_MIN 17                      /* film look: the shortest time between two item handler calls (us, under 2 s) - */
 #define EDP_GAP_LAST 18                     /* how fast the GUI turns a dial step into a new frame; the last such time */
 #define EDP_GAPS 19                         /* film look: the times counted */
-#define EDP_GNAMES 20                       /* film look's grain item: the tiles' names, LOOK_NAME bytes each (arena) */
-#define EDP_GVALUE 21                       /* ... the tile shown (0xff none) | the number of tiles << 8 | the strength << 16 */
+#define EDP_GNAMES 20                       /* film look's grain item: the tiles' names, LOOK_NAME bytes each (arena); the lens
+                                               item: the types' */
+#define EDP_GVALUE 21                       /* ... the tile shown (0xff none) | the number of tiles << 8 | the strength << 16;
+                                               the lens item: the type | the number of types << 8 | the variant << 16 */
 #define EDP_DROPPED 22                      /* points that did not fit a path (MAX_PTS, MAX_SEG): that drawing is incomplete */
 #define EDP_WORDS 32
 #define EDP_OFF 0
@@ -55,7 +57,9 @@
 #define EDP_LOOK_VIVID 6                    /* item 5374 of a colour preset: Color/Vivid on the preset's sectors (drv_edp_lk) */
 #define EDP_LOOK_CURVE 7                    /* item 5375: the preset's curve (drv_edp_lk) and its three points */
 #define EDP_LOOK_GRAIN 8                    /* item 5374 of the look as its grain item: the tile's name, the four strengths */
-#define EDP_LAST EDP_LOOK_GRAIN
+#define EDP_LOOK_LENS 9                     /* the look's lens item (pictprof.c ITEM_LENS): the type's name, Off and the four
+                                               variants */
+#define EDP_LAST EDP_LOOK_LENS
 #define LOOK_NAME 32
 #define HUES 12
 #define MAX_PTS 320                         /* points per path (one fill) */
@@ -97,6 +101,7 @@ static volatile u32 *edl(void)
 #define ITEM_VIVID 5374
 #define ITEM_CURVE 5375
 #define ITEM_CC 5029
+#define ITEM_LENS 5358                      /* pictprof.c: the lens item, on item 5374's native code */
 #define CELL_C_TONE 976                     /* + 3k: Hi, Mid, Sh (-7..7) */
 #define CELL_M_TONE 1021
 #define CELL_C_TONE_MID 2189                /* + k: 1 - INFO chose Mid (both dials edit it), 0 - Hi and Sh */
@@ -134,11 +139,13 @@ static volatile u32 *edl(void)
 /* LABELS_STOCK is the native Color Creator item (and every other screen); the rest are our items. LABELS_PLAIN: the stock
  * words and pictograms on one of our items (Color/Vivid of a colour profile, the look's editor item without values) */
 enum { LABELS_STOCK, LABELS_PLAIN, LABELS_LEVEL, LABELS_CURVE, LABELS_CURVE_MID, LABELS_LOOK, LABELS_LOOK_VIVID,
-       LABELS_GRAIN };
+       LABELS_GRAIN, LABELS_LENS };
 #define PIC_PREV 4234                       /* pictprof.c IMG_LOOK_PREV, IMG_LOOK_NEXT: the film look's dial labels */
 #define PIC_NEXT 4235
 #define PIC_TYPE 4240                       /* pictprof.c IMG_LOOK_TYPE, IMG_LOOK_STRENGTH: the grain item's dial labels */
 #define PIC_STRENGTH 4241                   /* (the tile's and the strength's: the module's words, e.g. "Tile", "Level") */
+#define PIC_LENS_TYPE 4245                  /* pictprof.c IMG_LOOK_LENS_TYPE: the lens item's type dial ("Lens"); its variant
+                                               dial takes the grain's strength label */
 /* The colour sample next to "Color" (widget 0x3da): the picture words of its state list (4227..4233, one per hue group);
  * on the film look's item they show the empty stub 4236, so nothing is drawn there. On the items 5373, 5374 and 5375
  * the GUI does not draw the sample at all (emulator: no draw of it in the widget trace) */
@@ -161,7 +168,7 @@ static void label_put(u32 a, u32 stock, u32 to)
     u32 v = *w;
 
     if (v == stock || v == PIC_LEVEL || v == PIC_HI || v == PIC_SH || v == PIC_MID || v == PIC_PREV ||
-        v == PIC_NEXT || v == PIC_TYPE || v == PIC_STRENGTH)
+        v == PIC_NEXT || v == PIC_TYPE || v == PIC_STRENGTH || v == PIC_LENS_TYPE)
         *w = to;
 }
 
@@ -216,10 +223,13 @@ static void labels(u32 state)
         front = PIC_PREV;
         rear = PIC_NEXT;
     } else if (state == LABELS_GRAIN && drv_look_grain_labels()) {
-        front = PIC_TYPE;                   /* over the dial of the cursor 2201 (the emulator's "sub", the rear dial): the
+        front = PIC_STRENGTH;               /* over the dial of the cursor 2201 (the emulator's "sub", the rear dial): the
+                                               strength (dial2.h) */
+        rear = PIC_TYPE;                    /* over the dial of the cells 928.. (the emulator's "main", the front dial): the
                                                tile */
-        rear = PIC_STRENGTH;                /* over the dial of the cells 928.. (the emulator's "main", the front dial): the
-                                               strength */
+    } else if (state == LABELS_LENS && drv_look_lens_labels()) {
+        front = PIC_STRENGTH;               /* as the grain item's: the variant over the rear dial, */
+        rear = PIC_LENS_TYPE;               /* the type over the front dial */
     }
     label_put(LABEL_FRONT, PIC_COLOR, front);
     label_put(LABEL_REAR, PIC_VIVID, rear);
@@ -227,13 +237,15 @@ static void labels(u32 state)
     icon_put(ICON_REAR, swap ? PIC_DIAL_REAR : PIC_DIAL_FRONT);
     /* the film look's Color/Vivid: the camera's sample of hue i is not the colour of the preset's sector i. The comma:
        without a sample before it on every item of ours */
-    samples(state == LABELS_LOOK || state == LABELS_LOOK_VIVID || state == LABELS_GRAIN, state != LABELS_STOCK,
+    samples(state == LABELS_LOOK || state == LABELS_LOOK_VIVID || state == LABELS_GRAIN || state == LABELS_LENS,
+            state != LABELS_STOCK,
             state == LABELS_LOOK);
 }
 
 /* GUI task, from _drv_item_level, after the item's own handler: the values the order is about to be drawn with.
  * 1 - they differ from what a long OK resets them to (no filter, level 2): the trampoline shows the Reset hint */
 u32 drv_look_item(u32 item);                /* pictprof.c: the film look's editor items */
+u32 drv_look_item_now(void);                /* pictprof.c: the item under the cursor (2148; the lens item's in its place) */
 
 u32 drv_edp_level(void)
 {
@@ -398,6 +410,30 @@ void drv_edp_look_grain(u32 names, u32 tile, u32 count, u32 level)
     labels(LABELS_GRAIN);
 }
 
+/* The film look's lens item (pictprof.c, GUI task): the types' names (arena), the type shown (0xff none), how many, the
+ * variant 0 (Off) ..4 */
+void drv_edp_look_lens(u32 names, u32 type, u32 count, u32 variant)
+{
+    volatile u32 *e = edp();
+
+    e[EDP_SEQ]++;
+    e[EDP_GNAMES] = names;
+    e[EDP_GVALUE] = (type & 0xff) | (count & 0xff) << 8 | (variant & 0xff) << 16;
+    e[EDP_MODE] = EDP_LOOK_LENS;
+    e[EDP_SEQ]++;
+    labels(LABELS_LENS);
+}
+
+/* GUI task, from _drv_item_lens, after item 5374's handler on the lens item (the look's column only): its values for the
+ * drawing. 1 - not Off: the trampoline shows the Reset hint */
+u32 drv_edp_lens(void)
+{
+    volatile u32 *e = edp();
+
+    e[EDP_ITEMS]++;
+    return drv_look_item(ITEM_LENS);
+}
+
 /* The look's editor item without the module's editors (an older module, before its first values, enable_edits = off until
  * the next list): the chosen entry's picture, as on the look's item, rather than the Color Creator ring; the stock labels
  * (without the comma: the item is 5374 or 5375) */
@@ -434,11 +470,12 @@ void drv_edp_service(void)
     }
 
     if (mode != EDP_OFF) {
-        item = g[0] == 0x04 && g[1] == 0x18 ? drv_setting_read(ID_ITEM) : 0;
+        item = g[0] == 0x04 && g[1] == 0x18 ? drv_look_item_now() : 0;   /* the lens item: 111 stored in its place */
         if (item != (mode == EDP_LEVEL ? ITEM_LEVEL :
                      mode == EDP_VIVID || mode == EDP_LOOK_VIVID || mode == EDP_LOOK_LEVEL || mode == EDP_LOOK_GRAIN ? ITEM_VIVID :
-                     mode == EDP_LOOK ? ITEM_CC : ITEM_CURVE) &&
-            !(mode == EDP_LOOK && (item == ITEM_VIVID || item == ITEM_CURVE)))   /* the look's editors without values */
+                     mode == EDP_LOOK_LENS ? ITEM_LENS : mode == EDP_LOOK ? ITEM_CC : ITEM_CURVE) &&
+            !(mode == EDP_LOOK && (item == ITEM_VIVID || item == ITEM_CURVE || item == ITEM_LENS)))   /* the look's editors
+                                                                                                   without values */
             e[EDP_MODE] = mode = EDP_OFF;
     }
     if (mode == EDP_OFF || mode > EDP_LAST)   /* every mode of ours keeps its words (labels, pictograms, the blank comma) */
@@ -1485,46 +1522,58 @@ static void text_at(pen *p, const volatile u8 *t, u32 n, s32 x, s32 y, s32 s, u3
     text(p, t, n, dx + x * Q + ((s32)(6 * n) - 1) * s * Q / 2, dy + (256 - y) * Q, s, rgba);
 }
 
-static void draw_look_grain(pen *p, u32 names, u32 tile, u32 count, u32 level)
+/* The cassette of the grain and lens items: the outline, the label (its light rows on top) and the strip */
+static void gr_body(pen *p)
 {
-    const volatile u8 *sx = (const volatile u8 *)((u32)gr_sq_x + UNCACHED);
-    const volatile u8 *dots = (const volatile u8 *)((u32)gr_dots + UNCACHED);
-    const volatile u8 *nd = (const volatile u8 *)((u32)gr_ndots + UNCACHED);
-    const volatile u8 *t;
-    u8 name[LOOK_NAME], num[16];
-    u32 n, k, i, c;
-    s32 s, x, y;
-
     box(p, GR_X0, GR_Y0, GR_X1, GR_Y1);     /* the outline and the line between label and strip */
     fill(p, 0x101418ffu);
     box(p, GR_X0 + 1, GR_Y0 + 1, GR_X1 - 1, GR_SPLIT);
-    fill(p, 0x3a3f46ffu);                   /* the label, its light rows on top */
+    fill(p, 0x3a3f46ffu);
     box(p, GR_X0 + 1, GR_Y0 + 1, GR_X1 - 1, GR_Y0 + 3);
     fill(p, 0x808287ffu);
     box(p, GR_X0 + 1, GR_SPLIT + 1, GR_X1 - 1, GR_Y1 - 1);
-    fill(p, 0x24272bffu);                   /* the strip */
-    for (k = 0; k < 4; k++)                 /* the frames: the chosen one yellow, 2 px, with a dark pixel inside */
-        if (k == level)
-            box(p, sx[k] - 3, GR_SQ_Y - 3, sx[k] + GR_SQ + 3, GR_SQ_Y + GR_SQ + 3);
+    fill(p, 0x24272bffu);
+}
+
+/* The strip's n pictograms at x sx[k]: their frames (the chosen one yellow, 2 px, with a dark pixel inside) and paper */
+static void gr_cells(pen *p, const volatile u8 *sx, u32 n, u32 chosen)
+{
+    u32 k;
+
+    if (chosen < n)
+        box(p, sx[chosen] - 3, GR_SQ_Y - 3, sx[chosen] + GR_SQ + 3, GR_SQ_Y + GR_SQ + 3);
     fill(p, 0xf0e020ffu);
-    for (k = 0; k < 4; k++)
+    for (k = 0; k < n; k++)
         box(p, sx[k] - 1, GR_SQ_Y - 1, sx[k] + GR_SQ + 1, GR_SQ_Y + GR_SQ + 1);
     fill(p, 0x6a6e74ffu);
-    if (level < 4) {
-        box(p, sx[level] - 1, GR_SQ_Y - 1, sx[level] + GR_SQ + 1, GR_SQ_Y + GR_SQ + 1);
+    if (chosen < n) {
+        box(p, sx[chosen] - 1, GR_SQ_Y - 1, sx[chosen] + GR_SQ + 1, GR_SQ_Y + GR_SQ + 1);
         fill(p, 0x101418ffu);
     }
-    for (k = 0; k < 4; k++)                 /* the paper */
+    for (k = 0; k < n; k++)                 /* the paper */
         box(p, sx[k], GR_SQ_Y, sx[k] + GR_SQ, GR_SQ_Y + GR_SQ);
     fill(p, 0xd8d6d0ffu);
-    for (i = 0; i < 7; i++)                 /* Off: a stepped slash */
-        box(p, sx[0] + 4 + 2 * (s32)i, GR_SQ_Y + 16 - 2 * (s32)i, sx[0] + 6 + 2 * (s32)i, GR_SQ_Y + 18 - 2 * (s32)i);
-    for (k = 1; k < 4; k++)                 /* Low, Med, High: more grains */
-        for (i = 0; i < nd[k]; i++)
-            box(p, sx[k] + dots[2 * i], GR_SQ_Y + dots[2 * i + 1], sx[k] + dots[2 * i] + 2, GR_SQ_Y + dots[2 * i + 1] + 2);
-    fill(p, 0x2a2a2affu);
-    if (names && tile < count) {            /* the name, in capitals as on the cassettes */
-        t = (const volatile u8 *)(names + LOOK_NAME * tile);
+}
+
+/* Off: a stepped slash in the pictogram at x (filled with what follows) */
+static void gr_off(pen *p, s32 x)
+{
+    u32 i;
+
+    for (i = 0; i < 7; i++)
+        box(p, x + 4 + 2 * (s32)i, GR_SQ_Y + 16 - 2 * (s32)i, x + 6 + 2 * (s32)i, GR_SQ_Y + 18 - 2 * (s32)i);
+}
+
+/* The name i of names on the label, in capitals as on the cassettes ("NONE" without one), "n / N" under the cassette */
+static void gr_texts(pen *p, u32 names, u32 i, u32 count)
+{
+    const volatile u8 *t;
+    u8 name[LOOK_NAME], num[16];
+    u32 n, k, c;
+    s32 s, x, y;
+
+    if (names && i < count) {
+        t = (const volatile u8 *)(names + LOOK_NAME * i);
         for (n = 0; n < LOOK_NAME - 1 && t[n]; n++) {
             c = t[n];
             name[n] = (u8)(c >= 'a' && c <= 'z' ? c - 'a' + 'A' : c);
@@ -1537,14 +1586,54 @@ static void draw_look_grain(pen *p, u32 names, u32 tile, u32 count, u32 level)
     x = 128 - ((s32)(6 * n) - 1) * s / 2;
     y = GR_Y0 + 1 + (GR_SPLIT - GR_Y0 - 1 - 7 * s) / 2;
     text_at(p, name, n, x, y, s, 0xf0f0f0ffu);
-    if (count && tile < count) {            /* "n / N" under the cassette, as under the presets' */
-        k = put_number(num, tile + 1);
+    if (count && i < count) {               /* "n / N" under the cassette, as under the presets' */
+        k = put_number(num, i + 1);
         num[k++] = ' ';
         num[k++] = '/';
         num[k++] = ' ';
         k += put_number(num + k, count);
         text_at(p, num, k, 128 - ((s32)(6 * k) - 1) / 2, 186, 1, 0xb4b4b4ffu);
     }
+}
+
+static void draw_look_grain(pen *p, u32 names, u32 tile, u32 count, u32 level)
+{
+    const volatile u8 *sx = (const volatile u8 *)((u32)gr_sq_x + UNCACHED);
+    const volatile u8 *dots = (const volatile u8 *)((u32)gr_dots + UNCACHED);
+    const volatile u8 *nd = (const volatile u8 *)((u32)gr_ndots + UNCACHED);
+    u32 k, i;
+
+    gr_body(p);
+    gr_cells(p, sx, 4, level);
+    gr_off(p, sx[0]);
+    for (k = 1; k < 4; k++)                 /* Low, Med, High: more grains */
+        for (i = 0; i < nd[k]; i++)
+            box(p, sx[k] + dots[2 * i], GR_SQ_Y + dots[2 * i + 1], sx[k] + dots[2 * i] + 2, GR_SQ_Y + dots[2 * i + 1] + 2);
+    fill(p, 0x2a2a2affu);
+    gr_texts(p, names, tile, count);
+}
+
+/* The film look's lens item: the grain item's cassette with the type's name on the label and a strip of five pictograms
+ * Off (the grain's slash), 1, 2, 3, 4 (font5, two pixels a font pixel) with the chosen variant outlined; "n / N" of the
+ * type under it. About 14 fills */
+#define LN_CELLS (OMK_LENS_VARIANTS + 1)
+static const u8 ln_sq_x[LN_CELLS] = {31, 74, 117, 160, 203};   /* 43 px apart round the centre 128 */
+
+static void draw_look_lens(pen *p, u32 names, u32 type, u32 count, u32 variant)
+{
+    const volatile u8 *sx = (const volatile u8 *)((u32)ln_sq_x + UNCACHED);
+    u8 digit;
+    u32 k;
+
+    gr_body(p);
+    gr_cells(p, sx, LN_CELLS, variant);
+    gr_off(p, sx[0]);
+    fill(p, 0x2a2a2affu);
+    for (k = 1; k < LN_CELLS; k++) {        /* 1..4: the glyph 10 x 14 in the middle of the 22 x 22 paper */
+        digit = (u8)('0' + k);
+        text_at(p, &digit, 1, sx[k] + 6, GR_SQ_Y + 4, 2, 0x2a2a2affu);
+    }
+    gr_texts(p, names, type, count);
 }
 
 /* From _drv_tramp_c3d. 1 - the frame is drawn and shown (the trampoline returns as the native renderer does), 0 - the native
@@ -1632,6 +1721,8 @@ int drv_edp_draw(void)
         draw_look(&p, names, index & 0xffff, index >> 16, arts);
     else if (mode == EDP_LOOK_GRAIN)
         draw_look_grain(&p, gnames, gvalue & 0xff, gvalue >> 8 & 0xff, gvalue >> 16 & 0xff);
+    else if (mode == EDP_LOOK_LENS)
+        draw_look_lens(&p, gnames, gvalue & 0xff, gvalue >> 8 & 0xff, gvalue >> 16 & 0xff);
     else if (mode == EDP_LEVEL || mode == EDP_LOOK_LEVEL)
         draw_level(&p, value & 0xff, (value >> 8) & 0xff);
     else if (mode == EDP_CURVE)

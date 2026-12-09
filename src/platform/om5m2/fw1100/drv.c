@@ -12,9 +12,18 @@
 #define UNCACHED DRV_UNCACHED
 #define ARENA_LO 0xa3470000                 /* resource gap: the arena never starts below this */
 #define ARENA_HI 0xa3780000
-#define ARENA_TAIL 0x20100                  /* the region's end is not the arena: the debug service's memory 0xa375ff00..
-                                               0xa377ff80 (ptp.c, drv_keep_area) and the optics layer's crumbs
-                                               0xa377ff80..0xa3780000; a reset must not find them overwritten by a block */
+#ifdef OMK_DEBUG
+#define ARENA_TAIL 0x20900                  /* the region's end is not the arena: the DSP service's mailbox 0xa375f700..
+                                               0xa375ff00 (dspdrv.c: its setter on CPU 1 takes it as a constant), the
+                                               debug service's memory 0xa375ff00..0xa377ff80 (ptp.c, drv_keep_area) and
+                                               the optics layer's crumbs 0xa377ff80..0xa3780000; a reset must not find
+                                               them overwritten by a block */
+#else
+#define ARENA_TAIL 0x800                    /* a release build has no debug service's memory and no crumbs: the arena
+                                               takes their 128 KB and only the DSP service's mailbox stays out of it, at
+                                               the region's end, 0xa377f800..0xa3780000 (dspdrv.c MBOX). The whole region
+                                               0xa3470000..0xa3780000 was checked word by word on the camera */
+#endif
 #define GUARD_LO 0x60000200                 /* DbgSup protected range */
 #define GUARD_HI 0x60cbe800
 #define JMP_D32 0xdc
@@ -45,6 +54,7 @@ static const struct {
     {0x60111291, {0xdd, 0xe7, 0x12, 0xf6, 0xff, 0xa0, 0x14, 0xdf}},   /* the clock's date and time */
     {0x602dd18d, {0xf8, 0xfe, 0xfc, 0x80, 0x6f, 0xdd, 0x39, 0x3f}},   /* callback of setting 111 */
     {0x608442e6, {0xf1, 0xe7, 0xf1, 0xe2, 0x3c, 0x20, 0x08, 0x43}},   /* data cache range invalidation */
+    {0x60844232, {0x46, 0x04, 0x83, 0x3c, 0x20, 0x0c, 0x43, 0x08}},   /* data cache range write-back and drop */
     {0x60051ace, {0x93, 0xf1, 0xe6, 0x82, 0xfc, 0xac, 0xe4, 0x1f}},   /* acre_Event1 */
     {0x60051143, {0x5b, 0x38, 0x93, 0x96, 0x86, 0x42, 0x1c, 0x00}},   /* OlyEvWt */
     {0x60051078, {0x86, 0x83, 0x9a, 0x00, 0xcd, 0xba, 0x28, 0xc0}},   /* OlyEvSt */
@@ -105,24 +115,81 @@ int drv_check(void)
     return 0;
 }
 
-/* One region: the arena in the resource gap, verified with a sample on the camera. The second gap 0xa3cb88f8..0xa3f25540 after verification.
- * Start: past the end of the core image with its stack (__image_end, cached address), rounded up to 4 KB: the core image and stack
- * are written through the cache, the arena's blocks through the uncached address, and a shared cache line would corrupt a
- * module (core 0.53 on the camera). Inside the arena only module images are used through the cache; each has its own lines */
+/* The map of memory of firmware 1.100 - core asks for memory by what it is for, the regions are named here alone.
+ *
+ * Region 0, the arena (anything, the engine too): in the resource gap, verified with a sample on the camera. The second
+ * gap 0xa3cb88f8..0xa3f25540 after verification. Start: past the end of the core image with its stack (__image_end,
+ * cached address), rounded up to 4 KB: the core image and stack are written through the cache, the arena's blocks
+ * through the uncached address, and a shared cache line would corrupt a module (core 0.53 on the camera). Inside the
+ * arena only module images are used through the cache; each has its own lines.
+ *
+ * Region 1, W1 (spare, the engine too): the window past the last section the firmware loads from the flash, uncached
+ * view. Section 10 ends at 0x6169d000, the CPUs' local page block 0x616a3000..0x616a4800 and the image check's 32 bytes
+ * at 0x616a4e00 lie below; the firmware's first initialised data at 0x619e1fe0, 8 KB above. Read from firmware 1.100:
+ * nothing loads there from the flash, no literal of the firmware points into it in any of its views (cached, uncached,
+ * physical), no stack, heap, pool or BSS lies in it, DbgSup never guards it; a census of the camera while shooting (76
+ * passes) saw none of its 64 KB blocks change. Lent, not given: core watches it (marks, headers) and gives it up at the
+ * first sign of another user */
 extern u32 __image_end[];
 
-int drv_mem_region(u32 i, void **base, u32 *size)
+#define W1_LO 0xa16a5000u                   /* dspdrv.c's setter has the same bounds */
+#define W1_HI 0xa19e0000u
+#define REGION_ARENA 0
+#define REGION_W1 1
+
+int drv_mem_region(u32 i, drv_mem_area *a)
 {
     u32 lo = ((u32)(uptr)__image_end + UNCACHED + 0xfff) & ~0xfffu;
 
+    if (i == REGION_ARENA) {
+        if (lo < ARENA_LO)
+            lo = ARENA_LO;
+        a->base = (void *)lo;
+        a->size = ARENA_HI - ARENA_TAIL - lo;
+        a->attr = DRV_MEM_ANY | DRV_MEM_ENGINE;
+        a->name = "arena";
+        return 1;
+    }
+    if (i == REGION_W1) {
+        a->base = (void *)W1_LO;
+        a->size = W1_HI - W1_LO;
+        a->attr = DRV_MEM_SPARE | DRV_MEM_ENGINE;
+        a->name = "W1";
+        return 1;
+    }
+    return 0;
+}
+
+void dsp_w1_use(int on);                    /* dspdrv.c: the engine's setter takes blocks in W1 too */
+
+/* The arena is always the setter's; W1 only while core uses it */
+void drv_mem_use(u32 i, int on)
+{
+    if (i == REGION_W1)
+        dsp_w1_use(on);
+}
+
+#ifdef OMK_DEBUG
+/* The memory probe ([debug] mem_probe): the windows it may read and write - W1 alone (core keeps out of it then) */
+int drv_probe_window(u32 i, u8 **lo, u8 **hi)
+{
     if (i)
         return 0;
-    if (lo < ARENA_LO)
-        lo = ARENA_LO;
-    *base = (void *)lo;
-    *size = ARENA_HI - ARENA_TAIL - lo;
+    *lo = (u8 *)W1_LO;
+    *hi = (u8 *)W1_HI;
     return 1;
 }
+
+/* The memory probe's crumbs: the optics crumbs' last 4 words, which they leave unused (0xa377ff80 + 4 * 28; opticsdrv.c's
+ * drv_optics_crumb clears its 28 words alone). Out of the arena (ARENA_TAIL), outlive a reset */
+#define PROBE_CRUMB 0xa377fff0u
+typedef char probe_crumb_after_the_optics_ones[0xa377ff80u + 4 * DRV_OPTICS_CRUMB <= PROBE_CRUMB ? 1 : -1];
+
+volatile u32 *drv_probe_crumb(void)
+{
+    return (volatile u32 *)PROBE_CRUMB;
+}
+#endif
 
 #ifdef OMK_DEBUG
 /* Only the NMI handler writes task, it is the task number. Vector 0x60030020 updates sp, psw, pc of CPU 0 on every interrupt.

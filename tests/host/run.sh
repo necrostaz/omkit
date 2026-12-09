@@ -26,7 +26,7 @@ trap 'rm -rf "$tmp"' EXIT INT TERM
 
 # core parts (tests/host/test_core.c): the default group, then cfg, mem, power, the lever off without a power-off, the
 # hold of card writes in a half-press and the build's kind, each on its own empty "card"
-for group in all cfg mem power lever uihold kind; do
+for group in all cfg mem spare power lever uihold kind; do
     mkdir "$tmp/$group"
     arg=$group
     [ "$group" = all ] && arg=
@@ -46,6 +46,11 @@ for phase in 1 2 3 4; do
 done
 
 if [ "$KIND" = debug ]; then
+# The memory probe ([debug] mem_probe): read and sample over a part of the stand-in W1, the next run's count, refusals
+mkdir "$tmp/memprobe"
+out=$("$BIN/test_core" "$tmp/memprobe" memprobe 2>&1)
+if [ "$out" = ok ]; then pass "core: memory probe"; else fail "core: memory probe"; echo "$out" | sed 's/^/        /'; fi
+
 # The optics probe's cached read (core/optics.c): three power-ons in one folder - armed only with the log and the state on
 # the card, a reset while armed stops it, another run number starts again
 mkdir "$tmp/optics"
@@ -60,6 +65,14 @@ mkdir "$tmp/bisect"
 for phase in 1 2 3 4 5 6 7; do
     out=$("$BIN/test_core" "$tmp/bisect" bisect $phase 2>&1)
     if [ "$out" = ok ]; then pass "core: optics bisection, power-on $phase"; else fail "core: optics bisection, power-on $phase"; echo "$out" | sed 's/^/        /'; fi
+done
+
+# The optics step's probe of the image engine ([optics] dsp_probe, a debug build's): the keys, the step with the layer
+# off, the image and its blocks after the DSP service's start, each failure turning it off
+for phase in 1 2 3 4 5; do
+    mkdir "$tmp/dsp_probe$phase"
+    out=$("$BIN/test_core" "$tmp/dsp_probe$phase" dsp_probe $phase 2>&1)
+    if [ "$out" = ok ]; then pass "core: optics dsp probe $phase"; else fail "core: optics dsp probe $phase"; echo "$out" | sed 's/^/        /'; fi
 done
 
 # The optics schedule: one entry a press, the loop or the sleep with it, bad entries left out
@@ -110,9 +123,10 @@ else
 fi
 
 # The debug service (tests/host/test_debug.c): the RAM ring over power-ons (a torn end, wrap, a damaged header), the
-# memory the computer may read, the USB operations and their jobs, no card writes; each on its own empty "card"
+# memory the computer may read, the USB operations and their jobs, no card writes, MTP answered after a restart over USB
+# (usbmtp, usbmtp_off, usbmtp_scenario), and after a reset in a session (usbmtp_session); each on its own empty "card"
 if [ "$KIND" = debug ]; then
-for group in ring memread proto write nocard stuck; do
+for group in ring memread proto write nocard stuck usbmtp usbmtp_off usbmtp_scenario usbmtp_session; do
     mkdir "$tmp/debug_$group"
     out=$("$BIN/test_debug" "$tmp/debug_$group" $group 2>&1)
     if [ "$out" = ok ]; then pass "debug: $group"; else fail "debug: $group"; echo "$out" | sed 's/^/        /'; fi
@@ -179,6 +193,13 @@ for what in first again leftlook notnatural gone notlisted format2; do
     if [ "$out" = ok ]; then pass "filmlook start: $what"; else fail "filmlook start: $what"; echo "$out" | sed 's/^/        /'; fi
 done
 
+# FILMLOOK's lens (API 21): the types from core, the default lens, the dials' events, the record (an empty "card")
+for what in lens nolens; do
+    mkdir "$tmp/film$what"
+    out=$("$BIN/test_filmlook" "$tmp/film$what" resources/modules/filmlook/presets "$what" 2>&1)
+    if [ "$out" = ok ]; then pass "filmlook lens: $what"; else fail "filmlook lens: $what"; echo "$out" | sed 's/^/        /'; fi
+done
+
 # FILMLOOK's tables under the editors (the same program, an empty "card"): every preset with a row of curve edits -
 # each block byte for byte the file's with the edits - and the pacing of quick edits
 mkdir "$tmp/filmedits"
@@ -188,10 +209,51 @@ if [ "$out" = ok ]; then pass "filmlook edits: the blocks and the pace"; else fa
 # The driver's plain C parts (src/platform/om5m2/fw1100): the grain texture's fill by rows against the word-by-word
 # one and the definition; the editors' quarter sine table against the full one it replaced; the optics probe's address
 # checks, sum and stripes; the handing of its work to its worker task (request, answer, stop, the limits); the layer's
-# curves, read, Gaussians (their sigma) and words, and the fast code against the first version (the same values); the column's switches
-for t in test_texfill test_edtrig test_optprobe test_optwork test_optlayer test_rowsw; do
+# curves, read, Gaussians (their sigma) and words, and the fast code against the first version (the same values); the column's switches;
+# the DSP service's request (post, wait, answer, given up, one caller at a time) and the setter's check of the record;
+# the optics step's probe of the engine (the CPU's sums against the program's model, the band, the states); the
+# two-dial items' steps (the grain item, the lens item); the optics pool's words (the layer's buffer or the lens's
+# containers: take, release, give); the read-only probe's walk of a heap's list; the phase `raw`'s descriptor, requests, mark,
+# guards and dump header
+for t in test_texfill test_edtrig test_optprobe test_optwork test_optpool test_dspwork test_dspprobe test_fxprobe test_fxraw test_lz4 test_optlayer test_rowsw test_dial2; do
     if out=$("$BIN/$t" 2>&1) && [ "$out" = ok ]; then pass "driver: ${t#test_}"; else fail "driver: ${t#test_}"; echo "$out" | sed 's/^/        /'; fi
 done
+
+# The effects' pipeline (src/core/include/omk_fx.h, tests/host/test_fx.c): the table, the plan of every subset, the
+# lease's layout and the heap's reserve, the executor's ways out of a failure
+if out=$("$BIN/test_fx" 2>&1) && [ "$out" = ok ]; then pass "core: effects pipeline"; else fail "core: effects pipeline"; echo "$out" | sed 's/^/        /'; fi
+
+# Bloom's and Halation's requests (src/core/include/omk_fxbh.h, tests/host/test_fxbh.c): the words of each request against
+# the PC model's, the refusals and their codes, the integer helpers
+if out=$("$BIN/test_fxbh" 2>&1) && [ "$out" = ok ]; then pass "core: bloom and halation requests"; else fail "core: bloom and halation requests"; echo "$out" | sed 's/^/        /'; fi
+
+# Halation II's requests (src/core/include/omk_fxh2.h, tests/host/test_fxh2.c): the words of the source's and the
+# addition's requests against the PC's model, the refusals, the black-and-white tables, the rounded division
+if out=$("$BIN/test_fxh2" 2>&1) && [ "$out" = ok ]; then pass "core: halation II requests"; else fail "core: halation II requests"; echo "$out" | sed 's/^/        /'; fi
+
+# The lens on the mosaic (src/core/include/omk_fxlens.h, tests/host/test_fxlens.c): the requests of its two stages for the
+# fitted variants and every mix of the halo's grids against the PC's model, the refusals and their codes, the helpers
+if out=$("$BIN/test_fxlens" 2>&1) && [ "$out" = ok ]; then pass "core: lens requests"; else fail "core: lens requests"; echo "$out" | sed 's/^/        /'; fi
+
+# The DSP image's check (tests/host/test_dspimg.c): good images, each refusal, the edges; in a debug build also its load
+# from the card and the service's start and power steps
+mkdir "$tmp/dspimg"
+out=$("$BIN/test_dspimg" "$tmp/dspimg" 2>&1)
+if [ "$out" = ok ]; then pass "core: DSP images"; else fail "core: DSP images"; echo "$out" | sed 's/^/        /'; fi
+
+# The lens (tests/host/test_lens.c): its table's check, the parameter blocks of the engine's programs, its start with the
+# tables and programs on a card and the look owner's choice
+mkdir "$tmp/lens"
+out=$("$BIN/test_lens" "$tmp/lens" 2>&1)
+if [ "$out" = ok ]; then pass "core: lens"; else fail "core: lens"; echo "$out" | sed 's/^/        /'; fi
+# ... and its start and switches with the optics pool (the containers in the layer's buffer, read again for the lens)
+mkdir "$tmp/lenspool"
+out=$("$BIN/test_lens" "$tmp/lenspool" pool 2>&1)
+if [ "$out" = ok ]; then pass "core: lens (optics pool)"; else fail "core: lens (optics pool)"; echo "$out" | sed 's/^/        /'; fi
+# ... and with spare memory: the containers and blocks there for good, no pool; spare memory given up - no lens
+mkdir "$tmp/lensspare"
+out=$("$BIN/test_lens" "$tmp/lensspare" spare 2>&1)
+if [ "$out" = ok ]; then pass "core: lens (spare memory)"; else fail "core: lens (spare memory)"; echo "$out" | sed 's/^/        /'; fi
 
 if [ -z "$MODS" ] || [ -z "$TC" ]; then
     echo "  skip  module loader and firmware symbol checks: no MN10300 toolchain (docs/build.md)"

@@ -17,12 +17,30 @@
 
 enum {                                      /* DBG_OP_CMD: p1 */
     DBG_HELLO = 1, DBG_STATUS = 2, DBG_LEVEL = 3, DBG_MARK = 4, DBG_SNAP = 5, DBG_READ = 0x10, DBG_LIST = 0x11,
-    DBG_WBEGIN = 0x20, DBG_WCOMMIT = 0x22, DBG_WABORT = 0x23, DBG_RESTART = 0x30, DBG_SHOOT = 0x31,
+    DBG_WBEGIN = 0x20, DBG_WCOMMIT = 0x22, DBG_WABORT = 0x23, DBG_RESTART = 0x30, DBG_SHOOT = 0x31, DBG_DSP = 0x32,
     DBG_CONTROL_FIRST = 0x40, DBG_CONTROL_LAST = 0x4f   /* camera control: kept free, not done */
 };
 enum { DBG_SHOOT_STATUS, DBG_SHOOT_START, DBG_SHOOT_STOP };   /* DBG_SHOOT: p2 */
+/* DBG_DSP: a probe of the image engine (the DSP service), with writes on. p1 = mode | probe number << 8, p2 = slot (bit 0) |
+ * DBG_DSP_RESET (the setter resets the slot before the program) | our wait in ms << 16 (0 - 1000, at most 10000), p3 = the data buffer: its bytes (DBG_DSP_BUF_BYTES: 0 - none, else a
+ * multiple of 64 up to 256 KB) | fill << 20 (0 a byte, 1 the pattern) | the byte or the pattern's seed << 24, p4 = the
+ * parameter words (bit i - word i) the buffer's address is added to. Modes: our setter of job 13 put in place and taken
+ * back, nothing posted; the safe program posted (job 13's stock program: the firmware's harness alone); the image at PUT
+ * PATH posted, with the parameters of PUT DSP_PAR (exactly the image's param_bytes; for this probe only).
+ * The job's data (GET XFER): DBG_DSP_HEAD words - the service's code (0 or <0), the outcome, the firmware's result, the
+ * setter's reason, the request's number, us since the post to the setter, to the callback and to the wait's end, the
+ * result's words n, the buffer's address and bytes (0 - none; it stays for GET MEM until the next probe), the parameters'
+ * bytes, the slot's reset (0 not asked, else the status reads, DRV_DSP_RESET_FAILED set if it did not end) and its us -
+ * then n words of the engine's local memory (the image's result area). The pattern: byte i =
+ * (i & 0xff) ^ ((i >> 8) * 0x9d & 0xff) ^ (seed * 0x5b & 0xff) */
+enum { DBG_DSP_TABLE, DBG_DSP_SAFE, DBG_DSP_IMAGE };
+#define DBG_DSP_HEAD 14
+#define DBG_DSP_RESET 2u
+#define DBG_DSP_BUF_BYTES 0xfffffu
+#define DBG_DSP_BUF_FILL_SHIFT 20
+#define DBG_DSP_BUF_SEED_SHIFT 24
 enum { DBG_BANKS = 1, DBG_BANK = 2, DBG_MEM = 3, DBG_HIST = 4, DBG_XFER = 5, DBG_INFO = 6 };   /* DBG_OP_GET: p1 */
-enum { DBG_PATH = 1, DBG_TEXT = 2, DBG_WDATA = 0x21 };    /* DBG_OP_PUT: p1 */
+enum { DBG_PATH = 1, DBG_TEXT = 2, DBG_DSP_PAR = 3, DBG_WDATA = 0x21 };    /* DBG_OP_PUT: p1 */
 enum { DBG_J_IDLE, DBG_J_QUEUED, DBG_J_RUNNING, DBG_J_DONE, DBG_J_FAILED };   /* job states (STATUS p1 bits 8..15) */
 enum {                                      /* job results (STATUS p2) */
     DBG_E_OK, DBG_E_PATH, DBG_E_OPEN, DBG_E_IO, DBG_E_SIZE, DBG_E_CRC, DBG_E_RENAME, DBG_E_STATE, DBG_E_TIMEOUT,
@@ -33,7 +51,9 @@ enum {                                      /* HELLO's p4 */
     DBG_F_RESTART = 64,                     /* RESTART restarts the camera */
     DBG_F_SHOOT = 128,                      /* SHOOT: the test scenario over USB */
     DBG_F_INFO = 256,                       /* GET INFO: the build, the run */
-    DBG_F_HANDS_FREE = 512                  /* SHOOT.RUN's hands_free = on: USB held as charge only, a restart at the end */
+    DBG_F_HANDS_FREE = 512,                 /* SHOOT.RUN's hands_free = on: USB held as charge only, a restart at the end */
+    DBG_F_DSP = 1024,                       /* DSP: the image engine's service started */
+    DBG_F_USB_MTP = 2048                    /* after RESTART the next start answers the camera's USB dialog with MTP */
 };
 #define DBG_STAGE 16384                     /* the most a GET of BANK or MEM sends */
 #define DBG_XFER_SIZE 65536                 /* the job buffer: READ, LIST, SNAP, WDATA pieces */
@@ -63,6 +83,16 @@ void dbg_start(void);                       /* after the log and the store: buff
 void dbg_service(u32 now);                  /* core loop, every pass while the camera runs */
 u32 dbg_tick(u32 tick);                     /* the core loop's next wait: shorter while a window or a job is on */
 void dbg_ended(void);                       /* the run reached the end of a power-off */
+/* The start after core's RESTART (handsfree.c, hf_setup, once): 1 - the run before asked for the restart over USB at
+ * most DBG_RESTART_MTP_S ago by the subprocessor clock (or the clock gives no age), so the USB dialog gets MTP; 0 - no
+ * such request; -1 - one too old (its restart did not come: an ordinary start). The request is taken once: cleared
+ * here. *age: its seconds, or DBG_AGE_UNKNOWN */
+#define DBG_RESTART_MTP_S 300
+/* 2 - the run before ended without a power-off in a session over USB ([debug] session_mtp), its last job at most
+ * DBG_SESSION_MTP_S ago: the dialog gets MTP too (a crash the session hunts) */
+#define DBG_SESSION_MTP_S 120
+#define DBG_AGE_UNKNOWN 0xffffffffu
+int dbg_restart_mtp(u32 *age);
 int core_card_ok(void);                     /* 0 - core writes nothing to the card ([debug] card_writes = off) */
 /* A mark, a snapshot of the watched tasks and the window of snapshots after it (core task; nothing while the service is
  * off): for another service's moments worth a look after a reset */

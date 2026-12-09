@@ -16,6 +16,8 @@ f_rename = 0x606aa6ba;                  /* a0 old path, a1 new path -> d0 0; req
 f_mkdir = 0x606aa81f;
 f_exists = 0x606ab659;
 f_dcache_inv = 0x608442e6;              /* invalidate a data cache range, L1 and second level, this CPU */
+f_dcache_wbinv = 0x60844232;            /* write back and drop a data cache range: L1 written back, the bus
+                                           buffer drained (bit 4), L1 dropped; this CPU */
 f_ev_create = 0x60051ace;               /* acre_Event1 */
 f_ev_wait = 0x60051143;                 /* OlyEvWt */
 f_ev_set = 0x60051078;                  /* OlyEvSt */
@@ -111,9 +113,15 @@ grain_wl_back = 0x6038a537;             /* the planner selector 0x6038a4f0 past 
 grain_wl_after = 0x6038a549;            /* ... after its planner call: d0 the planner's result, a2 h, a3 P */
 grain_det_back = 0x6036fbc0;            /* the pass setup's check 0x6036fbbb past mov (24,a0),a1; mov 1,d2 */
 fw_art_plan = 0x6038c072;               /* the ART planner (-> 0x6038d263), called as 0x6038a53a does: call ...,[],4, a0 h */
+fw_plain_plan = 0x6039ef2d;             /* the stock planner of a still not of key 12 (-> 0x603a1708), called as 0x6038a542 does */
 fw_tex_build = 0x603a3bdb;              /* texture builder: a0 P, a1 parameters -> a0 record; [d2,d3,a2,a3],28 */
 fw_tex_release = 0x603a452a;            /* texture release: a0 P, a1 record; [a2,a3],12 */
 /* the optics layer's probe, opticsdrv.c */
+/* the image work heap of the allocator's mode (the lease probe, fxprobe.c; a debug build's) */
+fw_iw_alloc = 0x604132e0;               /* d0 length, d1 flags (bit 0 the free run's top end, bit 1 no wait), a0 the owner's
+                                           name (15 bytes copied, never 0), a1 the owner's tag -> d0 bus address, 0 none;
+                                           [],4. Under the heap lock 513 (0xa264050e bit 0, not recursive) */
+fw_iw_free = 0x604132fa;                /* d0 the address as given; no result (the heap's free count +80 tells); [],4 */
 fw_job_wait = 0x6038a70c;               /* wait for the pass of the step before: a0 h -> d0 (u16); [a2],8 (0x6038c850) */
 fw_job_buf = 0x603868ea;                /* the job's buffer by type: a0 h, d0 type -> d0 slot, 48 none; [d2],4 */
 fw_win_map = 0x60411572;                /* image memory window: d0 bus, d1 flags -> d0 window or 0; [d2,d3,a2,a3],48 */
@@ -135,6 +143,7 @@ find2_back = 0x60e4a1aa;                /* the left column's item table search: 
 find2_found = 0x60e4a1ba;               /* ... past the loop: (16,sp) = the descriptor */
 hold_back = 0x60e3ca69;                 /* the column's long-OK case past exthu d0; cmp 5029,d0 */
 hold_none = 0x60e3cac9;                 /* ... its end: mov d2,d0; ret */
+hold_editor = 0x60e3ca7d;               /* ... its case of 5029, 5373, 5374, 5375: 0x903e to the item's child */
 child_update = 0x60e2c539;              /* the slider child reads its count and value again: a0 the child */
 stop_back = 0x60e2c46f;                 /* the slider child's setup: mov d0,(a0) = +116 (stop at the ends) */
 order_back = 0x60e2c63f;                /* ... its bne after cmp 469,d0 (a2 = 1: the list top-down) */
@@ -146,3 +155,18 @@ str_back = 0x60d52ee3;                  /* the string getter past mov 0x61e53d30
 orig_ui_count = 0x608ef279;             /* UI object +24: d0 id -> d0 the number of values */
 orig_ui_byidx = 0x608ef4a1;             /* +28: d0 id, d1 index, a1 where (or 0) -> d0 the value, -1 past the end */
 orig_ui_selectable = 0x608eee71;        /* +36: d0 id, d1 value -> d0 1 selectable */
+/* The lens item as item 5374 (pictprof.c, thunks.s) */
+lens_redraw_back = 0x60e49d96;          /* the redraw past movhu (a0),d0; cmp 5029,d0: its beq */
+lens_redraw_editor = 0x60e49db0;        /* ... the "editor" branch of 5029, 662, 5374, 5373 (call 0x60e3daef) */
+lens_panel_back = 0x60e4a5ac;           /* the redraw's end past movhu (4456,a0),d0; cmp 662,d0: its beq */
+lens_panel_editor = 0x60e4a5fe;         /* ... the case of 662, 5374, 5373, 5375: mov 2,d0 -> panel +809 */
+lens_info_back = 0x60e3caa9;            /* the column's INFO (36884) past exthu d0; cmp 5374,d0: its beq */
+lens_info_child = 0x60e3cab1;           /* ... the case of 5374, 5375: the event to the item's child */
+lens_open_back = 0x60e3c4be;            /* the column's start past the item's call and exthu d0: cmp 5029,d0 */
+lens_open_editor = 0x60e3c4dc;          /* ... the case of 5029, 662, 5373, 5374, 5375: clr d0 -> +84 */
+
+/* the DSP service (dspdrv.c) */
+f_dsp_submit = 0x6032cd5c;              /* the image engine's post: d0 job, d1 batch (0), a0 record (19 words), a1 slot -> d0 (u16) */
+f_cpu_call = 0x60056757;                /* a call in a task of another CPU: d0 CPU, a0 function (calls), a1 argument -> d0 0, -1 */
+f_flash_read = 0x60179b28;              /* flash to RAM by the CPU: d0 length, d1 1, a0 flash address, a1 dst -> a0 dst or 0 */
+f_ev_iset = 0x600510e8;                 /* iOlyEvSt: d0 flag, d1 bits; in an interrupt handler */

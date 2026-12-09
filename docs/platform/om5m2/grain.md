@@ -19,8 +19,9 @@ emulator; "(measured on the camera)"; "(assumption)".
 | Route (fallback) | `mask = off`: the Grainy Film work list, one amplitude in every tone | measured on the camera |
 | Strength | Off / Low / Med / High per preset; gains per tile up to 2047; Med = the film's grain in the mid tones | measured on the camera |
 | Colour grain | optional, the blend's noise generator in Cb and Cr (`chroma` in `[grain]`, default 0); never on black-and-white presets | measured on the camera |
+| With the lens | the image engine's grain program after the lens's kernel, the same texture and gain, weighted by the same curve; Y only | code; not yet on the camera |
 | Where | stills of the active film look only; no grain in live view or video | firmware code; a design decision |
-| Control | FILMLOOK's grain item (sign G): tile (rear dial) and strength (front dial), stored per preset; core's grain service (API 17) | code |
+| Control | FILMLOOK's grain item (sign G, the column's last): tile (front dial) and strength (rear dial), stored per preset; core's grain service (API 17) | code |
 
 ## 2. The firmware's grain
 
@@ -285,6 +286,30 @@ Core's log gets a line per grain still (route, list built, tile, gain, shift, bu
 grain), a line per finished job (steps, time from W to H3), per-CPU counters every 5 s when they change, the allocator
 mode when it changes, and each tile load (code).
 
+### 3.11. With the lens: the grain on the image engine
+
+The lens's kernel ([../../config.md](../../config.md) section 6.1) works on the developed picture and would soften grain
+blended before it, so a still with a lens takes its grain after the kernel from the image engine's grain program
+(`OMKIT\DSP\LENSG.DSP`), when it is on the card (code):
+
+- **Route.** On the mask route W gives a still with a gain the list without the blend (as `list`): S and A leave the
+  `0x901` pass alone, and the job's row keeps the gain, the chroma gain and the texture. The texture is built as on every
+  route. With `mask = off` (the `GF` route) a still has no optics step and therefore no lens: it keeps the stock grain.
+- **Texture.** In the lens's step (before H3) the worker reads the job's texture record: its descriptor (16 words at
+  `rec+8`, the address word 0 + (`h+14216` & `rec+92`) as the Grainy Film callback makes it - 0 for a still), the format
+  `0x302`, the width (twice), the height (the picture's rounded up to 32: 3904) and the centre `+24`, `+26` (2592, 1952);
+  the job's gain and the tile's integer mean. The picture's row y falls on the texture's row y + (centre y - H/2) = y + 8,
+  column x on x + 0 (firmware code; that place in the stock blend measured on the camera; read on the step: not yet).
+- **Blend.** The program adds `floor(K(Y) * 4(T - m) / 2^16)` to Y, clipped to 0..255, Cb and Cr unchanged: T the
+  texture's first byte, m the tile's mean, `K(Y)` = gain x w(Y) / 64 from the mask curve's nodes every 8 codes (the
+  tables' section 8 of [../../formats/dsp.md](../../formats/dsp.md)) - by the picture's Y after the kernel rather than
+  before the look's tone. It matches the stock blend of the mask route (`Y + gain/1024 x w/1024 x (T - m)`, rounded
+  down) within 1 code at 1.5-4 % of the pixels (the program run on the computer against a model of the stock blend).
+- **Colour grain** is not made with the lens: the generator of the blend block is not reproduced. Core logs once that the
+  lens's stills get no colour grain.
+- **Checks.** A texture whose format, rows, centre, size or alignment do not fit the program, or a missing one, leaves
+  the grain's group out: the still has the lens without grain and a warning in its job's line (code).
+
 ## 4. No grain in live view
 
 OMKit puts no grain on live view or video (W takes job type `0x1000` only) (code). Reasons:
@@ -302,10 +327,10 @@ OMKit puts no grain on live view or video (W takes job type `0x1000` only) (code
 ### 5.1. FILMLOOK's grain item (sign G)
 
 - With `enable_edits = on` and `grain = on` in `[FILMLOOK]` and at least one valid container, the look's editor column
-  gets a grain item (the firmware's own Color/Vivid item, repurposed; see [ui.md](ui.md)) (code).
-- **Rear dial** - the next / previous tile (all containers, in file-name order, round); **front dial** - the strength
-  Off / Low / Med / High; **long OK** - Off. Dial labels "Type" and "Strength"; the item shows a cassette with the tile's
-  name and four strength icons (code).
+  gets a grain item, its last item (the firmware's own Color/Vivid item, repurposed; see [ui.md](ui.md)) (code).
+- **Front dial** - the next / previous tile (all containers, in file-name order, round); **rear dial** - the strength
+  Off / Low / Med / High; **long OK** - Off. Dial labels "Level" on the left, over the rear dial, and "Tile" on the
+  right, over the front dial; the item shows a cassette with the tile's name and four strength icons (code).
 - Stored per preset with the preset's edits: the strength and the tile's container file name. A preset never edited: Off,
   with the default tile `grain_tile =` (`[FILMLOOK]`, e.g. `CLASS400`), or the first by name. A stored tile whose file is
   gone: "NONE", no grain (code).

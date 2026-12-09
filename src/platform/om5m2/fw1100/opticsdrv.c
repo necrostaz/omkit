@@ -143,7 +143,13 @@
 #include "omk_mem.h"
 #include "optprobe.h"
 #include "optwork.h"
+#include "optpool.h"
 #include "optlayer.h"
+#include "lensjob.h"
+#include "lenstab.h"
+#ifdef OMK_DEBUG
+#include "dspprobe.h"
+#endif
 
 #define CPUS 3
 #define H_REQ 8                             /* P+4: the record's request C (0x6041e8dc) */
@@ -181,6 +187,7 @@
 #define LAYER_MAX 400                       /* 400 x 400 x 4 bytes: within the allocator's "small" buffers (0x233000,
                                                0x604265ef) */
 #define H_B 11364                           /* request B = R of the passes (0x6038b214) */
+#define H_RAW 36                            /* the developments' input: the RAW's descriptor, 64 bytes (dspprobe.h) */
 #define R_STAGE 12
 #define R_KIND 16
 #define R_CODE 656                          /* u16 the effect code of kind 3 (0x402 / 0x403 by the callbacks) */
@@ -262,6 +269,8 @@ enum { CR_MAGIC, CR_BOOT, CR_BEAT, CR_STATE, CR_TICKS, CR_PHASES, CR_LISTED, CR_
        CR_W_TICKS, CR_W_DONE, CR_W_SP, CR_W_PSW, CR_W_PRI, CR_W_FLAGS, CR_N };
 /* The worker's phases (CR_W_PHASE) */
 enum { WP_NONE, WP_STARTED, WP_WAITING, WP_WOKEN, WP_WORKING, WP_ANSWERED, WP_NAP };
+#define WP_LENS 0x10                        /* a lens job about to be posted: WP_LENS | its group (LJ_*) << 8 | its job in
+                                               the container << 16 - after a hang the crumbs name the request (69 3.1) */
 typedef char op_crumb_words_are_the_api_s[DRV_OPTICS_CRUMB == CR_N ? 1 : -1];
 /* Phases of a job, in the crumbs (state: job << 16 | substage << 8 | phase; phases: bit 1 << phase of each reached) */
 enum { P_NONE, P_LISTED, P_ENTER, P_WAITED, P_SLOTS, P_SLEPT, P_LOOP, P_BUSY, P_MAP, P_MAPPED, P_HEAD, P_READ, P_READ_END,
@@ -269,7 +278,28 @@ enum { P_NONE, P_LISTED, P_ENTER, P_WAITED, P_SLOTS, P_SLEPT, P_LOOP, P_BUSY, P_
        P_DOWN, P_DOWN_END, P_LAYER, P_LAYER_END, P_FINAL, P_N };
 
 enum { OE_NONE, OE_WAIT, OE_NOBUF, OE_SLOT, OE_ADDR, OE_MAP, OE_WIN, OE_BUDGET, OE_TASK, OE_WORKER, OE_DOWN, OE_LAYER,
-       OE_STOPPED, OE_BUFFER, OE_BUSY, OE_NOROW, OE_N };
+       OE_STOPPED, OE_BUFFER, OE_BUSY, OE_NOROW, OE_LENS, OE_POOL, OE_N };
+/* The lens's steps (op_lens): LS_DONE - every request answered, the programs ran to their end; else why not. Before
+ * the first job: NOPROG (no container or set), NOWORK (no buffer 0x10A0), PENDING (a request given up earlier), SHAPE
+ * (the picture, the layer or the work buffer not what a container was built for: the detail's low byte the group),
+ * TABLES (the set's tables not made: lenstab.h's LT_* in the detail); a job: PARAMS (its block not made: lensjob.h's
+ * LJ_*), SERVICE (not posted: the service's code), OUTCOME (the driver's outcome DRV_DSP_* in the detail's low byte, the
+ * firmware's result above it), ABANDON (the step gave up on the worker), STOPPED (a debug build's [optics] lens_jobs:
+ * the jobs after the first N not posted, the detail N). LS_LATE: given up, answered later (counted, taken as answered).
+ * The job of a failure: ls_kind, ls_job */
+/* Why the lens's grain was left out of a still (op_rec_t's ls_gwhy): its texture gone, or lensjob.h's LJ_T_* + LG_TEX */
+enum { LG_POSTED, LG_NOROW, LG_TEX };
+enum { LS_NONE, LS_DONE, LS_NOPROG, LS_NOWORK, LS_PENDING, LS_PARAMS, LS_SERVICE, LS_OUTCOME, LS_ABANDON, LS_LATE,
+       LS_SHAPE, LS_TABLES, LS_STOPPED, LS_N };
+#define LENS_DRAIN_MS 3000                  /* L1 given up: its answer waited for this long more (it writes the layer) */
+#define LENS_DRAIN_STEP_MS 5
+#define LENS_RETRY_MS 500                   /* the service busy with another caller (the debug bench): tried again so long */
+#define LENS_WAIT_MS 1000                   /* a request without an estimate: job 13's 100 ms and the slot's queue */
+#define LENS_WAIT_MORE 100                  /* our wait past a job's estimate: the engine's 100 ms (the queue before the
+                                               start counted in it: K4b's posts waited up to 35 ms) */
+#define LENS_LAYER_MAX 1296                 /* the lens's layer: 1296 x 972 (the allocator does not bound the small frame -
+                                               its "small" flag is the search's side; LAYER_MAX 400 is the CPU's layer) */
+#define BUF_WORK 0x10A0                     /* the job's mask buffer, free after the development: the layer's pyramid */
 enum { CS_NONE, CS_NOTARMED, CS_NOTWINDOW, CS_BEGUN, CS_DONE };
 
 typedef struct {
@@ -345,7 +375,48 @@ typedef struct {
     u32 lanes[1 + 4 * OL_LANES];            /* L1: ol_lanes_t */
     u32 blend_set;                          /* the blend hook made the blend additive (any CPU; after the report: the
                                                blend's pass comes after the step - the service's count is the one logged) */
+    /* The lens (op_lens): its set (0 - none), its grain, the work buffer, the requests */
+    u32 lens;
+    u32 l_grain;                            /* the look's grain on the lens's still: gain | strength << 16, 0 - none */
+    u32 w_bus, w_len;                       /* the buffer 0x10A0 (the layer's pyramid), 0 - none */
+    u32 ls_state, ls_kind, ls_detail;       /* LS_*, the group (LJ_*) it ended at, a value with it */
+    u32 ls_job;                             /* ... and the job of its container */
+    u32 ls_us[4];                           /* the engine's time by group (lensjob.h's LJ_*; its jobs' sum) */
+    u32 ls_wait;                            /* our whole wait for the engine, us */
+    u32 ls_tab_us;                          /* the set's tables made for this job (0 - they were there), us */
+    u32 ls_look;                            /* the tables' tone: 1 - the look's, 0 - sRGB */
+    u32 ls_gwhy;                            /* the grain's group left out: LG_* (0 - posted, or no grain wanted) */
+#ifdef OMK_DEBUG
+    u32 ls_gtex[6];                         /* the grain texture read (lj_tex): its first row, the row on the picture's
+                                               row 0, format | chroma << 16, width | height << 16, its centre x | y << 16,
+                                               gain | mean << 16 (0 - none read) */
+#endif
+    u32 kb_all, kb_done;                    /* the kernel's jobs: all, answered */
+    u32 late, drained;                      /* requests given up and answered later; ms waited for them */
+#ifdef OMK_DEBUG
+    /* The probe of the image engine (dspprobe.h): the step fills the band, the worker the rest */
+    u32 dp_state;                           /* DPR_*: no probe in this job, handed to the worker, done */
+    u32 dp_mode, dp_y, dp_rows;             /* DP_COPY / DP_FRAME; the band */
+    u32 dp_bus, dp_step, dp_span;           /* the band's first row (bus), the picture's row step, bytes to its end */
+    u32 dp_skip, dp_detail;                 /* DPS_*: why not posted, a value with it */
+    u32 dp_src;                             /* the address the engine was given (the copy or the picture) */
+    u32 dp_cpu[3];                          /* the CPU's sums: A, B, vectors */
+    u32 dp_res[DP_RES_WORDS];               /* the engine's result: the mark, A, B, vectors */
+    u32 dp_out, dp_result, dp_rejected, dp_seq, dp_verdict;     /* the driver's outcome, result, setter; DPV_* */
+    u32 dp_cpu_us, dp_start_us, dp_done_us, dp_waited_us, dp_us;    /* the sums (and the copy); since the post: the
+                                               setter, the callback, the end of the wait; the worker's whole probe */
+    u32 dp_wait, dp_wstate;                 /* the step's wait for the worker, us; its OW_* */
+    u32 dp_head[DP_HEAD_WORDS];             /* the band's first words (the CPU's read; RAW: the packing on the PC) */
+#endif
 } op_rec_t;
+#ifdef OMK_DEBUG
+enum { DPR_NONE, DPR_HANDED, DPR_DONE };
+typedef char op_dsp_kinds_are_the_api[DP_COPY == DRV_OPTICS_DSP_COPY && DP_FRAME == DRV_OPTICS_DSP_FRAME &&
+    DP_RAW == DRV_OPTICS_DSP_RAW &&
+    DP_Y_MIDDLE == DRV_OPTICS_DSP_MIDDLE && (int)DP_RUN_OK == (int)DRV_DSP_OK &&
+    (int)DP_RUN_REJECTED == (int)DRV_DSP_REJECTED && (int)DP_RUN_LATE == (int)DRV_DSP_ENGINE_LATE &&
+    (int)DP_RUN_REFUSED == (int)DRV_DSP_FW_REFUSED && (int)DP_RUN_GIVEN_UP == (int)DRV_DSP_GIVEN_UP ? 1 : -1];
+#endif
 
 typedef struct {
     u32 level;                              /* 1..3, set before the first list */
@@ -354,6 +425,7 @@ typedef struct {
     u32 jobs;                               /* steps begun: the ring's writer index (drv_lock) */
     u32 listed, noroom;                     /* W: steps put into lists; lists with no room for it */
     u32 seconds;                            /* W: second jobs of RAW+JPEG presses listed without the layer (jobs first) */
+    u32 pooled;                             /* W: jobs listed without Bloom and Halation: the pool not the layer's */
     u32 sub;                                /* the substage of new jobs (core: drv_optics_sub) */
     u32 loop, loop_sleep;                   /* drv_optics_loop: the empty loop's iterations (0 - OPT_LOOP); W1 sleeps this
                                                many ms instead of the loop (0 - no) */
@@ -364,6 +436,8 @@ typedef struct {
         u32 rec;                            /* the job's ring record (the step), 0 - none */
         u32 set;                            /* the layer's settings in force when it was listed */
         u32 str;                            /* ... and its strengths (as op_rec_t's) */
+        u32 lens;                           /* ... and its lens (a set of lset, 0 - none) and its grain */
+        u32 lgrain;
     } row[ROWS];
     u32 ended[CPUS][SUBS];                  /* H3: our jobs ended, by the substage they had (each CPU its own row) */
     /* The worker: made by the core task; the request from the step, one at a time (the job task runs one job at a time) */
@@ -389,8 +463,34 @@ typedef struct {
     u16 lin[256];                           /* the curves (ol_luts), copied into the work buffer a job */
     u8 enc[OL_ENC];
     u32 wbuf, wsize;                        /* the worker's buffer: its cached address, bytes */
+    opool_t pool;                           /* the pool (optpool.h): the worker's buffer or the lens's containers */
+    u32 pool_base, pool_bytes;              /* its block (uncached, the worker's buffer's start) and bytes */
+    u32 pool_dirty;                         /* 1 - a job's work used the buffer through the cache since the last flush */
     u32 fallbacks, blends[CPUS][2];         /* jobs whose chain was left out; blends made additive by the hook, by case */
+    u32 blends_y[CPUS];                     /* ... of them the lens's, with the layer's Y offset -128 (lj_blend_y) */
     op_rec_t ring[RING];
+    /* The lens (core: drv_optics_lens_progs, _set, drv_optics_lens): the programs, the variants' sets, the set of the jobs
+     * listed from now on. Given once each before any job can take them, never changed after (a job's worker reads them) */
+    drv_lens_progs lp;                      /* the containers by kind (lensjob.h's LJ_*) and the worker's blocks */
+    drv_lens_set lset[DRV_LENS_SETS];
+    u32 lens, lgrain, lwidth;               /* the set, the grain of the jobs listed now; the lens's layer width */
+    u32 ltab_set, ltone_shift;              /* the worker's: the set the tables' block is made for (0 - none), the tone's
+                                               slope shift */
+    /* The lens's tone (core: drv_optics_lens_tone), two copies: core writes the one not in force, then moves ltone_gen
+     * on (its parity is the copy in force; 0 - none given, sRGB); the worker copies the one in force and takes the copy
+     * only if ltone_gen did not move meanwhile */
+    lt_tone ltone[2];
+    u32 ltone_look[2];                      /* ... 1 - the look's curve, 0 - sRGB */
+    u32 ltone_gen;
+    u32 ltab_gen, ltab_look;                /* the worker's: the tone's ltone_gen the tables' block is made with; its kind */
+    /* The lens's grain weight (core: drv_optics_lens_mask), two copies as the tone's (lmask_gen 0 - none given: flat) */
+    u16 lmask[2][LT_TONE];
+    u32 lmask_gen;
+    u32 ltab_mgen;                          /* the worker's: the weight's lmask_gen the tables' block is made with */
+#ifdef OMK_DEBUG
+    drv_optics_dsp_cfg dsp;                 /* the probe of the image engine (core: drv_optics_dsp; mode 0 - none) */
+    dp_state_t dps;                         /* ... its state: the worker's alone */
+#endif
 } op_t;
 
 typedef struct {
@@ -497,11 +597,16 @@ int drv_ev_wait(int id, u32 ms);
 int drv_ev_set(int id);
 int drv_ev_clear(int id);
 u32 drv_fw_job_wait(u8 *h);                 /* thunks.s: 0x6038a70c, the result (0 - the pass ended well) */
+#ifdef OMK_DEBUG
+void drv_fx_after(u8 *h, u32 rc, u32 wait_us);  /* fxprobe.c */
+#endif
 u32 drv_fw_job_buf(u8 *h, u32 type);        /* thunks.s: 0x603868ea, the slot's index, 48 - none */
 u32 drv_fw_win_map(u32 bus, u32 flags);     /* thunks.s: 0x60411572, the window's address, 0 - none */
 u32 drv_fw_win_unmap(u32 win);              /* thunks.s: 0x604116a1, 0 - not released */
 void drv_fw_cache_flush(void);              /* thunks.s: 0x60069fbf, this CPU's cache written back and dropped */
 u32 drv_grain_shot(u32 h);                  /* graindrv.c: the shot of our job h, 0 - none */
+int drv_grain_texture(u32 h, lj_tex *d);    /* graindrv.c: the texture of our job h for the lens's grain: 0, -1 none,
+                                               -2 its route not the lens's grain */
 u32 drv_fw_sf_down(u8 *h);                  /* thunks.s: 0x603937f8, the reduction 0x400 -> the slot of 0x1060 (u16) */
 u32 drv_fw_xfer(u8 *h, u32 slot, u32 cb, u32 *dep);    /* thunks.s: 0x6038c50f, the pass to the outputs -> 0 or a code */
 void drv_tramp_optics_final(void);          /* thunks.s: our last step (403), d0 drv_optics_final's */
@@ -511,7 +616,16 @@ static u32 op_row(volatile op_t *o, u32 h);
 static void op_layer_step(volatile op_t *o, volatile op_rec_t *r, u8 *h, u32 wait_rc);
 static void op_fallback(volatile op_t *o, volatile op_rec_t *r, u8 *h, u32 k);
 static void op_layer_work(volatile op_t *o, volatile op_rec_t *r, pace_t *p);
+static u32 op_lens(volatile op_t *o, volatile op_rec_t *r);
+typedef char op_lens_kinds_are_the_api[(int)LJ_CELLS == (int)DRV_LENS_CELLS && (int)LJ_KERNEL == (int)DRV_LENS_KERNEL &&
+    (int)LJ_GRAIN == (int)DRV_LENS_GRAIN && (int)LJ_LAYER == (int)DRV_LENS_LAYER && (int)LJ_KINDS == (int)DRV_LENS_PROGS ?
+    1 : -1];
 static const volatile drv_optics_layer_cfg *op_cfg(volatile op_t *o, u32 set);
+static int op_second(const u8 *h);
+#ifdef OMK_DEBUG
+static void op_dsp_step(volatile op_t *o, volatile op_rec_t *r, u8 *h, u32 wait_rc);
+static void op_dsp_work(volatile op_t *o, volatile op_rec_t *r);
+#endif
 
 #ifdef OMK_DEBUG
 /* The empty loop: n iterations of 2 instructions */
@@ -662,8 +776,23 @@ static void op_work(volatile op_t *o, volatile op_rec_t *r)
     if (sub == DRV_OPTICS_W0)
         goto out;                           /* nothing: the answer at once */
     if (sub >= DRV_OPTICS_L0) {
+        u32 need = r->lens ? OPOOL_LENS : sub == DRV_OPTICS_L2 || sub == DRV_OPTICS_L3 ? OPOOL_NONE : OPOOL_LAYER, st, ok;
+
         p.budget = PACE_NONE;               /* the layer's work is bounded by its size; the picture's read has its own */
+        st = drv_lock();                    /* the core task switches the pool only while no job's work holds it */
+        ok = opool_take(&o->pool, need);
+        if (ok && need == OPOOL_LAYER)
+            o->pool_dirty = 1;              /* the planes through CPU 0's cache: flushed before core writes the pool */
+        drv_unlock(st);
+        if (!ok) {
+            r->err = OE_POOL;               /* listed before the core task gave the pool up: the step as on a failure */
+            r->detail = o->pool.holds;
+            goto out;
+        }
         op_layer_work(o, r, &p);
+        st = drv_lock();
+        opool_drop(&o->pool, need);
+        drv_unlock(st);
         goto out;
     }
 #ifdef OMK_DEBUG                            /* the probe's substages, to the label out */
@@ -812,6 +941,11 @@ void drv_optics_worker_main(void)
         }
         row = 0;
         op_wphase(WP_WORKING);
+#ifdef OMK_DEBUG                            /* the probe of the image engine, handed before the layer's work */
+        if (!o->ch.abandon && ((volatile op_rec_t *)o->w_rec)->dp_state == DPR_HANDED)
+            op_dsp_work(o, (volatile op_rec_t *)o->w_rec);
+        else
+#endif
         if (!o->ch.abandon)
             op_work(o, (volatile op_rec_t *)o->w_rec);
         ow_answer((ow_chan_t *)&o->ch, seq);    /* after its last access to the picture */
@@ -1132,7 +1266,8 @@ static void op_layer_step(volatile op_t *o, volatile op_rec_t *r, u8 *h, u32 wai
         goto fail;
     }
     if (sub >= DRV_OPTICS_L1) {
-        r->l_asked = op_layer_size(o, r->width, r->height);
+        r->l_asked = r->lens ? ol_layer_size(o->lwidth, r->width, r->height, LAYER_MIN) :
+                     op_layer_size(o, r->width, r->height);
         hk[1] = r->l_asked;
         hk[0] = (u32)h;
     }
@@ -1160,7 +1295,8 @@ static void op_layer_step(volatile op_t *o, volatile op_rec_t *r, u8 *h, u32 wai
     /* the layer [l_bus, l_bus + pitch 4 hh) inside its allocation, as op_frame_check has it for the picture: the data
      * may start past the allocation's start (not seen on the camera: l_bus was the allocation's start in every log) */
     if (*(const u32 *)(s + SL_TYPE) != BUF_SMALL || r->detail != FMT_LAYER || !w || !hh || pitch < w ||
-        (r->l_asked && r->l_wh != r->l_asked) || (r->l_bus & 3) || w > LAYER_MAX || hh > LAYER_MAX ||
+        (r->l_asked && r->l_wh != r->l_asked) || (r->l_bus & 3) || w > (r->lens ? LENS_LAYER_MAX : LAYER_MAX) ||
+        hh > (r->lens ? LENS_LAYER_MAX : LAYER_MAX) ||
         !op_inside(r->l_bus, *(const u32 *)(s + SL_ALLOC), len, pitch * 4 * hh)) {
         r->err = OE_LAYER;                  /* detail: the format */
         goto fail;
@@ -1170,6 +1306,17 @@ static void op_layer_step(volatile op_t *o, volatile op_rec_t *r, u8 *h, u32 wai
         r->err = OE_ADDR;
         r->detail = r->l_bus;
         goto fail;
+    }
+    if (r->lens) {                          /* the layer's pyramid: the mask buffer, free after the development */
+        i = drv_fw_job_buf(h, BUF_WORK) & 0xffff;
+        if (i < SLOTS) {
+            s = h + H_SLOTS + SLOT_SIZE * i;
+            r->w_bus = *(const u32 *)(s + SL_BUS);
+            r->w_len = *(const u32 *)(s + SL_LEN) - (r->w_bus - *(const u32 *)(s + SL_ALLOC));
+            if (*(const u32 *)(s + SL_TYPE) != BUF_WORK || !r->w_bus || (r->w_bus & 63) ||
+                !op_inside(r->w_bus, *(const u32 *)(s + SL_ALLOC), *(const u32 *)(s + SL_LEN), r->w_len))
+                r->w_bus = r->w_len = 0;    /* not as known: the worker refuses before L1 */
+        }
     }
     if (sub >= DRV_OPTICS_L1) {
         op_low(r);
@@ -1224,6 +1371,196 @@ static void op_unmap(volatile op_rec_t *r, u32 win)
     if (win && !drv_fw_win_unmap(win))
         r->unmaps_bad++;
 }
+
+#ifdef OMK_DEBUG
+/* ---- The probe of the image engine (dspprobe.h; a debug build's) ------------------------------------------------ */
+
+/* The band of the picture in slot s checked and put into r; 1 - hand it to the worker, 0 - skipped (r->dp_skip) */
+static int op_dsp_prep(volatile op_t *o, volatile op_rec_t *r, const u8 *s)
+{
+    dp_pic_t p;
+    u32 y0, bus, span, e;
+
+    p.fmt = *(const u16 *)(s + SL_FORMAT);
+    p.pitch = *(const u16 *)(s + SL_PITCH);
+    p.w = *(const u16 *)(s + SL_W);
+    p.h = *(const u16 *)(s + SL_H);
+    p.bus = *(const u32 *)(s + SL_BUS);
+    p.alloc = *(const u32 *)(s + SL_ALLOC);
+    p.len = *(const u32 *)(s + SL_LEN);
+    e = dp_band(&p, o->dsp.y, o->dsp.rows, &y0, &bus, &span);
+    if (e) {
+        r->dp_skip = e;
+        r->dp_detail = e == DPS_FORMAT ? p.fmt : e == DPS_WIDTH ? p.w | p.pitch << 16 : e == DPS_ROWS ? p.h : p.bus;
+        return 0;
+    }
+    r->dp_y = y0;
+    r->dp_bus = bus;
+    r->dp_step = 2 * p.pitch;
+    r->dp_span = span;
+    r->dp_state = DPR_HANDED;
+    return 1;
+}
+
+/* RAW (DP_RAW): the band of the job's RAW by its descriptor at h+36, checked and put into r; as op_dsp_prep */
+static int op_dsp_prep_raw(volatile op_t *o, volatile op_rec_t *r, const u8 *d)
+{
+    dp_pic_t p;
+    u32 y0, bus, span, e;
+
+    p.fmt = *(const u16 *)(d + SL_FORMAT);
+    p.pitch = *(const u16 *)(d + SL_PITCH);
+    p.w = *(const u16 *)(d + SL_W);
+    p.h = *(const u16 *)(d + SL_H);
+    p.bus = *(const u32 *)(d + SL_BUS);
+    e = dp_band_raw(&p, o->dsp.y, o->dsp.rows, &y0, &bus, &span);
+    if (e) {
+        r->dp_skip = e;
+        r->dp_detail = e == DPS_FORMAT ? p.fmt : e == DPS_WIDTH ? p.w | p.pitch << 16 : e == DPS_ROWS ? p.h : p.bus;
+        return 0;
+    }
+    r->dp_y = y0;
+    r->dp_bus = bus;
+    r->dp_step = p.pitch / DP_RAW_PACK * 16;
+    r->dp_span = span;
+    r->dp_state = DPR_HANDED;
+    return 1;
+}
+
+/* The step's side (the job task, after the wait for the development's pass): the band to the worker, whose answer the
+ * step waits for as for the layer (op_delegate: the job's cancel, late, abandon). Whatever the delegation leaves in the
+ * job's own words (err, the worker's state and wait) is the probe's, so it moves into the probe's words */
+static void op_dsp_step(volatile op_t *o, volatile op_rec_t *r, u8 *h, u32 wait_rc)
+{
+    u32 i;
+
+    r->dp_mode = o->dsp.mode;
+    r->dp_rows = o->dsp.rows;
+    r->dp_y = o->dsp.y;
+    r->dp_state = DPR_DONE;
+    if (wait_rc) {
+        r->dp_skip = DPS_WAIT;
+        r->dp_detail = wait_rc;
+        return;
+    }
+    if (r->task != TASK_REC_IMAGE || drv_cpu()) {
+        r->dp_skip = DPS_TASK;
+        r->dp_detail = r->task | drv_cpu() << 16;
+        return;
+    }
+    if (op_second(h)) {
+        r->dp_skip = DPS_SECOND;
+        return;
+    }
+    if (o->dsp.mode == DP_RAW) {
+        if (!op_dsp_prep_raw(o, r, h + H_RAW))
+            return;
+    } else {
+        i = drv_fw_job_buf(h, BUF_FRAME) & 0xffff;
+        if (i >= SLOTS) {
+            r->dp_skip = DPS_NOBUF;
+            r->dp_detail = i;
+            return;
+        }
+        if (!op_dsp_prep(o, r, h + H_SLOTS + SLOT_SIZE * i))
+            return;
+    }
+    op_low(r);
+    op_delegate(o, r, h);
+    if (r->err) {                           /* no worker, or busy with a job given up: not handed */
+        r->dp_skip = DPS_WORKER;
+        r->dp_detail = r->err;
+    } else if (r->dp_state == DPR_HANDED) { /* given up by the step (10 s): the worker never began */
+        r->dp_skip = DPS_JOB;
+        r->dp_detail = r->w_state;
+    }
+    r->dp_state = DPR_DONE;
+    r->dp_wait = r->w_wait;
+    r->dp_wstate = r->w_state;
+    r->err = r->detail = 0;
+    r->w_state = r->w_wait = 0;
+}
+
+/* The worker's side (CPU 0, priority 56): the CPU's sums of the band through the window (and the copy into the arena),
+ * the window released, the parameters, the request with its wait, the verdict into the record. The stop words are
+ * looked at between the rows: after the job's stop the band is not touched again and nothing is posted */
+static void op_dsp_work(volatile op_t *o, volatile op_rec_t *r)
+{
+    volatile drv_optics_dsp_cfg *c = &o->dsp;
+    dp_sums_t cs = {0, 0, 0};
+    drv_dsp_req q;
+    drv_dsp_res res;
+    pace_t p;
+    volatile u32 *cp = 0;
+    u32 base, win, i, j, rows = r->dp_rows, t0 = drv_ticks(), res_w[DP_RES_WORDS];
+    int rc;
+
+    r->dp_state = DPR_DONE;
+    r->dp_skip = dp_gate((dp_state_t *)&o->dps, drv_dsp_pending());
+    if (r->dp_skip)
+        goto out;
+    p.t0 = p.ty = t0;
+    p.slept = p.yields = 0;
+    p.budget = PACE_NONE;                   /* bounded by the band (<= 256 rows); the stop words end it */
+    p.stop = &o->ch.stop;
+    base = op_map(r, r->dp_bus, r->dp_span, &win);
+    if (!base) {
+        r->dp_skip = DPS_MAP;
+        r->dp_detail = r->err << 24 | (r->detail & 0xffffff);
+        r->err = r->detail = 0;
+        goto out;
+    }
+    if (c->mode == DP_COPY)
+        cp = (volatile u32 *)c->copy;
+    for (i = 0; i < rows && !op_pace(&p); i++)
+        dp_row(&cs, (const volatile u32 *)(base + i * r->dp_step), cp ? cp + i * (DP_ROW / 4) : 0);
+    for (j = 0; j < DP_HEAD_WORDS; j++)
+        r->dp_head[j] = ((const volatile u32 *)base)[j];
+    op_unmap(r, win);
+    r->dp_cpu_us = drv_ticks_since(t0) - p.slept;
+    r->dp_cpu[0] = cs.a;
+    r->dp_cpu[1] = cs.b;
+    r->dp_cpu[2] = cs.n;
+    if (i < rows) {
+        r->dp_skip = DPS_JOB;
+        r->dp_detail = i;
+        goto out;
+    }
+    r->dp_src = cp ? c->copy : r->dp_bus;
+    dp_par((volatile u32 *)c->par, r->dp_src, cp ? DP_ROW : r->dp_step, rows);
+    mem_set(&q, 0, sizeof(q));
+    q.prog = c->prog;
+    q.par = c->par;
+    q.par_bytes = DP_PAR_BYTES;
+    q.par_local = c->par_local;
+    q.cst = c->cst;
+    q.cst_bytes = c->cst_bytes;
+    q.cst_local = c->cst_local;
+    q.res_local = c->res_local;
+    q.res_words = DP_RES_WORDS;
+    q.slot = 0;
+    q.wait_ms = c->wait_ms;
+    mem_set(&res, 0, sizeof(res));
+    rc = drv_dsp_run(&q, &res);
+    if (rc) {                               /* not posted: -7 a request pending (the USB bench's), others the service's */
+        r->dp_skip = rc == -7 ? DPS_PENDING : DPS_DRIVER;
+        r->dp_detail = (u32)rc;
+        goto out;
+    }
+    r->dp_out = res.outcome;
+    r->dp_result = res.result;
+    r->dp_rejected = res.rejected;
+    r->dp_seq = res.seq;
+    r->dp_start_us = res.start_us;
+    r->dp_done_us = res.done_us;
+    r->dp_waited_us = res.waited_us;
+    for (i = 0; i < DP_RES_WORDS; i++)
+        res_w[i] = r->dp_res[i] = i < res.res_n ? res.res[i] : 0;
+    r->dp_verdict = dp_judge((dp_state_t *)&o->dps, res.outcome, res_w, res.res_n, &cs);
+out:
+    r->dp_us = drv_ticks_since(t0);
+}
+#endif
 
 /* The planes and tables in the work buffer (cached, CPU 0 only; ol_layout); 0 - the layer does not fit it */
 static int op_planes(volatile op_t *o, ol_t *L, u32 lw, u32 lh)
@@ -1540,6 +1877,13 @@ static void op_layer_work(volatile op_t *o, volatile op_rec_t *r, pace_t *p)
             r->err = OE_STOPPED;
         goto out;
     }
+    if (sub == DRV_OPTICS_L4 && r->lens) {   /* the lens: the engine's programs alone, no CPU work (R24) */
+        if (op_lens(o, r) != LS_DONE) {
+            r->err = OE_LENS;               /* the chain left out: the picture as the kernel's bands left it */
+            r->detail = r->ls_state | r->ls_kind << 8 | (r->kb_done ? 1u << 16 : 0);
+        }
+        goto out;
+    }
     if (!op_planes(o, &L, lw, lh)) {
         r->err = OE_LAYER;
         r->detail = lw | lh << 16;
@@ -1767,6 +2111,421 @@ out:
     op_crumb(r->job, sub, P_LAYER_END);
 }
 
+/* ---- The lens (lensjob.h): the image engine's programs on the picture and the layer ---------------------------------
+ * In the worker, at L4, for a job listed with a lens (its set), one request at a time on slot 0 (the service's): the
+ * cells (L1), the kernel band by band (K1..Kn), the grain, the layer (L2). Every check comes before L1. The parameter
+ * blocks are core's (the arena, uncached, kept for good); the worker writes one only while no request is pending, so a
+ * request given up never sees its block change. The service waits on an event: the CPU is free while the engine works.
+ * A request given up (no answer within its wait) is waited for further - the picture or the layer may still be written
+ * - while the step waits (up to its abandon, 10 s; LENS_DRAIN_MS before K1). After K1 the picture is changed: the bands
+ * go on to the end (the owner's decision: R24); a failure then leaves the picture as it is and the layer out */
+
+/* The flags word of the blocks (lensjob.h): black and white, the look's white, the bytes of Y, Cb, Cr in a layer word */
+static u32 op_lens_flags(volatile op_t *o, volatile op_rec_t *r)
+{
+    u32 ord = o->order;
+
+    return (r->str & OP_MONO ? 1u : 0) | (r->str >> OP_WHITE_SHIFT & 0xff) << 8 |
+           ((ord & 3) | (ord >> 8 & 3) << 2 | (ord >> 16 & 3) << 4) << 16;
+}
+
+/* A request given up: its answer waited for (LENS_DRAIN_STEP_MS a look) up to ms, or until the step gives up on the
+ * worker (abandon). 1 - answered (its result is not known: the service's wait had returned) */
+static int op_lens_drain(volatile op_t *o, volatile op_rec_t *r, u32 ms)
+{
+    u32 t = drv_ticks();
+
+    while (drv_dsp_pending() && !o->ch.abandon && drv_ticks_since(t) < ms * 1000)
+        drv_sleep(LENS_DRAIN_STEP_MS);
+    r->drained += drv_ticks_since(t) / 1000;
+    return !drv_dsp_pending();
+}
+
+/* One request: job k of group kind, its block filled (*c): LS_DONE, LS_LATE (given up and answered later), or why not
+ * (*detail). The service busy (-7: another caller, the debug bench) - tried again for LENS_RETRY_MS. drain: how long a
+ * request given up is waited for */
+static u32 op_lens_post(volatile op_t *o, volatile op_rec_t *r, u32 kind, const lc_job *c, u32 drain, u32 *detail)
+{
+    drv_dsp_req q;
+    drv_dsp_res a;
+    u32 t = drv_ticks();
+    int rc;
+
+    mem_set(&q, 0, sizeof(q));
+    q.prog = o->lp.g[kind].cont + c->prog + LJ_IMG_HEAD;    /* the image's rows: its words */
+    q.par = o->lp.par;
+    q.par_bytes = c->par_bytes;
+    q.par_local = c->par_local;
+    q.slot = 0;                             /* the stills' slot (job 13 of slot 0 since K1; slot 1's stream not always) */
+    /* the container's estimate (the tools' upper bound) and the engine's 100 ms; without one 1 s */
+    q.wait_ms = c->est_us == LC_EST_NONE || !c->est_us ? LENS_WAIT_MS : c->est_us / 1000 + LENS_WAIT_MORE;
+    while ((rc = drv_dsp_run(&q, &a)) == -7 && !drv_dsp_pending() && drv_ticks_since(t) < LENS_RETRY_MS * 1000)
+        drv_sleep(LENS_DRAIN_STEP_MS);
+    if (rc) {
+        *detail = (u32)rc & 0xff;           /* not posted: -7 busy, -2 not ready, ... */
+        return LS_SERVICE;
+    }
+    r->ls_us[kind] += a.done_us;
+    r->ls_wait += drv_ticks_since(t);
+    if (a.outcome == DRV_DSP_OK)
+        return LS_DONE;
+    *detail = a.outcome | (a.result & 0xffff) << 8;
+    if (a.outcome == DRV_DSP_GIVEN_UP && op_lens_drain(o, r, drain))
+        return LS_LATE;
+    return LS_OUTCOME;
+}
+
+/* A failure: its group, job and why, LS_* returned */
+static u32 op_lens_fail(volatile op_rec_t *r, u32 kind, u32 job, u32 st, u32 detail)
+{
+    r->ls_kind = kind;
+    r->ls_job = job;
+    r->ls_detail = detail;
+    return r->ls_state = st;
+}
+
+/* The worker: the lens's tone in force into t (drv_optics_lens_tone's copy, else sRGB) and its kind; its ltone_gen. A
+ * copy core rewrote while it was read is read again (core writes at a change of the look: a second try is enough); after
+ * the fourth the sRGB curve and ~0, which ltone_gen does not hold: the block is made anew for the next job */
+static u32 op_lens_tone(volatile op_t *o, lt_tone *t, u32 *look)
+{
+    u32 g, k;
+
+    for (k = 0; k < 4; k++) {
+        g = o->ltone_gen;
+        if (!g)
+            break;
+        mem_copy(t, (const void *)&o->ltone[g & 1], sizeof(*t));
+        *look = o->ltone_look[g & 1];
+        if (o->ltone_gen == g)
+            return g;
+    }
+    mem_copy(t, &lt_srgb, sizeof(*t));         /* no struct copy: memcpy is not linked */
+    *look = 0;
+    return k < 4 ? 0 : ~0u;
+}
+
+/* The worker: the lens's grain weight in force into n (drv_optics_lens_mask's copy, else flat: 0 returned and n not
+ * used) and its lmask_gen, as op_lens_tone reads the tone; after the fourth try ~0 and flat */
+static u32 op_lens_mask(volatile op_t *o, u16 *n, const u16 **use)
+{
+    u32 g, k;
+
+    *use = 0;
+    for (k = 0; k < 4; k++) {
+        g = o->lmask_gen;
+        if (!g)
+            return 0;
+        mem_copy(n, (const void *)o->lmask[g & 1], sizeof(o->lmask[0]));
+        if (o->lmask_gen == g) {
+            *use = n;
+            return g;
+        }
+    }
+    return ~0u;
+}
+
+/* The tables' block and the preset words for set s (lenstab.h) with the tone t: every group's recipe that is made. LT_OK,
+ * or why not. Only while no request is pending: a request given up may read the block */
+static int op_lens_tables(volatile op_t *o, const volatile drv_lens_set *s, const lt_tone *t, const u16 *gmask,
+                          u32 *shift)
+{
+    s32 sl[LT_TONE];
+    lt_rec rec;
+    u32 k;
+    int e = lt_rec_read((const volatile u8 *)(uptr)s->rec, s->rec_bytes, &rec);
+
+    for (k = 0; k < LJ_KINDS && !e; k++)
+        if (o->lp.g[k].cont && o->lp.g[k].recipe)
+            e = lt_apply((volatile u16 *)(uptr)o->lp.tables, o->lp.tables_vectors, (const volatile u8 *)(uptr)o->lp.g[k].cont,
+                         (const volatile u8 *)(uptr)s->rec, &rec, t, gmask, (volatile u32 *)(uptr)o->lp.preset +
+                         o->lp.g[k].preset_at, o->lp.g[k].info.presets);
+    return e ? e : lt_slopes(t->enc, sl, shift);
+}
+
+/* The jobs of group kind, in their order: LS_DONE, or why not (r->ls_*). The cells' failure is a failure even when it
+ * answered late (the layer may have been written after the next group began); the other groups count it and go on */
+static u32 op_lens_group(volatile op_t *o, volatile op_rec_t *r, lj_job *j, u32 kind, u32 drain, u32 *posted)
+{
+    const volatile drv_lens_prog *g = &o->lp.g[kind];
+    lc_job c;
+    u32 k, st, d = 0;
+
+    j->kind = kind;
+    j->preset = (const volatile u32 *)(uptr)o->lp.preset + g->preset_at;
+    j->presets = g->info.presets;
+    for (k = 0; k < g->info.jobs; k++) {
+        if (o->ch.abandon)
+            return op_lens_fail(r, kind, k, LS_ABANDON, 0);
+        d = lj_block((volatile u32 *)(uptr)o->lp.par, o->lp.par_bytes, (const volatile u8 *)(uptr)g->cont, k, j, &c);
+        if (d)
+            return op_lens_fail(r, kind, k, LS_PARAMS, d);
+#ifdef OMK_DEBUG                            /* [optics] lens_jobs: the steps of a session on the camera, a group or a band
+                                               at a time (the layer then left out, as at a failure) */
+        if (o->lp.stop && *posted >= o->lp.stop)
+            return op_lens_fail(r, kind, k, LS_STOPPED, o->lp.stop);
+        op_wphase(WP_LENS | kind << 8 | k << 16);
+#endif
+        ++*posted;
+        st = op_lens_post(o, r, kind, &c, drain, &d);
+        if (st == LS_LATE && kind != LJ_CELLS)
+            r->late++;
+        else if (st != LS_DONE)
+            return op_lens_fail(r, kind, k, st, d);
+        if (kind == LJ_KERNEL)
+            r->kb_done++;
+    }
+    return LS_DONE;
+}
+
+/* The worker, L4 of a job with a lens: LS_DONE - the layer is the lens's; else why not (r->ls_*; r->kb_done > 0 - the
+ * picture may have been changed) */
+static u32 op_lens(volatile op_t *o, volatile op_rec_t *r)
+{
+    const volatile drv_lens_set *s = &o->lset[r->lens - 1];
+    lj_job j;
+    lt_tone tone;
+    u32 kind, st, t, shift = 0, gen, mgen, look = 0, grain = 0, row0 = 0, d, posted = 0;
+    u16 mask[LT_TONE];
+    const u16 *gmask;
+    lj_tex tx;
+    int e;
+
+    /* the checks: all before the first job */
+    if (r->lens > DRV_LENS_SETS || !s->rec || !o->lp.g[LJ_CELLS].cont || !o->lp.g[LJ_LAYER].cont || !o->lp.par)
+        return op_lens_fail(r, LJ_CELLS, 0, LS_NOPROG, 0);
+    if (!r->w_bus)
+        return op_lens_fail(r, LJ_LAYER, 0, LS_NOWORK, 0);  /* no work buffer 0x10A0 */
+    if (drv_dsp_pending())
+        return op_lens_fail(r, LJ_CELLS, 0, LS_PENDING, 0); /* a request given up earlier still has the blocks */
+    mem_set(&j, 0, sizeof(j));
+    j.frame.bus = r->bus;                   /* the picture 0x1000: 2 bytes a pixel (op_frame_check) */
+    j.frame.w = r->width;
+    j.frame.h = r->height;
+    j.frame.row = r->pitch * 2;
+    j.layer.bus = r->l_bus;                 /* the small frame 0x1060: its row from the slot */
+    j.layer.w = r->l_wh & 0xffff;
+    j.layer.h = r->l_wh >> 16;
+    j.layer.row = r->l_pitch * 4;
+    j.work = r->w_bus;                      /* the job's buffer 0x10A0: the groups' work area, one after another */
+    j.work_bytes = r->w_len;
+    j.tables = o->lp.tables;
+    j.flags = op_lens_flags(o, r);
+    /* the grain (R22): the texture the firmware built for the job, when its route left the grain to the lens (graindrv.c);
+     * not fit for the program - the still has the lens without grain (a warning) */
+    if (o->lp.g[LJ_GRAIN].cont) {
+        e = drv_grain_texture(r->h, &tx);
+        if (!e) {
+            d = lj_texture(&tx, &j.frame, &row0);
+#ifdef OMK_DEBUG
+            r->ls_gtex[0] = tx.bus;
+            r->ls_gtex[1] = row0;
+            r->ls_gtex[2] = (tx.format & 0xffff) | tx.chroma << 16;
+            r->ls_gtex[3] = (tx.w & 0xffff) | tx.h << 16;
+            r->ls_gtex[4] = (tx.cx & 0xffff) | tx.cy << 16;
+            r->ls_gtex[5] = (tx.gain & 0xffff) | tx.mean << 16;
+#endif
+            if (d == LJ_T_OK) {
+                grain = 1;
+                j.grain = tx.gain | (r->l_grain & 0xff0000);   /* the job's gain; the strength for the head */
+                j.texture = row0;
+                j.mean = tx.mean;
+            } else {
+                r->ls_gwhy = LG_TEX + d;
+            }
+        } else if (e == -1 && (r->l_grain & 0xffff)) {
+            r->ls_gwhy = LG_NOROW;           /* the job's row and record gone: never seen */
+        }
+    }
+    j.rec = (const volatile u8 *)(uptr)s->rec;
+    j.rec_bytes = s->rec_bytes;
+    r->kb_all = o->lp.g[LJ_KERNEL].cont ? o->lp.g[LJ_KERNEL].info.jobs : 0;
+    for (kind = 0; kind < LJ_KINDS; kind++)
+        if (o->lp.g[kind].cont && (kind != LJ_GRAIN || grain) && !lj_fits((const lc_info *)&o->lp.g[kind].info, &j))
+            return op_lens_fail(r, kind, 0, LS_SHAPE, kind);
+    if (o->ltab_set != r->lens || o->ltab_gen != o->ltone_gen || o->ltab_mgen != o->lmask_gen) {
+        /* the set's tables with the look's tone and the grain's weight: made once, kept while they stay the same */
+        t = drv_ticks();
+        o->ltab_set = 0;
+        gen = op_lens_tone(o, &tone, &look);
+        mgen = op_lens_mask(o, mask, &gmask);
+        e = op_lens_tables(o, s, &tone, gmask, &shift);
+        r->ls_tab_us = drv_ticks_since(t) | 1;
+        if (e)
+            return op_lens_fail(r, LJ_CELLS, 0, LS_TABLES, (u32)e);
+        o->ltone_shift = shift;
+        o->ltab_gen = gen;
+        o->ltab_mgen = mgen;
+        o->ltab_look = look;
+        o->ltab_set = r->lens;
+    }
+    r->ls_look = o->ltab_look;
+    j.tone_shift = o->ltone_shift;
+    /* the cells: read the picture, write F_l and the work area - a failure leaves the picture as it was */
+    st = op_lens_group(o, r, &j, LJ_CELLS, LENS_DRAIN_MS, &posted);
+    /* the kernel: the picture in place, to the end; a job given up is waited for while the step waits */
+    if (st == LS_DONE && o->lp.g[LJ_KERNEL].cont)
+        st = op_lens_group(o, r, &j, LJ_KERNEL, WORKER_GIVE_UP_US / 1000, &posted);
+    /* the grain: on the picture after the kernel, as the film's after the lens */
+    if (st == LS_DONE && grain)
+        st = op_lens_group(o, r, &j, LJ_GRAIN, WORKER_GIVE_UP_US / 1000, &posted);
+    /* the layer: its words over F_l, the pyramid over the work area (the kernel has read what the cells left there) */
+    if (st == LS_DONE)
+        st = op_lens_group(o, r, &j, LJ_LAYER, WORKER_GIVE_UP_US / 1000, &posted);
+    return st == LS_DONE ? (r->ls_state = LS_DONE) : st;
+}
+
+/* Core task, once, before any lens set: the containers by kind (checked by core, kept for good) and the worker's
+ * blocks, the lens's layer width */
+int drv_optics_lens_progs(const drv_lens_progs *p)
+{
+    volatile op_t *o = op();
+    u32 i;
+
+    if (!o || !p || p->width < LAYER_MIN || p->width > LENS_LAYER_MAX)
+        return -1;
+    for (i = 0; i < LJ_KINDS; i++)
+        if (p->g[i].cont && ((p->g[i].cont & 63) || !p->par || p->g[i].info.par_max > p->par_bytes ||
+                             p->g[i].info.tables_vectors > p->tables_vectors ||
+                             p->g[i].preset_at + p->g[i].info.presets > p->presets))
+            return -1;
+    mem_copy((void *)&o->lp, p, sizeof(*p));
+    o->ltab_set = 0;
+    o->lwidth = p->width;
+    return 0;
+}
+
+/* Core task, at a change of the colour tables in force: the lens's tone into the copy not in force, then ltone_gen on
+ * (the worker's next job makes the tables' block with it). About 4096 points of the look's curve: a millisecond or two */
+int drv_optics_lens_tone(const void *block, drv_lens_tone *info)
+{
+    volatile op_t *o = op();
+    lt_look_info in;
+    lt_tone t;
+    u32 g;
+    int e;
+
+    if (!o || !o->lwidth) {                 /* no lens programs: nothing reads the tone, its curve is not made */
+        if (info)
+            info->white = info->black = info->dip = 0;
+        return LT_E_NONE;
+    }
+    e = lt_look((const u8 *)block, &t, &in);
+    if (e)
+        mem_copy(&t, &lt_srgb, sizeof(t));
+    if (info) {
+        info->white = in.white;
+        info->black = in.black;
+        info->dip = in.dip;
+    }
+    g = o->ltone_gen + 1;
+    g += !g ? 2 : 0;                        /* past 0 (none given): the parity stays */
+    mem_copy((void *)&o->ltone[g & 1], &t, sizeof(t));
+    o->ltone_look[g & 1] = !e;
+    o->ltone_gen = g;
+    return e;
+}
+
+/* Core task: set k (1..DRV_LENS_SETS) once - a set a job may hold is never changed */
+int drv_optics_lens_set(u32 k, const drv_lens_set *s)
+{
+    volatile op_t *o = op();
+
+    if (!o || !k || k > DRV_LENS_SETS || !s || !s->rec || !s->rec_bytes || o->lset[k - 1].rec)
+        return -1;
+    mem_copy((void *)&o->lset[k - 1], s, sizeof(*s));
+    return 0;
+}
+
+/* Core task: the lens of the jobs listed from now on (0 - none; a set not given, or no L1 or L2, counts as none) */
+void drv_optics_lens(u32 k)
+{
+    volatile op_t *o = op();
+
+    if (o)
+        o->lens = k <= DRV_LENS_SETS ? k : 0;
+}
+
+/* Core task: the pool's block (uncached, 64-aligned) and bytes; 0 - no pool (the layer's buffer alone, or no layer) */
+u8 *drv_optics_pool(u32 *bytes)
+{
+    volatile op_t *o = op();
+
+    *bytes = o && o->pool.on ? o->pool_bytes : 0;
+    return *bytes ? (u8 *)o->pool_base : 0;
+}
+
+/* Core task: what the pool holds given up (optpool.h). rows 1 - wait for the jobs listed with it to end too (0 - for
+ * the worker and the engine alone: a job listed with it then goes without its step). DRV_POOL_FREE - the core task may
+ * write it: this CPU's cache written back and dropped when a job's work used the buffer through the cache of CPU 0
+ * (where the core task runs too) since the last time - the kernels' check at the setup writes past the cache; _BUSY,
+ * _ENGINE - asked again later. *was - what it held (DRV_POOL_*) */
+u32 drv_optics_pool_release(u32 rows, u32 *was)
+{
+    volatile op_t *o = op();
+    u32 st, i, n = 0, rc, w;
+
+    *was = DRV_POOL_NONE;
+    if (!o || !o->pool.on)
+        return DRV_POOL_BUSY;
+    st = drv_lock();
+    w = o->pool.holds != OPOOL_NONE ? o->pool.holds : o->pool.last;
+    for (i = 0; rows && i < ROWS; i++)      /* (H3 frees a row on any CPU: a stale "in use" only delays) */
+        if (o->row[i].h && o->row[i].sub != DRV_OPTICS_N &&
+            (w == OPOOL_LENS ? o->row[i].lens != 0 : !o->row[i].lens && (o->row[i].str & 0xffff)))
+            n++;
+    rc = opool_release(&o->pool, n, w == OPOOL_LENS && drv_dsp_pending(), &w);
+    drv_unlock(st);
+    *was = w == OPOOL_LENS ? DRV_POOL_LENS : w == OPOOL_LAYER ? DRV_POOL_LAYER : DRV_POOL_NONE;
+    if (rc != OPOOL_FREE)
+        return rc == OPOOL_ENGINE ? DRV_POOL_ENGINE : DRV_POOL_BUSY;
+    if (o->pool_dirty) {
+        o->pool_dirty = 0;
+        drv_fw_cache_flush();               /* no dirty line of the worker's buffer over what core writes past the cache */
+    }
+    return DRV_POOL_FREE;
+}
+
+/* Core task, after drv_optics_pool_release gave FREE: the pool holds what (DRV_POOL_LAYER, _LENS) from now on. The
+ * lens's: the containers are in again (written by core) - the worker makes its tables' block anew */
+void drv_optics_pool_give(u32 what)
+{
+    volatile op_t *o = op();
+    u32 st;
+
+    if (!o || !o->pool.on || (what != DRV_POOL_LAYER && what != DRV_POOL_LENS))
+        return;
+    st = drv_lock();
+    if (what == DRV_POOL_LENS)
+        o->ltab_set = 0;
+    opool_give(&o->pool, what == DRV_POOL_LENS ? OPOOL_LENS : OPOOL_LAYER);
+    drv_unlock(st);
+}
+
+/* Core task: the look's grain for the lens's jobs listed from now on: gain (0 - none) and strength 1..3 */
+void drv_optics_lens_grain(u32 gain, u32 level)
+{
+    volatile op_t *o = op();
+
+    if (o)
+        o->lgrain = gain ? (gain & 0xffff) | (level & 0xff) << 16 : 0;
+}
+
+/* Core task: the lens's grain weight (LT_TONE nodes) into the copy not in force, then lmask_gen on (the worker's next job
+ * makes the tables' block with it) */
+void drv_optics_lens_mask(const u16 *nodes)
+{
+    volatile op_t *o = op();
+    u32 g;
+
+    if (!o || !nodes)
+        return;
+    g = o->lmask_gen + 1;
+    g += !g ? 2 : 0;                        /* past 0 (none given): the parity stays */
+    mem_copy((void *)o->lmask[g & 1], nodes, sizeof(o->lmask[0]));
+    o->lmask_gen = g;
+}
+
 /* The blend hook's part (graindrv.c's A, any CPU, after the image of a pass's blend was built): for the blend of our job's
  * layer from L2 on - case 11 (PAIR: input A the picture, B the enlarged layer) or 12 (403: A the small layer enlarged in
  * the pass, B the picture) - the picture's gains 1024 and the layer's LAYER_GAIN in Y and chroma: the sum. Reads the
@@ -1808,6 +2567,12 @@ void drv_optics_blend(u8 *ctx, u32 kase)
         *(u32 *)(img + BL_GAIN_B2) = 1024;
     }
     cpu = drv_cpu();
+    if (o->row[i].lens && !o->lp.y_flat) {  /* the lens's layer: Y with its offset 128 (lensjob.h); the CPU's layer and
+                                               a still without the lens keep the image as it was */
+        lj_blend_y(img, c == CASE_403);
+        if (cpu < CPUS)
+            o->blends_y[cpu]++;
+    }
     if (cpu < CPUS)
         o->blends[cpu][c == CASE_403]++;
     r = (volatile op_rec_t *)o->row[i].rec;
@@ -1849,6 +2614,7 @@ u32 drv_optics_step(u8 *h)
     volatile op_t *o = op();
     volatile op_rec_t *r;
     u32 k, n, t, rc, seq, st, i, sub = DRV_OPTICS_A, job = 0, stk = 0, stksz = 0, set = 0, str = 0, task = 0, norow = 1;
+    u32 lens = 0, lgrain = 0;
 #ifdef OMK_DEBUG
     u32 psw, sp, mode = 0;
 #endif
@@ -1861,6 +2627,8 @@ u32 drv_optics_step(u8 *h)
         job = o->row[i].job;
         set = o->row[i].set;
         str = o->row[i].str;
+        lens = o->row[i].lens;
+        lgrain = o->row[i].lgrain;
     }
 #ifdef OMK_DEBUG
     psw = op_psw();
@@ -1889,6 +2657,9 @@ u32 drv_optics_step(u8 *h)
     rc = drv_fw_job_wait(h);                /* the development 0x901's pass: the picture is complete after it */
     t = drv_ticks_since(t);
     op_crumb(job, sub, P_WAITED);
+#ifdef OMK_DEBUG
+    drv_fx_after(h, rc, t);                 /* fxprobe.c: [debug] fx_probe's record after the development */
+#endif
     if (o) {
         st = drv_lock();
         seq = o->jobs++;
@@ -1905,6 +2676,8 @@ u32 drv_optics_step(u8 *h)
         r->job = job;
         r->set = set <= o->nsets ? set : 0;
         r->str = str;
+        r->lens = lens;
+        r->l_grain = lgrain;
         if (sub >= DRV_OPTICS_A) {
             r->task = task;
 #ifdef OMK_DEBUG
@@ -1922,6 +2695,10 @@ u32 drv_optics_step(u8 *h)
         r->step = k | n << 8;
         r->t_wait = t;
         r->wait_rc = rc;
+#ifdef OMK_DEBUG
+        if (o->dsp.mode && sub >= DRV_OPTICS_A)
+            op_dsp_step(o, r, h, rc);       /* before the layer: the picture not touched by our code yet */
+#endif
         op_probe(o, r, h, rc);
         if (norow && o->layer_on && op_chain(h, k, o->cfg.route)) {
             /* no row (W gave the job one; it was taken by another job since - a leak of rows): the step does nothing
@@ -1958,7 +2735,7 @@ static int op_second(const u8 *h)
 u32 drv_optics_list(u8 *h, u32 room, u32 *out)
 {
     volatile op_t *o = op();
-    u32 i, sub, n, str = 0, set;
+    u32 i, sub, n, str = 0, set, lens = 0;
     const volatile drv_optics_layer_cfg *cf;
 
     if (!o || !h)
@@ -1975,8 +2752,15 @@ u32 drv_optics_list(u8 *h, u32 room, u32 *out)
             str |= OP_TEST;
         str |= o->str & (OP_MONO | 0xffu << OP_WHITE_SHIFT);   /* black and white and the white: the tables in force,
                                                                   whoever gave the strengths */
-        if (!(str & 0xffff))
-            sub = DRV_OPTICS_N;             /* Bloom and Halation 0: no step at all (the job as without the layer) */
+        lens = o->lens <= DRV_LENS_SETS && o->lens && o->lset[o->lens - 1].rec && o->lp.g[LJ_CELLS].cont &&
+               o->lp.g[LJ_LAYER].cont && opool_can(&o->pool, OPOOL_LENS) ? o->lens : 0;
+        if (!lens && !opool_can(&o->pool, OPOOL_LAYER)) {
+            if (str & 0xffff)
+                o->pooled++;                /* Bloom and Halation left out: the pool not the layer's now (a switch) */
+            str &= ~(0xffffu | OP_TEST);
+        }
+        if (!(str & 0xffff) && !lens)
+            sub = DRV_OPTICS_N;             /* Bloom and Halation 0, no lens: no step at all (the job as without the layer) */
         else if (cf->jobs == DRV_OPTICS_JOBS_FIRST && op_second(h)) {
             sub = DRV_OPTICS_N;             /* the ORF's preview: no step (the job as without the layer) */
             o->seconds++;
@@ -2000,6 +2784,8 @@ u32 drv_optics_list(u8 *h, u32 room, u32 *out)
     o->row[i].rec = 0;
     o->row[i].set = set;
     o->row[i].str = str;
+    o->row[i].lens = sub == DRV_OPTICS_N ? 0 : lens;
+    o->row[i].lgrain = o->row[i].lens ? o->lgrain : 0;
     o->row[i].h = (u32)h;
     CR_PUT(CR_LISTED, o->wl);
     op_crumb(o->wl, sub, P_LISTED);
@@ -2282,7 +3068,7 @@ int drv_optics_layer(const drv_optics_layer_cfg *c)
     };
     static int rc = -1;
     volatile op_t *o = op();
-    u32 i, k, lw, sz;
+    u32 i, k, lw, sz, n;
     u8 *b;
     ol_t L;
 
@@ -2299,7 +3085,8 @@ int drv_optics_layer(const drv_optics_layer_cfg *c)
         return rc = 3;
     lw = c->width;
     sz = (u32)ol_layout(&L, 0, lw, lw) + 64;   /* the planes of a square picture (the largest) and the tables */
-    b = mem_alloc_for(MEM_OWNER_CORE, sz, MEM_LINES);
+    n = c->pool > sz ? (c->pool + 63) & ~63u : sz; /* with the lens: the pool of both (optpool.h) */
+    b = mem_alloc_for(MEM_OWNER_CORE, n, MEM_LINES);
     if (!b)
         return rc = 2;
     k = op_kcheck(b);                       /* sz is far above KCHECK_BYTES + KCHECK_LAYER */
@@ -2311,6 +3098,10 @@ int drv_optics_layer(const drv_optics_layer_cfg *c)
     o->order = o->order_auto ? 0 | 1u << 8 | 2u << 16 : c->order;
     o->wbuf = (u32)b - DRV_UNCACHED;       /* the cached alias: the worker's alone, on CPU 0 */
     o->wsize = sz;
+    o->pool_base = (u32)b;
+    o->pool_bytes = n;
+    o->pool.on = c->pool != 0;
+    o->pool.holds = o->pool.last = OPOOL_LAYER;   /* (the kernels' check above went through the cache: a release flushes it) */
     k = drv_code_jump(SIZE_SITE, size_site, (void *)drv_tramp_optics_size);
     if (k)
         return rc = 10 + (int)k;
@@ -2527,6 +3318,115 @@ int drv_optics_worker_test(u32 *us, u32 *work, u32 *state)
 #endif
 
 #ifdef OMK_DEBUG
+/* Core task, before the jobs get it: the probe's settings; mode last (the step looks at it) */
+int drv_optics_dsp(const drv_optics_dsp_cfg *c)
+{
+    volatile op_t *o = op();
+    u32 copy = c->mode == DRV_OPTICS_DSP_COPY;
+
+    if (!o)
+        return -1;
+    if ((!copy && c->mode != DRV_OPTICS_DSP_FRAME && c->mode != DRV_OPTICS_DSP_RAW) || !c->rows || c->rows > (copy ? DP_COPY_ROWS_MAX : DP_ROWS_MAX) ||
+        !c->prog || (c->prog & 63) || !c->par || (c->par & 63) || (c->par_local & 3) || (c->res_local & 3) ||
+        !c->wait_ms || (copy && (!c->copy || (c->copy & 63) || c->copy_bytes < c->rows * DP_ROW)))
+        return -2;
+    o->dsp.rows = c->rows;
+    o->dsp.y = c->y;
+    o->dsp.prog = c->prog;
+    o->dsp.cst = c->cst;
+    o->dsp.cst_bytes = c->cst_bytes;
+    o->dsp.cst_local = c->cst_local;
+    o->dsp.par = c->par;
+    o->dsp.par_local = c->par_local;
+    o->dsp.res_local = c->res_local;
+    o->dsp.copy = copy ? c->copy : 0;
+    o->dsp.copy_bytes = copy ? c->copy_bytes : 0;
+    o->dsp.wait_ms = c->wait_ms;
+    o->dsp.mode = c->mode;
+    return 0;
+}
+#endif
+
+#ifdef OMK_EMU
+/* An emulator build alone, core task: a picture of rows + 8 rows made in the arena once (kept: a request given up may
+ * still read it), a slot of the job's form for it, the step's checks (op_dsp_prep) and its hand-over to the worker with
+ * the core's wait (no job to cancel); the record into the ring, reported as a job's. Then the blocks looked at: a COPY's
+ * block holds the band's bytes (the same band every time: after a probe skipped too), the parameters the copy's address,
+ * the step and rows - 1 */
+int drv_optics_dsp_emu(void)
+{
+    static u8 *pic;
+    volatile op_t *o = op();
+    volatile op_rec_t *r;
+    u32 slot[SLOT_SIZE / 4], hh, bytes, i, seq, st, bad = 0;
+    const volatile u32 *a, *b;
+    volatile u32 *par;
+    op_tctx_t x;
+    ow_env_t e;
+
+    if (!o || !o->dsp.mode || !o->w_tid || ow_busy((ow_chan_t *)&o->ch))
+        return -1;
+    hh = o->dsp.rows + 8;
+    bytes = hh * DP_ROW;
+    if (!pic) {
+        pic = mem_alloc_for(MEM_OWNER_CORE, bytes, MEM_LINES);
+        if (!pic)
+            return -1;
+        for (i = 0; i < bytes; i++)
+            ((volatile u8 *)pic)[i] = (u8)(i * 7 + (i >> 9));
+    }
+    mem_set(slot, 0, sizeof(slot));
+    slot[SL_BUS / 4] = (u32)pic;
+    slot[SL_FORMAT / 4] = DP_FMT | (u32)DP_WIDTH << 16;     /* +8 format, +10 pitch (u16 each, little-endian) */
+    slot[SL_W / 4] = DP_WIDTH | hh << 16;                   /* +12 width, +14 height */
+    slot[SL_ALLOC / 4] = (u32)pic;
+    slot[SL_LEN / 4] = bytes;
+    slot[SL_TYPE / 4] = BUF_FRAME;
+    st = drv_lock();
+    seq = o->jobs++;
+    drv_unlock(st);
+    r = &o->ring[seq % RING];
+    r->seq = 0;
+    for (i = 1; i < sizeof(op_rec_t) / 4; i++)
+        ((volatile u32 *)r)[i] = 0;
+    r->task = TASK_REC_IMAGE;
+    r->dp_mode = o->dsp.mode;
+    r->dp_rows = o->dsp.rows;
+    r->dp_y = o->dsp.y;
+    r->dp_state = DPR_DONE;
+    if (op_dsp_prep(o, r, (const u8 *)slot)) {
+        o->w_rec = (u32)r;
+        i = ow_post((ow_chan_t *)&o->ch);
+        x.o = o;
+        x.t0 = drv_ticks();
+        e.wait_done = op_t_wait;
+        e.cancelled = op_t_cancelled;
+        e.since = op_t_since;
+        e.note = 0;
+        e.ctx = &x;
+        drv_ev_set(o->w_flag_req);
+        r->dp_wstate = ow_wait((ow_chan_t *)&o->ch, i, &e, WORKER_WAIT_MS, WORKER_LATE_US, WORKER_GIVE_UP_US);
+        r->dp_wait = drv_ticks_since(x.t0);
+        if (r->dp_state == DPR_HANDED)
+            r->dp_skip = DPS_JOB;
+        r->dp_state = DPR_DONE;
+    }
+    r->seq = seq + 1;
+    par = (volatile u32 *)o->dsp.par;
+    if (o->dsp.mode == DP_COPY && r->dp_bus) {    /* the same band every time: the copy of the first one kept */
+        a = (const volatile u32 *)o->dsp.copy;
+        b = (const volatile u32 *)r->dp_bus;
+        for (i = 0; i < r->dp_rows * DP_ROW / 4; i++)
+            bad += a[i] != b[i];
+    }
+    log_printf(OMK_LOG_INFO, "optics: dsp probe: emu: job %u, the band from %08x, the engine given %08x: the copy %s; "
+               "parameters %08x %08x %08x", seq + 1, r->dp_bus, r->dp_src, o->dsp.mode != DP_COPY || !r->dp_bus ?
+               "none" : bad ? "BAD" : "kept", par[0], par[1], par[2]);
+    return 0;
+}
+#endif
+
+#ifdef OMK_DEBUG
 void drv_optics_arm(void)
 {
     volatile op_t *o = op();
@@ -2546,7 +3446,9 @@ static const char *op_err(u32 e)
                                            "small frame not as expected", "the worker stopped or was late",
                                            "a small frame there already",
                                            "the worker task has not answered a job given up yet",
-                                           "the job has no row of the layer's jobs"};
+                                           "the job has no row of the layer's jobs",
+                                           "the lens's program failed on the layer",
+                                           "the optics pool held for the other user (a switch under way)"};
 
     return e < OE_N ? name[e] : "?";
 }
@@ -2600,6 +3502,82 @@ static u32 op_q8f(u32 v)
     return (v & 0xff) * 100 / 256;
 }
 #endif
+
+/* Core task, both builds: the lens's line of a job listed with one - the set's name, the layer's request and the
+ * kernel's bands, or why the picture went without the lens */
+static const char *op_lens_why(u32 st)
+{
+    static const char *const name[LS_N] = {"not tried", "done", "no program or set", "no buffer 0x10A0",
+                                           "a request of the engine pending", "a block not made",
+                                           "the DSP service refused", "the engine's answer", "the step gave up",
+                                           "answered late", "not the picture or layer its programs were built for",
+                                           "the tables not made", "?"};
+
+#ifdef OMK_DEBUG
+    if (st == LS_STOPPED)
+        return "stopped by [optics] lens_jobs";
+#endif
+    return st < LS_N ? name[st] : "?";
+}
+
+/* Why the lens's grain was left out (LG_*) */
+static const char *op_lens_grain_why(u32 g)
+{
+    static const char *const name[LG_TEX + LJ_T_N] = {"posted", "the job's texture is gone", "?",
+                                                      "its address is 0", "its format is not 0x302",
+                                                      "its rows are not the picture's",
+                                                      "its centre is left of or above the picture's",
+                                                      "it does not cover the picture",
+                                                      "the picture's row 0 falls on it off a 64-byte boundary",
+                                                      "its gain or the tile's mean is out of range"};
+
+    return g < LG_TEX + LJ_T_N ? name[g] : "?";
+}
+
+static void op_report_lens(volatile op_t *o, volatile op_rec_t *r, u32 n)
+{
+    static const char *const step[LJ_KINDS] = {"L1", "K", "grain", "L2"};
+    const char *name = r->lens && r->lens <= DRV_LENS_SETS ? (const char *)o->lset[r->lens - 1].name : "?";
+    char job[17];
+    u32 i, at;
+
+    if (!r->lens || r->sub != DRV_OPTICS_L4)
+        return;
+    if (r->ls_state != LS_DONE) {
+        job[0] = 0;                         /* the job's name in its container (16 bytes, ended by the field or a zero) */
+        if (r->ls_kind < LJ_KINDS && o->lp.g[r->ls_kind].cont && r->ls_job < o->lp.g[r->ls_kind].info.jobs) {
+            at = o->lp.g[r->ls_kind].cont + o->lp.g[r->ls_kind].info.dir + LC_PROG * o->lp.g[r->ls_kind].info.programs +
+                 LC_JOB * r->ls_job;
+            for (i = 0; i < 16; i++)
+                job[i] = *(const volatile char *)(uptr)(at + i);
+            job[16] = 0;
+        }
+        log_printf(OMK_LOG_WARN, "optics: job %u: lens %s NOT made at %s %s (job %u): %s, value %x; %s", n, name,
+                   r->ls_kind < LJ_KINDS ? step[r->ls_kind] : "?", job, r->ls_job, op_lens_why(r->ls_state),
+                   r->ls_detail, r->kb_done ? "the picture has the kernel's first bands, no layer" :
+                   "the picture as without it");
+        if (r->kb_done)
+            log_printf(OMK_LOG_WARN, "optics: job %u: kernel %u of %u jobs", n, r->kb_done, r->kb_all);
+        return;
+    }
+    log_printf(r->late ? OMK_LOG_WARN : OMK_LOG_INFO, "optics: job %u: lens %s: L1 %u us, kernel %u jobs %u us, grain %u "
+               "us, L2 %u us; waited %u ms, tables %u us (%s tone)%s", n, name, r->ls_us[LJ_CELLS], r->kb_done,
+               r->ls_us[LJ_KERNEL], r->ls_us[LJ_GRAIN], r->ls_us[LJ_LAYER], r->ls_wait / 1000, r->ls_tab_us,
+               r->ls_look ? "the look's" : "sRGB", r->late ? " (requests answered late)" : "");
+    if (r->ls_gwhy)
+        log_printf(OMK_LOG_WARN, "optics: job %u: grain: no texture for the DSP: %s; the picture has the lens without "
+                   "grain", n, op_lens_grain_why(r->ls_gwhy));
+#ifdef OMK_DEBUG
+    if (r->ls_gtex[0])
+        log_printf(OMK_LOG_INFO, "optics: job %u: grain texture at %08x (the picture's row 0 on %08x), format %x, %ux%u, "
+                   "centre %u %u, gain %u, mean %u, chroma %u", n, r->ls_gtex[0], r->ls_gtex[1], r->ls_gtex[2] & 0xffff,
+                   r->ls_gtex[3] & 0xffff, r->ls_gtex[3] >> 16, r->ls_gtex[4] & 0xffff, r->ls_gtex[4] >> 16,
+                   r->ls_gtex[5] & 0xffff, r->ls_gtex[5] >> 16, r->ls_gtex[2] >> 16);
+#endif
+    if (r->str & 0xffff)
+        log_printf(OMK_LOG_INFO, "optics: job %u: Bloom %u, Halation %u not made: the layer is the lens's", n, r->str & 0xff,
+                   r->str >> 8 & 0xff);
+}
 
 #ifdef OMK_DEBUG                            /* the reports in full */
 /* Core task: the layer's lines of a job's block */
@@ -2709,6 +3687,54 @@ static void op_auto_order(volatile op_t *o, volatile op_rec_t *r)
                "for the jobs from now on", py, pcb, pcr);
 }
 
+/* Core task: the probe of the image engine's line of a job (dspprobe.h) */
+static const char *op_dsp_skip(u32 e)
+{
+    static const char *const name[DPS_N] = {"", "the pass before failed", "not the task REC_IMAGE on CPU 0",
+                                            "the second job of a RAW+JPEG press", "no picture buffer 0x1000",
+                                            "the picture not of format 0x302", "the picture not 5184 pixels wide",
+                                            "the band not inside the picture's rows", "the band not inside the buffer",
+                                            "the band across a bank of the window", "no worker task, or it is busy",
+                                            "a request of the DSP service pending (no answer yet)",
+                                            "stopped after the engine's deadline (until a restart)", "no window",
+                                            "the job's stop during the sums", "the DSP service's code"};
+
+    return e < DPS_N ? name[e] : "?";
+}
+
+static void op_report_dsp(volatile op_rec_t *r, u32 n)
+{
+    const char *k = r->dp_mode == DP_COPY ? "copy" : r->dp_mode == DP_RAW ? "raw" : "frame";
+    u32 v = r->dp_verdict, lv = v == DPV_MATCH ? OMK_LOG_INFO : OMK_LOG_WARN;
+    u32 eng = r->dp_start_us ? r->dp_done_us - r->dp_start_us : r->dp_done_us;
+
+    /* (a line of the log is cut at 192 bytes: the long ones in two) */
+    if (r->dp_state == DPR_NONE)
+        return;
+    if (r->dp_skip) {
+        log_printf(OMK_LOG_WARN, "optics: dsp probe: %s (job %u): skipped: %s, value %08x%s", k, n,
+                   op_dsp_skip(r->dp_skip), r->dp_detail, r->dp_wstate ? "; the step's wait ran out" : "");
+        return;
+    }
+    if (v == DPV_MATCH || v == DPV_MISMATCH)
+        log_printf(lv, "optics: dsp probe: %s y=%u rows=%u (job %u): cpu %08x %08x %u, dsp %08x %08x %u: %s; engine %u us, "
+                   "cpu %u us", k, r->dp_y, r->dp_rows, n, r->dp_cpu[0], r->dp_cpu[1], r->dp_cpu[2], r->dp_res[1],
+                   r->dp_res[2], r->dp_res[3], v == DPV_MATCH ? "match" : "MISMATCH", eng, r->dp_cpu_us);
+    else
+        log_printf(lv, "optics: dsp probe: %s y=%u rows=%u (job %u): cpu %08x %08x %u: %s %x%s", k, r->dp_y, r->dp_rows, n,
+                   r->dp_cpu[0], r->dp_cpu[1], r->dp_cpu[2], v == DPV_GIVEN_UP ? "GIVEN UP, pending; result" :
+                   v == DPV_LATE ? "ENGINE LATE, result" : v == DPV_REJECTED ? "REJECTED by the setter, reason" :
+                   "REFUSED by the firmware, code", v == DPV_REJECTED ? r->dp_rejected : r->dp_result, v == DPV_GIVEN_UP ?
+                   " (its blocks stay, no probe before its answer)" : v == DPV_LATE ? " (no probe until a restart)" : "");
+    log_printf(lv, "optics: dsp probe (job %u): mark %08x, from %08x step %u, request %u: set up %u, answered %u, waited %u "
+               "us; probe %u, step %u us", n, r->dp_res[0], r->dp_src, r->dp_mode == DP_COPY ? DP_ROW : r->dp_step,
+               r->dp_seq, r->dp_start_us, r->dp_done_us, r->dp_waited_us, r->dp_us, r->dp_wait);
+    if (r->dp_cpu[2])
+        log_printf(lv, "optics: dsp probe (job %u): bus %08x, the first words %08x %08x %08x %08x %08x %08x %08x %08x", n,
+                   r->dp_bus, r->dp_head[0], r->dp_head[1], r->dp_head[2], r->dp_head[3], r->dp_head[4], r->dp_head[5],
+                   r->dp_head[6], r->dp_head[7]);
+}
+
 /* Core task: a job's block in the log */
 static void op_report(volatile op_rec_t *r, u32 n)
 {
@@ -2720,6 +3746,7 @@ static void op_report(volatile op_rec_t *r, u32 n)
                r->type, r->mode & 0xffff, r->mode >> 16 & 0xff, r->mode >> 24, drv_optics_sub_name(r->sub), r->cpu,
                (r->step & 0xff) + 1, r->step >> 8, r->t_wait, r->wait_rc, r->t_total, r->yields, r->err ? "; stopped: " : "",
                op_err(r->err));
+    op_report_dsp(r, n);
     if (r->sub >= DRV_OPTICS_A)
         log_printf(OMK_LOG_INFO, "optics: job %u: %s", n, !(r->mode >> 16 & 0xff) ? "a single picture (RawJpeg 0)" :
                    (r->mode >> 24) == 1 ? "RAW+JPEG, the first job of the press (FileType 1)" :
@@ -2752,6 +3779,9 @@ static void op_report(volatile op_rec_t *r, u32 n)
         log_printf(OMK_LOG_INFO, "optics: job %u: the worker slept %u ms instead of the loop (%u us)", n, r->sleep_ms,
                    r->loop_us);
     if (r->sub >= DRV_OPTICS_L0) {
+        op_report_lens(op(), r, n);
+        if (r->lens && r->ls_state == LS_DONE)
+            return;                         /* the layer is the lens's: no Bloom and Halation lines */
         op_report_layer(r, n);
         return;
     }
@@ -2789,7 +3819,10 @@ static void op_report(volatile op_rec_t *r, u32 n)
 {
     if (r->sub < DRV_OPTICS_L0)
         return;
-    if (r->err || r->fallback)
+    op_report_lens(op(), r, n);
+    if (r->lens && r->ls_state == LS_DONE)
+        ;                                   /* the layer is the lens's: its line says it all */
+    else if (r->err || r->fallback)
         log_printf(OMK_LOG_WARN, "optics: job %u: no Bloom and Halation on this picture: %s, value %08x", n, op_err(r->err),
                    r->detail);
     else
@@ -2854,22 +3887,34 @@ void drv_optics_service(drv_optics_info *st)
     }
     if (o->layer_on) {
         static u32 blends_seen, fallbacks_seen;
-        u32 b = 0;
+        u32 b = 0, by = 0;
 
-        for (k = 0; k < CPUS; k++)
+        for (k = 0; k < CPUS; k++) {
             b += o->blends[k][0] + o->blends[k][1];
+            by += o->blends_y[k];
+        }
         if (b != blends_seen || o->fallbacks != fallbacks_seen) {
             blends_seen = b;
             fallbacks_seen = o->fallbacks;
             log_printf(o->fallbacks ? OMK_LOG_WARN : OMK_LOG_DEBUG, "optics: layer: blends made additive %u (cpu 0/1/2 case "
-                       "11: %u %u %u, case 12: %u %u %u); chains left out %u", b, o->blends[0][0], o->blends[1][0],
-                       o->blends[2][0], o->blends[0][1], o->blends[1][1], o->blends[2][1], o->fallbacks);
+                       "11: %u %u %u, case 12: %u %u %u), the lens's with Y at -128 %u; chains left out %u", b,
+                       o->blends[0][0], o->blends[1][0], o->blends[2][0], o->blends[0][1], o->blends[1][1], o->blends[2][1],
+                       by, o->fallbacks);
         }
     }
     if (o->seconds != c.seconds) {
         c.seconds = o->seconds;
         log_diag("optics: layer: %u second jobs of RAW+JPEG presses without the layer (jobs = first: the "
                  "JPEG is the first job's picture, the second makes the ORF's preview)", c.seconds);
+    }
+    {
+        static u32 pooled_seen;
+
+        if (o->pooled != pooled_seen) {
+            pooled_seen = o->pooled;
+            log_printf(OMK_LOG_INFO, "optics: layer: %u stills without Bloom and Halation: the optics pool held the "
+                       "lens's programs or was being switched", pooled_seen);
+        }
     }
     c.armed = o->armed;
     c.listed = o->listed;

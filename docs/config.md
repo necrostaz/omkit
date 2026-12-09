@@ -69,6 +69,7 @@ was:
 | `fw_heap_limit` | size | `256K` in the sample, none without it | | the most the modules may take from the firmware heap. Not a size: a warning, and `fw_heap` stays off |
 | `core_events` | switch | `on` | | **debug build only** (a release build always waits on the event flag). How the `core` task waits between its passes: `on` - on an event flag that the power-off and sleep hooks set, so it reacts at once; `off` - a plain 250 ms sleep. A diagnostic switch |
 | `power_rescue` | switch | `on` | | **debug build only** (a release build keeps card writes off while the lever is off and does nothing else). Not in the sample. When the power lever is off but the camera does not switch off because it is stuck in a half-press or a transition (the shutter released, nothing being written, 8 s), `core` saves the log and the stores once and asks the firmware for its own power-off with a restart; the camera then starts with the lever off and switches off. If that power-off does not begin, the watchdog resets the camera. `off` - the camera stays on until the battery is taken out. Whatever this key, `core` writes nothing to the card while the lever is off and the camera still runs |
+| `dsp_service` | switch | `on` | | Not in the sample. The image engine service of core: programs of our own on the camera's image engine (the lens of the optics layer, section 6). It is started by the lens when lens tables are on the card (a debug build: at every start); it prepares its mailbox and its safe program and changes nothing in the firmware until a program is posted. `off` - not started: no lens |
 
 The `[core]` keys below are **diagnostics, debug build only**, not in the sample:
 
@@ -113,8 +114,8 @@ takes the grain service at power-on - for FILMLOOK, when its grain is on and `OM
 
 | Key | Type | Default | Range | Effect |
 |---|---|---|---|---|
-| `mask` | text | `film` | `film`, `flat`, `off` | how the grain's strength follows the tone of the picture: `film` - weaker in the shadows and highlights, as on film (about half of the mid-tone grain in the deep shadows, a little more in the highlights); `flat` - the same in every tone; `off` - the same in every tone by an older route of the camera, the fallback if `film` or `flat` give trouble. An unknown value: `film`, with a warning |
-| `chroma` | number | `0` | 0..1024 | colour grain: noise in the colour of colour presets, weighted like the grain. 0 - none. Never on a black-and-white preset (the rule: [formats/isp.md](formats/isp.md#51-black-and-white-blocks)). At 100 the colour deviation is about 4 levels. There is no menu item for it |
+| `mask` | text | `film` | `film`, `flat`, `off` | how the grain's strength follows the tone of the picture: `film` - weaker in the shadows and highlights, as on film (about half of the mid-tone grain in the deep shadows, a little more in the highlights); `flat` - the same in every tone; `off` - the same in every tone by an older route of the camera, the fallback if `film` or `flat` give trouble (stills by that route have no optics layer and no lens). An unknown value: `film`, with a warning |
+| `chroma` | number | `0` | 0..1024 | colour grain: noise in the colour of colour presets, weighted like the grain. 0 - none. Never on a black-and-white preset (the rule: [formats/isp.md](formats/isp.md#51-black-and-white-blocks)). At 100 the colour deviation is about 4 levels. Not on the stills with a lens whose grain comes from `LENSG.DSP` (section 6.1): that grain is in Y alone (the log says so once: `grain: the lens's stills get no colour grain (chroma N)`). There is no menu item for it |
 
 The keys below are **diagnostics, debug build only**, not in the sample (a release build takes `film` for `mask =
 step` or `list`, with a warning, and does not read the others):
@@ -164,6 +165,7 @@ to change it: [modules/filmlook/optics.md section 6](modules/filmlook/optics.md#
 | `day_bloom`, `day_halation` | number | `100`, `100` | 0..100 | percent of the gains on a day scene (100 - the same by day and by night) |
 | `white` | text | `auto` | `auto`, `table`, `layer`, `off`, 160..255 | the look's white, the scale of the codes: `auto` - the code the look's tables give a blown pixel, else found in the picture; `off` - the codes as they are |
 | `jobs` | text | `first` | `first`, `both` | of a RAW+JPEG press: `first` - only the JPEG gets the layer; `both` - the preview in the ORF too |
+| `lens` | switch | `on` | | the lens of the look's stills (section 6.1); `off` - no lens types for the look module, nothing of the lens is read |
 
 A number out of range is taken at the nearest end, with the warning `optics: KEY = N out of LO..HI, D taken`. Each
 still of the look with a strength above 0 gets one line in the log: `optics: job N: Bloom B, Halation H, white W, day
@@ -178,6 +180,70 @@ reports them once: `config: [optics]: N keys are not a release build's and are n
 | `bloom`, `halation` | - | 0..5: a test's strengths in place of the preset's rows |
 | `schedule`, sections `[optics.A]`..`[optics.F]` | - | a list of test stages and sets of the keys above, one a press |
 | `probe`, `bisect`, `bisect_from`, `run`, `worker_test`, `bench` | - | the probe of the pipeline's step, its bisection over power-ons, a test of the worker task, a CPU bench in every job. With `probe` above 0 and no `layer` key the layer is off |
+| `lens_layer` | `1296` | the lens's layer width: `1296` or `648` (the lens tables' records are by it) |
+| `lens_kernel`, `lens_grain` | `on` | `off` - the kernel's or the grain's program not used even when on the card |
+| `lens_y_signed` | `on` | `off` - a still's lens layer is blended with its Y as it is, without the offset -128 (`on`: the layer's Y is 128 plus the change, as its chroma). For a layer program that writes Y without the offset |
+| `lens_jobs` | `0` | N above 0: a still's lens posts only its first N jobs to the image engine (in the order of the groups: the cells, the kernel, the grain, the layer), then stops as at a failure - the layer left out, the picture as those jobs left it, a warning in the job's line. For trying the lens on the camera a group or a band at a time; `0` - all |
+| `dsp_probe`, `dsp_rows`, `dsp_y` | `0`, `16`, `middle` | the image engine on a still's picture (development of the image engine service, `[core] dsp_service`): in every still of the look a band of `dsp_rows` rows (1..256; `copy`: 1..64) from row `dsp_y` is added up by the CPU and by the engine's program `OMKIT\DSP\K4F.DSP`, one request a still, before the layer. `copy` - the engine reads a copy of the band in core's memory, `frame` - the picture itself, `raw` - the still's RAW, the developments' input (the first still of a RAW+JPEG press; the log also gets the band's bus address and first words). The still's log gets `optics: dsp probe: ... match` or `MISMATCH` with both sums; also with `layer = off` |
+
+### 6.1. The lens
+
+A lens type (`monocle`, `kolosov`; more to come) and one of its variants (four looks besides Off) on the stills of the
+film look, chosen per preset by the look module (FILMLOOK: `lens`, `lens_default`). `core` makes the lens on the camera's
+image engine, inside the still's optics step: the picture's cells into the layer, the lens's kernel on the picture band
+by band, the look's grain after the kernel, then the layer itself, which the camera's pipeline adds to the picture. It
+needs the optics layer (`layer = on`) and the files below; without them the stills are made as without the lens. Bloom
+and Halation are not made on a still with a lens: the layer is the lens's.
+
+**Memory.** The lens's containers (about 1.1 MB unpacked) and the work buffer of Bloom and Halation (about 0.8 MB)
+share one block of the arena: a still with a lens needs only the first, a still without one only the second, and the
+arena has no room for both next to the grain's tile slot, which the optics step needs too (`[grain]`, section 5). The
+containers are packed on the card (LZ4, about 0.14 MB, [formats/dsp.md](formats/dsp.md) section 3.1); `core` reads them
+once, at start, keeps the packed files in the arena and unpacks them into the block, so the card is not read again. The
+block holds what the look's entry needs - an entry with a lens the containers, an entry without a lens but with Bloom or
+Halation the work buffer; an entry with neither leaves it as it is - also while another picture mode is in use, so that
+it is ready when the look is chosen. When the choice changes, `core` waits 0.3 s (the dial may still be turning) and
+then gives the block over: to Bloom and Halation as soon as no still with the lens is under way and no request of the
+image engine is pending, to the lens by unpacking its containers again (each checked against its CRC of the start).
+Until then the look's stills get neither the lens nor Bloom and Halation. The log says `lens: the optics pool now Bloom
+and Halation's (the look's entry has no lens)` or `lens: the optics pool now the lens's: its containers unpacked again
+(N bytes from P, T us: ...)`; a packed copy found changed in the arena gives an error and no lens until the next start.
+Without the lens's files on the card the work buffer is as in 0.2.0.
+
+| File | What |
+|---|---|
+| `OMKIT\LENS\MONOCLE.LNS`, `KOLOSOV.LNS` | a type's lens table: its variants' records, one f-number at one layer width each; a type is offered when its table is there and passes the checks |
+| `OMKIT\DSP\LENSC.DSP`, `LENSL.DSP` | the image engine's programs of the layer: the cells and the layer itself. Without either no still gets the lens. Each `.DSP` of the lens is a packed container (format 2); one of format 1 is refused with a warning |
+| `OMKIT\DSP\LENSK.DSP` | the kernel's programs: without them the layer alone |
+| `OMKIT\DSP\LENSG.DSP` | the grain's programs: with them the stills with a lens take their grain from them, after the kernel (the camera's own grain would be softened by the kernel) - the same tile, strength and texture, weighted by the same `[grain] mask` curve, in Y alone (no colour grain); without them the camera's own grain stays |
+
+Each `.DSP` file of the lens is a container of the image engine's programs and of their jobs in order
+([formats/dsp.md](formats/dsp.md)), built for one picture size (5184 x 3888) and one layer width (1296). `core` reads
+and checks the containers at start (their CRC, their jobs, the programs' heads, the same picture as the cells', the
+variants' records against what the programs read of them); a container that fails is not used, with a warning that names
+it. The tables the programs read (the tone, the record's tables, the lateral colour of the lens) are made from the
+variant's record and the look's tone when a still first gets that variant, and kept while the variant and the look's
+tables stay the same.
+
+**The tone.** The programs work in linear light: they turn the picture's codes into light and back with the look's own
+curve - the curve of its colour tables in force (the gamma and the tone curve of the `.isp` block, [formats/isp.md](formats/isp.md)
+section 5), the same curve `core` reads the look's white from. So a look whose white ends below 255 has its white as full
+light, and a look with lifted blacks its black as no light. A small fall of the curve (a code or so, as fitted curves
+have here and there) is taken flat. The sRGB curve takes its place when the tables in force set no gamma and tone (the
+camera's own picture modes), and, with a warning, when the curve is not a tone: it falls by more than 16 codes below
+what it reached (a solarising look), or its white is below 160 or its black not below half the white. At every change
+of the look's tables (a preset, an edit of its curve) `core` logs what it took: `lens: the look's tone for its tables:
+white W, black B`, `lens: the tables in force set no gamma and tone: the lens's tables take the sRGB tone` or a warning
+`lens: the look's curve ... not a tone: the lens's tables take the sRGB tone`.
+
+Every check (the files, the memory, the service, the still's planes against the containers, the tables, the job's
+buffers) comes before the first request; a refusal there leaves the picture as without the lens. Once the kernel has
+begun, the picture is changed in place: its jobs go on to the end, and a failure then leaves the picture as it is,
+without the layer, with a warning in the log. Each still with a lens gets one line: `optics: job N: lens monocle f/7: L1
+T us, kernel J jobs T us, grain T us, L2 T us; waited T ms, tables T us (the look's tone)` (`tables 0 us`: the
+variant's tables were there; `sRGB tone` in place of `the look's tone` when the sRGB curve was taken), or `optics: job N:
+lens ... NOT made at STEP JOB (job K): REASON`. A still whose grain texture does not fit the grain's programs (or is
+missing) gets the lens without grain and the warning `optics: job N: grain: no texture for the DSP: REASON`.
 
 ## 7. `[debug]` (debug build only)
 
@@ -185,8 +251,82 @@ The debug service of `core` 1.40 for developers: a log in RAM that survives a re
 optionally no card writes by `core` and file updates over USB. **Off by default**, not in the sample and not in a
 release's `OMKIT.INI`. With `enabled = on`, anyone who connects the camera by USB can read its RAM and the files of the
 `OMKIT` and `DCIM` folders; with `write = on` also replace the files of `OMKIT`. The keys (`enabled`, `card_writes`,
-`write`, `ring_level`, `tasks`, `window_ms`, `window_every`, `stuck_ms`, `stuck_mem`), the security notes and the computer's tool:
+`write`, `ring_level`, `tasks`, `window_ms`, `window_every`, `stuck_ms`, `stuck_mem`, `restart_mtp`, `session_mtp`), the security notes and the computer's tool:
 [debug.md](debug.md). An unknown key in `[debug]` gets the warning `config: [debug] KEY unknown`.
+
+The read-only probes of a still's memory for the effects' pipeline (debug build only, off by default): `fx_probe = read`
+logs, for every still of the look on the mask route, the image work heap's state and list and the RAW descriptor - at the
+job's creation, after the development (the optics step, with `[optics] layer = off`) and, with `fx_before = on`, at a
+step of its own before the mask's development; `fx_nodes` (1..16, `16`) - the heap's nodes read at most, `fx_idle_ms`
+(`5000`, `0` - never) - the heap's state in the log while no still is made. Lines `fx: ...`; not with `mem_probe` on.
+`fx_lease` (`0` - none; up to `8M`, with `fx_before = on`) - the lease probe: at the step before the mask's development
+the JPEG's job of a plain still takes a block of that size from the image work heap without a wait and gives it back at
+once (`fx: job N lease ...`: the address, the heap's free blocks before, with it and after, both calls' times). It is
+taken only when the allocator is in its mode with its reserve, the heap is the one known, neither of its locks is held,
+and the heap keeps after it what the still's own buffers and the playback take later.
+
+The RAW phase of the effects' pipeline (debug build only, off by default; not with `fx_probe` or `mem_probe` on): the
+JPEG's job of a plain still of the look gets a step before its first development and one after its last. The first
+leases a block of the image work heap (under the same conditions as `fx_lease`), runs the phase's stages into a copy of
+the still's RAW there and gives the developments the copy for their input; the second gives the input and the lease
+back (the job's end does it too, if that step did not run). The RAW file is never written. `fx_raw = lease` - a lease
+alone of `fx_hold` bytes (default the copy's size, about 32.8 MB), held through the developments; `copy` - the image
+engine copies the RAW into the lease (the program `OMKIT\DSP\FXC.DSP`) and the developments read the copy (`fx_swap =
+off`: the copy is made but not given to them); `mark` - the copy and a band of 16 rows across its middle raised, so the
+JPEG shows it and the RAW file does not; `cells` - the sums of the RAW's 4 x 4 cells per colour of the mosaic by the
+engine (the program `OMKIT\DSP\FXK.DSP`), no copy; `effects` - Bloom and Halation in linear light on the engine: the
+cells, each layer (`FXD.DSP`, `FXG.DSP`, `FXU.DSP`: a source above a threshold in the frame's white-balanced light,
+blurred on grids of 16 x 16 pixels and coarser, added into the small picture), the mix into the copy (`FXM.DSP`, with
+`FXC.DSP` for the rows outside the picture). Bloom's spread is a sum of gaussians on three levels of a pyramid (its long
+tail), Halation's a ring around the frame's red light (red lamps and neon give the strongest halo; below); Bloom's
+strength sets both its amount and its size, Halation's its amount (the ring keeps one size). On black-and-white colour
+tables Halation's colour is neutral. The strengths
+are the look's optics rows (0..5, those the still was made with); a strength 0 runs no layer, both 0 no phase. It needs
+`[optics] layer = off` (otherwise the phase stays off: the effects would come twice) and takes the stills of the look
+without grain by the plain route. The layers' settings over their defaults: `fx_bloom` = threshold, ceiling (permille
+of the range white - black), knee margin (codes), emission 0..15, sigmas of the pyramid's levels 1 and 2 (pixels),
+their weights (permille) - default `120, 350, 256, 4, 500, 1200, 350, 200`; `fx_bloom_sigma` - the sigma of level 0 for
+strengths 1..5 (pixels, default `90, 100, 110, 122, 135`); `fx_bloom_gain` - the gains of strengths 1..5 in 1/10000
+(default `1395, 3433, 5230, 7083, 8871`); `fx_black` (`auto`, the default - the
+frame's own black level per colour, which the firmware keeps for the still and writes into the RAW file's maker notes,
+`256` when it does not look like one; or a number: that black for all colours), `fx_white` (`4095`); `fx_mark = on` - the debug band too.
+Halation (Halation II; the first version, a ring of two gaussians of the red with its keys `fx_halation`,
+`fx_halation_sigma`, `fx_halation_gain` and `fx_halation_model`, is gone - those keys are now unknown): its source the
+red of the cells as the RAW gives them, before the lens (right after the cells, in its own 0.56 MB of the lease, 8 blocks more), its
+headroom above white kept, a compact light weighed up (a lamp of a few pixels gets a visible halo, the edge of a large
+window no more than its own light), a warm core inside the ring and a soft ceiling per colour; it needs
+`OMKIT\DSP\FXP.DSP` next to Bloom's programs (without it no Halation: `NO PROGRAM (FXP.DSP)` in the log). Its settings:
+`fx_halo2` = threshold, knee margin, emission, the ring's inner sigma and depth (permille), the weight's sigma (pixels),
+its reference (permille of a clipped cell's emission), its most (1..64; 1 - no weight) - default `600, 256, 8, 500,
+250, 64, 300, 32`; `fx_halo2_sigma` (default `36, 36, 36, 36, 36`), `fx_halo2_gain` (default `412, 644, 925, 1265,
+1710`); `fx_halo2_ring`, `fx_halo2_core` - the ring's and the core's colour R, G, B (permille, default `1000, 280, 100`
+and `250, 200, 90`); `fx_halo2_cap` - each colour's ceiling (permille of white, default `120, 84, 48`). Each still logs
+`fx: raw R job N halation II source: T us` (the source's part, after the cells). Each still's first step logs the frame's black level per colour (`fx: raw R job N
+black R Gr Gb B ...`) whatever the setting.
+The lens on the mosaic with `fx_raw = effects` (debug build only, off by default): `fx_lens = off | on | kernel |
+layer` - the lens's kernel on the RAW (`OMKIT\DSP\FXH.DSP`, `FXL.DSP`: the lateral colour, the softness and the light
+the lens keeps, into the copy, before the layers) and its layer (`FXW.DSP` with Bloom's programs: the halo on the small
+picture, before Bloom and Halation, which then take the light after the lens), both or one alone (a probe: one alone is
+not the lens's light). The variants are the records of mode raw in the lens tables `OMKIT\LENS\<TYPE>.LNS` (the
+small picture's width, 1312); the still takes the variant the look's lens item chooses, or `fx_lens_set =
+<type>,<variant 1..4>` (for example `monocle,1`) for every still; black-and-white colour tables take the variant's
+black-and-white tables (no lateral colour). Lines `fx: lens ...` and, per still, `fx: raw R job N lens: ...`.
+`fx_plain = on` - the stills of the look with no grain and no optics layer take the firmware's plain route (no mask's
+development) with the phase. `fx_dump` (0..8, `0`) - the first N stills' bands are written to `OMKIT\FX\FXnnnnnn.BIN`:
+`fx_dump_rows` rows (2..64, `8`) of the copy at a quarter, the middle and three quarters of the picture, and the cells'
+rows under them in the small pictures, copied into memory before the lease's return and written to the card later, when
+the camera does not use it (a header of 640 bytes - its second part Halation II's settings and whether M0's right edge was filled - then the bands); `fx_lines` - rows a request of the engine. Lines
+`fx: raw ...`. `fx_trace = on` - a debug line at each step of the phase (`fx: W`, `fx: R`, `fx: F`) and before and
+after each request of the engine, in the log at once: the RAM log outlives a reset, so a still that stops the camera
+shows the step it stopped at.
+
+The memory probe (debug build only, off by default): `mem_probe = read` (page hashes; the pages that change are logged)
+or `sample` (a value of each word's address written, the pages not as written are logged) over `mem_probe_lo` ..
+`mem_probe_hi` - whole 4 KB pages inside a window the platform allows (default: its first window whole), `mem_probe_pages`
+(1..256, `16`) a chunk every 250 ms at most. Lines `mem probe: ...`. The range is kept out of `core`'s spare memory for
+that run: a probe of the spare region leaves it to the probe, and its users (the lens, the grain's tile) go without it
+or to the arena. `spare = off` (debug build only) leaves the platform's spare memory alone for the run altogether, so a
+probe of something else meets no unknown of it.
 
 ## 8. Keys `core` reads in every module's section
 
@@ -204,7 +344,7 @@ These are for developers and troubleshooting; the bundled modules need neither.
 
 | Section | Module | Keys |
 |---|---|---|
-| `[FILMLOOK]` | film looks in a picture mode slot | `slot`, `name`, `presets`, `scope`, `art`, `enable_edits`, `save_preset_edits`, `grain`, `grain_tile`, `optics`, `exif`: [modules/filmlook/README.md](modules/filmlook/README.md#5-settings) |
+| `[FILMLOOK]` | film looks in a picture mode slot | `slot`, `name`, `presets`, `scope`, `art`, `enable_edits`, `save_preset_edits`, `grain`, `grain_tile`, `optics`, `lens`, `lens_default`, `exif`: [modules/filmlook/README.md](modules/filmlook/README.md#5-settings) |
 | `[CREATPRF]` | colour and monochrome profiles | `mono_filters`: [modules/creatprf/README.md](modules/creatprf/README.md#4-settings) |
 | `[HELLO]` | the example module for developers | `greeting`, `hide`, `fail`: [modules/hello/README.md](modules/hello/README.md) |
 

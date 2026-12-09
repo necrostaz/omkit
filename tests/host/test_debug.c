@@ -1,11 +1,12 @@
 /* Tests of the debug service (core/dring.c, core/debug.c, the driver's memread.h). Run by tests/host/run.sh:
- *   test_debug <empty dir> ring|memread|proto|write|nocard */
+ *   test_debug <empty dir> ring|memread|proto|write|nocard|stuck|usbmtp|usbmtp_off|usbmtp_scenario|usbmtp_session */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "omk_core.h"
 #include "omk_debug.h"
 #include "omk_dring.h"
+#include "omk_handsfree.h"
 #include "omk_log.h"
 #include "omk_shoot.h"
 #include "omk_store.h"
@@ -535,6 +536,270 @@ static void test_stuck(void)
     free(t);
 }
 
+/* ---- MTP after a restart over USB (debug.c and handsfree.c) ---- */
+extern int host_rtc_ok;
+extern u32 host_rtc_sec;
+
+static volatile u32 *bank_head(int i)
+{
+    return (volatile u32 *)(host_keep + i * DRING_HEAD);
+}
+
+/* A start of core as main.c makes it: the ring, the log, the hold (no SHOOT.RUN unless written), the service */
+static void power_on(const char *ini)
+{
+    host_ptp_n = 0;                         /* the operations are added anew at every start */
+    start(ini);
+    hf_setup(shoot_once());
+}
+
+/* The core loop for ms: the debug service and the hold; the camera in its USB dialog takes OK as the item under the
+ * cursor (Storage), which the hook turns into the mode held */
+static void run_usb(u32 ms)
+{
+    u32 end = now_ms + ms;
+
+    while ((s32)(now_ms - end) < 0) {
+        service();
+        hf_service(omk_ms());
+        if (host_ok_presses && host_usb_choice == DRV_USB_DIALOG)
+            host_usb_take(DRV_USB_STORAGE);
+    }
+}
+
+/* RESTART over USB, its request posted (the job ends, the request 500 ms later) */
+static void restart_posted(void)
+{
+    int before;
+
+    run_usb(5100);                          /* a request of an earlier start (the statics outlive it here) lapses */
+    before = host_restarts;
+    CHECK(call(DBG_OP_CMD, DBG_RESTART, DBG_RESTART_KEY, 0, 0).code == 0x2001 && job_wait() == 0);
+    run_usb(600);
+    CHECK(host_restarts == before + 1);
+}
+
+static char *read_log(void)
+{
+    static char t[1 << 17];
+    char p[512];
+    FILE *f;
+    size_t n = 0;
+
+    log_flush();
+    snprintf(p, sizeof(p), "%s/LOG/CORE.LOG", host_dir);
+    f = fopen(p, "rb");
+    if (f) {
+        n = fread(t, 1, sizeof(t) - 1, f);
+        fclose(f);
+    }
+    t[n] = 0;
+    return t;
+}
+
+static int info_has(const char *what)
+{
+    call(DBG_OP_GET, DBG_INFO, 0, 0, 0);
+    host_ptp_out[host_ptp_out_n] = 0;
+    return strstr((char *)host_ptp_out, what) != 0;
+}
+
+/* The start after core's RESTART answers the camera's USB dialog with MTP, once: the flag and the clock's second in the
+ * bank of the run that asked; an ordinary start after that start finds none; a request whose restart did not come is
+ * withdrawn after 5 s, and one older than 300 s is not taken; the clock not readable: no age, taken; the camera's own
+ * MTP (its USB mode) lets the hold go at once */
+static void test_usbmtp(void)
+{
+    static const char ini[] = "[debug]\r\nenabled = on\r\nwrite = on\r\n";
+    u32 installs;
+
+    memset(host_keep, 0, sizeof(host_keep));
+    host_ui_state = -1;                     /* the PC mode of USB: the application state is not readable */
+    host_usb_choice = DRV_USB_MTP;
+    host_rtc_sec = 1000;
+    power_on(ini);                          /* bank 0 */
+    CHECK(host_usb_installs == 0 && host_usb_mode == 0 && info_has("\nusb_auto=none\n"));
+    CHECK(call(DBG_OP_CMD, DBG_HELLO, 0, 0, 0).p[3] & DBG_F_USB_MTP);
+    restart_posted();
+    CHECK((bank_head(0)[DH_FLAGS] & DF_RESTART) && bank_head(0)[DH_CAUSE] == 1000);
+    dbg_ended();
+
+    /* the restart: the dialog is up when core starts; OK at 3 s, the hook makes it MTP, the hold let go */
+    host_rtc_sec = 1012;
+    host_usb_choice = DRV_USB_DIALOG;
+    power_on(ini);                          /* bank 1 */
+    CHECK(!(bank_head(0)[DH_FLAGS] & DF_RESTART) && (bank_head(0)[DH_FLAGS] & DF_ENDED));
+    CHECK(host_usb_installs == 1 && host_usb_mode == DRV_USB_MTP && info_has("\nusb_auto=waiting\n"));
+    run_usb(5000);
+    CHECK(host_ok_presses == 1 && host_usb_hits == 1 && host_usb_choice == DRV_USB_MTP && host_usb_mode == 0);
+    CHECK(info_has("\nusb_auto=mtp-by-core\n"));
+    CHECK(strstr(read_log(), "debug: the start after a restart over USB 12 s ago: MTP held for the USB dialog") != 0);
+    CHECK(strstr(read_log(), "debug: the USB dialog: MTP chosen after the debug restart (OK pressed 1 of 5, hook 1 times, "
+                             "USB choice 2 (MTP)") != 0);
+    dbg_ended();
+
+    /* an ordinary power-on after it: nothing asked for, the dialog is the camera's own */
+    installs = host_usb_installs;
+    host_usb_choice = DRV_USB_DIALOG;
+    host_ok_presses = host_usb_hits = 0;
+    power_on(ini);                          /* bank 0 */
+    run_usb(5000);
+    CHECK(host_usb_installs == installs && host_usb_mode == 0 && host_ok_presses == 0 && info_has("\nusb_auto=none\n"));
+
+    /* a request whose restart did not come (not taken in 5 s): withdrawn */
+    host_usb_choice = DRV_USB_MTP;
+    restart_posted();
+    CHECK(bank_head(0)[DH_FLAGS] & DF_RESTART);
+    run_usb(5000);
+    CHECK(!(bank_head(0)[DH_FLAGS] & DF_RESTART) && (bank_head(0)[DH_FLAGS] & DF_SESSION) &&
+          bank_head(0)[DH_CAUSE] == 1012);  /* the session's mark (session_mtp on) keeps the job's second */
+    CHECK(strstr(read_log(), "debug: the reboot request was not taken") != 0);
+
+    /* one taken, but the camera came on only 6 minutes later, by hand: not taken */
+    host_rtc_sec = 2000;
+    restart_posted();
+    dbg_ended();
+    host_rtc_sec = 2000 + DBG_RESTART_MTP_S + 60;
+    host_usb_choice = DRV_USB_DIALOG;
+    power_on(ini);                          /* bank 1 */
+    CHECK(host_usb_installs == installs && host_usb_mode == 0 && info_has("\nusb_auto=too-old\n"));
+    CHECK(!(bank_head(0)[DH_FLAGS] & DF_RESTART));
+    CHECK(strstr(read_log(), "debug: the run before asked for a restart over USB 360 s ago (more than 300 s)") != 0);
+
+    /* the clock not readable at the request: no age, taken; the camera's own MTP (its USB mode): let go at once */
+    host_rtc_ok = 0;
+    host_usb_choice = DRV_USB_MTP;
+    restart_posted();
+    CHECK((bank_head(1)[DH_FLAGS] & DF_RESTART) && bank_head(1)[DH_CAUSE] == 0);
+    dbg_ended();
+    host_rtc_ok = 1;
+    host_ok_presses = 0;
+    power_on(ini);                          /* bank 0 */
+    CHECK(host_usb_mode == DRV_USB_MTP);
+    run_usb(200);
+    CHECK(host_usb_mode == 0 && host_ok_presses == 0 && info_has("\nusb_auto=camera-own\n"));
+    CHECK(strstr(read_log(), "debug: the start after a restart over USB (its age unknown)") != 0);
+}
+
+/* A scenario without hands after the restart (session --hands-free): charge only, the request used up. A program of its
+ * own: SHOOT.RUN is read once per program (once per start on the camera) */
+static void test_usbmtp_scenario(void)
+{
+    static const char ini[] = "[debug]\r\nenabled = on\r\nwrite = on\r\n";
+
+    memset(host_keep, 0, sizeof(host_keep));
+    host_ui_state = -1;
+    host_usb_choice = DRV_USB_MTP;
+    host_ptp_n = 0;
+    start(ini);                             /* bank 0, without SHOOT.RUN's reading */
+    hf_setup(0);
+    restart_posted();
+    dbg_ended();
+    write_file("SHOOT.RUN", "[shoot]\r\nsteps = keep\r\nhands_free = on\r\nsession = 0000000A\r\n");
+    host_usb_choice = DRV_USB_DIALOG;
+    power_on(ini);                          /* bank 1 */
+    CHECK(host_usb_mode == DRV_USB_CHARGE && hf_active() && info_has("\nusb_auto=scenario\n"));
+    CHECK(!(bank_head(0)[DH_FLAGS] & DF_RESTART));
+    CHECK(strstr(read_log(), "debug: the start after a restart over USB runs a scenario without hands") != 0);
+    /* the scenario counts as a session: a reset in it gets MTP at the next start */
+    host_rtc_ok = 1;
+    host_rtc_sec = 7000;
+    CHECK(!(bank_head(1)[DH_FLAGS] & DF_SESSION));
+    run_usb(100);
+    CHECK((bank_head(1)[DH_FLAGS] & DF_SESSION) && bank_head(1)[DH_CAUSE] == 7000);
+    host_rtc_sec = 7030;
+    run_usb(11000);
+    CHECK(!hf_active() || bank_head(1)[DH_CAUSE] == 7030);
+}
+
+/* [debug] session_mtp: a reset in the middle of a session (no power-off's end) at most 120 s after a job: MTP for the
+ * dialog, once; the same with the end of a power-off, too late, the clock unreadable or the key off: an ordinary start */
+static void test_usbmtp_session(void)
+{
+    static const char ini[] = "[debug]\r\nenabled = on\r\nwrite = on\r\n";
+    static const char off[] = "[debug]\r\nenabled = on\r\nwrite = on\r\nsession_mtp = off\r\n";
+    u32 installs;
+
+    memset(host_keep, 0, sizeof(host_keep));
+    host_ui_state = -1;
+    host_usb_choice = DRV_USB_MTP;
+    host_rtc_ok = 1;
+    host_rtc_sec = 5000;
+    power_on(ini);                          /* bank 0 */
+    CHECK(!(bank_head(0)[DH_FLAGS] & DF_SESSION));
+    CHECK(call(DBG_OP_CMD, DBG_SNAP, 0, 0, 0).code == 0x2001 && job_wait() == 0);
+    CHECK((bank_head(0)[DH_FLAGS] & DF_SESSION) && bank_head(0)[DH_CAUSE] == 5000);
+
+    /* a crash: no dbg_ended; the camera restarts on its own and shows the dialog 40 s later */
+    host_rtc_sec = 5040;
+    host_usb_choice = DRV_USB_DIALOG;
+    host_ok_presses = host_usb_hits = 0;
+    installs = host_usb_installs;
+    power_on(ini);                          /* bank 1 */
+    CHECK(!(bank_head(0)[DH_FLAGS] & DF_SESSION));
+    CHECK(host_usb_installs == installs + 1 && host_usb_mode == DRV_USB_MTP && info_has("\nusb_auto=waiting\n"));
+    run_usb(5000);
+    CHECK(host_ok_presses == 1 && host_usb_choice == DRV_USB_MTP && host_usb_mode == 0);
+    CHECK(strstr(read_log(), "debug: the start after a reset in a session over USB, its last job 40 s ago: MTP held") != 0);
+
+    /* the same job, then the end of a power-off: an ordinary start */
+    CHECK(call(DBG_OP_CMD, DBG_SNAP, 0, 0, 0).code == 0x2001 && job_wait() == 0);
+    dbg_ended();
+    installs = host_usb_installs;
+    host_usb_choice = DRV_USB_DIALOG;
+    power_on(ini);                          /* bank 0 */
+    run_usb(5000);
+    CHECK(host_usb_installs == installs && host_usb_mode == 0 && info_has("\nusb_auto=none\n"));
+
+    /* a crash 121 s after the last job: an ordinary start */
+    host_rtc_sec = 6000;
+    CHECK(call(DBG_OP_CMD, DBG_SNAP, 0, 0, 0).code == 0x2001 && job_wait() == 0);
+    host_rtc_sec = 6000 + DBG_SESSION_MTP_S + 1;
+    host_usb_choice = DRV_USB_DIALOG;
+    power_on(ini);                          /* bank 1 */
+    run_usb(5000);
+    CHECK(host_usb_installs == installs && host_usb_mode == 0);
+    CHECK(strstr(read_log(), "121 s after its last job over USB (more than 120 s): an ordinary start") != 0);
+
+    /* the clock unreadable at the job: no mark, an ordinary start */
+    host_rtc_ok = 0;
+    CHECK(call(DBG_OP_CMD, DBG_SNAP, 0, 0, 0).code == 0x2001 && job_wait() == 0);
+    CHECK(!(bank_head(1)[DH_FLAGS] & DF_SESSION));
+    host_rtc_ok = 1;
+    host_usb_choice = DRV_USB_DIALOG;
+    power_on(ini);                          /* bank 0 */
+    run_usb(5000);
+    CHECK(host_usb_installs == installs && host_usb_mode == 0);
+
+    /* session_mtp = off: no mark */
+    power_on(off);                          /* bank 1 */
+    CHECK(call(DBG_OP_CMD, DBG_SNAP, 0, 0, 0).code == 0x2001 && job_wait() == 0);
+    CHECK(!(bank_head(1)[DH_FLAGS] & DF_SESSION));
+    host_usb_choice = DRV_USB_DIALOG;
+    power_on(off);                          /* bank 0 */
+    run_usb(5000);
+    CHECK(host_usb_installs == installs && host_usb_mode == 0);
+}
+
+/* [debug] restart_mtp = off: the restart asks for nothing (a test of the dialog by hand) */
+static void test_usbmtp_off(void)
+{
+    static const char ini[] = "[debug]\r\nenabled = on\r\nwrite = on\r\nrestart_mtp = off\r\n";
+
+    memset(host_keep, 0, sizeof(host_keep));
+    host_ui_state = -1;
+    host_usb_choice = DRV_USB_MTP;
+    power_on(ini);
+    CHECK(!(call(DBG_OP_CMD, DBG_HELLO, 0, 0, 0).p[3] & DBG_F_USB_MTP));
+    restart_posted();
+    CHECK(!(bank_head(0)[DH_FLAGS] & DF_RESTART));
+    dbg_ended();
+    host_usb_choice = DRV_USB_DIALOG;
+    power_on(ini);
+    CHECK(host_usb_installs == 0 && host_usb_mode == 0);
+    CHECK(strstr(read_log(), "config: [debug] restart_mtp unknown") == 0);
+}
+
 int main(int argc, char **argv)
 {
     const char *what = argc > 2 ? argv[2] : "ring";
@@ -553,6 +818,14 @@ int main(int argc, char **argv)
         test_nocard();
     else if (!strcmp(what, "stuck"))
         test_stuck();
+    else if (!strcmp(what, "usbmtp"))
+        test_usbmtp();
+    else if (!strcmp(what, "usbmtp_off"))
+        test_usbmtp_off();
+    else if (!strcmp(what, "usbmtp_scenario"))
+        test_usbmtp_scenario();
+    else if (!strcmp(what, "usbmtp_session"))
+        test_usbmtp_session();
     else
         failed = 1;
     if (failed)
