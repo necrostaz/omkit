@@ -124,8 +124,8 @@ OMKit is licensed in two parts (details in [NOTICE](NOTICE)):
 
 | What | License |
 |---|---|
-| Software: `src/`, `tools/`, `apps/` (code, pages, the agent skill), `release/`, `tests/`, `toolchain/`, build files | [Apache License 2.0](LICENSE) |
-| Documentation and data: `docs/`, `resources/` (module pictures, grain tiles, presets), `apps/ispkit/data/` (the colour prior) | [CC BY 4.0](LICENSE-CC-BY-4.0) |
+| Software: `src/`, `tools/`, `apps/` (code, pages, the agent skill), `release/`, `tests/`, `toolchain/`, build files, `resources/dsp/` (the image engine's programs) | [Apache License 2.0](LICENSE) |
+| Documentation and data: `docs/`, `resources/` (module pictures, grain tiles, presets, lens tables; not `resources/dsp/`), `apps/ispkit/data/` (the colour prior) | [CC BY 4.0](LICENSE-CC-BY-4.0) |
 
 What you make with OMKit is yours: your own `.isp` presets, grain tiles, priors and modules are not covered by OMKit's
 licenses. Modules built with the SDK (`src/sdk/`, linked into each module) may use any license their authors choose.

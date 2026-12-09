@@ -155,8 +155,9 @@ $(OUT)/CORE.BIN: $(OUT)/core.body
 # Card bundle: <OUT>/card/OMKIT/CORE.BIN, the bundled modules in MODULES (always without RES_OVER: only what OMKit
 # itself has, e.g. the committed pictures of resources/), the bundled grain tiles in GRAIN
 # (resources/modules/filmlook/grain/manifest.json: tools/grainset.py checks every file's SHA-256 and container before it
-# copies) and the bundled FILMLOOK presets in FILMLOOK (resources/modules/filmlook/presets/manifest.json, checked the same
-# way by tools/presetset.py), and OMKIT.INI: core's own sample (src/core/cfg.c) with the bundled modules on, made by
+# copies), the bundled FILMLOOK presets in FILMLOOK (resources/modules/filmlook/presets/manifest.json, checked the same
+# way by tools/presetset.py), the raw phase's programs in DSP and lens tables in LENS (resources/dsp and resources/lens,
+# checked the same way by tools/dspset.py), and OMKIT.INI: core's own sample (src/core/cfg.c) with the bundled modules on, made by
 # tools/cardini.py, so that the modules run from the first start (core writes its sample, which loads no module,
 # only when the card has no OMKIT.INI). RELEASE_MODULES: name:version, in load order
 RELEASE_MODULES := creatprf:1.6 filmlook:1.14
@@ -171,6 +172,8 @@ card: $(OUT)/CORE.BIN
 	$(PYTHON) tools/buildcheck.py --kind $(BUILD) --map $(OUT)/core.map $(CARD)/CORE.BIN $(CARD)/MODULES/*.OMM
 	$(PYTHON) tools/grainset.py copy $(CARD)/GRAIN
 	$(PYTHON) tools/presetset.py copy $(CARD)/FILMLOOK
+	$(PYTHON) tools/dspset.py copy dsp $(CARD)/DSP
+	$(PYTHON) tools/dspset.py copy lens $(CARD)/LENS
 	$(PYTHON) tools/cardini.py write $(CARD)/OMKIT.INI $(RELEASE_MODULES)
 	cd $(CARD)/.. && find OMKIT -type f | sort | xargs sha256sum
 
@@ -353,6 +356,7 @@ test-data:
 	@echo "data sets and pictures:"
 	$(PYTHON) tools/grainset.py check
 	$(PYTHON) tools/presetset.py check
+	$(PYTHON) tools/dspset.py check
 	$(PYTHON) tools/mkicons_film.py resources/modules/filmlook/icons --check
 	$(if $(HAVE_NUMPY),$(PYTHON) tools/mkicons_creatprf.py resources/modules/creatprf/icons --check,@echo "  skip  mkicons_creatprf.py --check: numpy is not installed for $(PYTHON)")
 

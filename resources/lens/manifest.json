@@ -1,0 +1,49 @@
+{
+ "format": "OMKit lens tables",
+ "version": 1,
+ "dir": "OMKIT/LENS",
+ "files": [
+  {
+   "file": "KOLOSOV.LNS",
+   "name": "kolosov",
+   "size": 3104,
+   "sha256": "50885f0a4a27091d45d97f8d02263fecca208a6dac76f4ce4dc71c5c33539a4b",
+   "records": 8
+  },
+  {
+   "file": "MONOCLE.LNS",
+   "name": "monocle",
+   "size": 2912,
+   "sha256": "42264781d0521740b594719c1b33a13c5eedb0f269214ddc79759749f2ff69d8",
+   "records": 8
+  },
+  {
+   "file": "PINHOLE.LNS",
+   "name": "pinhole",
+   "size": 1984,
+   "sha256": "e2f03964ad8eee6c37f9a7d27674502305711819c85843de0db5c2ab824ecf60",
+   "records": 4
+  },
+  {
+   "file": "SIEVE.LNS",
+   "name": "sieve",
+   "size": 1888,
+   "sha256": "1468cda0796dc6ba1ff90010a93285864f49c1ee46ed61430a9fdfd379c8925f",
+   "records": 4
+  },
+  {
+   "file": "SOFT.LNS",
+   "name": "soft",
+   "size": 1696,
+   "sha256": "26ad7660cf122a10bd3d16e5ac453af07ee616eb1339e6a29772b0a9626ee3b8",
+   "records": 4
+  },
+  {
+   "file": "ZONEPL.LNS",
+   "name": "zone plate",
+   "size": 2080,
+   "sha256": "bb6e6ac3a5521e51559cc65469005f496bcfc7163ffdec6063228a44e968c685",
+   "records": 4
+  }
+ ]
+}
