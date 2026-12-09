@@ -120,9 +120,25 @@ static int prog_load(drv_fxr_prog *g, const char *file, u32 par, u32 res, u32 ma
     return 0;
 }
 
-/* The effects' programs: the cells, the copy and the mix, Bloom's three, Halation II's FXP (c->ready by what loaded) */
+/* 1 - a program's file is on the card (OMKIT\DSP; not said) */
+static int prog_there(const char *file)
+{
+    char path[OMK_PATH_MAX];
+    void *fp;
+
+    if (omk_path(path, "DSP", file) || !(fp = drv_fopen(path, "r")))
+        return 0;
+    drv_fclose(fp);
+    return 1;
+}
+
+/* The effects' programs: the cells, the copy and the mix, Bloom's three, Halation II's FXP (c->ready by what loaded).
+ * Without the cells', the copy's or the mix's file on the card nothing is loaded and nothing said: no stage could run
+ * (the caller says it once) */
 static void effects_progs(drv_fxr_cfg *c)
 {
+    if (!prog_there(FXK_FILE) || !prog_there(FXC_FILE) || !prog_there(FXM_FILE))
+        return;
     if (!prog_load(&c->pg[FXR_P_CELLS], FXK_FILE, FXK_PAR, FXK_RES, FXK_MAGIC, FXK_LINES))
         c->ready |= FX_BIT(FX_CELLS);
     if (!prog_load(&c->pg[FXR_P_COPY], FXC_FILE, FXC_PAR, FXC_RES, FXC_MAGIC, FXC_LINES) &&
@@ -138,12 +154,10 @@ static void effects_progs(drv_fxr_cfg *c)
 }
 
 /* The lens on the mosaic, its stages c->lens (FX_BIT of FX_LENSK, FX_LENSL): the records of mode raw (lens.c) and the
- * stages' programs (c->ready by what loaded). The types read (0 - none: c->lens 0, said) */
+ * stages' programs (c->ready by what loaded). The sets (variants) read (0 - none: c->lens 0, said) */
 static u32 lens_load(drv_fxr_cfg *c)
 {
-    char path[OMK_PATH_MAX];
-    void *fp;
-    u32 n = lens_raw_read(c->lens_rec, c->lens_crc, DRV_LENS_SETS);
+    u32 n =lens_raw_read(c->lens_rec, c->lens_crc, DRV_LENS_SETS);
 
     if (!n) {
         log_printf(OMK_LOG_WARN, "fx: no lens table with records of mode raw in OMKIT\\LENS: no lens");
@@ -167,10 +181,8 @@ static u32 lens_load(drv_fxr_cfg *c)
         c->ready |= FX_BIT(FX_LENSK);
         /* not on the card (no warning: it may be missing): a record without a kernel goes by FXH and FXL (the same
          * copy, 0.2 s longer) */
-        if (omk_path(path, "DSP", FXB_FILE) == 0 && (fp = drv_fopen(path, "r")) != 0) {
-            drv_fclose(fp);
+        if (prog_there(FXB_FILE))
             prog_load(&c->pg[FXR_P_FXB], FXB_FILE, FXLENS_FXB_BYTES, FXLENS_RES, FXB_MAGIC, FXB_LINES);
-        }
     }
     c->stages |= c->lens;
     return n;
@@ -421,7 +433,7 @@ void fxphase_setup(void)
 {
     const u32 need = FX_BIT(FX_CELLS) | FX_BIT(FX_MIX_STAGE);
     drv_fxr_cfg c;
-    u32 mode = fxphase_wanted(), types = 0;
+    u32 mode = fxphase_wanted(), sets = 0;
     void *m;
     int rc;
 
@@ -440,20 +452,23 @@ void fxphase_setup(void)
 #endif
     if (mode == MODE_EFFECTS) {
         if (!dsp_ready()) {
+#ifdef OMK_DEBUG
             log_printf(OMK_LOG_WARN, "fx: the DSP service not started: no program");
+#endif
         } else {
             effects_progs(&c);
 #ifdef OMK_DEBUG
             lens_keys(&c);
 #else
-            if (c.lens)
-                types = lens_load(&c);
+            if ((c.ready & need) == need && c.lens)
+                sets = lens_load(&c);
 #endif
         }
 #ifndef OMK_DEBUG
         if ((c.ready & need) != need) {
             /* without the cells or the copy no stage can run: no phase, no lease for any still */
-            log_printf(OMK_LOG_WARN, "fx: effects in RAW off: their programs (OMKIT\\DSP) not loaded");
+            log_printf(OMK_LOG_WARN, "fx: effects in RAW off: %s", dsp_ready() ? "their programs (OMKIT\\DSP) not on "
+                       "the card or not loaded" : "the DSP service not started");
             return;
         }
 #endif
@@ -475,12 +490,12 @@ void fxphase_setup(void)
     }
 #ifdef OMK_DEBUG
     (void)need;
-    (void)types;
+    (void)sets;
     debug_log(&c, mode);
 #else
-    log_printf(OMK_LOG_INFO, "fx: effects in RAW: Bloom%s, Halation%s, lens %s (%u types); the look's strengths",
+    log_printf(OMK_LOG_INFO, "fx: effects in RAW: Bloom%s, Halation%s, lens %s (%u variants); the look's strengths",
                c.ready & FX_BIT(FX_BLOOM) ? "" : " not loaded", c.ready & FX_BIT(FX_HALATION) ? "" : " not loaded",
-               !c.lens ? "none" : (c.ready & c.lens) == c.lens ? "on" : "not loaded", types);
+               !c.lens ? "none" : (c.ready & c.lens) == c.lens ? "on" : "not loaded", sets);
 #endif
 }
 
