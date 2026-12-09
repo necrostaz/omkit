@@ -224,23 +224,20 @@ void core_spare(void)
 }
 
 /* After the modules: who holds what - core's services, the effects in RAW, the DSP service, the look's job hooks,
- * spare memory and the arena. One line: what is installed in the firmware and taken in memory, and for whom */
+ * spare memory and the arena. Two lines (omk_core.h CORE_*_FMT): what is installed in the firmware and taken in
+ * memory, and for whom */
 static void log_scopes(void)
 {
     u32 total, used, largest, st = 0, sp = 0, spl;
     const char *p = prof_owner(), *l = look_owner(), *i = isp_owner(), *g = grain_owner();
+    const char *fx = fxphase_on() ? "on" : "off", *dsp = dsp_ready() ? "on" : "off", *in = grain_hooked() ? "in" : "out";
 
+    log_printf(OMK_LOG_INFO, CORE_SERVICES_FMT, p ? p : "-", l ? l : "-", i ? i : "-", g ? g : "-");
     mem_arena(&total, &used, &largest);
     if (spare_state > 0 && mem_spare(&st, &sp, &spl) != MEM_SPARE_NONE)
-        log_printf(OMK_LOG_INFO, "core: services: profiles %s, look %s, ISP %s, grain %s; effects in RAW %s, DSP %s, the "
-                   "look's job hooks %s; spare memory %u of %u used; arena %u of %u used", p ? p : "-", l ? l : "-",
-                   i ? i : "-", g ? g : "-", fxphase_on() ? "on" : "off", dsp_ready() ? "on" : "off",
-                   grain_hooked() ? "in" : "out", sp, st, used, total);
+        log_printf(OMK_LOG_INFO, CORE_STATE_USED_FMT, fx, dsp, in, sp, st, used, total);
     else
-        log_printf(OMK_LOG_INFO, "core: services: profiles %s, look %s, ISP %s, grain %s; effects in RAW %s, DSP %s, the "
-                   "look's job hooks %s; spare memory %s; arena %u of %u used", p ? p : "-", l ? l : "-",
-                   i ? i : "-", g ? g : "-", fxphase_on() ? "on" : "off", dsp_ready() ? "on" : "off",
-                   grain_hooked() ? "in" : "out", spare_state ? "none" : "untouched", used, total);
+        log_printf(OMK_LOG_INFO, CORE_STATE_FMT, fx, dsp, in, spare_state ? "none" : "untouched", used, total);
 }
 
 #ifdef OMK_DEBUG

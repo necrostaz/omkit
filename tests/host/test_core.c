@@ -265,6 +265,39 @@ static void test_log(void)
     free(t);
 }
 
+/* core's summary after the modules (main.c log_scopes): both lines whole at the longest names and numbers; the text
+ * after the level fits the log's line (log.c LINE_MAX 192: 189 characters) with the longest time (10 digits, ' I ')
+ * and 16 to spare. A line the log cut ends with '~' */
+static void test_summary(void)
+{
+    static const char tail[] = "the end";
+    char *t, *s, *e;
+    long n, n0 = 0;
+    int k = 0;
+
+    omk_dir(LOG_DIR);
+    log_setup(1, OMK_LOG_INFO);
+    log_flush();
+    free(read_file("LOG/CORE.LOG", &n0));      /* the lines before (test_log): not these */
+    log_printf(OMK_LOG_INFO, CORE_SERVICES_FMT, "ABCDEFGH", "ABCDEFGH", "ABCDEFGH", "ABCDEFGH");
+    log_printf(OMK_LOG_INFO, CORE_STATE_USED_FMT, "off", "off", "out", 4294967295u, 4294967295u, 4294967295u,
+               4294967295u);
+    log_printf(OMK_LOG_INFO, CORE_STATE_FMT, "off", "off", "out", "untouched", 4294967295u, 4294967295u);
+    log_printf(OMK_LOG_INFO, "%s", tail);
+    log_flush();
+    t = read_file("LOG/CORE.LOG", &n);
+    CHECK(t && n > n0 && !strchr(t + n0, '~'));
+    for (s = t ? t + n0 : 0; t && (e = strstr(s, "\r\n")); s = e + 2, k++) {
+        CHECK(strstr(s, " I ") && e - (strstr(s, " I ") + 3) <= 189 - 13 - 16);   /* 16 to spare */
+        if (strstr(s, tail) && strstr(s, tail) < e)
+            break;
+    }
+    CHECK(k == 3);
+    CHECK(t && strstr(t, " I core: services: profiles ABCDEFGH, look ABCDEFGH, ISP ABCDEFGH, grain ABCDEFGH\r\n"));
+    CHECK(t && strstr(t, "spare memory 4294967295 of 4294967295 used; arena 4294967295 of 4294967295 used\r\n"));
+    free(t);
+}
+
 static void test_clock(void)
 {
     u32 a, b;
@@ -1446,6 +1479,7 @@ int main(int argc, char **argv)
     else {
         test_cfg_template();
         test_log();
+        test_summary();
         test_clock();
         test_store();
         test_backoff();

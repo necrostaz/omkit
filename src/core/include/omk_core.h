@@ -89,6 +89,13 @@ int grain_look(u32 entry, s32 tile, u32 level);   /* the look owner's choice (lo
  * route with the phase (grain.c keeps the allocator's large layout for them); fxphase_look - the look's strengths or
  * lens, or the ISP block in force (black and white or colour) changed: to the driver now (look.c, isp.c) */
 void core_spare(void);                      /* main.c: spare memory taken, once (look_enable; a debug build's probes) */
+/* main.c: core's summary after the modules, two INFO lines - each within the log's line (log.c LINE_MAX) at the longest
+ * names (8) and numbers (10 digits): the services' modules ("-" none); the effects, the DSP service, the look's job
+ * hooks, spare memory (used of size, "untouched" - not taken, "none" - the platform has none) and the arena */
+#define CORE_SERVICES_FMT "core: services: profiles %s, look %s, ISP %s, grain %s"
+#define CORE_STATE_FMT "core: effects in RAW %s, DSP %s, the look's job hooks %s; spare memory %s; arena %u of %u used"
+#define CORE_STATE_USED_FMT \
+    "core: effects in RAW %s, DSP %s, the look's job hooks %s; spare memory %u of %u used; arena %u of %u used"
 void fxphase_boot(void);
 void fxphase_setup(void);
 void fxphase_lost(void);
