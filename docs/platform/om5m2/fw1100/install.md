@@ -134,8 +134,8 @@ If in step 3 the camera simply starts as usual, it did not find the file: check 
 ## 5. Put OMKit on the card
 
 1. Copy the folder `OMKIT` of the release to the root of the card (the card from section 4 after step 6, or another card
-   formatted in the camera). The card then holds `OMKIT\CORE.BIN`, `OMKIT\OMKIT.INI`, `OMKIT\MODULES\`, `OMKIT\GRAIN\`
-   and `OMKIT\FILMLOOK\`.
+   formatted in the camera). The card then holds `OMKIT\CORE.BIN`, `OMKIT\OMKIT.INI`, `OMKIT\MODULES\`, `OMKIT\GRAIN\`,
+   `OMKIT\FILMLOOK\`, `OMKIT\DSP\` and `OMKIT\LENS\`.
 2. Put the card in the camera, switch it on, wait a few seconds, switch it off. OMKit starts about 1.5 s after power-on.
    Let the camera power off completely: switching it on again within about 2 s cancels the power-off and is not a new
    start.
@@ -187,6 +187,8 @@ camera's firmware).
    | the files in `MODULES\` | `OMKIT\MODULES\` |
    | the files in `FILMLOOK\` | `OMKIT\FILMLOOK\` |
    | the files in `GRAIN\` | `OMKIT\GRAIN\` |
+   | the files in `DSP\` | `OMKIT\DSP\` (the image engine's programs of Bloom, Halation and the lens) |
+   | the files in `LENS\` | `OMKIT\LENS\` (the lens tables) |
    | `OMKIT.INI` | `OMKIT\OMKIT.INI` (the release's settings; your changes go back in at step 4) |
 
    Copy the files inside the folders rather than the folders themselves: on macOS, Finder replaces a whole folder of the
