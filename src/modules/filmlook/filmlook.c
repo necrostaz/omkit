@@ -137,7 +137,8 @@ static void grain_publish(void)
         api->log(self, OMK_LOG_WARN, "grain not given to core, code %d", rc);
 }
 
-/* A preset's lens: its type (the number in ltypes, -1 none) and variant; not edited - lens_default */
+/* A preset's lens: its type (the number in ltypes, -1 none, -2 a type core does not have: its table gone from the card)
+ * and variant (0 for -1 and -2); not edited - lens_default */
 static s32 lens_of(const preset *p, u32 *v)
 {
     u32 i;
@@ -149,7 +150,7 @@ static s32 lens_of(const preset *p, u32 *v)
     for (i = 0; i < nltypes && !same(ltypes[i], p->e.lens); i++)
         ;
     *v = i < nltypes ? p->e.lens_v : 0;
-    return i < nltypes ? (s32)i : -1;
+    return i < nltypes ? (s32)i : p->e.lens_v ? -2 : -1;
 }
 
 /* The chosen preset's lens to core: the item shows it, the look's stills get it */
@@ -164,7 +165,13 @@ static void lens_publish(void)
     t = edits_on ? lens_of(&presets[current], &v) : ldef_type;
     if (!edits_on)
         v = ldef_v;
-    rc = api->look_lens(self, current, t < 0 ? 0 : (u32)t, t < 0 ? 0 : v);
+    if (t == -2) {                          /* asked for, not on the card: core refuses it at the stills (the flag) */
+        api->log(self, OMK_LOG_WARN, "preset %u: lens %s not on the card: the stills without it", current + 1,
+                 presets[current].e.lens);
+        rc = api->look_lens(self, current, OMK_LENS_ABSENT, presets[current].e.lens_v);
+    } else {
+        rc = api->look_lens(self, current, t < 0 ? 0 : (u32)t, t < 0 ? 0 : v);
+    }
     if (rc)
         api->log(self, OMK_LOG_WARN, "lens not given to core, code %d", rc);
 }
