@@ -107,3 +107,6 @@ which the changes in the patches are offered as well:
   LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
   OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
   SOFTWARE.
+
+OMKit's own patches to om-emu, tests/emu/patches/*, are licensed under the MIT
+License above, like om-emu itself.
