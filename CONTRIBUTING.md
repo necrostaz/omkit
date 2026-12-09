@@ -2,8 +2,8 @@
 
 Thank you for wanting to help. This page is about changes sent to this repository. OMKit runs inside other people's
 cameras, next to other modules on the same card, so the few rules below are there for two things: to keep the camera
-safe and its behaviour predictable, and to let the modules of this repository live together on one card. When in
-doubt, ask in an issue.
+safe and its behaviour predictable, and to let the modules of this repository live together on one card. Send a change the way
+that suits you; the maintainers decide what is merged.
 
 ## 1. Ways to contribute
 
@@ -11,17 +11,12 @@ doubt, ask in an issue.
   documentation and the data sets (presets, grain tiles, pictures).
 - **A new module** for this repository. Start from [docs/modules.md](docs/modules.md) and the example module `HELLO`;
   section 5 says how it lives next to the bundled ones.
-- **A new event, service or API function** in `core`. Ask for it in an issue first (section 2): it is cheaper to agree
-  on the shape of an API than to change it after modules use it.
+- **A new event, service or API function** in `core`, for example one a module needs (section 5.5).
 - **Bug reports**: what to send is in [troubleshooting.md, section 9](docs/troubleshooting.md#9-reporting-a-bug).
 
 ## 2. Proposing a change
 
-- **Open an issue before a large pull request**: a new service, event or API function, a change of what `core` or a
-  bundled module does by default, a new `OMKIT.INI` key, a new card folder or file format, a new platform or firmware.
-  Say what you want to do and why; a few lines are enough.
-- **Small pull requests, one topic each.** A typo, a doc fix or a clear bug with a small diff can come straight as a
-  pull request.
+- **Small pull requests, one topic each.** The maintainers decide whether and when a change is merged.
 - **Target `develop`**, not `main`: `main` holds the releases. A change made against an older release is brought up to
   the tip of `develop` before it is sent.
 - **Do not change version numbers** of `core` or the modules: the maintainers give the next number when they merge.
@@ -47,8 +42,8 @@ Everything is in [docs/build.md](docs/build.md): the host packages, the MN10300 
 
 ## 4. Principles not to break
 
-These are the parts of OMKit that users and other modules rely on. A change that needs to bend one of them needs an
-issue first.
+These are the parts of OMKit that users and other modules rely on. A change that bends one of them says so, and why, in
+the pull request; the maintainers decide.
 
 ### 4.1. The camera stays stock
 
@@ -82,7 +77,7 @@ the stock firmware runs as usual. Changes to the loader patch itself are made by
 A card that works with the current release must keep working after your change.
 
 - **`OMKIT.INI`**: a key keeps its name, meaning and default. A new key defaults to today's behaviour. A change of a
-  default needs an issue.
+  default is named as such in the pull request.
 - **Stores** (`STORE\NAME.STA/.STB`): a record key keeps its meaning and layout; new data gets a new key, an old key is
   not reused for something else. A store written by the previous release must load.
 - **Preset and data files** (`.isp`, `.GRN`, `.DSP`, `.LNS`, the presets' saved edits): files made for the current
@@ -90,7 +85,7 @@ A card that works with the current release must keep working after your change.
 - **The module API** only grows: a new function goes at the end of the table with a new `OMK_API_VERSION`; an existing
   slot keeps its place, its arguments and its return codes ([sdk.md, section 3](docs/sdk.md#3-versions-and-compatibility)).
   Modules built for an older level keep loading.
-- A change of what the user sees or how a bundled module behaves by default needs an issue first.
+- A change of what the user sees or how a bundled module behaves by default is named as such in the pull request.
 
 ### 4.4. Memory, CPUs and hooks follow the documented rules
 
@@ -154,11 +149,11 @@ first module in load order that asks for one in its `module_init` gets it:
 
 - A module takes a one-owner service only if it is about that feature, and lets the user turn that part off in its
   `[NAME]` section.
-- A new module does not take a service that a bundled module owns unless this was agreed in an issue first: two modules
-  of this repository must not shut each other out on one card, and the load order is not a way to settle it.
+- A new module does not take a service that a bundled module owns: two modules of this repository must not shut each
+  other out on one card, and the load order is not a way to settle it.
 - If the service is taken (code -2 or -5), the module logs it and runs without it; it returns non-zero from
   `module_init` only when it has nothing else to do (rules S8 and C10).
-- A second owner, a second look slot or a share of the colour tables is a change of `core`: an issue first.
+- A second owner, a second look slot or a share of the colour tables is a change of `core`, sent on its own.
 
 ### 5.3. Shared things
 
@@ -189,7 +184,7 @@ A module works through `omk_api.h` only ([modules.md](docs/modules.md), rule S2)
 - it includes nothing from `src/core` or `src/platform`, calls no firmware function, reads or writes no firmware or
   `core` memory, and installs no hooks of its own;
 - it does not depend on the text of `core`'s log lines;
-- what it needs and `core` does not offer is a change of `core`, proposed on its own (section 2).
+- what it needs and `core` does not offer is a change of `core`, sent on its own.
 
 ## 6. Code style
 
