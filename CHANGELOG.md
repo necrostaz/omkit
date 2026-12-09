@@ -44,6 +44,10 @@ and OMKit uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 - **A troubleshooting guide**: what to check when OMKit, a module, a preset or an effect does not work, how to read the
   log and the EXIF flag, how to go back to the camera's own behaviour and what to send with a bug report
   ([docs/troubleshooting.md](https://github.com/necrostaz/omkit/blob/main/docs/troubleshooting.md)).
+- **Contributing rules** ([CONTRIBUTING.md](https://github.com/necrostaz/omkit/blob/main/CONTRIBUTING.md)): the ways to
+  contribute, building and testing in both build kinds, the principles a change keeps (the camera stays stock, the
+  release build is only what the user needs, what works keeps working), the rules for modules that share a card, code
+  style and licences.
 
 #### For developers
 
