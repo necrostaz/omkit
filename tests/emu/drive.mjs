@@ -6,7 +6,7 @@
 // main: the patched firmware file (the update file a camera would take), given to the player as --main; a path relative
 // to the scenario's folder, or OMK_EMU_MAIN. The player runs with --nvram off: no camera state is kept between sessions,
 // and with --cpu-faults strict: a divide by zero, an undefined flag read or a store into the flash view stops the
-// session, as the emulator did by default before 2026-12-02, instead of being counted and run past.
+// session, as the emulator did by default before its lenient mode came, instead of being counted and run past.
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 
