@@ -1761,13 +1761,13 @@ static void test_dsp_probe(int phase)
     case 1:
         CHECK(strstr(t, "optics: dsp_rows = 100 out of 1..64, 64 taken"));
         CHECK(strstr(t, "optics: dsp probe copy: 64 rows from row 50 (-1: the middle)"));
-        CHECK(strstr(t, "dsp: K4F.DSP: the service not started: no probe"));
+        CHECK(strstr(t, "dsp: K4F.DSP: the service not started: not loaded"));
         CHECK(strstr(t, "optics: dsp probe off (code -2): the stills get no step of ours"));
         CHECK(host_optdsps == 0 && host_opt_sub == DRV_OPTICS_N);
         break;
     case 2:
         CHECK(strstr(t, "optics: dsp probe frame: 16 rows from row -1 (-1: the middle)"));
-        CHECK(strstr(t, "dsp: K4F.DSP kept for the optics probe: program "));
+        CHECK(strstr(t, "dsp: K4F.DSP kept: program "));
         CHECK(strstr(t, "optics: dsp probe on: job 13's setter NOT in place (-2)"));   /* the host's driver: -2 */
         CHECK(host_optdsps == 1 && host_optdsp.mode == DRV_OPTICS_DSP_FRAME && host_optdsp.rows == 16);
         CHECK(host_optdsp.y == DRV_OPTICS_DSP_MIDDLE && host_optdsp.wait_ms == 200 && !host_optdsp.copy);
@@ -1775,7 +1775,7 @@ static void test_dsp_probe(int phase)
         CHECK(host_optdsp.par_local == 0x1600 && host_optdsp.res_local == 0x1f00 && host_opt_sub == DRV_OPTICS_A);
         break;
     case 3:
-        CHECK(strstr(t, "dsp: K4F.DSP: parameters 8 bytes and result 16, the probe wants 12 and 16: no probe"));
+        CHECK(strstr(t, "dsp: K4F.DSP: parameters 8 bytes and result 16, wanted 12 and 16: not loaded"));
         CHECK(strstr(t, "optics: dsp probe off (code -8)") && host_optdsps == 0 && host_opt_sub == DRV_OPTICS_N);
         break;
     case 4:
