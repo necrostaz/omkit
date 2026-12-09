@@ -67,10 +67,8 @@
 #include "omk_look.h"
 #include "omk_mod.h"
 #include "omk_power.h"
-#ifdef OMK_DEBUG
 #include "omk_drv.h"
 #include "omk_fxlens.h"
-#endif
 
 #define LENS_DIR "LENS"
 #define LENS_WIDTH 1296                     /* the lens's layer (R21): 1296 x 972, a cell of 4 pixels; 648 the spare */
@@ -141,16 +139,12 @@ static struct {
     u32 waited;                             /* a line said: 1 the rows not waited for any more, 2 the engine pending */
     int dead;                               /* the containers not as at the start: no lens until a restart */
     int spare;                              /* the lens's blocks in spare memory (mem_spare at the optics setup) */
-#ifdef OMK_DEBUG
     int raw;                                /* the lens on the mosaic: the choice to the phase `raw` */
+#ifdef OMK_DEBUG
     u32 forced;                             /* ... its set by [debug] fx_lens_set, whatever the choice (0 - none) */
 #endif
 } ls = {.pushed = ~0u, .told = ~0u, .tone_told = ~0u};
-#ifdef OMK_DEBUG
 #define LS_RAW ls.raw
-#else
-#define LS_RAW 0                            /* (a release build has no lens on the mosaic) */
-#endif
 
 /* ---- the table (plain C) ---- */
 
@@ -1101,8 +1095,7 @@ void lens_service(void)
     }
 }
 
-#ifdef OMK_DEBUG
-/* ---- the lens on the mosaic (a debug build: the phase `raw`) ---- */
+/* ---- the lens on the mosaic (the phase `raw`, core/fxphase.c) ---- */
 
 /* The type's variant's record of mode raw in the table t read into buf: checked (its tables in colour and in black and
  * white, omk_fxlens.h), copied into an arena block. Its address, 0 - none (said) */
@@ -1207,16 +1200,22 @@ u32 lens_raw_find(const char *type, u32 variant)
     return 0;
 }
 
+#ifdef OMK_DEBUG
 void lens_raw_force(u32 set)
 {
     ls.forced = set;
 }
+#endif
 
 u32 lens_raw_now(void)
 {
     if (!ls.raw)
         return 0;
-    return ls.forced ? ls.forced : lens_set_now();
+#ifdef OMK_DEBUG
+    if (ls.forced)
+        return ls.forced;
+#endif
+    return lens_set_now();
 }
 
 void lens_set_name(u32 set, char *s, u32 n)
@@ -1239,4 +1238,3 @@ void lens_set_name(u32 set, char *s, u32 n)
     }
     s[k] = 0;
 }
-#endif

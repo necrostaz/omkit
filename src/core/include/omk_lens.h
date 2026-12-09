@@ -49,18 +49,18 @@ int lens_table_parse(const u8 *b, u32 len, lens_table *t);
 const char *lens_table_error(int e);
 /* The record of N x 10 at the layer's width: its index, -1 - none */
 int lens_table_find(const lens_table *t, u32 n10, u32 width);
-#ifdef OMK_DEBUG
-/* The lens on the mosaic (a debug build: core/fxphase.c's [debug] fx_lens). lens_raw_read - at start, before
+/* The lens on the mosaic (the phase `raw`, core/fxphase.c; both build kinds). lens_raw_read - at start, before
  * lens_setup: every type's variants' records of mode raw, checked, into the arena: rec[set - 1] their addresses and
  * crc[set - 1] their CRC-32s for n sets (0 - none), the number read; the types are then listed to the look's owner and
  * lens_setup does nothing. lens_raw_find - the set of a type's name and variant 1..OMK_LENS_VARIANTS, 0 none;
- * lens_raw_force - that set whatever the owner chooses (0 - the choice); lens_raw_now - the set the stills get now (0
- * none); lens_set_name - "type variant" of a set */
+ * lens_raw_now - the set the stills get now (0 none); lens_set_name - "type variant" of a set ("" for 0). A debug
+ * build's lens_raw_force - that set whatever the owner chooses ([debug] fx_lens_set; 0 - the choice) */
 u32 lens_raw_read(u32 *rec, u32 *crc, u32 n);
 u32 lens_raw_find(const char *type, u32 variant);
-void lens_raw_force(u32 set);
 u32 lens_raw_now(void);
 void lens_set_name(u32 set, char *s, u32 n);
+#ifdef OMK_DEBUG
+void lens_raw_force(u32 set);
 #endif
 
 /* Core task. lens_setup - at start, after optics_setup ([optics] lens, the optics layer on): the tables and the programs
