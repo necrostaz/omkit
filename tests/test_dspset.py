@@ -27,8 +27,8 @@ class BundledSetsTest(unittest.TestCase):
         self.assertEqual(len(dspset.check("lens")), 6)
 
     def test_programs_are_the_ones_core_loads(self):
-        # fxphase.c names each program of the raw phase in a #define <X>_FILE "<X>.DSP"
-        want = names_in(OMKIT / "src" / "core" / "fxphase.c", r'#define FX\w*_FILE "(\w+\.DSP)"')
+        # omk_fxset.h names each program of the raw phase in a #define <X>_FILE "<X>.DSP"
+        want = names_in(OMKIT / "src" / "core" / "include" / "omk_fxset.h", r'#define FX\w*_FILE "(\w+\.DSP)"')
         self.assertEqual({e["file"] for e in dspset.check("dsp")}, want)
 
     def test_tables_are_the_ones_core_loads(self):
