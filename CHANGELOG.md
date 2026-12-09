@@ -6,8 +6,59 @@ and OMKit uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- **Bloom, Halation and lenses made from the RAW.** The film look's effects are now made on the camera's image engine
+  from the still's RAW, before the camera develops it, so they pass through the preset's colours and tone curve like
+  real light ([docs/modules/filmlook/optics.md](https://github.com/necrostaz/omkit/blob/main/docs/modules/filmlook/optics.md)):
+  - **Bloom** - the glow of a diffusion filter, with a long faint tail; a higher strength is brighter and wider;
+  - **Halation** (new) - a red to orange ring with a warm core around lamps, flames and glints; red lamps and neon give
+    the strongest. A small lamp gets a visible ring, a large window no more than its own light;
+  - in the RAW a lamp is brighter than a white wall, so sunlit white surfaces no longer get a halo as a lamp does.
+
+  The rows **B** and **H** keep their place and their strengths 0..5 per preset.
+- **Lenses.** A new item **L** in the look's column, right after the tone curve, gives each preset the light of a lens:
+  - six types - `MONOCLE`, `KOLOSOV`, `SOFT`, `PINHOLE`, `ZONEPL` (zone plate), `SIEVE` (photon sieve);
+  - four variants each, for example an aperture or a pinhole's size;
+  - Off by default.
+
+  The front dial chooses the type, the rear dial the variant; a long OK turns it Off. `[FILMLOOK] lens_default`
+  gives presets not edited a lens. With `exif = on` the JPEG's UserComment carries ` L=TYPE,VARIANT`.
+- **The result of the effects in EXIF.** With `[FILMLOOK] exif = on`, a still that asked for Bloom, Halation or a lens
+  ends its UserComment with ` RAWFX=ok`, or ` RAWFX=NN` with the reason when it went without them
+  ([docs/modules/filmlook/optics.md](https://github.com/necrostaz/omkit/blob/main/docs/modules/filmlook/optics.md#51-the-result-in-exif)).
+- **New files on the card: `OMKIT\DSP` and `OMKIT\LENS`** - the image engine's programs (14 `.DSP`) and the lens
+  tables (6 `.LNS`). Copy both folders with the update; without them the stills get no effects, and the log says so
+  ([docs/config.md](https://github.com/necrostaz/omkit/blob/main/docs/config.md#6-optics)).
+- **What to know about the effects** ([limitations](https://github.com/necrostaz/omkit/blob/main/docs/modules/filmlook/optics.md#4-limitations)):
+  - only on the still, never in live view;
+  - a still with them is written about 0.3 to 0.6 s later; bursts are taken as usual;
+  - RAW+JPEG: only the JPEG gets them, the ORF stays the camera's RAW;
+  - not on multi-frame shots, video, other picture modes or CREATPRF profiles;
+  - when the camera has no room for their work (a long burst of RAW+JPEG), a still goes without them, with a warning
+    in the log and its reason in the EXIF flag.
+
+#### For developers
+
+- Module API 21: `lens_list` and `look_lens`, the editor group `OMK_EDIT_LENS`
+  ([docs/sdk.md](https://github.com/necrostaz/omkit/blob/main/docs/sdk.md)).
+- The debug build's keys of the effects in RAW, `[debug] fx_*`: the effects' settings, the lens set for every still,
+  dumps of the stills' bands, a trace, and `fx_wait_ms` to probe the image engine's timeout
+  ([docs/config.md](https://github.com/necrostaz/omkit/blob/main/docs/config.md#7-debug-debug-build-only)).
+
 ### Changed
 
+- **`[optics]` has two switches: `effects` and `lens`** (both `on`). The tuning of Bloom and Halation is fixed in
+  `core`; the keys of 0.2.0 (`layer`, `bloom_*`, `halation_*`, `jobs`, `white` and the others, and the sections
+  `[optics.A]`..`[optics.F]`) are no longer read. An `OMKIT.INI` that still has them gets one log line, `config: N keys
+  of the optics layer are no longer read ...`, and works as by default; copy the release's `OMKIT.INI`, as for every
+  update, or delete those keys ([docs/config.md](https://github.com/necrostaz/omkit/blob/main/docs/config.md#6-optics)).
+- **The edits of four black-and-white presets are reset by the update.** Tri-X 400, Tri-X 400 HC, Tri-X 400 SHC and
+  Double-X 5222 HC have new files (below). FILMLOOK keeps a preset's edits by its file's CRC, so at the first start
+  after the update their tone curve, grain, Bloom, Halation and lens edits are dropped, with the line `NAME.ISP: the file
+  changed, its edits dropped`. Set them again if you had changed them; the other presets keep theirs.
+- **Versions: core 1.47 (module API 21), FILMLOOK 1.14.** FILMLOOK needs the `core` of this release: update
+  `CORE.BIN` and the files of `MODULES` together.
 - **The film look's column in a new order.** After the look's item and the tone curve come the lens item, the Bloom
   and Halation rows and, last, the grain item (G). Items that are not shown drop out; the others keep this order. With
   every item shown the first page ends with Bloom, and Halation and the grain item are on the second
@@ -18,6 +69,12 @@ and OMKit uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
   ("Level", the left label). A long OK still turns the strength or the variant Off.
 - **Black-and-white presets with a better tone.** Tri-X 400 SHC: no tone ripple. Tri-X 400, Tri-X 400 HC, Tri-X 400
   SHC, Double-X 5222 HC: deeper black with a smooth toe, shadow detail kept.
+
+### Removed
+
+- **The CPU's Bloom and Halation of 0.2.0** and their settings: the effects are made from the RAW instead (see Added).
+  Their log lines `optics: ...` are gone; the new ones start with `fx:`
+  ([docs/modules/filmlook/optics.md](https://github.com/necrostaz/omkit/blob/main/docs/modules/filmlook/optics.md#5-log-lines)).
 
 ## [0.2.0] - 2026-11-27
 
