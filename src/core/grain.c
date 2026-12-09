@@ -334,8 +334,8 @@ static void gl_publish(void)
     /* the optics layer on a still without grain: the mask route's list without the blend (its step is in that list) -
      * a tile is still needed (the list's texture is built, not blended) */
     u32 opt = !gain && gl.want >= 0 && optics_route();
-    /* [debug] fx_plain: the stills of the look with no grain take the plain route with the phase `raw` - its lease is
-     * from the heap of the large layout */
+    /* the phase `raw`: the stills of the look with no grain take the plain route with it - its lease is from the heap
+     * of the large layout */
     u32 large = gl.look && (gain || opt || fxphase_plain());
 
     if (lg != gl.lens) {

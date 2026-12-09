@@ -197,7 +197,7 @@ int look_optics(omk_mod *m, u32 entry, const u8 *strength, u32 count)
     optics_entry = entry;
     optics_known = 1;
     optics_strength_now();                  /* the next still takes them, not only after core's next pass */
-    fxphase_look();                         /* (a debug build: the phase `raw`'s Bloom and Halation, [debug] fx_raw) */
+    fxphase_look();                         /* the phase `raw`'s Bloom and Halation */
     return rc;
 }
 
@@ -216,7 +216,7 @@ int look_lens(omk_mod *m, u32 entry, u32 type, u32 variant)
     lens_rc = rc;
     if (rc)
         return rc;
-    fxphase_look();                         /* (a debug build: the phase `raw`'s lens on the mosaic, [debug] fx_lens) */
+    fxphase_look();                         /* the phase `raw`'s lens on the mosaic */
     rc = drv_look_lens(entry, type, variant);
     if (rc && rc != item_rc)                /* once per code: the stills have the lens all the same */
         log_printf(OMK_LOG_WARN, "look: lens item not shown, code %d", rc);
