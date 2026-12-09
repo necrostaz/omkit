@@ -39,6 +39,9 @@ and OMKit uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
   - not on multi-frame shots, video, other picture modes or CREATPRF profiles;
   - when the camera has no room for their work (a long burst of RAW+JPEG), a still goes without them, with a warning
     in the log and its reason in the EXIF flag.
+- **A troubleshooting guide**: what to check when OMKit, a module, a preset or an effect does not work, how to read the
+  log and the EXIF flag, how to go back to the camera's own behaviour and what to send with a bug report
+  ([docs/troubleshooting.md](https://github.com/necrostaz/omkit/blob/main/docs/troubleshooting.md)).
 
 #### For developers
 

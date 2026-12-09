@@ -92,6 +92,7 @@ OMKit at any time.
 
 The full guide, with what to expect and troubleshooting:
 [install.md for the OM-5 Mark II, firmware 1.1](docs/platform/om5m2/fw1100/install.md).
+When something does not work as expected, or to report a bug: [docs/troubleshooting.md](docs/troubleshooting.md).
 
 ## Create and test your own film presets
 

@@ -5,6 +5,7 @@ For camera owners:
 | Document | Contents |
 |---|---|
 | [platform/om5m2/fw1100/install.md](platform/om5m2/fw1100/install.md) | Installing OMKit on the OM-5 Mark II with firmware 1.1: the update files, the loader patch, the card, first start, going back to stock, warnings, troubleshooting |
+| [troubleshooting.md](troubleshooting.md) | When something goes wrong: OMKit or a module does not start, a preset does not appear, an effect did not apply (the log and the EXIF flag), slow saving, hangs and restarts, edits reset by an update, going back to the camera's own behaviour, what to send with a bug report |
 | [config.md](config.md) | `OMKIT.INI`: every setting of `core`, the file's rules, the sample `core` writes, pointers to the module settings |
 | [modules/](modules/README.md) | the bundled modules: [FILMLOOK](modules/filmlook/README.md) (film looks, with its [presets](modules/filmlook/presets.md), [grain tiles](modules/filmlook/grain.md) and [Bloom and Halation](modules/filmlook/optics.md)), [CREATPRF](modules/creatprf/README.md) (colour and monochrome profiles), [HELLO](modules/hello/README.md) (the example module) |
 | [apps/](apps/README.md) | programs for the computer: the [ISP player](apps/isp_player.md) shows a picture through an `.isp` profile as the camera would render it; the [ISP fitter](apps/isp_fitter.md) makes an `.isp` profile from a `.cube` look; [ISP neurofit](apps/isp_neurofit.md) makes one from the camera's RAW files and scans of a film, with an AI agent judging by eye |

@@ -273,6 +273,9 @@ loader patch. OMKit keeps its own data on the card only (`OMKIT\`); delete that 
 | The update does not start (the camera starts normally) | Check `DCOLYMP\E1489999.BIN` at the root of the card, and hold OK before switching on |
 | The firmware tool stops | Read its message: it says what failed. Network problems: try again later, or see [section 3.3](#33-if-the-download-fails-or-the-server-offers-another-version) |
 
+More - a module or a preset that does not appear, Bloom, Halation or the lens not on a still, slow saving, edits reset
+by an update, what to send with a bug report: [troubleshooting.md](../../../troubleshooting.md).
+
 ## 11. Disclaimer
 
 OMKit is provided "as is", **without warranty of any kind**, express or implied. Modifying a camera's firmware can
