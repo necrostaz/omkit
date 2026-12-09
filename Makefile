@@ -32,9 +32,12 @@ PYTHON ?= python3
 # let the optimizer reorder such reads and writes
 CFLAGS := -Os -ffreestanding -fno-builtin -fno-tree-loop-distribute-patterns -fno-strict-aliasing -nostdlib -Wall -Wextra -Isrc/core/include -Isrc/sdk/include $(KIND_CFLAGS) $(EXTRA)
 # The parts of a debug build alone: the task dump, the debug service with its RAM ring, the test scenario and its run
-# without hands. The other files keep their debug parts under #ifdef OMK_DEBUG
+# without hands, the memory probe; the driver's read-only probes of the effects' pipeline. The other files keep their
+# debug parts under #ifdef OMK_DEBUG (the phase `raw`'s executor fxraw.o is in both kinds: its trace, dump and full
+# report are its debug parts)
 DEBUG_OBJS := taskdump.o dring.o debug.o shoot.o handsfree.o memprobe.o fxphase.o
-OBJS := $(addprefix $(OUT)/,main.o clock.o mem.o cfg.o log.o store.o util.o module.o event.o api.o power.o prof.o look.o isp.o grain.o optics.o dsp.o lens.o $(if $(filter debug,$(BUILD)),$(DEBUG_OBJS)) drv.o pictprof.o editor.o import.o ptp.o ispdrv.o graindrv.o opticsdrv.o fxlease.o $(if $(filter debug,$(BUILD)),fxprobe.o fxraw.o) dspdrv.o kernel.o thunks.o)
+DEBUG_DRV_OBJS := fxprobe.o
+OBJS := $(addprefix $(OUT)/,main.o clock.o mem.o cfg.o log.o store.o util.o module.o event.o api.o power.o prof.o look.o isp.o grain.o optics.o dsp.o lens.o $(if $(filter debug,$(BUILD)),$(DEBUG_OBJS)) drv.o pictprof.o editor.o import.o ptp.o ispdrv.o graindrv.o opticsdrv.o fxlease.o fxraw.o $(if $(filter debug,$(BUILD)),$(DEBUG_DRV_OBJS)) dspdrv.o kernel.o thunks.o)
 LD_SCRIPTS := src/core/core.ld src/platform/$(PLATFORM)/fw.ld
 
 all: $(OUT)/CORE.BIN
@@ -121,7 +124,7 @@ $(OUT)/fxprobe.o: src/platform/$(PLATFORM)/fxprobe.c src/platform/$(PLATFORM)/fx
 	@mkdir -p $(OUT)
 	$(TC)gcc $(CFLAGS) -c $< -o $@
 
-# fxraw.h: the plain C part of the phase `raw` the host test runs as it is (a debug build alone)
+# fxraw.h: the plain C part of the phase `raw` the host test runs as it is
 $(OUT)/fxraw.o: src/platform/$(PLATFORM)/fxraw.c src/platform/$(PLATFORM)/fxraw.h src/platform/$(PLATFORM)/fxlease.h src/platform/$(PLATFORM)/optprobe.h src/core/include/*.h src/sdk/include/*.h
 	@mkdir -p $(OUT)
 	$(TC)gcc $(CFLAGS) -c $< -o $@

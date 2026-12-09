@@ -534,14 +534,15 @@ int drv_fx_setup(u32 before, u32 max, u32 idle_ms, void *mem, u32 bytes);
  * plain still takes a block of `bytes` of the image work heap without a wait and gives it back there. 0, or -2 */
 int drv_fx_lease(u32 bytes);
 void drv_fx_service(u32 now);
-/* The phase `raw` of the effects' pipeline (fxraw.c; core/fxphase.c, [debug] fx_raw): the executor of omk_fx.h in the
+#endif
+/* The phase `raw` of the effects' pipeline (fxraw.c, both build kinds; core/fxphase.c): the executor of omk_fx.h in the
  * JPEG's job of a plain still of the look - a step before the first development leases a block of the image work heap,
  * runs the stages into a copy of the RAW there and gives the developments the copy for their input; a step after the
  * last development (or the job's cleanup gate) gives the input and the lease back. stages: FX_BIT of the stages asked
  * for, ready: of those the phase can run (FX_MIX_STAGE - the copy's program below, FX_MARK); swap 0 - the copy is made
- * but the development keeps the RAW; hold - bytes of a lease alone held through the developments, no stage (0 - the
- * stages); plain - the stills of the look with no grain and no optics layer take the stock plain route with the phase;
- * dump - stills whose bands (fxraw.h: dump_rows rows of the copy at 3 heights, the cells' rows under them in M0 and
+ * but the development keeps the RAW; hold (a debug build's) - bytes of a lease alone held through the developments, no
+ * stage (0 - the stages); plain - the stills of the look with no grain and no optics layer take the stock plain route
+ * with the phase; dump, trace (a debug build's) - stills whose bands (fxraw.h: dump_rows rows of the copy at 3 heights, the cells' rows under them in M0 and
  * M) the step after the development copies into the block dump_buf of dump_cap bytes (arena, uncached) before the
  * lease's return, and the core task writes to the card (OMKIT\FX\FXnnnnnn.BIN) when the camera does not use it. The copy's program: its blocks (dsp_prog_load), 16 bytes of
  * parameters (source, destination, row step, rows - 1), 4 words of result (magic, rows, two sums), at most `lines`
@@ -586,6 +587,7 @@ void drv_fxr_service(u32 now, int busy);
  * W's snapshot the same way */
 void drv_fxr_look(u32 bloom, u32 halation, u32 mono);
 void drv_fxr_lens(u32 set);
+#ifdef OMK_DEBUG
 #ifdef OMK_EMU
 /* An emulator build alone (the emulator runs no still's development, so no step of ours): the step's hand-over and the
  * worker's probe on a picture of `rows` + 8 rows made in the arena, its record into the ring as a job's. 0, or -1 */

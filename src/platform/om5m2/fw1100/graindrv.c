@@ -302,13 +302,11 @@ u32 drv_optics_list(u8 *h, u32 room, u32 *out);    /* opticsdrv.c: the optics la
 #ifdef OMK_DEBUG
 u32 drv_fx_w(u8 *h, u32 n);                 /* fxprobe.c: the list's record; 1 - the probe's step at entry 1 */
 void drv_tramp_fx_step(void);               /* thunks.s: the probe's step */
-#ifdef OMK_DEBUG
+#endif
 u32 drv_fxr_w(u8 *h, u32 n);                /* fxraw.c: the phase `raw` on the mask route; 1 - its step R at entry 1 */
 u32 drv_fxr_frame_fn(void);                 /* ... its step F, after the development 0x901 */
 u32 drv_fxr_plain_want(const u8 *h);        /* ... the plain route: 1 - W answers 2 */
 void drv_fxr_h3(u8 *h);                     /* ... H3: a lease the job still holds given back */
-#endif
-#endif
 void drv_optics_blend(u8 *ctx, u32 kase);   /* opticsdrv.c: the layer's blend made additive (cases 11, 12) */
 void drv_optics_ended(u8 *h);               /* opticsdrv.c: our job ended (its substage counted) */
 u32 drv_fw_tex_build(u8 *p, const u16 *params);    /* thunks.s: 0x603a3bdb, the record or 0 */
@@ -682,14 +680,12 @@ u32 drv_grain_wl(u8 *h)
 
     if (!t || !h)
         return 0;
-#ifdef OMK_DEBUG
-    /* [debug] fx_plain (fxraw.c): the JPEG's job of a still of the look with no grain and no optics layer takes the
-     * stock plain planner with the phase `raw` - 2: the trampoline calls the planner 0x6039ef2d, then
+    /* The phase `raw`'s plain route (fxraw.c): the JPEG's job of a still of the look with no grain and no optics layer
+     * takes the stock plain planner with the phase - 2: the trampoline calls the planner 0x6039ef2d, then
      * drv_fxr_plain_after. No row, no texture: the gates S, A, D, H2 answer for it as for the stock */
     if (*(const u32 *)(h + H_KEY) == t->key && !t->gain && !t->optics && t->type &&
         *(const u16 *)(h + H_TYPE) == t->type && !cpu_now() && drv_look_active() && drv_fxr_plain_want(h))
         return 2;
-#endif
     if (!(type = tex_job(t, h, &cpu)))
         return 0;
     rec = tex_take(t, h, type, &slot, &seq);
@@ -719,9 +715,7 @@ void drv_grain_wl_after(u8 *h)
     volatile tex_t *t = tex();
     volatile tex_shot_t *r;
     u32 i, n, k, list = 0;
-#ifdef OMK_DEBUG
     u32 fxr = 0;                            /* the phase `raw` took the job (fxraw.c) */
-#endif
 
     if (!t || !h)
         return;
@@ -744,16 +738,17 @@ void drv_grain_wl_after(u8 *h)
             *(const u32 *)(h + H_STEPS + 12 * k) == STEP_SF_OUT)
             list |= LIST_OUT;
     }
-#ifdef OMK_DEBUG
-    /* [debug] fx_before (fxprobe.c): the read-only probe's step after the first step 0x6038d248 and before the mask's
-     * development - the place of a RAW phase. The entries from 1 on move one down, their words as they are (the planner
-     * wrote +4 and +8 0 for them) */
-    /* [debug] fx_raw (fxraw.c): the phase `raw` - its step R at entry 1 (it puts it), its step F right after the
-     * development 0x901 (below). The read-only probe's step and the phase's are never both on (core/fxphase.c) */
+    /* The phase `raw` (fxraw.c): its step R at entry 1 (it puts it), its step F right after the development 0x901
+     * (below) */
     if (t->live[i].route != DRV_GRAIN_GF && drv_fxr_w(h, n)) {
         fxr = 1;
         n = *(const u16 *)(h + H_NSTEPS);
-    } else if (t->live[i].route != DRV_GRAIN_GF && drv_fx_w(h, n)) {
+    }
+#ifdef OMK_DEBUG
+    /* [debug] fx_before (fxprobe.c): the read-only probe's step after the first step 0x6038d248 and before the mask's
+     * development - the place of a RAW phase. The entries from 1 on move one down, their words as they are (the planner
+     * wrote +4 and +8 0 for them). The read-only probe's step and the phase's are never both on (core/fxphase.c) */
+    else if (t->live[i].route != DRV_GRAIN_GF && drv_fx_w(h, n)) {
         for (k = n; k > 1; k--) {
             *(u32 *)(h + H_STEPS + 12 * k) = *(const u32 *)(h + H_STEPS + 12 * (k - 1));
             *(u32 *)(h + H_STEPS + 12 * k + 4) = *(const u32 *)(h + H_STEPS + 12 * (k - 1) + 4);
@@ -778,10 +773,8 @@ void drv_grain_wl_after(u8 *h)
          * the selector's step */
         u32 st[3], m, j;
 
-#ifdef OMK_DEBUG
         if (fxr)
             put_step(h, n++, drv_fxr_frame_fn());   /* F first: it waits for 0x901, the steps after it find it ended */
-#endif
         m = drv_optics_list(h, STEPS - n - 1, st);
         for (j = 0; j < m; j++)
             put_step(h, n++, st[j]);
@@ -902,9 +895,7 @@ void drv_grain_tex_clean(u8 *h)
 
     if (!t || !h)
         return;
-#ifdef OMK_DEBUG
     drv_fxr_h3(h);                          /* the phase `raw`: a lease still held (also a job of the plain route) */
-#endif
     for (i = 0; i < TEX_LIVE && t->live[i].h != (u32)h; i++)
         ;
     if (i == TEX_LIVE)
