@@ -195,6 +195,7 @@ typedef struct {
     fxr_rec_t ring[RING];
 #ifdef OMK_DEBUG
     u32 hold, dump_left, trace;
+    u32 fail;                               /* [debug] fx_fail: the stages refused at their start (op_stage) */
     /* the dump: F fills the block and hands it over (state 1), the core task writes it (4 while writing) and frees it
      * (0); F skips a still while the block is not free */
     u32 d_state, d_buf, d_cap, d_rows, d_head[FXR_H_WORDS];
@@ -1311,6 +1312,10 @@ static int op_stage(void *ctx, const fx_plan *p, u32 s, u32 done_bits)
     /* the lens's layer without its kernel planned and failed: out (its halo over the RAW's light would add light) */
     if (s == FX_LENSL && planned(p, FX_LENSK) && !(done_bits & FX_BIT(FX_LENSK)))
         rc = 1;
+#ifdef OMK_DEBUG
+    else if (x->f->fail >> s & 1)
+        rc = 1;                             /* [debug] fx_fail: as an early refusal of the stage (no request sent) */
+#endif
     else
         rc = s == FX_MIX_STAGE ? st_mix_any(x, p, done_bits) : s == FX_CELLS ? st_cells(x, p) :
              s == FX_BLOOM || s == FX_HALATION ? st_layer(x, p, s) : s == FX_LENSK ? st_lensk(x, p) :
@@ -1926,6 +1931,7 @@ int drv_fxr_setup(const drv_fxr_cfg *c, void *mem, u32 bytes)
 #ifdef OMK_DEBUG
     f->hold = c->hold;
     f->trace = c->trace;
+    f->fail = c->fail;
     f->dump_left = c->dump;
     f->d_buf = c->dump_buf;
     f->d_cap = c->dump_cap;

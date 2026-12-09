@@ -384,6 +384,7 @@ static int layer_keys(drv_fxr_cfg *c)
 static int debug_cfg(drv_fxr_cfg *c, u32 mode)
 {
     fx_geom g = {8384, 5240, 3912, 12, 12, 5184, 3888};    /* the sensor's frame (fxraw.h): the lease alone, the dump */
+    const char *t;
     u32 hold, k, lines = (u32)cfg_int("debug", "fx_lines", FXC_LINES), dump = (u32)cfg_int("debug", "fx_dump", 0);
 
     c->swap = (u32)cfg_bool("debug", "fx_swap", FXSET_SWAP);
@@ -409,6 +410,16 @@ static int debug_cfg(drv_fxr_cfg *c, u32 mode)
         }
         if (cfg_bool("debug", "fx_mark", 0))
             c->stages |= FX_BIT(FX_MARK);
+        /* a probe of the ways a still goes on without a stage: that stage refused at its start on every still */
+        t = cfg_str("debug", "fx_fail", "");
+        for (k = 0; t[0] && k < FX_STAGES && !str_ieq(t, fx_stages[k].name); k++)
+            ;
+        if (t[0] && k < FX_MARK) {
+            c->fail = FX_BIT(k);
+            log_printf(OMK_LOG_WARN, "fx: fx_fail = %s: the stage refused at its start on every still (a probe)", t);
+        } else if (t[0]) {
+            log_printf(OMK_LOG_WARN, "fx: fx_fail = %s unknown (cells, lensk, lensl, bloom, halation, mix): none", t);
+        }
         /* a probe of the engine's timeout: answers awaited less than they take (the pending request, H3's retries) */
         k = (u32)cfg_int("debug", "fx_wait_ms", FXSET_WAIT_MS);
         if (k != FXSET_WAIT_MS) {

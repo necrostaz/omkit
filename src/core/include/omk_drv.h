@@ -327,6 +327,8 @@ typedef struct {
 typedef struct {
     u32 stages, ready, swap, hold, plain, dump, wait_ms, white, black;
     u32 trace;                              /* [debug] fx_trace: W's, R's and F's steps and requests to the log */
+    u32 fail;                               /* [debug] fx_fail: FX_BIT of the stages refused at their start (a probe of
+                                               the ways a still goes on without a stage; 0 in a release build) */
     drv_fxr_prog pg[FXR_PROGS];
     fxbh_set bloom;                         /* Bloom's settings (omk_fxbh.h), for the strengths 1..5 */
     u32 dump_buf, dump_cap, dump_rows;
