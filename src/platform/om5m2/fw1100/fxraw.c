@@ -561,7 +561,6 @@ typedef struct {
     fxbh_shot shot;                         /* the frame's black, white and white balance (the layers' constants) */
     fxlens_shot ls;                         /* the same for the lens */
     u32 geo;                                /* the lens's block of the heights, where written (bus; 0 - not yet) */
-    u32 lvoid;                              /* 1 - the lens's kernel done but its layer not: the mix takes the RAW */
     u32 nolayer;                            /* 1 - M0 not the cells' (the lens's layer failed, the cells again too) */
 } fxr_ctx_t;
 
@@ -1201,11 +1200,10 @@ FXR_STAGE static int st_lensl(fxr_ctx_t *x, const fx_plan *p)
             goto bad;
     }
     if (ll->m_written)
-        x->m = m;                           /* (else no level: M0 = the light kept, M not written) */
+        x->m = x->base + p->m;              /* (else no level: M0 = the light kept, M not written) */
     return 0;
 bad:
-    x->lvoid = 1;                           /* the kernel's copy without its halo: not taken */
-    x->m = 0;
+    x->m = 0;                               /* (the stage fails: the mix takes the RAW, fx_mix_kernel) */
     if (st_cells(x, p)) {
         x->nolayer = 1;
     } else if (r->lens >> 25 & 1u) {        /* the cells anew: M0's edge zeros again, filled anew for the layers */
@@ -1232,11 +1230,11 @@ FXR_STAGE static int st_mark(fxr_ctx_t *x)
 }
 #endif
 
-/* The mix: after the lens's kernel (taken) M - M0 in place over its copy, or nothing with no layer (the copy is whole);
- * else from the RAW, or the plain copy with no layer */
+/* The mix: after the lens's kernel (taken: fx_mix_kernel) M - M0 in place over its copy, or nothing with no layer (the
+ * copy is whole); else from the RAW, or the plain copy with no layer */
 FXR_STAGE static int st_mix_any(fxr_ctx_t *x, const fx_plan *p, u32 done_bits)
 {
-    if ((done_bits & FX_BIT(FX_LENSK)) && !x->lvoid)
+    if (fx_mix_kernel(p, done_bits))
         return x->m ? st_mix(x, p, 1) : 0;
     return x->m ? st_mix(x, p, 0) : st_copy(x);
 }
@@ -1565,7 +1563,7 @@ u32 drv_fxr_raw(u8 *h)
             x.base = r->base;
             x.copy = r->base + p->copy;
             x.m = 0;
-            x.geo = x.lvoid = x.nolayer = 0;
+            x.geo = x.nolayer = 0;
             f->h2ok = 0;
             for (k = 0; k < 4; k++)
                 x.shot.black_q[k] = x.ls.black_q[k] = r->bq[k];

@@ -364,4 +364,19 @@ OMK_FX_FN int fx_run(const fx_plan *p, const fx_ops *o, fx_out *r)
     return r->swapped;
 }
 
+/* The mix's source, by what was done before it (done): 1 - the lens's kernel's copy, 0 - the RAW. The kernel's copy
+ * only with the kernel done and its layer done or not in the plan: a kernel that keeps no light (a pinhole) writes black
+ * over the frame and the layer gives the light back, so the kernel's copy without its layer is a dark picture. Every way
+ * the layer ends not done - it failed (an early refusal or a request), or it was skipped (the cells failed) - the mix
+ * takes the RAW: the still as without the lens */
+static inline u32 fx_mix_kernel(const fx_plan *p, u32 done)
+{
+    u32 i, lensl = 0;
+
+    for (i = 0; i < p->n; i++)
+        if (p->st[i] == FX_LENSL)
+            lensl = 1;
+    return (done & FX_BIT(FX_LENSK)) && (!lensl || (done & FX_BIT(FX_LENSL))) ? 1u : 0u;
+}
+
 #endif

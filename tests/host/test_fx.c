@@ -293,6 +293,29 @@ static void test_run(void)
     CHECK(run(FX_BIT(FX_LENSK), FX_BIT(FX_LENSK), 0, &o, &m) == 0 && !m.swaps);
     /* the source alone: run, never swapped */
     CHECK(run(FX_BIT(FX_CELLS), 0, 0, &o, &m) == 0 && o.done == FX_BIT(FX_CELLS) && !m.swaps);
+    /* the mix's source (fx_mix_kernel): the kernel's copy only with the lens's layer done or not planned - a pinhole's
+     * kernel writes black over the frame, its layer gives the light back */
+    {
+        fx_plan p;
+        u32 lens = FX_BIT(FX_LENSK) | FX_BIT(FX_LENSL);
+
+        CHECK(plan(FX_EFFECTS, ALL, 4096, &p) > 0);
+        CHECK(run(FX_EFFECTS, 0, 0, &o, &m) == 1 && fx_mix_kernel(&p, m.mix_done));          /* all done */
+        /* the layer failed - any way: an early refusal (no room, its plan, FXA/FXGM/FXO missing, the window busy for
+         * the heights or the zeros, a block's address) or a request (FXW, a level) - the stage returns 1 */
+        CHECK(run(FX_EFFECTS, FX_BIT(FX_LENSL), 0, &o, &m) == 1 && o.failed == FX_BIT(FX_LENSL));
+        CHECK((m.mix_done & FX_BIT(FX_LENSK)) && !fx_mix_kernel(&p, m.mix_done));            /* the RAW */
+        /* the cells failed (FXK's request refused): the lens's layer skipped with Bloom and Halation, the kernel done */
+        CHECK(run(FX_EFFECTS, FX_BIT(FX_CELLS), 0, &o, &m) == 1 && (o.skipped & FX_BIT(FX_LENSL)));
+        CHECK((m.mix_done & FX_BIT(FX_LENSK)) && !fx_mix_kernel(&p, m.mix_done));            /* the RAW */
+        /* the lens alone, its layer failed: the mix makes the plain copy from the RAW - the still as without the lens */
+        CHECK(plan(lens, ALL, 4096, &p) > 0);
+        CHECK(run(lens, FX_BIT(FX_LENSL), 0, &o, &m) == 1 && !fx_mix_kernel(&p, m.mix_done));
+        CHECK(run(lens, 0, 0, &o, &m) == 1 && fx_mix_kernel(&p, m.mix_done));
+        /* the kernel alone in the plan (a debug build's fx_lens = kernel): its copy is taken */
+        CHECK(plan(FX_BIT(FX_LENSK), ALL, 4096, &p) > 0);
+        CHECK(fx_mix_kernel(&p, FX_BIT(FX_LENSK)) && !fx_mix_kernel(&p, 0));
+    }
 }
 
 int main(void)
