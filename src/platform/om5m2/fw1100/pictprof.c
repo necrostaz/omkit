@@ -679,6 +679,24 @@ int drv_exif_text(const char *t)
     return 0;
 }
 
+/* The phase `raw`'s flag (fxraw.c; CPU 0, the job's task: after the reader filled S, before the header's builder copies
+ * it): t[n] into the last n characters of UserComment while a module's text is in force there (exif_put wrote its code);
+ * a text that reaches into them ends in '~' before the flag. 1 written, 0 not */
+int drv_exif_flag(u8 *s, const char *t, u32 n)
+{
+    volatile shared_t *sh = shared();
+    u32 i, at;
+
+    if (!sh || !s || !n || n >= EXIF_TEXT || !sh->exif_len || s[S_USERCOMMENT] != 'A' || s[S_USERCOMMENT + 1] != 'S')
+        return 0;
+    at = EXIF_TEXT - n;
+    if (sh->exif_len > at)
+        s[S_USERCOMMENT + 8 + at - 1] = '~';
+    for (i = 0; i < n; i++)
+        s[S_USERCOMMENT + 8 + at + i] = (u8)t[i];
+    return 1;
+}
+
 #ifdef OMK_DEBUG
 u32 drv_exif_count(void)
 {

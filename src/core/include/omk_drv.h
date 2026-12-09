@@ -220,6 +220,9 @@ int drv_look_picture(u32 pic, u32 w, u32 h, const u8 *pixels);
  * drv_exif_count: pictures that got it */
 int drv_exif_text(const char *t);
 u32 drv_exif_count(void);
+/* The phase `raw`'s flag (platform fxraw.c, CPU 0): t[n] into the last n characters of UserComment in S, while a
+ * module's text is in force there (a text reaching into them ends in '~'). 1 written, 0 not */
+int drv_exif_flag(u8 *s, const char *t, u32 n);
 /* Graphic profile editors (platform editor.c): install (0 or a code), the core loop's check, counters for drv_prof_stats */
 int drv_edp_install(void);
 void drv_edp_service(void);

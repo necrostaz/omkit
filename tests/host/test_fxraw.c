@@ -245,8 +245,30 @@ static void test_black(void)
     check(v == FXR_BLACK_DEF && src == FXR_BS_FALLBACK && why == FXR_BLACK_APART, "black: channels too far apart");
 }
 
+/* The phase's flag in the JPEG's EXIF: the reason's order and the text */
+static void test_exif(void)
+{
+    char t[FXR_EXIF_FLAG + 1];
+
+    check(fxr_exif_code(0, 0, 0, 0) == FXR_EXIF_OK, "exif: all made");
+    check(fxr_exif_code(8, 1, 1, 1) == 8, "exif: why first");
+    check(fxr_exif_code(0, 4, 1, 1) == FXR_EXIF_FAILED, "exif: a stage failed before left out");
+    check(fxr_exif_code(0, 0, 2, 1) == FXR_EXIF_LEFT, "exif: left out before the lens");
+    check(fxr_exif_code(0, 0, 0, 1) == FXR_EXIF_LENS, "exif: the lens refused");
+    t[FXR_EXIF_FLAG] = 0;
+    fxr_exif_text(t, FXR_EXIF_OK);
+    check(!strcmp(t, " RAWFX=ok"), "exif: ok");
+    fxr_exif_text(t, 8);
+    check(!strcmp(t, " RAWFX=08"), "exif: two digits");
+    fxr_exif_text(t, FXR_EXIF_LENS);
+    check(!strcmp(t, " RAWFX=32"), "exif: the lens");
+    fxr_exif_text(t, 400);
+    check(!strcmp(t, " RAWFX=99"), "exif: at most 99");
+}
+
 int main(void)
 {
+    test_exif();
     test_desc();
     test_band();
     test_mark();

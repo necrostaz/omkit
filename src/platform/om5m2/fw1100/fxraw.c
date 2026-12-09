@@ -59,6 +59,9 @@
 #define C_MODE 194
 #define C_RAWJPEG 293
 #define C_FILETYPE 298
+#define C_EXIF 28                           /* C+28: S, the still's shooting parameters - the source of its EXIF (the
+                                               header's builder 0x6033085c copies S after the job's end) */
+#define S_EXIF_END 0xff9                    /* S: UserComment's end (pictprof.c S_USERCOMMENT, EXIF_TEXT) */
 #define FILE_JPEG 1
 #define STEPS 16
 #define STEP_D248 0x6038d248u               /* the mask route: the first step, */
@@ -278,6 +281,23 @@ static void done(volatile fxr_rec_t *r, const u8 *h)
     FXR_CRUMB(r->kind, 9, r->job, h);
 }
 
+/* The phase's flag into the JPEG's EXIF (fxraw.h fxr_exif_*): in the JPEG's own S (C+28), which the header's builder
+ * copies after the job's end, in this task (0x60424f6f); written through S's address as the firmware gives it, on CPU 0
+ * as the builder reads it */
+static void exif_flag(const u8 *h, u32 code)
+{
+    u32 c = *(const u32 *)(h + H_REQ), s;
+    char t[FXR_EXIF_FLAG];
+
+    if (!fx_dram(c, C_FILETYPE + 1))
+        return;
+    s = *(const u32 *)(c + C_EXIF);
+    if (!fx_dram(s, S_EXIF_END))
+        return;
+    fxr_exif_text(t, code);
+    drv_exif_flag((u8 *)(uptr)s, t, FXR_EXIF_FLAG);
+}
+
 /* The JPEG's job of a plain still: the one the phase runs in */
 static int jpeg_job(const u8 *h)
 {
@@ -416,6 +436,8 @@ u32 drv_fxr_w(u8 *h, u32 n)
     else
         insert(h, n, 1, (u32)drv_tramp_fxr_raw);
     w_list(r, h);
+    if (r->why && ((f->look & 0xffffu) || f->lset))
+        exif_flag(h, r->why);               /* an effect asked, no step R: the flag now */
     FXR_TR(f, "fx: W h %08x: why %u", (u32)h, r->why);
     done(r, h);
     return !r->why;
@@ -455,6 +477,8 @@ void drv_fxr_plain_after(u8 *h)
         insert(h, n + 1, n + 1, (u32)drv_tramp_fxr_frame);
     }
     w_list(r, h);
+    if (r->why && ((f->look & 0xffffu) || f->lset) && jpeg_job(h))
+        exif_flag(h, r->why);
     FXR_TR(f, "fx: W h %08x: the plain route, steps %u, look %08x, lens set %u: why %u", (u32)h, n, f->look, f->lset, r->why);
     done(r, h);
 }
@@ -1586,6 +1610,8 @@ u32 drv_fxr_raw(u8 *h)
             }
         }
 out:
+        if (r->why != W_OFF)                /* an effect asked: what it got, into the JPEG's EXIF */
+            exif_flag(h, fxr_exif_code(r->why, r->failed, r->left, r->lrc && r->lrc >> 8 != LR_SET));
         r->total_us = drv_ticks_since(t0);
         FXR_TR(f, "fx: R job %u: why %u, detail %08x, %u us", r->job, r->why, r->detail, r->total_us);
         done(r, h);
