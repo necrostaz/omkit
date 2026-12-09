@@ -1022,13 +1022,13 @@ void optics_setup(void)
  * nothing else wanted it */
 void optics_dsp_setup(void)
 {
-    dsp_probe_blocks b;
+    dsp_prog_blocks b;
     drv_optics_dsp_cfg c;
     int rc;
 
     if (!op.dsp_mode || !op.on)
         return;
-    rc = dsp_probe_load(DSP_PROBE_FILE, 12, 16, op.dsp_mode == DRV_OPTICS_DSP_COPY ? op.dsp_rows * DSP_ROW_BYTES : 0, &b);
+    rc = dsp_prog_load(DSP_PROBE_FILE, 12, 16, op.dsp_mode == DRV_OPTICS_DSP_COPY ? op.dsp_rows * DSP_ROW_BYTES : 0, &b);
     if (!rc) {
         mem_set(&c, 0, sizeof(c));
         c.mode = op.dsp_mode;

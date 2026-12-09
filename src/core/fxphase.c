@@ -268,11 +268,11 @@ static int layer_keys(drv_fxr_cfg *c)
     return 0;
 }
 
-/* A program of the phase from OMKIT\DSP into its slot (dsp_probe_load: kept for good): 0, or its code (logged) */
+/* A program of the phase from OMKIT\DSP into its slot (dsp_prog_load: kept for good): 0, or its code (logged) */
 static int prog_load(drv_fxr_prog *g, const char *file, u32 par, u32 res, u32 magic, u32 lines)
 {
-    dsp_probe_blocks b;
-    int rc = dsp_probe_load(file, par, res, 0, &b);
+    dsp_prog_blocks b;
+    int rc = dsp_prog_load(file, par, res, 0, &b);
 
     if (rc) {
         log_printf(OMK_LOG_WARN, "fx: %s not loaded (%d): its stage does not run", file, rc);

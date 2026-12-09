@@ -543,7 +543,7 @@ void drv_fx_service(u32 now);
  * stages); plain - the stills of the look with no grain and no optics layer take the stock plain route with the phase;
  * dump - stills whose bands (fxraw.h: dump_rows rows of the copy at 3 heights, the cells' rows under them in M0 and
  * M) the step after the development copies into the block dump_buf of dump_cap bytes (arena, uncached) before the
- * lease's return, and the core task writes to the card (OMKIT\FX\FXnnnnnn.BIN) when the camera does not use it. The copy's program: its blocks (dsp_probe_load), 16 bytes of
+ * lease's return, and the core task writes to the card (OMKIT\FX\FXnnnnnn.BIN) when the camera does not use it. The copy's program: its blocks (dsp_prog_load), 16 bytes of
  * parameters (source, destination, row step, rows - 1), 4 words of result (magic, rows, two sums), at most `lines`
  * rows a request. The source's program (FX_CELLS, the probe R7) the same way: 20 bytes of parameters (the band's first
  * RAW row, the plane p00's row, the plane's row pitch, the plane stride, rows of cells - 1), 6 words of result (magic,
@@ -556,7 +556,7 @@ void drv_fx_service(u32 now);
 enum { FXR_P_COPY, FXR_P_CELLS, FXR_P_MIX, FXR_P_L0, FXR_P_L1, FXR_P_L2, FXR_P_FXW, FXR_P_FXH, FXR_P_FXL, FXR_P_FXGM,
        FXR_P_FXA, FXR_P_FXO, FXR_P_FXB, FXR_P_FXP, FXR_PROGS };
 typedef struct {
-    u32 prog, cst, cst_bytes, cst_local;    /* dsp_probe_load's blocks; prog 0 - not loaded */
+    u32 prog, cst, cst_bytes, cst_local;    /* dsp_prog_load's blocks; prog 0 - not loaded */
     u32 par, par_local, res_local;
     u32 par_bytes, res_words, magic, lines; /* its parameters' and result's size, the result's first word, rows a request */
 } drv_fxr_prog;
