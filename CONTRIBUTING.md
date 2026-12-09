@@ -1,19 +1,18 @@
 # Contributing to OMKit
 
-Thank you for wanting to help. OMKit runs inside other people's cameras, and one card often carries modules from more
-than one author, so the few rules below are there for two things: to keep the camera safe and its behaviour
-predictable, and to let modules from different authors live on one card without getting in each other's way. Anything
-not covered here is your call; when in doubt, ask in an issue.
+Thank you for wanting to help. This page is about changes sent to this repository. OMKit runs inside other people's
+cameras, next to other modules on the same card, so the few rules below are there for two things: to keep the camera
+safe and its behaviour predictable, and to let the modules of this repository live together on one card. When in
+doubt, ask in an issue.
 
 ## 1. Ways to contribute
 
-- **Your own module.** A module does not have to live in this repository: it builds outside the tree with the SDK
-  ([build.md](docs/build.md#31-commands), `MODDIR`), can use any licence, and is released on its own. This is the
-  preferred way to add a feature. Start from [docs/modules.md](docs/modules.md) and the example module `HELLO`.
-- **Something your module needs from `core`** - a new event, service or API function. Ask for it in an issue first
-  (section 2): it is cheaper to agree on the shape of an API than to change it after modules use it.
 - **Fixes and improvements** to `core`, the driver, the SDK, the bundled modules, the tools, the computer apps, the
   documentation and the data sets (presets, grain tiles, pictures).
+- **A new module** for this repository. Start from [docs/modules.md](docs/modules.md) and the example module `HELLO`;
+  section 5 says how it lives next to the bundled ones.
+- **A new event, service or API function** in `core`. Ask for it in an issue first (section 2): it is cheaper to agree
+  on the shape of an API than to change it after modules use it.
 - **Bug reports**: what to send is in [troubleshooting.md, section 9](docs/troubleshooting.md#9-reporting-a-bug).
 
 ## 2. Proposing a change
@@ -27,7 +26,7 @@ not covered here is your call; when in doubt, ask in an issue.
   the tip of `develop` before it is sent.
 - **Do not change version numbers** of `core` or the modules: the maintainers give the next number when they merge.
   The same goes for the numbers of the API: the API level (`OMK_API_VERSION`), event ids, ISP block part bits and
-  picture ids are given by the maintainers at the merge, in the order changes land (section 5.5).
+  picture ids are given by the maintainers at the merge, in the order changes land.
 - **The changelog** is written by the maintainers at the merge; describe the user-visible change in the pull request.
 - In the pull request, say what you tested and where: `make test`, an emulator, a camera (its firmware, the build kind,
   the lines of the log that matter).
@@ -126,21 +125,20 @@ a failure is a log line and a safe path, and the camera keeps working as stock. 
 
 ## 5. Modules that live together
 
-Users combine modules: yours will often run next to FILMLOOK and CREATPRF, and next to modules of other authors. The
-rules every module follows are in [modules.md, section 3](docs/modules.md#3-rules); these are the ones about sharing.
+A module of this repository runs on one card with FILMLOOK, CREATPRF and the other modules a user has chosen. The rules
+every module follows are in [modules.md, section 3](docs/modules.md#3-rules); these are the ones about sharing.
 
-### 5.1. Your name is your space
+### 5.1. The name is the module's space
 
 The module's name gives it its `[NAME]` section in `OMKIT.INI`, its store `STORE\NAME.STA/.STB`, its folder
 `OMKIT\NAME\` and the prefix of its log lines ([modules.md, section 1](docs/modules.md#1-what-a-module-is)).
 
-- Pick a distinctive name; a short prefix of your own (for example the first letters of your project) keeps it apart from
-  other authors' modules.
-- Do not use the names of the bundled modules (`FILMLOOK`, `CREATPRF`, `HELLO`). The names `core` keeps for its own
+- A new module gets a name that says what it does and differs from the names of the bundled modules (`FILMLOOK`,
+  `CREATPRF`, `HELLO`). The names `core` keeps for its own
   folders, stores and sections are refused by `core` and `tools/mkmod.py`: `CORE`, `MODULES`, `LOG`, `STORE`, `GRAIN`,
   `LENS`, `DSP`, `FX`, `OPTICS`, `DEBUG`, `SHOOT`, `OMKIT`.
-- Stay inside your space: do not read or write other modules' sections, stores or folders, and do not write files
-  outside `OMKIT\NAME\`. Settings for your module go in `[NAME]`, never in `[core]` or another module's section.
+- A module stays inside its space: it does not read or write other modules' sections, stores or folders, and writes no
+  files outside `OMKIT\NAME\`. Its settings go in `[NAME]`, never in `[core]` or another module's section.
 
 ### 5.2. One-owner services
 
@@ -154,19 +152,18 @@ first module in load order that asks for one in its `module_init` gets it:
 | ISP colour tables | the first `isp_*` call | FILMLOOK |
 | Grain, lens, Bloom and Halation rows | `grain_list`, `lens_list`, `look_*` | the film look's owner |
 
-- Take a one-owner service only if your module is about that feature, and let the user turn it off in your `[NAME]`
-  section.
-- If your module takes a service a bundled module also takes, say so in your module's documentation and tell the user to
-  turn the bundled module off. Do not rely on the load order to take it from them.
-- If the service is taken (code -2 or -5), log it and run without it; return non-zero from `module_init` only when
-  the module has nothing else to do (rules S8 and C10).
-- Need a second owner, a second look slot, or a share of the colour tables? Open an issue rather than working around the
-  service.
+- A module takes a one-owner service only if it is about that feature, and lets the user turn that part off in its
+  `[NAME]` section.
+- A new module does not take a service that a bundled module owns unless this was agreed in an issue first: two modules
+  of this repository must not shut each other out on one card, and the load order is not a way to settle it.
+- If the service is taken (code -2 or -5), the module logs it and runs without it; it returns non-zero from
+  `module_init` only when it has nothing else to do (rules S8 and C10).
+- A second owner, a second look slot or a share of the colour tables is a change of `core`: an issue first.
 
 ### 5.3. Shared things
 
 - **The EXIF comment** (`exif_comment`) is one text for every module: the last call wins, and FILMLOOK writes it when its
-  `exif` setting is on. Write it only when the user asks for it in your settings, off by default.
+  `exif` setting is on. A module writes it only when the user asks for it in its settings, off by default.
 - **Event handlers** run in a chain with other modules' handlers. A `REPLACE` handler calls `api->next` unless it
   really does the work itself; a `FILTER` handler changes what every later handler and the firmware see. Use priority 0
   unless you have a reason.
@@ -174,18 +171,16 @@ first module in load order that asks for one in its `module_init` gets it:
   its editor column. A handler that takes a key or changes how a screen behaves acts only on the modes and items of its
   own module and passes everything else on unchanged.
 - **Budgets are shared**: the arena, 8 stores (`core` uses two, the bundled modules two more), 64 event handlers, the
-  32-entry defer queue, 16 modules ([sdk.md, section 8](docs/sdk.md#8-limits-at-a-glance)). Ask for what you need, free
-  what you no longer use, and suggest a `memory` limit for your section.
+  32-entry defer queue, 16 modules ([sdk.md, section 8](docs/sdk.md#8-limits-at-a-glance)). A module asks for what it
+  needs, frees what it no longer uses, and its documentation suggests a `memory` limit for its section.
 - **Pictures and labels** follow the platform's rules (rule C12 in [modules.md](docs/modules.md#32-correctness)), so
   every module's items look alike.
 
 ### 5.4. API level
 
-- Build against the SDK of the release you target. A module records its API level; `core` refuses a module that needs
-  a newer level. The levels are given by the maintainers when a change is merged.
-- In `module_init`, check `api->version` and `api->size` before using the table, and check the level before calling a
-  function of a later level ([sdk.md, section 3](docs/sdk.md#3-versions-and-compatibility)). This is a must, not a
-  courtesy: it is what keeps a module from calling the wrong function on a `core` it was not built for.
+In `module_init`, a module checks `api->version` and `api->size` before using the table, and checks the level before
+calling a function of a later level ([sdk.md, section 3](docs/sdk.md#3-versions-and-compatibility)). This is a must:
+it is what keeps a module from calling the wrong function on a `core` it was not built for.
 
 ### 5.5. A module and `core`
 
@@ -194,27 +189,7 @@ A module works through `omk_api.h` only ([modules.md](docs/modules.md), rule S2)
 - it includes nothing from `src/core` or `src/platform`, calls no firmware function, reads or writes no firmware or
   `core` memory, and installs no hooks of its own;
 - it does not depend on the text of `core`'s log lines;
-- it is not shipped with a changed `CORE.BIN` or changed bundled modules. If your module needs something `core` does
-  not offer, propose it (section 2): a change made upstream reaches every module and every user, a private copy of
-  `core` does not.
-
-While such a proposal is open you may of course run a changed `core` of your own. Then:
-
-- **It adds no slots to `omk_api` for modules you publish.** API levels, table slots, event ids and ISP block bits
-  are given upstream at the merge, and the ones you add in your copy may go to something else: a published module
-  built against them would call other functions on a later OMKit `core` with the same level. A way for such additions
-  to live beside OMKit's is planned (section 5.6).
-- **It says it is changed.** Keep the build id in the first line of its log (`BUILD_ID`, by default the git branch and
-  commit, or your project's name), and send bug reports from it together with your changes.
-- **Send the changes as pull requests**, in the style of this repository (section 6), each with its test; we would
-  rather take them than see them kept apart.
-
-### 5.6. Module resources (planned)
-
-Planned for 0.4.0: a module declares the resources it needs (memory, hooks, services and the like), and `core` sets up
-only what the loaded modules declared. Already in 0.3.0, the effects in RAW are set up only when a module of the film
-look is loaded, and the log has a summary line of what was set up. This section will describe the declaration when it
-is ready.
+- what it needs and `core` does not offer is a change of `core`, proposed on its own (section 2).
 
 ## 6. Code style
 
@@ -237,7 +212,7 @@ One line: `type(scope): Subject.` - one or two sentences, at most 140 characters
 
 - `type`: `feat`, `fix`, `docs`, `style`, `refactor`, `perf`, `test`, `build`, `ci`, `chore`, `revert`;
 - `scope`: lower case, the part changed, for example `core`, `sdk`, `filmlook`, `creatprf`, `tools`, `apps`, `docs`,
-  `release`, `repo`, or your module's name.
+  `release`, `repo`, or the module's name in lower case.
 
 Example: `fix(core): Keep the store's second copy when the card is busy at power-off.` Small commits; no sign-off
 line is needed.
@@ -261,6 +236,5 @@ OMKit is licensed in two parts ([NOTICE](NOTICE), [README](README.md#license)): 
 under the same licences (Apache-2.0 section 5; CC BY 4.0 for documentation and data). There is no separate contributor
 agreement.
 
-- Submit only what you have the right to license so: your own work, or third-party code and data whose licence allows
-  it - then name it and its licence in [NOTICE](NOTICE).
-- Your own modules, presets and data that stay outside this repository are yours, under any licence you choose.
+Submit only what you have the right to license so: your own work, or third-party code and data whose licence allows
+it - then name it and its licence in [NOTICE](NOTICE).

@@ -57,8 +57,8 @@ Details: [docs/modules/creatprf/README.md](docs/modules/creatprf/README.md).
 Details: [docs/modules/filmlook/README.md](docs/modules/filmlook/README.md).
 
 Writing your own module: [docs/modules.md](docs/modules.md) and the [SDK](docs/sdk.md); the example module HELLO:
-[docs/modules/hello/README.md](docs/modules/hello/README.md). Sending a change, or making a module that lives well
-next to the bundled ones: [CONTRIBUTING.md](CONTRIBUTING.md).
+[docs/modules/hello/README.md](docs/modules/hello/README.md). Sending a change or a new module to this
+repository: [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Disclaimer
 
