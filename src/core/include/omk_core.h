@@ -41,7 +41,10 @@ u32 str_len(const char *s);
 #define OMK_PATH_MAX 64
 int omk_path(char *out, const char *dir, const char *name);   /* OMKit root + [dir\] + name; -1 - too long */
 /* The OMKit folder keeps only OMKIT.INI, CORE.BIN and MODULES; the rest goes into folders */
+#define CORE_NAME "CORE.BIN"                /* the image the loader reads (its own copy of the name: the stub's omk_path) */
+#define CFG_NAME "OMKIT.INI"                /* the settings */
 #define LOG_DIR "LOG"                       /* CORE.LOG, the log of the runs one after another */
+#define LOG_NAME "CORE.LOG"
 #define STORE_DIR "STORE"                   /* the stores of core and the modules */
 int omk_dir(const char *dir);               /* OMKit root + dir made if missing: 0, or -1 */
 void api_res_batch(int on);                 /* api.c: 1 - module_init runs, its resource reads share one open file */

@@ -56,8 +56,9 @@ Read this before you turn the service on.
   its tasks, the camera's RAM (any address of its 256 MB of RAM, not the device registers) and the files in the
   `OMKIT` and `DCIM` folders of the card. No password or pairing is asked: USB is the trust boundary, as for the
   camera's own MTP access to your pictures.
-- **With `write = on` as well, anyone connected can replace the files of the `OMKIT` folder**, including `CORE.BIN`,
-  which runs at the next start, restart the camera, and start the test scenario, which presses the shutter button.
+- **With `write = on` as well, anyone connected can replace and remove the files of the `OMKIT` folder**, including
+  `CORE.BIN`, which runs at the next start (a removal spares only `CORE.BIN`, `OMKIT.INI` and the log), restart the
+  camera, and start the test scenario, which presses the shutter button.
   Keep `write` off unless you update the camera this way yourself, and turn it off again afterwards.
 - Nothing else is written: no other folder of the card, no camera memory, no firmware, no camera setting. The service
   runs no commands of the firmware's debug shell and changes no setting; it shoots only by the test scenario.
@@ -83,6 +84,7 @@ python tools/omkdebug.py ls OMKIT\LOG          a folder of the card
 python tools/omkdebug.py get OMKIT\LOG\CORE.LOG
 python tools/omkdebug.py pictures -n 2 -o out  the last two pictures (JPEG and ORF)
 python tools/omkdebug.py put build/CORE.BIN OMKIT\CORE.BIN      needs write = on
+python tools/omkdebug.py rm OMKIT\FILMLOOK\OLD.ISP              needs write = on (section 4)
 python tools/omkdebug.py info                  the build that runs (branch@commit), this run's name, the scenario
 python tools/omkdebug.py restart               the camera restarts (write = on) and the tool waits for its new run
 python tools/omkdebug.py shoot start "look:1, stock"   the test scenario: it waits until the cable is out
@@ -110,6 +112,21 @@ a full card or a lost connection leaves the old file as it was (a temporary file
 While the camera writes a picture, the writes wait, like every other write of `core`. The new `CORE.BIN` and modules
 run from the next power-on.
 
+`rm` removes one file of the `OMKIT` folder (`write = on`), looks for it again afterwards and logs the removal
+(`debug: C:\OMKIT\... removed`). It never removes `CORE.BIN` (nor a file whose name begins with `CORE.BIN`: the loader
+takes such a name too), `OMKIT.INI`, `LOG\CORE.LOG` or a folder, and nothing while a `put` is under way.
+
+**Names.** Paths are given from the card's root, with `\` or `/`; folders are 8.3 names (A-Z, 0-9, `_`, `-`, `~`, any
+case). `get` and `ls` also take a long file name as the last part: up to 39 printable characters, without
+`\ / : * ? " < > |`, not beginning with a dot or a space and not ending with one - the names the film look lists.
+`put` and `rm` take 8.3 file names only: the camera's file system reads long names but has no way to make, rename or
+remove a file by its long name, and it bends a longer name into an 8.3 one without an error (`KDK5222HC.ISP` would
+become `KDK5222H.CIS`). The tool and the camera refuse such a name (result 14) and nothing is written; a file of a
+long name is put or removed from a computer: with a card reader, or with the camera in its USB mode **Storage**
+(the card is then the computer's; `core` and this service are not at work). An 8.3 name that is only the short alias of a long one (FAT32 keeps
+`KDK522~1.ISP` beside `KDK5222HC.ISP`) is refused as well: changing the alias alone would leave the long name's
+entries behind.
+
 ## 5. The protocol
 
 Three vendor operations of PTP, registered at every USB connection in the MTP mode, without a PTP session; the first
@@ -118,14 +135,15 @@ for its state (`STATUS`) and then for its result.
 
 | Operation | Sub-commands (`p1`) |
 |---|---|
-| `0x9E00` (no data) | 1 `HELLO` (p1 `OMKD`, p2 protocol 1, p3 core version, p4 flags: 64 `RESTART` works, 128 `SHOOT`, 256 `INFO`, 2048 `usb-mtp` - the start after `RESTART` answers the USB dialog with MTP; p5 power-on), 2 `STATUS` (p1 job, state, number; p2 result; p3 bytes; p4 CRC-32; p5 extra), 3 `LEVEL`, 4 `MARK`, 5 `SNAP`, 0x10 `READ` (offset, length), 0x11 `LIST` (from), 0x20 `WBEGIN` (size, CRC-32), 0x22 `WCOMMIT`, 0x23 `WABORT`, 0x30 `RESTART` (p2 `RBT!`; the job ends, the request follows 500 ms later: p5 of `STATUS`), 0x31 `SHOOT` (p2 0 state - at once: p1 state and waiting << 8, p2 pictures planned, p3 made, p4 not seen made, p5 step and steps << 16; 1 start, 2 stop - jobs), 0x32 `DSP` (a debug build with the image engine service, `hello` flag 1024 `dsp`; writes on: p1 mode - 0 our setter of the engine's job put in place and taken back, 1 the safe program, 2 the image at `PATH` - and the probe's number << 8, p2 slot and our wait in ms << 16, p3 the data buffer - its bytes (0 none, else a multiple of 64 up to 256 KB), its fill << 20 (0 a byte, 1 the pattern), the byte or the pattern's seed << 24 - and p4 the parameter words (bit i - word i) the buffer's address is added to; a job, its data by `XFER`: the service's code, the outcome, the firmware's result, the setter's verdict, the request's number, us to the setter, to the callback and to the wait's end, the number of result words, the buffer's address and bytes, the parameters' bytes, then the result words - see "The DSP bench" below); 0x40-0x4F kept free for camera control |
+| `0x9E00` (no data) | 1 `HELLO` (p1 `OMKD`, p2 protocol 1, p3 core version, p4 flags: 64 `RESTART` works, 128 `SHOOT`, 256 `INFO`, 2048 `usb-mtp` - the start after `RESTART` answers the USB dialog with MTP, 4096 `files` - `REMOVE` and long names in `PATH`; p5 power-on), 2 `STATUS` (p1 job, state, number; p2 result; p3 bytes; p4 CRC-32; p5 extra), 3 `LEVEL`, 4 `MARK`, 5 `SNAP`, 0x10 `READ` (offset, length), 0x11 `LIST` (from), 0x20 `WBEGIN` (size, CRC-32), 0x22 `WCOMMIT`, 0x23 `WABORT`, 0x24 `REMOVE` (the file at `PATH`; writes on), 0x30 `RESTART` (p2 `RBT!`; the job ends, the request follows 500 ms later: p5 of `STATUS`), 0x31 `SHOOT` (p2 0 state - at once: p1 state and waiting << 8, p2 pictures planned, p3 made, p4 not seen made, p5 step and steps << 16; 1 start, 2 stop - jobs), 0x32 `DSP` (a debug build with the image engine service, `hello` flag 1024 `dsp`; writes on: p1 mode - 0 our setter of the engine's job put in place and taken back, 1 the safe program, 2 the image at `PATH` - and the probe's number << 8, p2 slot and our wait in ms << 16, p3 the data buffer - its bytes (0 none, else a multiple of 64 up to 256 KB), its fill << 20 (0 a byte, 1 the pattern), the byte or the pattern's seed << 24 - and p4 the parameter words (bit i - word i) the buffer's address is added to; a job, its data by `XFER`: the service's code, the outcome, the firmware's result, the setter's verdict, the request's number, us to the setter, to the callback and to the wait's end, the number of result words, the buffer's address and bytes, the parameters' bytes, then the result words - see "The DSP bench" below); 0x40-0x4F kept free for camera control |
 | `0x9E01` (to the computer) | 1 `BANKS` (both RAM bank headers), 2 `BANK` (bank, position, length: raw records), 3 `MEM` (address, length up to 16 KB), 4 `HIST`, 5 `XFER` (offset, length: a job's result), 6 `INFO` (text, `key=value` lines: `core`, `build`, `run`, `power-on`, `restart`, `shoot`..., `usb_auto` - how this start's USB came up after a restart over USB: `none`, `waiting`, `mtp-by-core`, `camera-own`, `timeout`, `scenario`, `too-old`, `no-hook`) |
 | `0x9E02` (from the computer) | 1 `PATH` (the card path of the next job), 2 `TEXT` (the steps of the next `SHOOT` start, up to 255 printable characters), 3 `DSP_PAR` (the next `DSP` probe's parameters: whole words, up to 0x1700 bytes; empty clears them), 0x21 `WDATA` (offset: a piece of the file being written) |
 
 Responses: `0x2001` OK, `0x2002` failed, `0x2005` no such sub-command, `0x200F` the write key is off, `0x2019` a job is
 running, `0x201D` a parameter out of range. Job results (`STATUS` p2): 0 ok, 1 bad path, 2 cannot open, 3 card i/o, 4 size
 differs, 5 CRC differs, 6 rename failed, 7 wrong state (a file open, a power-off or a restart under way), 8 timeout, 9
-card, 10 restart not available (core 1.40-1.42), 11 a step not understood, 12 busy (a scenario runs or shoots).
+card, 10 restart not available (core 1.40-1.42), 11 a step not understood, 12 busy (a scenario runs or shoots), 13 a
+file core needs or a folder (`REMOVE`), 14 not possible with a long name.
 
 **The DSP bench** (a debug build). A `DSP` probe of an image takes the parameters of the last `DSP_PAR`, which must
 be exactly the image's parameter bytes; every `DSP` probe uses them up. With `p3` it also gets a data buffer in the

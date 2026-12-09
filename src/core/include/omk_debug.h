@@ -17,7 +17,8 @@
 
 enum {                                      /* DBG_OP_CMD: p1 */
     DBG_HELLO = 1, DBG_STATUS = 2, DBG_LEVEL = 3, DBG_MARK = 4, DBG_SNAP = 5, DBG_READ = 0x10, DBG_LIST = 0x11,
-    DBG_WBEGIN = 0x20, DBG_WCOMMIT = 0x22, DBG_WABORT = 0x23, DBG_RESTART = 0x30, DBG_SHOOT = 0x31, DBG_DSP = 0x32,
+    DBG_WBEGIN = 0x20, DBG_WCOMMIT = 0x22, DBG_WABORT = 0x23, DBG_REMOVE = 0x24, DBG_RESTART = 0x30, DBG_SHOOT = 0x31,
+    DBG_DSP = 0x32,
     DBG_CONTROL_FIRST = 0x40, DBG_CONTROL_LAST = 0x4f   /* camera control: kept free, not done */
 };
 enum { DBG_SHOOT_STATUS, DBG_SHOOT_START, DBG_SHOOT_STOP };   /* DBG_SHOOT: p2 */
@@ -44,7 +45,9 @@ enum { DBG_PATH = 1, DBG_TEXT = 2, DBG_DSP_PAR = 3, DBG_WDATA = 0x21 };    /* DB
 enum { DBG_J_IDLE, DBG_J_QUEUED, DBG_J_RUNNING, DBG_J_DONE, DBG_J_FAILED };   /* job states (STATUS p1 bits 8..15) */
 enum {                                      /* job results (STATUS p2) */
     DBG_E_OK, DBG_E_PATH, DBG_E_OPEN, DBG_E_IO, DBG_E_SIZE, DBG_E_CRC, DBG_E_RENAME, DBG_E_STATE, DBG_E_TIMEOUT,
-    DBG_E_CARD, DBG_E_RESTART, DBG_E_STEPS, DBG_E_BUSY   /* DBG_E_RESTART: kept (core 1.40-1.42: no restart) */
+    DBG_E_CARD, DBG_E_RESTART, DBG_E_STEPS, DBG_E_BUSY,  /* DBG_E_RESTART: kept (core 1.40-1.42: no restart) */
+    DBG_E_KEPT,                             /* REMOVE: a file core needs, or a folder */
+    DBG_E_LONG                              /* the firmware cannot do this with a long name */
 };
 enum {                                      /* HELLO's p4 */
     DBG_F_RING = 1, DBG_F_PREV = 2, DBG_F_WRITE = 4, DBG_F_NO_CARD = 8, DBG_F_PTP = 16, DBG_F_BUFFERS = 32,
@@ -53,7 +56,8 @@ enum {                                      /* HELLO's p4 */
     DBG_F_INFO = 256,                       /* GET INFO: the build, the run */
     DBG_F_HANDS_FREE = 512,                 /* SHOOT.RUN's hands_free = on: USB held as charge only, a restart at the end */
     DBG_F_DSP = 1024,                       /* DSP: the image engine's service started */
-    DBG_F_USB_MTP = 2048                    /* after RESTART the next start answers the camera's USB dialog with MTP */
+    DBG_F_USB_MTP = 2048,                   /* after RESTART the next start answers the camera's USB dialog with MTP */
+    DBG_F_FILES = 4096                      /* REMOVE, and long names in PUT PATH */
 };
 #define DBG_STAGE 16384                     /* the most a GET of BANK or MEM sends */
 #define DBG_XFER_SIZE 65536                 /* the job buffer: READ, LIST, SNAP, WDATA pieces */

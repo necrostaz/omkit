@@ -21,6 +21,8 @@ run anywhere (tests/test_omkdebug.py, tests/test_omkdebug_session.py).
     python tools/omkdebug.py get PATH [-o FILE]       a file of the card
     python tools/omkdebug.py pictures [-n N] [-o DIR] the last N pictures of DCIM (JPEG and ORF)
     python tools/omkdebug.py put FILE PATH            write a file into the OMKit folder ([debug] write = on)
+    python tools/omkdebug.py rm PATH                  remove a file of the OMKit folder ([debug] write = on); never
+                                                      CORE.BIN, OMKIT.INI, LOG\\CORE.LOG or a folder
     python tools/omkdebug.py info                     the build of core (branch@commit), the run, the scenario
     python tools/omkdebug.py shoot status|stop        the test scenario ([shoot] in docs/config.md)
     python tools/omkdebug.py shoot start [STEPS]      ... started: it waits until the camera shoots (cable out)
@@ -47,6 +49,7 @@ OP_CMD, OP_GET, OP_PUT = 0x9E00, 0x9E01, 0x9E02
 OP_FW_REBOOT = 0x970A                       # the firmware's own reboot request (core's RESTART posts the same event)
 HELLO, STATUS, LEVEL, MARK, SNAP, READ, LIST, WBEGIN, WCOMMIT, WABORT, RESTART, SHOOT = (1, 2, 3, 4, 5, 0x10, 0x11, 0x20,
                                                                                    0x22, 0x23, 0x30, 0x31)
+REMOVE = 0x24
 SHOOT_STATUS, SHOOT_START, SHOOT_STOP = 0, 1, 2
 DSP = 0x32                                  # an image engine probe (omk_debug.h DBG_DSP)
 DSP_MODES = {"table": 0, "safe": 1, "image": 2}
@@ -64,16 +67,17 @@ DSP_REJECTS = ["accepted", "the setter did not run", "magic", "program", "parame
                "flags it does not know", "the slot's reset did not end"]
 BANKS, BANK, MEM, HIST, XFER, INFO = 1, 2, 3, 4, 5, 6
 PATH, TEXT, DSP_PAR, WDATA = 1, 2, 3, 0x21
-F_RESTART, F_SHOOT, F_INFO, F_HANDS_FREE, F_DSP, F_USB_MTP = 64, 128, 256, 512, 1024, 2048
+F_RESTART, F_SHOOT, F_INFO, F_HANDS_FREE, F_DSP, F_USB_MTP, F_FILES = 64, 128, 256, 512, 1024, 2048, 4096
 SHOOT_STATES = ["idle", "running", "done", "failed", "stopped"]
 MAGIC = 0x444B4D4F
 RESTART_KEY = 0x21544252
 STAGE, XFER_SIZE = 16384, 65536
 J_DONE, J_FAILED = 3, 4
 FLAGS = {1: "ring", 2: "run-before", 4: "write", 8: "no-card-writes", 16: "usb-ops", 32: "buffers", 64: "restart",
-         128: "shoot", 256: "info", 512: "hands-free", 1024: "dsp", 2048: "usb-mtp"}
+         128: "shoot", 256: "info", 512: "hands-free", 1024: "dsp", 2048: "usb-mtp", 4096: "files"}
 RESULTS = ["ok", "bad path", "cannot open", "card i/o", "size differs", "CRC differs", "rename failed", "wrong state",
-           "timeout", "card", "restart not available", "a step not understood", "a scenario runs already"]
+           "timeout", "card", "restart not available", "a step not understood", "a scenario runs already",
+           "a file core needs, or a folder", "the camera cannot do this with a long name"]
 RESPONSES = {0x2001: "OK", 0x2002: "GeneralError", 0x2005: "OperationNotSupported", 0x200F: "AccessDenied (no write key)",
              0x2019: "DeviceBusy", 0x201D: "InvalidParameter"}
 LEVELS = "-EWID"
@@ -482,8 +486,33 @@ def job(cam, *params, timeout: float = 30.0) -> list[int]:
         time.sleep(0.02)
 
 
+def is_83(part: str) -> bool:
+    """An 8.3 part of a card path, as core takes it: 1-8 of A-Z (either case) 0-9 _ - ~, optionally a dot and 1-3 more"""
+    base, dot, ext = part.partition(".")
+    chars = all(c.isascii() and (c.isalnum() or c in "_-~") for c in base + ext)
+    return chars and 1 <= len(base) <= 8 and (not dot or 1 <= len(ext) <= 3)
+
+
+def card_path(path: str) -> str:
+    """A card path as core takes it: '\\' between the parts, the 8.3 parts in upper case; a long name (the last part, up to
+    39 printable characters) keeps its case - it is the name a new file gets"""
+    parts = path.replace("/", "\\").strip("\\").split("\\")
+    return "\\".join(x.upper() if is_83(x) else x for x in parts)
+
+
+def write_problem(target: str) -> str | None:
+    """Why core would not write or remove this card path (card_path's form), or None. The camera's firmware makes, renames
+    and removes files by 8.3 names alone (its long-name open reads only), so a long name is refused before the camera"""
+    if not target.startswith("OMKIT\\"):
+        return "only files of the OMKit folder (OMKIT\\...)"
+    if not is_83(target.rsplit("\\", 1)[1]):
+        return ("the camera makes, replaces and removes files by 8.3 names only (up to 8 characters, a dot, up to 3: "
+                "A-Z 0-9 _ - ~); a long name is read and listed only - write or remove it with a card reader")
+    return None
+
+
 def set_path(cam, path: str):
-    p = path.replace("/", "\\").strip("\\").upper().encode("ascii")
+    p = card_path(path).encode("ascii")
     code, _ = cam.put(p, PATH)
     ok(code, "PATH")
 
@@ -572,6 +601,8 @@ def main(argv=None) -> int:
     pt = sub.add_parser("put")
     pt.add_argument("file")
     pt.add_argument("path")
+    rm = sub.add_parser("rm")
+    rm.add_argument("path")
     sh = sub.add_parser("shoot")
     sh.add_argument("action", choices=["status", "start", "stop"])
     sh.add_argument("steps", nargs="?", default="", help="the steps (as [shoot] steps =); none: those of OMKIT.INI")
@@ -676,9 +707,10 @@ def read_file(cam, path: str) -> bytes:
 
 def put_file(cam, data: bytes, target: str) -> list[int]:
     """A file of the OMKit folder: written to a temporary file, checked by its CRC-32 read back, then renamed"""
-    target = target.replace("/", "\\").strip("\\").upper()
-    if not target.startswith("OMKIT\\"):
-        raise Refused("put: only files of the OMKit folder (OMKIT\\...)")
+    target = card_path(target)
+    why = write_problem(target)
+    if why:
+        raise Refused(f"put: {why}")
     set_path(cam, target)
     job(cam, WBEGIN, len(data), binascii.crc32(data))
     try:
@@ -693,6 +725,12 @@ def put_file(cam, data: bytes, target: str) -> list[int]:
         except Refused:
             pass
         raise
+
+
+def remove_file(cam, target: str):
+    """A file of the OMKit folder removed; core refuses CORE.BIN, OMKIT.INI, LOG\\CORE.LOG and folders"""
+    set_path(cam, target)
+    job(cam, REMOVE)
 
 
 def parse_info(text: str) -> dict:
@@ -858,12 +896,24 @@ def run(cam, a) -> int:
             print(f"{out}: {n} bytes")
         return 0
     if a.cmd == "put":
-        target = a.path.replace("/", "\\").strip("\\").upper()
-        if not target.startswith("OMKIT\\"):
-            print("put: only files of the OMKit folder (OMKIT\\...)", file=sys.stderr)
+        target = card_path(a.path)
+        why = write_problem(target)
+        if why:
+            print(f"put: {why}", file=sys.stderr)
             return 2
         st = put_file(cam, Path(a.file).read_bytes(), target)
         print(f"{target}: {st[2]} bytes written and checked, CRC-32 {st[3]:08x}")
+        return 0
+    if a.cmd == "rm":
+        target = card_path(a.path)
+        why = write_problem(target)
+        if why:
+            print(f"rm: {why}", file=sys.stderr)
+            return 2
+        if not p[3] & F_FILES:
+            raise Refused("this core cannot remove files over USB")
+        remove_file(cam, target)
+        print(f"{target}: removed")
         return 0
     if a.cmd == "shoot":
         if not p[3] & F_SHOOT:
@@ -1107,9 +1157,9 @@ def default_target(spec: str) -> tuple[Path, str]:
     """FILE[=CARDPATH]: the card path, by default OMKIT\\NAME (a module: OMKIT\\MODULES\\NAME)"""
     if "=" in spec:
         f, t = spec.split("=", 1)
-        return Path(f), t.replace("/", "\\").strip("\\").upper()
+        return Path(f), card_path(t)
     f = Path(spec)
-    name = f.name.upper()
+    name = card_path(f.name)
     return f, ("OMKIT\\MODULES\\" if name.endswith(".OMM") else "OMKIT\\") + name
 
 

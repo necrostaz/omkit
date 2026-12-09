@@ -700,8 +700,21 @@ static int find_entry(void *entry)
 
 int drv_findfirst(const char *mask, void *entry)
 {
-    char *slash;
+    char *slash, one[512];
+    struct stat st;
+    u8 *b = entry;
 
+    if (!strpbrk(mask, "*?")) {             /* a name, no pattern: that entry (the debug service's look for one file) */
+        host_path(one, mask);
+        if (stat(one, &st))
+            return -1;
+        *(u32 *)b = S_ISDIR(st.st_mode) ? 0x10 : 0x20;
+        *(u32 *)(b + 16) = (u32)st.st_size;
+        slash = strrchr(one, '/');
+        slash = slash ? slash + 1 : one;
+        memcpy(b + 24, slash, strlen(slash) < DRV_FIND_ENTRY - 25 ? strlen(slash) + 1 : 0);
+        return 2;                           /* findclose ignores this handle (a listing's find.d stays) */
+    }
     if (!host_find || find.d)
         return -1;                          /* no folder listing on the host: nothing found */
     host_path(find.dir, mask);
@@ -727,7 +740,8 @@ int drv_findnext(int handle, void *entry)
 
 int drv_findclose(int handle)
 {
-    (void)handle;
+    if (handle == 2)
+        return 0;
     if (find.d)
         closedir(find.d);
     find.d = 0;

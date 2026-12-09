@@ -2,7 +2,6 @@
 #include "omk_core.h"
 #include "omk_log.h"
 
-#define CFG_NAME "OMKIT.INI"
 #define CFG_MAX 8192
 #define CFG_ENTRIES 128
 #define CFG_ONCE_MAX 1024                   /* a one-shot file of one section's keys (cfg_once) */

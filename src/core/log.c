@@ -24,7 +24,6 @@
 #include "omk_log.h"
 #include "omk_power.h"
 
-#define LOG_NAME "CORE.LOG"
 #define RING_SIZE 32768                     /* a power of two */
 #define RING_MASK (RING_SIZE - 1)
 #define LINE_MAX 192                        /* longer lines are cut, '~' at the end */

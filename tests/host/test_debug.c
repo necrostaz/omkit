@@ -252,6 +252,63 @@ static u32 job_wait(void)
     return 0xdead;
 }
 
+/* PUT PATH, then a READ: 0x2001 - the path taken (the job then runs), 0x201d - refused */
+static u32 read_code(const char *p)
+{
+    CHECK(put(DBG_PATH, 0, p, strlen(p)).code == 0x2001);
+    return call(DBG_OP_CMD, DBG_READ, 0, 100, 0).code;
+}
+
+/* Paths: long names (the last part, up to 39 characters, its case kept), 8.3 parts in either case; what is refused */
+static void test_paths(void)
+{
+    static const char *const bad[] = {
+        "OMKIT\\..\\OMKIT.INI", "OMKIT\\.", "OMKIT\\FILMLOOK\\..", "DCIM\\..\\X", "MISC\\A.TXT", "C:\\OMKIT\\OMKIT.INI",
+        "OMKIT\\\\OMKIT.INI", "OMKIT\\OMKIT.INI\\", "\\OMKIT\\OMKIT.INI", "OMKIT\\FILMLOOK\\A:B.ISP",
+        "OMKIT\\FILMLOOK\\A*.ISP", "OMKIT\\FILMLOOK\\A?.ISP", "OMKIT\\FILMLOOK\\A\"B.ISP", "OMKIT\\FILMLOOK\\A<B.ISP",
+        "OMKIT\\FILMLOOK\\A>B.ISP", "OMKIT\\FILMLOOK\\A|B.ISP", "OMKIT\\FILMLOOK\\ LEAD.ISP", "OMKIT\\FILMLOOK\\.HIDDEN",
+        "OMKIT\\FILMLOOK\\TRAIL.", "OMKIT\\FILMLOOK\\TRAIL ", "OMKIT\\FILMLOOK\\TAB\tX.ISP", "OMKIT\\FILMLOOK\\\x80X.ISP",
+        "OMKIT\\LONG FOLDER\\A.ISP", "OMKIT\\FILMLOOKER\\A.ISP",
+        "OMKIT\\FILMLOOK\\0123456789012345678901234567890123456.ISP",   /* 40 characters */
+    };
+    static const char long39[] = "Kodak Tri-X 400 push one stop v2 ab.ISP";
+    static const char body[] = "a preset";
+    char p[80];
+    u32 i;
+    drv_ptp_msg r;
+
+    for (i = 0; i < sizeof(bad) / sizeof(bad[0]); i++)
+        if (read_code(bad[i]) != 0x201d) {
+            fprintf(stderr, "taken: %s\n", bad[i]);
+            failed++;
+        }
+    CHECK(sizeof(long39) - 1 == 39);
+    CHECK(drv_mkdir("C:\\OMKIT\\FILMLOOK") == 0);
+    snprintf(p, sizeof(p), "FILMLOOK/%s", long39);
+    write_file(p, body);
+    write_file("FILMLOOK/KDK5222HC.ISP", body);
+    /* 39 characters, spaces, lower case: read as named (the host's file system tells the case) */
+    snprintf(p, sizeof(p), "omkit/filmlook/%s", long39);
+    CHECK(read_code(p) == 0x2001 && job_wait() == 0);
+    r = call(DBG_OP_CMD, DBG_STATUS, 0, 0, 0);
+    CHECK(r.p[2] == sizeof(body) - 1);
+    CHECK(call(DBG_OP_GET, DBG_XFER, 0, r.p[2], 0).code == 0x2001 && !memcmp(host_ptp_out, body, sizeof(body) - 1));
+    /* a 9.3 name; the 8.3 parts in lower case are taken as upper */
+    CHECK(read_code("omkit/filmlook/KDK5222HC.ISP") == 0x2001 && job_wait() == 0);
+    CHECK(call(DBG_OP_CMD, DBG_STATUS, 0, 0, 0).p[2] == sizeof(body) - 1);
+    /* a long name's case is kept: another case is another file on the host (the camera compares without case) */
+    CHECK(read_code("OMKIT\\FILMLOOK\\kdk5222hc.isp") == 0x2001 && job_wait() == (0x100 | DBG_E_OPEN));
+    /* the folder listed: the long names whole */
+    host_find = 1;
+    CHECK(put(DBG_PATH, 0, "OMKIT/FILMLOOK", 14).code == 0x2001 && call(DBG_OP_CMD, DBG_LIST, 0, 0, 0).code == 0x2001);
+    CHECK(job_wait() == 0);
+    r = call(DBG_OP_CMD, DBG_STATUS, 0, 0, 0);
+    CHECK(r.p[2] == 2 * DBG_LIST_REC);
+    call(DBG_OP_GET, DBG_XFER, 0, r.p[2], 0);
+    CHECK(!strcmp((char *)host_ptp_out + 16, long39) || !strcmp((char *)host_ptp_out + DBG_LIST_REC + 16, long39));
+    host_find = 0;
+}
+
 static void test_proto(void)
 {
     drv_ptp_msg r;
@@ -273,6 +330,10 @@ static void test_proto(void)
     CHECK(call(DBG_OP_CMD, 0x41, 0, 0, 0).code == 0x2005);              /* camera control: kept free */
     CHECK(call(DBG_OP_CMD, 99, 0, 0, 0).code == 0x2005);
     CHECK(call(DBG_OP_CMD, DBG_WBEGIN, 10, 0, 0).code == 0x200f);        /* no write key */
+    CHECK(r.p[3] & DBG_F_FILES);
+    write_file("GONE.TXT", "x");
+    CHECK(put(DBG_PATH, 0, "OMKIT\\GONE.TXT", 14).code == 0x2001);
+    CHECK(call(DBG_OP_CMD, DBG_REMOVE, 0, 0, 0).code == 0x200f && file_size("GONE.TXT") == 1);
     CHECK(call(DBG_OP_CMD, DBG_RESTART, DBG_RESTART_KEY, 0, 0).code == 0x200f);
     CHECK(put(DBG_WDATA, 0, "x", 1).code == 0x200f);
     /* the test scenario: its state for anyone, a start or a stop only with the write key; the build and the run */
@@ -378,11 +439,13 @@ static void test_proto(void)
     CHECK(!memcmp(host_ptp_out, "OMKS", 4) && !strcmp((char *)host_ptp_out + DBG_SNAP_HEAD + DBG_SNAP_TASK + 72, "FILECLBK"));
     CHECK(put(DBG_PATH, 0, "DCIM\\..\\X", 9).code == 0x2001 && call(DBG_OP_CMD, DBG_READ, 0, 10, 0).code == 0x201d);
     CHECK(put(DBG_PATH, 0, "MISC\\A.TXT", 10).code == 0x2001 && call(DBG_OP_CMD, DBG_READ, 0, 10, 0).code == 0x201d);
-    CHECK(put(DBG_PATH, 0, "OMKIT\\TOOLONGNAME.TXT", 21).code == 0x2001 && call(DBG_OP_CMD, DBG_READ, 0, 10, 0).code == 0x201d);
+    CHECK(put(DBG_PATH, 0, "OMKIT\\TOOLONGFOLDER\\A.TXT", 25).code == 0x2001 &&
+          call(DBG_OP_CMD, DBG_READ, 0, 10, 0).code == 0x201d);
     CHECK(put(DBG_PATH, 0, "DCIM\\100OLYMP", 13).code == 0x2001 && call(DBG_OP_CMD, DBG_LIST, 0, 0, 0).code == 0x2001);
     CHECK(job_wait() == 0);
     CHECK(put(DBG_PATH, 0, "OMKIT\\NONE.TXT", 14).code == 0x2001 && call(DBG_OP_CMD, DBG_READ, 0, 10, 0).code == 0x2001);
     CHECK(job_wait() == (0x100 | DBG_E_OPEN));
+    test_paths();
     /* level and mark */
     r = call(DBG_OP_CMD, DBG_LEVEL, OMK_LOG_DEBUG, 0, 0);
     CHECK(r.code == 0x2001 && r.p[0] == OMK_LOG_INFO);
@@ -480,6 +543,94 @@ static void test_write(void)
     r = call(DBG_OP_GET, DBG_INFO, 0, 0, 0);
     host_ptp_out[host_ptp_out_n] = 0;
     CHECK(strstr((char *)host_ptp_out, "\nshoot=stopped\n") != 0);
+}
+
+/* The RAM log of this power-on (bank 0) holds a record with this text */
+static const char *has_text;
+static int has_found;
+
+static void has_fn(u32 type, u32 seq, u32 ms, const u8 *data, u32 len, void *ctx)
+{
+    u32 i, n = strlen(has_text);
+
+    (void)type, (void)seq, (void)ms, (void)ctx;
+    for (i = 0; i + n <= len && !has_found; i++)
+        has_found = !memcmp(data + i, has_text, n);
+}
+
+static int ram_has(const char *text)
+{
+    dring_bank b;
+    u32 gaps, skipped;
+
+    b.h = (volatile u32 *)host_keep;
+    b.d = host_keep + 128;
+    b.size = 65536;
+    has_text = text;
+    has_found = 0;
+    dring_walk(&b, walk_buf, b.size / 4, has_fn, 0, &gaps, &skipped);
+    return has_found;
+}
+
+/* PUT PATH, then a REMOVE: its job's result (0x100 | code when it failed), 0x201d - the path refused */
+static u32 remove_result(const char *p)
+{
+    u32 code;
+
+    CHECK(put(DBG_PATH, 0, p, strlen(p)).code == 0x2001);
+    code = call(DBG_OP_CMD, DBG_REMOVE, 0, 0, 0).code;
+    return code == 0x2001 ? job_wait() : code;
+}
+
+/* REMOVE (writes on): a file of the OMKit folder, never one core needs or a folder; a line in the log */
+static void test_files(void)
+{
+    static const char *const kept[] = {"OMKIT\\CORE.BIN", "omkit/omkit.ini", "OMKIT\\LOG\\CORE.LOG", "OMKIT\\core.bin.bak",
+                                       "OMKIT\\Core.Bin"};
+    u32 i;
+
+    memset(host_keep, 0, sizeof(host_keep));
+    start("[debug]\r\nenabled = on\r\nwrite = on\r\n");
+    write_file("CORE.BIN", "image");
+    write_file("core.bin.bak", "image");
+    drv_mkdir("C:\\OMKIT\\LOG");            /* the log's folder: made by core's start on the camera, maybe here */
+    write_file("LOG/CORE.LOG", "log");
+    CHECK(drv_mkdir("C:\\OMKIT\\FILMLOOK") == 0 && drv_mkdir("C:\\OMKIT\\FILMLOOK\\SUB") == 0);
+    for (i = 0; i < sizeof(kept) / sizeof(kept[0]); i++)
+        CHECK(remove_result(kept[i]) == (0x100 | DBG_E_KEPT));
+    CHECK(file_size("CORE.BIN") == 5 && file_size("core.bin.bak") == 5 && file_size("OMKIT.INI") > 0 &&
+          file_size("LOG/CORE.LOG") >= 3);
+    /* a folder; outside the OMKit folder, the folder itself, a bad path - refused before a job */
+    CHECK(remove_result("OMKIT\\FILMLOOK\\SUB") == (0x100 | DBG_E_KEPT) && remove_result("OMKIT\\FILMLOOK") == (0x100 | DBG_E_KEPT));
+    CHECK(remove_result("OMKIT") == 0x201d && remove_result("DCIM\\100OLYMP\\P1.JPG") == 0x201d);
+    CHECK(remove_result("OMKIT\\FILMLOOK\\..\\..\\X.TXT") == 0x201d && remove_result("OMKIT\\FILMLOOK\\A:B") == 0x201d);
+    /* not there; an 8.3 file in lower case; a second time - not there */
+    CHECK(remove_result("OMKIT\\FILMLOOK\\NONE.ISP") == (0x100 | DBG_E_OPEN));
+    write_file("FILMLOOK/TRIXF.ISP", "preset");
+    CHECK(remove_result("omkit/filmlook/trixf.isp") == 0 && file_size("FILMLOOK/TRIXF.ISP") == -1);
+    CHECK(remove_result("OMKIT\\FILMLOOK\\TRIXF.ISP") == (0x100 | DBG_E_OPEN));
+    CHECK(ram_has("I debug: C:\\OMKIT\\FILMLOOK\\TRIXF.ISP removed"));
+    CHECK(ram_has("W debug: C:\\OMKIT\\CORE.BIN NOT removed: core needs it, or a folder"));
+    /* not while a write over USB is open */
+    write_file("FILMLOOK/TRIXHCF.ISP", "preset");
+    CHECK(put(DBG_PATH, 0, "OMKIT\\FILMLOOK\\NEW.ISP", 22).code == 0x2001);
+    CHECK(call(DBG_OP_CMD, DBG_WBEGIN, 4, 0, 0).code == 0x2001 && job_wait() == 0);
+    CHECK(remove_result("OMKIT\\FILMLOOK\\TRIXHCF.ISP") == (0x100 | DBG_E_STATE) && file_size("FILMLOOK/TRIXHCF.ISP") == 6);
+    CHECK(call(DBG_OP_CMD, DBG_WABORT, 0, 0, 0).code == 0x2001 && job_wait() == 0);
+    CHECK(remove_result("OMKIT\\FILMLOOK\\TRIXHCF.ISP") == 0 && file_size("FILMLOOK/TRIXHCF.ISP") == -1);
+    /* long names: the firmware writes and removes 8.3 names only - refused with a line, nothing touched */
+    write_file("FILMLOOK/KDK5222HCF.ISP", "preset");
+    CHECK(remove_result("OMKIT\\FILMLOOK\\KDK5222HCF.ISP") == (0x100 | DBG_E_LONG) && file_size("FILMLOOK/KDK5222HCF.ISP") == 6);
+    CHECK(remove_result("OMKIT\\FILMLOOK\\Kodak Tri-X 400.ISP") == (0x100 | DBG_E_OPEN));
+    CHECK(ram_has("debug: C:\\OMKIT\\FILMLOOK\\KDK5222HCF.ISP NOT removed: a long name"));
+    CHECK(put(DBG_PATH, 0, "OMKIT\\FILMLOOK\\KDK5222HC.ISP", 28).code == 0x2001);
+    CHECK(call(DBG_OP_CMD, DBG_WBEGIN, 4, 0, 0).code == 0x2001 && job_wait() == (0x100 | DBG_E_LONG));
+    CHECK(file_size("FILMLOOK/KDK5222HC.ISP") == -1 && file_size("FILMLOOK/OMKDBG.TMP") == -1);
+    CHECK(put(DBG_WDATA, 0, "abcd", 4).code == 0x201d);                 /* nothing open */
+    CHECK(ram_has("debug: C:\\OMKIT\\FILMLOOK\\KDK5222HC.ISP NOT written: a long name"));
+    /* an 8.3 target that is a folder */
+    CHECK(put(DBG_PATH, 0, "OMKIT\\FILMLOOK\\SUB", 18).code == 0x2001);
+    CHECK(call(DBG_OP_CMD, DBG_WBEGIN, 4, 0, 0).code == 0x2001 && job_wait() == (0x100 | DBG_E_PATH));
 }
 
 static void test_nocard(void)
@@ -814,6 +965,8 @@ int main(int argc, char **argv)
         test_proto();
     else if (!strcmp(what, "write"))
         test_write();
+    else if (!strcmp(what, "files"))
+        test_files();
     else if (!strcmp(what, "nocard"))
         test_nocard();
     else if (!strcmp(what, "stuck"))
