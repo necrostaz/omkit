@@ -1121,13 +1121,14 @@ static void write_dsp(const char *name, u32 par, u32 res)
  *       read; the phase as by default;
  *   4 - the programs the phase needs (cells, copy, mix), lens = off: the phase set up, no lens, the rows wanted;
  *   5 - the same with the lens on and no lens table on the card: the phase without the lens, said;
- *   6 - the DSP service does not start: a release build - one warning naming it, no phase */
+ *   6 - the DSP service does not start: a release build - one warning naming it, no phase;
+ *   7 - [debug] fx_wait_ms = 0: a debug build awaits the engine 1 ms, with a warning; a release build does not read it */
 static void test_effects(int phase)
 {
-    static const char *const ini[7] = {
+    static const char *const ini[8] = {
         "", "[core]\nlog = on\n", "[optics]\neffects = off\n",
         "[optics]\nlayer = on\nbloom_gain = 3\neffects = on\n[optics.A]\nbloom_sigma = 4\n", "[optics]\nlens = off\n",
-        "[optics]\nlens = on\n", "[optics]\n"};
+        "[optics]\nlens = on\n", "[optics]\n", "[optics]\nlens = off\n[debug]\nfx_wait_ms = 0\n"};
     long n;
     char *t, *w;
     u32 k;
@@ -1184,6 +1185,15 @@ static void test_effects(int phase)
         CHECK((phase == 5) == (strstr(t, "fx: no lens table with records of mode raw in OMKIT\\LENS: no lens") != 0));
 #ifndef OMK_DEBUG
         CHECK(strstr(t, "I fx: effects in RAW: Bloom not loaded, Halation not loaded, lens none (0 variants)") != 0);
+#endif
+        break;
+    case 7:
+        CHECK(host_fxr_setups == 1);
+#ifdef OMK_DEBUG
+        CHECK(host_fxr_cfg.wait_ms == 1);
+        CHECK(strstr(t, "W fx: fx_wait_ms 0: the engine's answers awaited 1 ms, not 300 (a probe of the timeout)") != 0);
+#else
+        CHECK(host_fxr_cfg.wait_ms == FXSET_WAIT_MS && !strstr(t, "fx_wait_ms"));
 #endif
         break;
     case 6:
@@ -1403,7 +1413,7 @@ int main(int argc, char **argv)
         test_spare();
     else if (argc > 2 && !strcmp(argv[2], "power"))
         test_power();
-    else if (argc > 3 && !strcmp(argv[2], "effects") && atoi(argv[3]) >= 1 && atoi(argv[3]) <= 6)
+    else if (argc > 3 && !strcmp(argv[2], "effects") && atoi(argv[3]) >= 1 && atoi(argv[3]) <= 7)
         test_effects(atoi(argv[3]));
     else if (argc > 2 && !strcmp(argv[2], "lever"))
         test_lever();

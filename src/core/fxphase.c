@@ -405,6 +405,13 @@ static int debug_cfg(drv_fxr_cfg *c, u32 mode)
         }
         if (cfg_bool("debug", "fx_mark", 0))
             c->stages |= FX_BIT(FX_MARK);
+        /* a probe of the engine's timeout: answers awaited less than they take (the pending request, H3's retries) */
+        k = (u32)cfg_int("debug", "fx_wait_ms", FXSET_WAIT_MS);
+        if (k != FXSET_WAIT_MS) {
+            c->wait_ms = k < 1 ? 1 : k > FXSET_WAIT_MS ? FXSET_WAIT_MS : k;
+            log_printf(OMK_LOG_WARN, "fx: fx_wait_ms %u: the engine's answers awaited %u ms, not %u (a probe of the timeout)",
+                       k, c->wait_ms, FXSET_WAIT_MS);
+        }
     } else {
         c->plain = (u32)cfg_bool("debug", "fx_plain", 0);
         c->stages = mode == MODE_CELLS ? FX_BIT(FX_CELLS) : FX_BIT(FX_MIX_STAGE) | (mode == MODE_MARK ? FX_BIT(FX_MARK) : 0);

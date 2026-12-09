@@ -225,7 +225,9 @@ their weights (permille) - default `120, 350, 256, 4, 500, 1200, 350, 200`; `fx_
 strengths 1..5 (pixels, default `90, 100, 110, 122, 135`); `fx_bloom_gain` - the gains of strengths 1..5 in 1/10000
 (default `1395, 3433, 5230, 7083, 8871`); `fx_black` (`auto`, the default - the
 frame's own black level per colour, which the firmware keeps for the still and writes into the RAW file's maker notes,
-`256` when it does not look like one; or a number: that black for all colours), `fx_white` (`4095`); `fx_mark = on` - the debug band too.
+`256` when it does not look like one; or a number: that black for all colours), `fx_white` (`4095`); `fx_mark = on` - the debug band too;
+`fx_wait_ms` (1..300, default `300`) - how long the phase awaits each answer of the engine: below the time a request
+takes it probes the timeout (the request left pending, the lease kept until the engine answers), with a warning.
 Halation (Halation II; the first version, a ring of two gaussians of the red with its keys `fx_halation`,
 `fx_halation_sigma`, `fx_halation_gain` and `fx_halation_model`, is gone - those keys are now unknown): its source the
 red of the cells as the RAW gives them, before the lens (right after the cells, in its own 0.56 MB of the lease, 8 blocks more), its

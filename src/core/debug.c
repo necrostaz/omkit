@@ -1598,7 +1598,7 @@ void dbg_start(void)
                                        "session_mtp", "fx_halo2",
                                        "fx_halo2_sigma", "fx_halo2_gain", "fx_halo2_ring", "fx_halo2_core",
                                        "fx_halo2_cap", "fx_bloom", "fx_bloom_sigma", "fx_bloom_gain",
-                                       "fx_black", "fx_white", "fx_mark", "fx_dump_rows"};
+                                       "fx_black", "fx_white", "fx_mark", "fx_dump_rows", "fx_wait_ms"};
     const char *sec, *key, *val;
     u32 i, k, n;
     int rc = -1;
