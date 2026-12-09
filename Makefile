@@ -34,7 +34,7 @@ CFLAGS := -Os -ffreestanding -fno-builtin -fno-tree-loop-distribute-patterns -fn
 # The parts of a debug build alone: the task dump, the debug service with its RAM ring, the test scenario and its run
 # without hands. The other files keep their debug parts under #ifdef OMK_DEBUG
 DEBUG_OBJS := taskdump.o dring.o debug.o shoot.o handsfree.o memprobe.o fxphase.o
-OBJS := $(addprefix $(OUT)/,main.o clock.o mem.o cfg.o log.o store.o util.o module.o event.o api.o power.o prof.o look.o isp.o grain.o optics.o dsp.o lens.o $(if $(filter debug,$(BUILD)),$(DEBUG_OBJS)) drv.o pictprof.o editor.o import.o ptp.o ispdrv.o graindrv.o opticsdrv.o $(if $(filter debug,$(BUILD)),fxprobe.o fxraw.o) dspdrv.o kernel.o thunks.o)
+OBJS := $(addprefix $(OUT)/,main.o clock.o mem.o cfg.o log.o store.o util.o module.o event.o api.o power.o prof.o look.o isp.o grain.o optics.o dsp.o lens.o $(if $(filter debug,$(BUILD)),$(DEBUG_OBJS)) drv.o pictprof.o editor.o import.o ptp.o ispdrv.o graindrv.o opticsdrv.o fxlease.o $(if $(filter debug,$(BUILD)),fxprobe.o fxraw.o) dspdrv.o kernel.o thunks.o)
 LD_SCRIPTS := src/core/core.ld src/platform/$(PLATFORM)/fw.ld
 
 all: $(OUT)/CORE.BIN
@@ -111,13 +111,18 @@ $(OUT)/graindrv.o: src/platform/$(PLATFORM)/graindrv.c src/platform/$(PLATFORM)/
 	@mkdir -p $(OUT)
 	$(TC)gcc $(CFLAGS) -c $< -o $@
 
+# fxlease.h: the lease's checks and the heap's numbers, plain C the host test runs as it is (both kinds)
+$(OUT)/fxlease.o: src/platform/$(PLATFORM)/fxlease.c src/platform/$(PLATFORM)/fxlease.h src/core/include/*.h src/sdk/include/*.h
+	@mkdir -p $(OUT)
+	$(TC)gcc $(CFLAGS) -c $< -o $@
+
 # fxprobe.h: the plain C part the host test runs as it is (a debug build alone)
-$(OUT)/fxprobe.o: src/platform/$(PLATFORM)/fxprobe.c src/platform/$(PLATFORM)/fxprobe.h src/core/include/*.h src/sdk/include/*.h
+$(OUT)/fxprobe.o: src/platform/$(PLATFORM)/fxprobe.c src/platform/$(PLATFORM)/fxprobe.h src/platform/$(PLATFORM)/fxlease.h src/core/include/*.h src/sdk/include/*.h
 	@mkdir -p $(OUT)
 	$(TC)gcc $(CFLAGS) -c $< -o $@
 
 # fxraw.h: the plain C part of the phase `raw` the host test runs as it is (a debug build alone)
-$(OUT)/fxraw.o: src/platform/$(PLATFORM)/fxraw.c src/platform/$(PLATFORM)/fxraw.h src/platform/$(PLATFORM)/fxprobe.h src/platform/$(PLATFORM)/optprobe.h src/core/include/*.h src/sdk/include/*.h
+$(OUT)/fxraw.o: src/platform/$(PLATFORM)/fxraw.c src/platform/$(PLATFORM)/fxraw.h src/platform/$(PLATFORM)/fxlease.h src/platform/$(PLATFORM)/optprobe.h src/core/include/*.h src/sdk/include/*.h
 	@mkdir -p $(OUT)
 	$(TC)gcc $(CFLAGS) -c $< -o $@
 
@@ -268,7 +273,7 @@ $(TEST)/test_fxraw: src/platform/$(PLATFORM)/fxraw.h src/core/include/omk_fx.h s
 	@mkdir -p $(TEST)
 	$(HOST_CC) $(HOST_CFLAGS) -Isrc/sdk/include -Isrc/core/include -Isrc/platform/$(PLATFORM) tests/host/test_fxraw.c -o $@
 
-$(TEST)/test_fxprobe: src/platform/$(PLATFORM)/fxprobe.h tests/host/test_fxprobe.c src/sdk/include/omk_types.h
+$(TEST)/test_fxprobe: src/platform/$(PLATFORM)/fxprobe.h src/platform/$(PLATFORM)/fxlease.h tests/host/test_fxprobe.c src/sdk/include/omk_types.h
 	@mkdir -p $(TEST)
 	$(HOST_CC) $(HOST_CFLAGS) -Isrc/sdk/include -Isrc/platform/$(PLATFORM) tests/host/test_fxprobe.c -o $@
 

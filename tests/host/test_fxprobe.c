@@ -1,7 +1,8 @@
 /* Host test of the read-only probe's walk of a block heap's list (src/platform/om5m2/fw1100/fxprobe.h, the code the
  * job's steps run): a heap object and its nodes laid out in a simulated memory as the firmware keeps them (the sentinel
  * at +20, the links at +8, u16 +30 the blocks, u16 +32 "in use"), the walk back to the sentinel, its limit, a null link,
- * a link it does not trust (nothing read at it), and the free nodes' count. Prints "ok", or what failed. */
+ * a link it does not trust (nothing read at it), and the free nodes' count; the lease's checks and reserves (fxlease.h).
+ * Prints "ok", or what failed. */
 #include <stdio.h>
 #include <string.h>
 #include "omk_types.h"
@@ -92,6 +93,10 @@ int main(void)
         check(!fx_lease_ok(hp, 0xc9dd6200u - 72064u, 4096), "lease: below the base");
         check(!fx_lease_ok(hp, 0xc9dd6200u, 0), "lease: no bytes");
     }
+    /* the reserves the planner and the lease take (fxlease.h, firmware 1.100's heap): the mask route's buffers and the
+     * plain route's, both with the playback's picture and the margin */
+    check(FX_RESERVE_BLOCKS == 373 + 560 + 70 + 560 + 560 + 64 && fx_reserve(0) == FX_RESERVE_BLOCKS &&
+          fx_reserve(1) == 912 + 560 + 64, "lease: the reserves");
     if (!failed)
         printf("ok\n");
     return failed;

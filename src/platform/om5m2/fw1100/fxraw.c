@@ -9,7 +9,7 @@
  *         after 0x603a10be. Only the JPEG's job of a plain still (C+298 1, P+22 0): the ORF's preview job stays stock.
  *   R   - the job's task, before the first development: the wait for the pass of the step before; the descriptor h+36
  *         checked (fxraw.h); the plan (fx_plan_make: the stages asked for, those whose program is loaded, the heap's free
- *         blocks and the route's reserve); the lease (fxprobe.c's checks and call: the heap of mode 1, the top end, no
+ *         blocks and the route's reserve); the lease (fxlease.c's checks and call: the heap of mode 1, the top end, no
  *         wait, only while the heap keeps the reserve and neither of its locks is held); the guards; the stages
  *         (fx_run: the copy by the image engine in requests of at most `lines` rows, the debug mark by the CPU through
  *         the firmware's window); the swap: D+0 := fx_base(lease) - after the copy is whole, while D+0 is still the RAW.
@@ -34,7 +34,7 @@
 #include "omk_log.h"
 #include "omk_fx.h"
 #include "omk_fxlens.h"
-#include "fxprobe.h"
+#include "fxlease.h"
 #include "fxraw.h"
 #include "optprobe.h"
 
@@ -177,11 +177,6 @@ u32 drv_fw_job_wait(u8 *h);                 /* thunks.s: 0x6038a70c */
 u32 drv_fw_job_cancel(u8 *p, u8 *flag);     /* thunks.s: 0x6038a8a5 */
 u32 drv_fw_win_map(u32 bus, u32 flags);     /* thunks.s: 0x60411572 */
 u32 drv_fw_win_unmap(u32 win);
-u32 drv_fx_lease_take(u32 bytes, u32 route, u32 kind, u32 job, const u8 *h, u32 *addr, u32 *w);   /* fxprobe.c */
-void drv_fx_lease_give(u32 addr, u32 kind, u32 job, const u8 *h, u32 *w);
-const char *drv_fx_lease_why(u32 why);
-u32 drv_fx_heap_free(void);
-void drv_fx_heap_span(u32 *lo, u32 *hi);
 void drv_tramp_fxr_raw(void);               /* thunks.s */
 void drv_tramp_fxr_frame(void);
 
@@ -1356,7 +1351,8 @@ u32 drv_fxr_raw(u8 *h)
                 lens_est(f, &hv);
             hv.ready = f->ready;
             hv.heap_free = drv_fx_heap_free();
-            hv.route = r->route;
+            hv.block = FX_HEAP_BLOCK;
+            hv.reserve = fx_reserve(r->route == FX_ROUTE_PLAIN);
             hv.debug = 1;
             hv.hsrc = FXH2_HSRC;
             fx_plan_make(&q, &hv, &x.g, (fx_plan *)p);
@@ -1376,7 +1372,7 @@ u32 drv_fxr_raw(u8 *h)
         r->blocks = p->blocks;
         r->bytes = p->bytes;
         crumb(K_R, 2, r->job, h);
-        why = drv_fx_lease_take(p->bytes, r->route, K_R, r->job, h, &addr, w);
+        why = drv_fx_lease_take(p->bytes, r->route == FX_ROUTE_PLAIN, K_R, r->job, h, &addr, w);
         r->free0 = w[0];
         r->free1 = w[1];
         r->take_us = w[2];
