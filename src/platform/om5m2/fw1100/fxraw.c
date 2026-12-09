@@ -1067,13 +1067,42 @@ FXR_STAGE static int st_fxb(fxr_ctx_t *x, const fxlens_lk *k)
     return 0;
 }
 
+/* The lens's layer's plan (f->ll, f->reqs) and the place of its block of the heights, which its working memory follows:
+ * the scratch's start, or past the bank's boundary when that memory would lie across it. 0 (*geo), else the refusal
+ * (r->lrc's word: LR_ROOM, LR_PLAN with fxlens_lensl's code). The kernel asks it too (st_lensk): its FXL reads the
+ * heights there, so the layer finds them written */
+FXR_STAGE static u32 st_lensl_where(fxr_ctx_t *x, const fx_plan *p, u32 *geo)
+{
+    volatile fxr_t *f = x->f;
+    fxlens_ll *ll = (fxlens_ll *)&f->ll;
+    const fxlens_tab *t = (const fxlens_tab *)&f->tab;
+    fxbh_reqs *q = (fxbh_reqs *)&f->reqs;
+    u32 a = x->base + p->scratch, m0 = x->base + p->m0, m = x->base + p->m, need, off;
+    int rc;
+
+    *geo = a;
+    rc = fxlens_lensl(t, &x->ls, m0, m, a + FXLENS_GEO_BYTES, a, ll, q);
+    if (rc)
+        return LR_PLAN << 8 | (u32)(rc & 0xff);
+    need = FXLENS_GEO_BYTES + ll->lay.bytes;
+    off = fxlens_place(a, p->scratch_bytes, OP_BANK, need);
+    if (need > p->scratch_bytes)
+        return LR_ROOM << 8;
+    if (off)
+        rc = fxlens_lensl(t, &x->ls, m0, m, a + off + FXLENS_GEO_BYTES, a + off, ll, q);
+    *geo = a + off;
+    return rc ? LR_PLAN << 8 | (u32)(rc & 0xff) : 0;
+}
+
 /* The lens's kernel (FXH, FXL by bands; the edges by FXC) into the copy. The bands' working memory and the block of the
  * heights lie in the longest run within one bank of the bus (the window's rule, and the engine's streams kept in one
  * bank) of the scratch, or of M when the plan has a layer: no stage before this one writes M (the cells write M0
  * alone; the layers come after the kernel), so M's 4 planes - the scratch's size - are free here. The run with the
  * fewest bands is taken (5 at least; the scratch first when even): on the camera's lease the bank's boundary lies
  * 5.4 MB into the scratch - 9 bands there, 5 in M; the kernel took 267..281 ms in 9 bands against 234 ms in 5 (the
- * probes of the lens on the camera). None fits - across, logged */
+ * probes of the lens on the camera). None fits - across, logged. With the bands in M and the lens's layer after it, the
+ * heights go where the layer takes them, in the scratch (st_lensl_where; within one bank): written once a still, not
+ * once for each stage (13 KB through the window, about 1 ms) */
 FXR_STAGE static int st_lensk(fxr_ctx_t *x, const fx_plan *p)
 {
     volatile fxr_t *f = x->f;
@@ -1081,7 +1110,7 @@ FXR_STAGE static int st_lensk(fxr_ctx_t *x, const fx_plan *p)
     fxlens_lk *k = (fxlens_lk *)&f->lk;
     const fxlens_tab *t = (const fxlens_tab *)&f->tab;
     u32 *blk = (u32 *)f->blk, a = x->base + p->scratch, off, room, nb, geo, lay, b, i0, n, kk, rows, pairs, moff, mb,
-        in_m = 0;
+        in_m = 0, g;
     int rc;
 
     rc = fxlens_kernel(t, &x->ls, k);
@@ -1114,14 +1143,17 @@ FXR_STAGE static int st_lensk(fxr_ctx_t *x, const fx_plan *p)
     }
     geo = a + off;
     lay = geo + FXLENS_GEO_BYTES;
+    if (in_m && planned(p, FX_LENSL) && !st_lensl_where(x, p, &g) &&
+        !((g ^ (g + FXLENS_GEO_BYTES - 1u)) & ~OP_BANK_MASK))
+        geo = g;                            /* the layer's place, in the scratch: the bands alone in M */
     r->lens |= nb << 16 | in_m << 24;
     FXR_TR(f, "fx: R lensk: %u bands, in M %u, the heights at %08x", nb, in_m, geo);
 #ifdef OMK_DEBUG
-    r->cross |= across(geo, FXLENS_GEO_BYTES + fxlens_lensk_bytes(nb)) << 4;
+    r->cross |= across(lay - FXLENS_GEO_BYTES, FXLENS_GEO_BYTES + fxlens_lensk_bytes(nb)) << 4;
 #endif
     if (geo_put(x, geo))
         return 1;
-    if (in_m)
+    if (geo == lay - FXLENS_GEO_BYTES && in_m)
         x->geo = 0;                         /* the layers write M next: the block is not kept there for `lensl` */
     if (st_edges(x))
         return 1;
@@ -1164,34 +1196,23 @@ FXR_STAGE static int st_lensl(fxr_ctx_t *x, const fx_plan *p)
     volatile fxr_rec_t *r = x->r;
     fxlens_ll *ll = (fxlens_ll *)&f->ll;
     const fxlens_tab *t = (const fxlens_tab *)&f->tab;
-    fxbh_reqs *q = (fxbh_reqs *)&f->reqs;
-    u32 *blk = (u32 *)f->blk, a = x->base + p->scratch, m0 = x->base + p->m0, m = x->base + p->m, off, geo = a, i, d0,
-        n, need, k;
+    u32 *blk = (u32 *)f->blk, geo, i, d0, n, k, why;
     int rc;
 
-    rc = fxlens_lensl(t, &x->ls, m0, m, a + FXLENS_GEO_BYTES, a, ll, q);
-    if (!rc) {
-        need = FXLENS_GEO_BYTES + ll->lay.bytes;
-        off = fxlens_place(a, p->scratch_bytes, OP_BANK, need);
-        if (need > p->scratch_bytes) {
-            r->lrc = LR_ROOM << 8;
-            return 1;
-        }
-        if (off)
-            rc = fxlens_lensl(t, &x->ls, m0, m, a + off + FXLENS_GEO_BYTES, a + off, ll, q);
-        geo = a + off;
+    why = st_lensl_where(x, p, &geo);
 #ifdef OMK_DEBUG
-        r->cross |= across(geo, need) << 5;
+    if (!why)
+        r->cross |= across(geo, FXLENS_GEO_BYTES + ll->lay.bytes) << 5;
 #endif
-    }
-    FXR_TR(f, "fx: R lensl: plan %d: levels %u, on M %u (em %u), through D %u, FXW %u, requests %u, zeros %u, working "
-       "memory %u at %08x (heights %08x), M0 %08x, M %08x", rc, t->nl, ll->lp.m_lev, ll->lp.em, ll->lp.ndl, ll->fxw,
-       ll->n, ll->zeros, ll->lay.bytes, geo + FXLENS_GEO_BYTES, geo, m0, m);
-    if (!rc && ll->lp.m_lev != FXLENS_NONE &&
+    FXR_TR(f, "fx: R lensl: plan %x: levels %u, on M %u (em %u), through D %u, FXW %u, requests %u, zeros %u, working "
+       "memory %u at %08x (heights %08x), M0 %08x, M %08x", why, t->nl, ll->lp.m_lev, ll->lp.em, ll->lp.ndl, ll->fxw,
+       ll->n, ll->zeros, ll->lay.bytes, geo + FXLENS_GEO_BYTES, geo, x->base + p->m0, x->base + p->m);
+    if (!why && ll->lp.m_lev != FXLENS_NONE &&
         (!f->pg[FXR_P_FXA].prog || !f->pg[t->grid[ll->lp.m_lev] == FXLENS_R ? FXR_P_FXO : FXR_P_FXGM].prog))
-        rc = FXLENS_E_LEVEL;                /* a level on M without FXGM.DSP and FXA.DSP, a ring without FXO.DSP */
-    if (rc) {
-        r->lrc = LR_PLAN << 8 | (u32)(rc & 0xff);
+        why = LR_PLAN << 8 | (u32)(FXLENS_E_LEVEL & 0xff);   /* a level on M without FXGM.DSP and FXA.DSP, a ring
+                                                               without FXO.DSP */
+    if (why) {
+        r->lrc = why;
         return 1;
     }
     if (geo_put(x, geo))
