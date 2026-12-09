@@ -78,7 +78,6 @@ enum {                                      /* HELLO's p4 */
 #define dbg_tick(tick) (tick)
 #define dbg_ended() ((void)0)
 #define core_card_ok() 1
-#define dbg_event(what, arg) ((void)0)
 #define dbg_where(where) ((void)0)
 #define dbg_mem_dump(why) ((void)0)
 #else
@@ -98,11 +97,8 @@ void dbg_ended(void);                       /* the run reached the end of a powe
 #define DBG_AGE_UNKNOWN 0xffffffffu
 int dbg_restart_mtp(u32 *age);
 int core_card_ok(void);                     /* 0 - core writes nothing to the card ([debug] card_writes = off) */
-/* A mark, a snapshot of the watched tasks and the window of snapshots after it (core task; nothing while the service is
- * off): for another service's moments worth a look after a reset */
-void dbg_event(const char *what, const char *arg);
 /* Where the core task is (DBG_W_*): before every service of its loop, in a card write, at each snapshot's task - one
- * word of the bank header past the cache (DH_SPARE: where << 24 | ms & 0xffffff). A core task that stops (card159: its
+ * word of the bank header past the cache (DH_SPARE: where << 24 | ms & 0xffffff). A core task that stops (seen on a camera: its
  * heartbeat stopped 4 s before the worker task's) leaves the place in RAM, read at the next start and over USB */
 enum {
     DBG_W_NONE, DBG_W_WAIT, DBG_W_POWER, DBG_W_PROF, DBG_W_SHOOT, DBG_W_STORE, DBG_W_MEM, DBG_W_STACK, DBG_W_EV,

@@ -54,7 +54,7 @@
                                                camera leaves USB */
 #define RESTART_TAKEN_MS 5000               /* no power-off this long after the request: the firmware did not take it */
 
-enum { T_CARD_BEGIN = 1, T_CARD_END, T_WINDOW, T_CAM_BUSY, T_CAM_IDLE, T_STUCK, T_MARK, T_BOOT, T_JOB, T_EVENT };
+enum { T_CARD_BEGIN = 1, T_CARD_END, T_WINDOW, T_CAM_BUSY, T_CAM_IDLE, T_STUCK, T_MARK, T_BOOT, T_JOB };
 enum { J_NONE, J_SNAP, J_READ, J_LIST, J_WBEGIN, J_WDATA, J_WCOMMIT, J_WABORT, J_RESTART, J_SHOOT, J_DSP, J_REMOVE };
 
 typedef struct {
@@ -281,20 +281,6 @@ void core_card_write(int begin, const char *what)
     mark(begin ? "card+" : "card-", what);
     snapshot(begin ? T_CARD_BEGIN : T_CARD_END, 0);
     if (!begin && window_ms) {
-        window_until = omk_ms() + window_ms;
-        window_last = 0;
-    }
-}
-
-/* An event of another service of core (none now; the CPU's optics layer's substages, core 1.4x): a mark with its text, a snapshot of the watched tasks and the window of snapshots after it, as after a write
- * to the card - a reset soon after the event leaves the tasks' last states in the RAM log. Core task only */
-void dbg_event(const char *what, const char *arg)
-{
-    if (!on || !cur)
-        return;
-    mark(what, arg);
-    snapshot(T_EVENT, 0);
-    if (window_ms) {
         window_until = omk_ms() + window_ms;
         window_last = 0;
     }
@@ -538,7 +524,7 @@ static void job_read(void)
         job_end(DBG_E_OPEN);
         return;
     }
-    n = 0;                                  /* a seek past the end is not relied on (camera, card152: it left 0) */
+    n = 0;                                  /* a seek past the end is not relied on (on the camera it left 0) */
     if (!job.arg[0] || (!drv_fseek(fp, job.arg[0]) && drv_ftell(fp) == job.arg[0]))
         n = drv_fread(xfer, 1, job.arg[1], fp);
     drv_fclose(fp);
@@ -1716,7 +1702,7 @@ void dbg_service(u32 now)
         session_mark();
     }
     /* signed: the job just run took its time after `now` (omk_ms at its end), so wlast may be later than now - unsigned,
-     * that dropped the file at once after every WBEGIN and WDATA on the camera (card155) */
+     * that dropped the file at once after every WBEGIN and WDATA on the camera */
     if (wfp && (s32)(now - wlast) >= WRITE_IDLE_MS && job.state != DBG_J_QUEUED) {
         log_printf(OMK_LOG_WARN, "debug: no data for %s for %u s, the temporary file dropped", wtarget, WRITE_IDLE_MS / 1000);
         write_drop();
