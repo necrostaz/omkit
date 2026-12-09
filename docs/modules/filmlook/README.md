@@ -276,8 +276,8 @@ back.
 
 A still that asked for Bloom, Halation or a lens also gets, from `core`, the result of those effects in the last 9
 characters of the text: ` RAWFX=ok` - made; ` RAWFX=NN` - not made, or not all of them, `NN` being the reason (`30` a
-stage failed, `31` a stage left out, `32` the lens refused, other numbers a refusal of the whole still; the log of that
-start says it in words, [../../config.md section 6](../../config.md#6-optics)). A text that reaches into those
+stage failed, `31` a stage left out, `32` the lens refused, other numbers the still refused or a fault after the effects were made; the log of
+that start says it in words, [../../config.md section 6](../../config.md#6-optics)). A text that reaches into those
 characters is cut before them and ends in `~`. The text is meant for checking presets; leave `exif = off` otherwise.
 
 ## 8. Log lines

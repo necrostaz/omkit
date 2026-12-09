@@ -1755,6 +1755,8 @@ u32 drv_fxr_frame(u8 *h)
                     r->why = W_GUARD;
             }
         }
+        if (r->why && r->why != W_NOTHING && !r->cpu)
+            exif_flag(h, r->why);           /* after R's "ok": the development or the lease's return went wrong */
         r->total_us = drv_ticks_since(t0);
         FXR_TR(f, "fx: F job %u: why %u, %u us", r->job, r->why, r->total_us);
         done(r, h);
