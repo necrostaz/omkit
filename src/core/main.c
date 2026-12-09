@@ -14,7 +14,6 @@
 #include "omk_shoot.h"
 #include "omk_handsfree.h"
 #include "omk_dsp.h"
-#include "omk_lens.h"
 #include "omk_memprobe.h"
 
 #define SERVICE_MS 250
@@ -206,8 +205,8 @@ static void setup_memory(void)
         log_printf(OMK_LOG_WARN, "memory: spare memory left alone for this run ([debug] spare = off)");
     }
 #endif
-    /* Spare memory (omk_drv.h DRV_MEM_SPARE), if the platform lends any: the lens's containers and tables and the grain's
-     * tile there for good, so that the general regions keep room for Bloom and Halation's buffer next to the lens */
+    /* Spare memory (omk_drv.h DRV_MEM_SPARE), if the platform lends any: the grain's tile there for good, so that the
+     * general regions keep room for the modules and the image engine's blocks */
     if (!mem_spare_add())
         log_printf(OMK_LOG_INFO, "memory: no spare memory: the general regions alone");
 }
