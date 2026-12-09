@@ -21,8 +21,9 @@
  *         badly) is given back here. The passes are over by then (the stock frees its own buffers there too).
  * The one return, fxr_give: D+0 back if it is still ours, then the lease - but never while a request of the engine is
  * pending (given up by our wait, it may still write into the lease): then H3 tries again, and a row H3 too cannot free
- * stays taken for good (a warning; the heap keeps the reserve it was leased with). With both rows kept so, R takes no
- * lease any more: the phase is off until the camera restarts (a warning, once).
+ * stays taken until the engine answers (a warning; the heap keeps the reserve it was leased with): the next R finds the
+ * request answered and gives the lease back (kept_back). With both rows kept so, R takes no lease: the phase is off
+ * while the engine keeps them (a warning, once).
  *
  * The lease's owner rows (own[]): taken by R under drv_lock (CPU 0), freed by the return (F or H3: h written 0 last). A
  * row's words: the handle, the lease, its base, the RAW's address before the swap, 1 when swapped.
@@ -97,15 +98,16 @@ static const char *const why_text[W_COUNT] = {"", "not the JPEG's job of a plain
     "the list", "the step before ended badly", "not on CPU 0", "the RAW's descriptor not as known", "nothing to run",
     "no lease", "no owner row free", "the lease not in one bank of the bus", "the copy not made", "the swap refused (the "
     "input not the RAW's)", "the development's pass ended badly: the lease left for the job's end", "nothing held",
-    "a request of the engine pending: the lease kept for good", "a guard of the lease overwritten",
+    "a request of the engine pending: the lease kept until it answers", "a guard of the lease overwritten",
     "the input not ours at the return", "no effect asked (the look's strengths 0)", "its strengths lost (more than 4 "
-    "stills waiting for the step R)", "the phase off until the camera restarts (two leases kept for good)"};
+    "stills waiting for the step R)", "the phase off while the engine keeps two leases (a request unanswered)"};
 static const char *const stage_text[FX_STAGES] = {"cells", "lensk", "lensl", "bloom", "halation", "copy", "mark"};
 
 typedef struct {
     u32 h, lease, base, orig, swapped, blocks, bytes, job, t0;
     u32 input;                              /* the copy's address: the developments' input once swapped */
-    u32 kept;                               /* 1 - H3 too found a request of the engine pending: the row is kept for good */
+    u32 kept;                               /* 1 - H3 too found a request of the engine pending: the row is kept until the
+                                               engine answers (kept_back) */
 #ifdef OMK_DEBUG
     u32 planned, done;
     u32 look, wb;                           /* the job's strengths and white balance (R's, for the dump) */
@@ -168,7 +170,8 @@ typedef struct {
     u32 jobs, logged, lost;
     drv_dsp_res res;                        /* the engine's answers (here, not on the job task's stack) */
     fx_plan plan;                           /* R's plan (one job in the steps at a time: the job task) */
-    u32 off_told;                           /* the core task's: the phase off until the restart, said */
+    u32 off_told;                           /* the core task's: the phase off while the engine keeps the leases, said */
+    u32 back, back_told;                    /* R's: kept leases given back; the core task's: said */
     fxbh_reqs reqs;                         /* a layer's requests (here, not on the job task's stack: 816 bytes) */
     /* the lens on the mosaic (omk_fxlens.h): its stages, the set now (core: drv_fxr_lens), the records by set - 1
      * (core's arena: kept for good) and their CRCs; R's: the record parsed, the tables of tab_key (set | mono << 8 |
@@ -495,7 +498,7 @@ static volatile fxr_own_t *own_of(volatile fxr_t *f, const u8 *h)
     return 0;
 }
 
-/* The owner rows kept for good (H3 too found a request of the engine pending) */
+/* The owner rows kept (H3 too found a request of the engine pending) */
 static u32 kept(volatile fxr_t *f)
 {
     u32 i, n = 0;
@@ -503,6 +506,28 @@ static u32 kept(volatile fxr_t *f)
     for (i = 0; i < OWN; i++)
         n += f->own[i].kept;
     return n;
+}
+
+/* R (CPU 0, the job's task, before its own requests): the rows kept at H3, given back once no request is pending - the
+ * service posts one request at a time, so the one the row was kept for has had its answer and the engine no longer
+ * writes into the lease. The row freed as the return does (h last); H3 does not take a kept row (own_of) */
+static void kept_back(volatile fxr_t *f, volatile fxr_rec_t *r, const u8 *h)
+{
+    volatile fxr_own_t *o;
+    u32 i, w[2];
+
+    if (!kept(f) || drv_dsp_pending())
+        return;
+    for (i = 0; i < OWN; i++) {
+        o = &f->own[i];
+        if (!o->kept)
+            continue;
+        drv_fx_lease_give(o->lease, K_R, r->job, h, w);
+        o->lease = 0;
+        o->kept = 0;
+        o->h = 0;                           /* last */
+        f->back++;
+    }
 }
 
 static volatile fxr_own_t *own_take(volatile fxr_t *f, const u8 *h)
@@ -1441,8 +1466,9 @@ u32 drv_fxr_raw(u8 *h)
             r->why = W_DESC;
         if (r->why)
             goto out;
+        kept_back(f, r, h);
         if (kept(f) == OWN) {
-            r->why = W_KEPT;                /* both owner rows kept for good: no lease until the restart */
+            r->why = W_KEPT;                /* both owner rows kept: no lease while the engine keeps them */
             goto out;
         }
         black_take(f, r, h);
@@ -1779,7 +1805,8 @@ u32 drv_fxr_frame(u8 *h)
     return 0;
 }
 
-/* H3 (graindrv.c, the job's cleanup gate, any CPU): a lease the job still holds given back */
+/* H3 (graindrv.c, the job's cleanup gate, any CPU): a lease the job still holds given back. A row it cannot free (a
+ * request pending) is kept: R gives it back once the request is answered (kept_back) */
 void drv_fxr_h3(u8 *h)
 {
     volatile fxr_t *f = fxr();
@@ -2165,13 +2192,18 @@ void drv_fxr_service(u32 now, int busy)
             break;                          /* still being written */
         report(f, r);
         if (r->kind == K_H3 && r->why == W_PENDING)
-            log_printf(OMK_LOG_WARN, "fx: at the job's end a request of the engine still pending: its lease kept for good "
-                       "(%u of %u)", kept(f), OWN);
+            log_printf(OMK_LOG_WARN, "fx: at the job's end a request of the engine still pending: its lease kept until "
+                       "the engine answers (%u of %u)", kept(f), OWN);
         f->logged = seq + 1;
+    }
+    if (f->back != f->back_told) {
+        log_printf(OMK_LOG_INFO, "fx: %u kept leases given back: the engine answered", f->back - f->back_told);
+        f->back_told = f->back;
+        f->off_told = 0;
     }
     if (!f->off_told && kept(f) == OWN) {
         f->off_told = 1;
-        log_printf(OMK_LOG_WARN, "fx: effects in RAW off until the camera restarts: the engine kept %u leases of the "
-                   "image heap for good", OWN);
+        log_printf(OMK_LOG_WARN, "fx: effects in RAW off while the engine keeps %u leases of the image heap (its "
+                   "requests unanswered)", OWN);
     }
 }
