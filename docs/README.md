@@ -21,5 +21,5 @@ For developers:
 | [sdk.md](sdk.md) | The module API and SDK: headers, calling contexts, API levels and compatibility, every function with its return codes, events, build tools |
 | [formats/isp.md](formats/isp.md) | The `.isp` picture profile file |
 | [formats/grn.md](formats/grn.md) | The `.GRN` grain tile container |
-| [formats/dsp.md](formats/dsp.md) | The `.DSP` image engine program and the lens's program container |
+| [formats/dsp.md](formats/dsp.md) | The `.DSP` image engine program and the lens tables |
 | [platform/om5m2/](platform/om5m2/README.md) | Knowledge base of the first platform, the OM-5 Mark II: hardware, RTOS, memory, power, storage, firmware, picture modes, UI, ISP colour path, still pipeline, grain; [fw1100/](platform/om5m2/fw1100/README.md) - firmware 1.1: identity, the loader patch, address catalogues |

@@ -9,9 +9,6 @@
 static omk_mod *owner;
 static int failed;
 static int mono;                            /* the block in force is black and white (omk_ispb_mono) */
-static u32 white;                           /* the block in force's white, a code of Y (omk_ispb_white; 0 - not known) */
-static int ltone = DRV_LENS_TONE_NONE;      /* the lens's tone from the block in force (drv_optics_lens_tone) */
-static drv_lens_tone ltinfo;
 static int stock_owed;                      /* isp_drop_module: the driver refused "back to stock" as too soon (-2);
                                                isp_service asks again until it takes it */
 
@@ -42,16 +39,17 @@ static int take(omk_mod *m)
 
 int isp_override(omk_mod *m, const void *block, u32 size)
 {
-    int rc = take(m);
+    int rc = take(m), k;
 
     if (rc)
         return rc;
     rc = drv_isp_set(block, size);
     if (rc >= 0) {
+        k = mono;
         mono = block ? omk_ispb_mono(block) : 0;
-        white = block ? omk_ispb_white(block) : 0;
-        if (rc != 2)                        /* new tables: the lens's tone from them, the worker's next block with it */
-            ltone = drv_optics_lens_tone(block, &ltinfo);
+        if (mono != k)
+            fxphase_look();                 /* the phase `raw`: the next still's Halation and lens by these tables now,
+                                               not at the core loop's next pass */
         stock_owed = 0;                     /* the new owner's tables (or stock) are in force */
     }
     if (rc < 0)                             /* -2 (too soon) is the owner's retry, not a fault */
@@ -94,19 +92,6 @@ int isp_mono(void)
     return mono;
 }
 
-u32 isp_white(void)
-{
-    return white;
-}
-
-int isp_lens_tone(u32 *white16, u32 *black16, u32 *dip16)
-{
-    *white16 = ltinfo.white;
-    *black16 = ltinfo.black;
-    *dip16 = ltinfo.dip;
-    return ltone;
-}
-
 /* The owner failed module_init: its tables must not stay on the pictures (its memory is given back), and the service is
  * free for a module loaded later. The hooks stay in (drv_isp_install installs once) */
 void isp_drop_module(omk_mod *m)
@@ -116,13 +101,14 @@ void isp_drop_module(omk_mod *m)
     if (!owner || owner != m)
         return;
     owner = 0;
-    mono = 0;
-    white = 0;
+    if (mono) {
+        mono = 0;
+        fxphase_look();
+    }
 #ifdef OMK_DEBUG
     drv_isp_census(0);
 #endif
     rc = drv_isp_set(0, 0);
-    ltone = drv_optics_lens_tone(0, &ltinfo);   /* the camera's own curves: not known, sRGB */
     stock_owed = rc == -2;                  /* too soon after the module's own change: isp_service repeats it */
     log_printf(OMK_LOG_WARN, "isp: %s failed to start, the service is free, the camera's own tables %s", m->name,
                rc == -2 ? "come back in a moment" : rc < 0 ? "were in force" : "are back");

@@ -65,6 +65,26 @@ static int run(sim_t *m, dsp_shared_t *s, u32 *seq)
     return dsp_wait(s, *seq, &e, SLICE_MS, GIVE_UP_US);
 }
 
+/* A holder of the service that gives it back after `left` naps */
+typedef struct {
+    volatile u32 claimed;
+    u32 left, naps;
+} holder_t;
+
+static int hold_try(void *x)
+{
+    return dsp_claim(&((holder_t *)x)->claimed);
+}
+
+static void hold_nap(void *x)
+{
+    holder_t *hd = x;
+
+    hd->naps++;
+    if (hd->left && !--hd->left)
+        dsp_release(&hd->claimed);
+}
+
 static void rec_set(volatile u32 *r, u32 seq, u32 prog, u32 par, u32 n)
 {
     r[DSP_R_MAGIC] = DSP_MAGIC;
@@ -236,6 +256,24 @@ int main(void)
         dsp_release(&claimed);
         dsp_answer(&s, DSP_FW_DONE, 0);
         check(!dsp_busy(&s), "its late answer: free");
+    }
+
+    /* the claim with a wait (a request while the setter is put back before a sleep or the power-off): claimed at once
+     * when free, after the holder's end when it ends within the naps, refused when it holds longer */
+    {
+        holder_t hd;
+        u32 waited;
+
+        hd = (holder_t){0, 0, 0};
+        check(dsp_claim_wait(hold_try, hold_nap, &hd, 60, &waited) && !waited && hd.claimed, "claim, waited: free at once");
+        hd = (holder_t){1, 50, 0};
+        check(dsp_claim_wait(hold_try, hold_nap, &hd, 60, &waited) && waited == 50 && hd.claimed == 1,
+              "claim, waited: after the holder's 50 ms");
+        hd = (holder_t){1, 60, 0};
+        check(dsp_claim_wait(hold_try, hold_nap, &hd, 60, &waited) && waited == 60, "claim, waited: the last nap");
+        hd = (holder_t){1, 1000, 0};
+        check(!dsp_claim_wait(hold_try, hold_nap, &hd, 60, &waited) && waited == 60 && hd.naps == 60 && hd.claimed == 1,
+              "claim, waited: refused after 60 naps, the holder's claim kept");
     }
 
     /* the record's flags: the reset known, another bit refused; the post clears the setter's reset marks */

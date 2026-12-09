@@ -26,8 +26,8 @@
  * program or tables; a layer needs CELLS, and something has to write the copy (LENSK or MIX). The working memory is laid
  * out in one leased block: the copy, then M0 and M (only with a layer), then one scratch area that each stage in turn
  * reuses. The lease is taken from the firmware's image work heap only when, after it, the heap keeps the reserve the
- * still's own buffers and the playback take later with a wait without a deadline (fx_reserve): otherwise no stage runs
- * (the still is developed without the effects, a warning).
+ * still's own buffers and the playback take later with a wait without a deadline (fx_have.reserve, the platform's
+ * numbers): otherwise no stage runs (the still is developed without the effects, a warning).
  *
  * Run (fx_run): the stages one by one through the caller's ops; a stage that fails is left out, the others go on - the
  * copy's writer failing ends the phase without the swap (the still without the effects). The swap is the caller's (one
@@ -36,6 +36,13 @@
 #define OMK_FX_H
 
 #include "omk_types.h"
+
+/* OMK_FX_FN: how the plan, the executor and the lens's record and tables are defined - static inline, or (the
+ * executor's file, before it includes this header) static and never inlined, so that they are functions of their own in
+ * both build kinds (tools/buildcheck.py --same compares their bytes) */
+#ifndef OMK_FX_FN
+#define OMK_FX_FN static inline
+#endif
 
 enum { FX_RAW, FX_FRAME };                  /* phases */
 enum { FX_SOURCE, FX_KERNEL, FX_LAYER, FX_MIX, FX_PROBE };  /* classes */
@@ -90,26 +97,6 @@ static const fx_stage fx_stages[FX_STAGES] = {
 #define FX_SOURCED FX_LAYERS                /* the stages that read the cells (M0) */
 #define FX_JOB_MS 45                        /* a job of the engine at most this long (its deadline 100 ms, x2 margin) */
 
-/* The image work heap: blocks of FX_HEAP_BLOCK bytes. After a lease the heap must keep what the still's own buffers and
- * the playback take later with a wait without a deadline - and they wait holding the heap's lock, which our lease's
- * return needs too: a lease that leaves less could stop the camera for good. The mask route: the mask's plane (373
- * blocks) and the developed picture (560) - measured on the camera, the free blocks at the step before the mask's
- * development and after the picture's (3534 and 2601: 933) - the layer's small picture (70) and the buffer of the pass
- * to the outputs (560, the picture's size), the playback's picture (560: entered while the still is written), and
- * FX_HEAP_MARGIN for what is not known */
-#define FX_HEAP_BLOCK 72064u
-#define FX_HEAP_MASK 373u
-#define FX_HEAP_FRAME 560u
-#define FX_HEAP_SMALL 70u
-#define FX_HEAP_XFER 560u
-#define FX_HEAP_PLAY 560u
-#define FX_HEAP_MARGIN 64u
-#define FX_RESERVE_BLOCKS (FX_HEAP_MASK + FX_HEAP_FRAME + FX_HEAP_SMALL + FX_HEAP_XFER + FX_HEAP_PLAY + FX_HEAP_MARGIN)
-/* The plain route (no mask's development, no developed picture in the heap: the development writes the outputs
- * straight from the RAW): its developments take the outputs alone, at most the size of the heap of the allocator's
- * mode 2 (912 blocks, 65.6 MB: the stock plain still lives in it), the playback's picture and the margin */
-#define FX_HEAP_PLAIN 912u
-#define FX_RESERVE_PLAIN (FX_HEAP_PLAIN + FX_HEAP_PLAY + FX_HEAP_MARGIN)
 #define FX_GUARD 64u
 /* The lease's base: the heap gives 128-aligned blocks; the areas start at fx_base() - the first 4 KB boundary past the
  * front guard (the development's input aligned as the firmware's own RAW buffers are; its own need is not known) */
@@ -123,11 +110,6 @@ static inline uptr fx_base(uptr lease)
 
 enum { FX_ROUTE_MASK, FX_ROUTE_PLAIN };     /* the still's route: with the mask's development (the grain), or without */
 
-static inline u32 fx_reserve(u32 route)
-{
-    return route == FX_ROUTE_PLAIN ? FX_RESERVE_PLAIN : FX_RESERVE_BLOCKS;
-}
-
 /* The still's settings, taken when its job is made: the stages asked for and a value each (a strength, a variant) */
 typedef struct {
     u32 stages;                             /* FX_BIT(stage) */
@@ -135,13 +117,15 @@ typedef struct {
 } fx_req;
 
 /* What is ready now: the stages whose program is loaded and whose tables are made (FX_BIT), the free blocks of the image
- * work heap at the step (0xffffffff - not known: no lease), the still's route (FX_ROUTE_*) and whether the build may run
- * a debug stage; est - a stage's estimate by its tables (fast | live << 16, ms; 0 - the table's: the lens's stages by
+ * work heap at the step (0xffffffff - not known: no lease), the heap's block (bytes) and the blocks the heap must keep
+ * after a lease (the platform's numbers for the still's route: the still's own buffers and the playback take theirs
+ * later with a wait without a deadline) and whether the build may run a debug stage; est - a stage's estimate by its tables (fast | live << 16, ms; 0 - the table's: the lens's stages by
  * the record's plan) */
 typedef struct {
     u32 ready;
     u32 heap_free;
-    u32 route;
+    u32 block;
+    u32 reserve;
     u32 debug;
     u32 hsrc;                               /* bytes of Halation's own working memory (II: its source, omk_fxh2.h; 0 -
                                                none), an area of the lease while Halation is planned */
@@ -198,10 +182,10 @@ static inline int fx_geom_ok(const fx_geom *g)
            g->x + g->w <= g->width && g->y + g->h <= g->rows && !(g->pitch % 16u);
 }
 
-/* The heap keeps the route's reserve after a lease of `blocks`: 1 */
-static inline int fx_heap_ok(u32 heap_free, u32 blocks, u32 route)
+/* The heap keeps `reserve` blocks after a lease of `blocks`: 1 */
+static inline int fx_heap_ok(u32 heap_free, u32 blocks, u32 reserve)
 {
-    return heap_free != 0xffffffffu && heap_free >= blocks && heap_free - blocks >= fx_reserve(route);
+    return heap_free != 0xffffffffu && heap_free >= blocks && heap_free - blocks >= reserve;
 }
 
 static inline void fx_leave(fx_plan *p, u32 s, u32 why)
@@ -212,7 +196,7 @@ static inline void fx_leave(fx_plan *p, u32 s, u32 why)
 
 /* The plan of the phase `raw` for the request r, what is ready (h) and the geometry g. 0 - nothing to run (p->left and
  * p->why say why the stages asked for are not there), else the number of stages */
-static inline u32 fx_plan_make(const fx_req *r, const fx_have *h, const fx_geom *g, fx_plan *p)
+OMK_FX_FN u32 fx_plan_make(const fx_req *r, const fx_have *h, const fx_geom *g, fx_plan *p)
 {
     u32 want = r->stages & (FX_BIT(FX_STAGES) - 1u), run, s, k, scr = 0, i;
 
@@ -310,8 +294,8 @@ layout:
     p->copy = k;
     k += p->copy_bytes;
     p->bytes = FX_LEAD + k + FX_GUARD;
-    p->blocks = (p->bytes + FX_HEAP_BLOCK - 1u) / FX_HEAP_BLOCK;
-    if (!fx_heap_ok(h->heap_free, p->blocks, h->route)) {
+    p->blocks = h->block ? (p->bytes + h->block - 1u) / h->block : 0xffffffffu;
+    if (!fx_heap_ok(h->heap_free, p->blocks, h->reserve)) {
         for (s = 0; s < FX_STAGES; s++)
             if (run & FX_BIT(s))
                 fx_leave(p, s, FX_WHY_HEAP);
@@ -350,7 +334,7 @@ typedef struct {
  * failing leaves every layer out (M0 and M not made); the writer failing - no swap (the RAW, never written, is developed
  * as shot); the mark failing - the copy stays good. The swap when the writer is done and an effect is (or the plan is a
  * probe of the swap). Returns 1 - swapped */
-static inline int fx_run(const fx_plan *p, const fx_ops *o, fx_out *r)
+OMK_FX_FN int fx_run(const fx_plan *p, const fx_ops *o, fx_out *r)
 {
     u32 i, s, effects = 0, writer_ok = 0, no_source = 0;
 
@@ -378,6 +362,21 @@ static inline int fx_run(const fx_plan *p, const fx_ops *o, fx_out *r)
     if (writer_ok && (effects || p->force) && !o->swap(o->ctx, p))
         r->swapped = 1;
     return r->swapped;
+}
+
+/* The mix's source, by what was done before it (done): 1 - the lens's kernel's copy, 0 - the RAW. The kernel's copy
+ * only with the kernel done and its layer done or not in the plan: a kernel that keeps no light (a pinhole) writes black
+ * over the frame and the layer gives the light back, so the kernel's copy without its layer is a dark picture. Every way
+ * the layer ends not done - it failed (an early refusal or a request), or it was skipped (the cells failed) - the mix
+ * takes the RAW: the still as without the lens */
+static inline u32 fx_mix_kernel(const fx_plan *p, u32 done)
+{
+    u32 i, lensl = 0;
+
+    for (i = 0; i < p->n; i++)
+        if (p->st[i] == FX_LENSL)
+            lensl = 1;
+    return (done & FX_BIT(FX_LENSK)) && (!lensl || (done & FX_BIT(FX_LENSL))) ? 1u : 0u;
 }
 
 #endif

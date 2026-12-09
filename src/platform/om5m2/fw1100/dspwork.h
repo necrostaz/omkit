@@ -28,7 +28,7 @@
 #define DSP_WIN_MAX 0x1700u                 /* the part of the slot's window (the engine's local memory) the setter
                                                writes: the firmware's own set-ups write up to +0x16f0; the window's full
                                                size (8 KB) is not measured */
-#define DSP_WIN_COPY 64                     /* words of the window the debug bench's callback copies back */
+#define DSP_WIN_COPY 64                     /* words of the window the end callback copies back at most */
 
 /* The record's words as the setter sees them: the firmware hands the setter the record from word 2 on */
 enum {
@@ -91,14 +91,17 @@ typedef struct {
     volatile u32 reset;                     /* the setter: the slot's reset - 0 not asked, else the status reads it
                                                took, DSP_RESET_FAILED set if it did not end; written before started */
     volatile u32 reset_us;                  /* the setter: the reset's time */
-    volatile u32 win_at;                    /* the debug bench: where in the window the callback copies from, bytes */
+    volatile u32 win_at;                    /* the request: where in the window the callback copies from, bytes */
     volatile u32 win_n;                     /* ... and how many words (<= DSP_WIN_COPY) */
     volatile u32 win[DSP_WIN_COPY];
     volatile u32 w1;                        /* the service: DSP_W1_ON - the setter takes blocks in the second area (W1)
                                                too; anything else - the arena alone */
+    volatile u32 live;                      /* the service: DSP_LIVE once the mailbox is cleared (before: whatever the
+                                               memory held) - read by any CPU, past the cache (drv_dsp_pending) */
 } dsp_shared_t;
 
 #define DSP_W1_ON 0x4e4f3157u               /* "W1ON" */
+#define DSP_LIVE 0x4556494cu                /* "LIVE" */
 
 typedef struct {
     void (*wait_done)(void *ctx, u32 ms);   /* the wait on the callback's event, at most ms, the event cleared */
@@ -163,7 +166,7 @@ static inline int dsp_wait(const dsp_shared_t *s, u32 seq, const dsp_env_t *e, u
     }
 }
 
-/* The service's callers are tasks of one CPU (core's bench over USB, the optics worker): one at a time. The check that
+/* The service's callers are tasks of one CPU (core's bench over USB, the phase `raw`'s steps): one at a time. The check that
  * the service is free and its claim are one step under the caller's lock (the driver's drv_lock), so that a task switch
  * between them cannot let two callers fill one record or change the setter's word together; the claim is given back
  * by its holder. 1 - claimed, 0 - another caller holds it (nothing changed) */
@@ -178,6 +181,27 @@ static inline int dsp_claim(volatile u32 *claimed)
 static inline void dsp_release(volatile u32 *claimed)
 {
     *claimed = 0;
+}
+
+/* The claim for a request, with a short wait: the other holder is short - the stock setter put back before a sleep or
+ * the power-off, its change on CPU 1 bounded by a wait of its own - so a request that comes meanwhile (a still taken
+ * right before) waits for it rather than fail. try_claim: one claim under the caller's lock (dsp_claim), 1 - claimed;
+ * nap: 1 ms. At most `naps` naps: 1 - claimed, 0 - still held (the caller refuses the request). *waited: the naps */
+static inline int dsp_claim_wait(int (*try_claim)(void *), void (*nap)(void *), void *ctx, u32 naps, u32 *waited)
+{
+    u32 i;
+
+    for (i = 0;; i++) {
+        if (try_claim(ctx)) {
+            *waited = i;
+            return 1;
+        }
+        if (i == naps) {
+            *waited = i;
+            return 0;
+        }
+        nap(ctx);
+    }
 }
 
 /* The service: what an answered request means */

@@ -41,7 +41,7 @@ On Debian and Ubuntu the commands of this guide and of the apps' pages are writt
 
 | What | Python | Packages |
 |---|---|---|
-| build tools: `tools/pack.py`, `mkmod.py`, `grainset.py`, `presetset.py`, `cardini.py`, `mkicons_film.py`, `dial_label.py`; `tests/test_mkmod.py` | 3.9 or newer | standard library only |
+| build tools: `tools/pack.py`, `mkmod.py`, `grainset.py`, `presetset.py`, `dspset.py`, `cardini.py`, `mkicons_film.py`, `dial_label.py`; `tests/test_mkmod.py`, `tests/test_dspset.py` | 3.9 or newer | standard library only |
 | `tools/mkicons_creatprf.py` (CREATPRF's pictures; run by hand, and by `make test` as a check) | 3.9 or newer | numpy |
 | `release/build_release.py` (release ZIP) | 3.10 or newer | standard library only |
 | `release/user/omkit_firmware.py` (the camera owner's firmware tool) | 3.9 or newer | standard library only |
@@ -129,8 +129,8 @@ make -C OMKit/src/modules MOD=mymod MODDIR=/path/to/mymod VERSION=1.0 OUT=/path/
 ```
 
 The card bundle holds `CORE.BIN`, the bundled modules (`RELEASE_MODULES` in `OMKit/Makefile`, with their versions), the
-grain tiles in `GRAIN/` and the FILMLOOK presets in `FILMLOOK/`; both sets are checked against their manifests before
-they are copied, and the recipe ends with the SHA-256 of every file. It is always built without `RES_OVER`. It also
+grain tiles in `GRAIN/`, the FILMLOOK presets in `FILMLOOK/`, the raw phase's image engine programs in `DSP/` and the
+lens tables in `LENS/`; every set is checked against its manifest before it is copied, and the recipe ends with the SHA-256 of every file. It is always built without `RES_OVER`. It also
 holds `OMKIT.INI`: the sample `core` writes (`cfg_template` in `src/core/cfg.c`) with the bundled modules on, made by
 `tools/cardini.py` ([config.md](config.md#1-where-the-file-comes-from)), so the modules run from the first start. Copy
 `OMKIT/` to the card's root.
@@ -245,6 +245,21 @@ python3 OMKit/tools/grainset.py copy <card>/OMKIT/GRAIN # check, then copy (make
 Formats: [formats/grn.md](formats/grn.md), [formats/isp.md](formats/isp.md); the sets:
 [modules/filmlook/grain.md](modules/filmlook/grain.md), [modules/filmlook/presets.md](modules/filmlook/presets.md).
 
+### 4.3. Raw phase programs and lens tables
+
+The raw phase's image engine programs (`resources/dsp/*.DSP`) and the lens tables (`resources/lens/*.LNS`) are shipped
+as ready files, each set with a `manifest.json` (size and SHA-256 of every file, the name in its head, its words or
+records); the tools that write them are not part of OMKit yet. `tools/dspset.py` checks them the same way as the grain
+and preset tools, with the checks `core` makes when it loads a program or a table:
+
+```sh
+python3 OMKit/tools/dspset.py check                       # 14 programs: OK, 6 lens tables: OK
+python3 OMKit/tools/dspset.py copy dsp <card>/OMKIT/DSP   # check, then copy (make card does this)
+python3 OMKit/tools/dspset.py copy lens <card>/OMKIT/LENS
+```
+
+Formats and the sets: [formats/dsp.md](formats/dsp.md), sections 2 to 5.
+
 ## 5. Tests
 
 ```sh
@@ -256,7 +271,8 @@ make -C OMKit test
 | host tests (`tests/host/run.sh`) | parts of `core` (config, log, clock, store, memory, power) built with the host compiler against the stub driver `tests/host/host_drv.c`; the module API header declares no driver; FILMLOOK's black-and-white rule of an ISP block, its `.isp` file checks and CRC-32 on the bundled presets (`test_ispfile.c`), and its start against a stand-in for `core` - the order of file reads, the look brought back early, the stored edits - and its tables under the editors, byte for byte, with the pacing of quick edits (`test_filmlook.c`); the driver's plain C parts: the grain texture's fill by rows against the word-by-word one (`test_texfill.c`) and the editors' quarter sine table against the full one (`test_edtrig.c`) | host `gcc` |
 | | the module loader with a real `HELLO.OMM` (relocation, API, refusals, unloading); a module that refers to the firmware does not link, and `mkmod.py` refuses it | the MN10300 toolchain (skipped with a message without it) |
 | `tests/test_mkmod.py` | the `.OMM` file of `HELLO`, the string table, `--res-over` | the toolchain for the `HELLO` parts |
-| data checks | `grainset.py check`, `presetset.py check`, `mkicons_film.py --check`; `mkicons_creatprf.py --check` | numpy for the last one (skipped without it) |
+| `tests/test_dspset.py` | the raw phase's programs and lens tables: their manifests, the names `core` loads (`src/core/fxphase.c`, `lens.c`), a changed or unlisted file refused | none |
+| data checks | `grainset.py check`, `presetset.py check`, `dspset.py check`, `mkicons_film.py --check`; `mkicons_creatprf.py --check` | numpy for the last one (skipped without it) |
 | apps | `python3 -m unittest discover -s apps -t apps` | numpy and Pillow (skipped without them) |
 
 `make test` runs the host tests **for both build kinds** (`test-kinds`: each kind into its own folder; the tests of the
@@ -292,7 +308,7 @@ BUILD=debug` and `test-image BUILD=release` run one kind.
 | `python3: command not found` | install `python3`, or pass `PYTHON=<your python>` |
 | `ld: warning: ... has a LOAD segment with RWX permissions` | expected for `core.elf` and for a module: each image is one segment, code and data together; not an error |
 | `make: warning: Clock skew detected` | seen on a Windows drive under WSL (`/mnt/c/...`), whose file times lag behind; harmless. A checkout in the WSL file system avoids it |
-| `make card` fails in `grainset.py` or `presetset.py` | a tile or preset differs from its manifest: restore the folder from git (`git checkout -- OMKit/resources`) |
+| `make card` fails in `grainset.py`, `presetset.py` or `dspset.py` | a tile, preset, program or lens table differs from its manifest: restore the folder from git (`git checkout -- OMKit/resources`) |
 | `make card` fails in `cardini.py` | `cfg_template` in `src/core/cfg.c` is no longer a plain list of string literals with one `[modules]` section holding only `enabled`, or a `RELEASE_MODULES` name is not a module name: the message says which; adapt the tool with the sample |
 
 ## 8. The source tree
@@ -306,7 +322,7 @@ BUILD=debug` and `test-image BUILD=release` run one kind.
 | `src/stub/platform/<platform>/<firmware>/` | Loader: a patch to the stock firmware - `gen.py` writes `spec.json`, the hook body `stub.s` |
 | `resources/modules/<name>/` | Files the modules need, kept in git: `creatprf/icons/` and `filmlook/icons/` (the modules' pictures), `filmlook/grain/` (the bundled grain tiles), `filmlook/presets/` (the bundled FILMLOOK presets) |
 | `apps/` | Programs for the computer ([apps/README.md](apps/README.md)): `isp_player/`, `isp_fitter/`, `isp_neurofit/` and their shared library `ispkit/`; `requirements.txt` |
-| `tools/` | Packing of `CORE.BIN` (`pack.py`), module builder `mkmod.py`, picture generators `mkicons_creatprf.py` and `mkicons_film.py` (with `dial_label.py`, the dial labels' face), grain tile set and preset set check and copy `grainset.py`, `presetset.py`, the card's `OMKIT.INI` `cardini.py` |
+| `tools/` | Packing of `CORE.BIN` (`pack.py`), module builder `mkmod.py`, picture generators `mkicons_creatprf.py` and `mkicons_film.py` (with `dial_label.py`, the dial labels' face), grain tile set, preset set, raw phase programs and lens tables check and copy `grainset.py`, `presetset.py`, `dspset.py`, the card's `OMKIT.INI` `cardini.py` |
 | `release/` | Release build ([release.md](release.md)): `build_release.py` makes the ZIP for camera owners; `user/` the firmware tool `omkit_firmware.py` and its launchers for Windows, macOS and Linux; `platforms/<platform>/<firmware>/` the platform data and the patch as data (`platform.json`, `patch.json`) |
 | `tests/` | Tests run by `make test`: `host/` tests of core and module parts on the host, with a stub driver (`run.sh` runs them); `test_mkmod.py` tests of the module builder |
 | `toolchain/` | `build-toolchain.sh`: the MN10300 toolchain (binutils and GCC), section 2 |

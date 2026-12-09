@@ -11,6 +11,11 @@ static int failed;
  * 5184 x 3888; its place in the rows here an example) */
 static const fx_geom cam = {8384, 5240, 3912, 12, 12, 5184, 3888};
 #define ALL ((1u << FX_STAGES) - 1u)
+/* The platform's numbers the planner takes through fx_have (firmware 1.100's: src/platform/om5m2/fw1100/fxlease.h, checked
+ * there by test_fxprobe.c): the heap's block and the reserves of the mask and the plain route */
+#define BLOCK 72064u
+#define RES_MASK (373u + 560u + 70u + 560u + 560u + 64u)
+#define RES_PLAIN (912u + 560u + 64u)
 
 static void test_table(void)
 {
@@ -42,7 +47,6 @@ static void test_table(void)
         g.y = 30;                                              /* past the rows */
         CHECK(!fx_geom_ok(&g));
     }
-    CHECK(FX_RESERVE_BLOCKS == 373 + 560 + 70 + 560 + 560 + 64 && fx_reserve(FX_ROUTE_PLAIN) == 912 + 560 + 64);
 }
 
 static u32 plan(u32 want, u32 ready, u32 heap, fx_plan *p)
@@ -55,7 +59,8 @@ static u32 plan(u32 want, u32 ready, u32 heap, fx_plan *p)
     r.stages = want;
     h.ready = ready;
     h.heap_free = heap;
-    h.route = FX_ROUTE_MASK;
+    h.block = BLOCK;
+    h.reserve = RES_MASK;
     h.debug = 1;
     h.hsrc = 0;
     return fx_plan_make(&r, &h, &cam, p);
@@ -103,7 +108,7 @@ static void test_plans(void)
     CHECK(p.jobs == 1 + 6 + 2 + 1 + 1 + 2);
     {   /* the lens's stages by the record's plan (fast | live << 16): the sums and the jobs by them */
         fx_req r;
-        fx_have h = {ALL, 4096, FX_ROUTE_MASK, 1, 0, {0}};
+        fx_have h = {ALL, 4096, BLOCK, RES_MASK, 1, 0, {0}};
 
         memset(&r, 0, sizeof(r));
         r.stages = FX_EFFECTS;
@@ -124,21 +129,21 @@ static void test_plans(void)
     /* a debug stage in a release build */
     {
         fx_req r;
-        fx_have h = {ALL, 4096, FX_ROUTE_MASK, 0, 0, {0}};
+        fx_have h = {ALL, 4096, BLOCK, RES_MASK, 0, 0, {0}};
 
         memset(&r, 0, sizeof(r));
         r.stages = FX_BIT(FX_MARK);
         CHECK(fx_plan_make(&r, &h, &cam, &p) == 0 && p.why[FX_MARK] == FX_WHY_DEBUG);
     }
     /* the heap: the reserve kept after the lease, or nothing at all */
-    CHECK(plan(FX_BIT(FX_BLOOM), ALL, 880 + FX_RESERVE_BLOCKS, &p) == 3);
-    CHECK(plan(FX_BIT(FX_BLOOM), ALL, 874 + FX_RESERVE_BLOCKS, &p) == 0 && p.why[FX_BLOOM] == FX_WHY_HEAP &&
+    CHECK(plan(FX_BIT(FX_BLOOM), ALL, 880 + RES_MASK, &p) == 3);
+    CHECK(plan(FX_BIT(FX_BLOOM), ALL, 874 + RES_MASK, &p) == 0 && p.why[FX_BLOOM] == FX_WHY_HEAP &&
           p.why[FX_CELLS] == FX_WHY_HEAP && !p.writer);
     CHECK(plan(FX_BIT(FX_BLOOM), ALL, 0xffffffffu, &p) == 0 && p.why[FX_BLOOM] == FX_WHY_HEAP);
     CHECK(plan(FX_EFFECTS, ALL, 3534, &p) > 0);                   /* the camera's heap before the mask's development */
     {
         fx_req r;
-        fx_have h = {ALL, 880 + FX_RESERVE_PLAIN, FX_ROUTE_PLAIN, 1, 0, {0}};
+        fx_have h = {ALL, 880 + RES_PLAIN, BLOCK, RES_PLAIN, 1, 0, {0}};
 
         memset(&r, 0, sizeof(r));
         r.stages = FX_BIT(FX_BLOOM);
@@ -148,7 +153,7 @@ static void test_plans(void)
      * scratch, while Halation is planned - 8 blocks more; none for Bloom alone */
     {
         fx_req r;
-        fx_have h = {ALL, 4096, FX_ROUTE_MASK, 1, 562176u, {0}};
+        fx_have h = {ALL, 4096, BLOCK, RES_MASK, 1, 562176u, {0}};
         fx_plan q;
 
         memset(&r, 0, sizeof(r));
@@ -157,9 +162,9 @@ static void test_plans(void)
         CHECK(fx_plan_make(&r, &h, &cam, &p) == 4 && p.hsrc == 0 && p.hsrc_bytes == 565248u &&
               p.scratch == q.scratch + 565248u && p.m0 == q.m0 + 565248u && p.blocks == q.blocks + 8u &&
               p.blocks == 888u);
-        h.heap_free = 888 + FX_RESERVE_BLOCKS;
+        h.heap_free = 888 + RES_MASK;
         CHECK(fx_plan_make(&r, &h, &cam, &p) == 4);
-        h.heap_free = 887 + FX_RESERVE_BLOCKS;
+        h.heap_free = 887 + RES_MASK;
         CHECK(fx_plan_make(&r, &h, &cam, &p) == 0 && p.why[FX_HALATION] == FX_WHY_HEAP);
         r.stages = FX_BIT(FX_BLOOM);
         h.heap_free = 4096;
@@ -168,7 +173,7 @@ static void test_plans(void)
     /* a bad geometry */
     {
         fx_req r;
-        fx_have h = {ALL, 4096, FX_ROUTE_MASK, 1, 0, {0}};
+        fx_have h = {ALL, 4096, BLOCK, RES_MASK, 1, 0, {0}};
         fx_geom g = cam;
 
         g.h = 3887;
@@ -206,7 +211,7 @@ static void test_subsets(void)
                 CHECK(p.st[k] <= FX_MARK);
         /* the areas inside the lease, apart from each other */
         CHECK((!p.copy_bytes || p.copy % 4096 == 0) && p.m0 % 64 == 0 && p.m % 64 == 0 && p.scratch % 64 == 0);
-        CHECK(p.bytes <= p.blocks * FX_HEAP_BLOCK && p.blocks * FX_HEAP_BLOCK - p.bytes < FX_HEAP_BLOCK);
+        CHECK(p.bytes <= p.blocks * BLOCK && p.blocks * BLOCK - p.bytes < BLOCK);
         CHECK(!p.scratch_bytes || p.scratch == 0);
         CHECK(!p.m0 || p.m0 >= p.scratch_bytes);
         CHECK(!p.m || p.m >= p.m0 + 4 * p.plane_bytes);
@@ -288,6 +293,29 @@ static void test_run(void)
     CHECK(run(FX_BIT(FX_LENSK), FX_BIT(FX_LENSK), 0, &o, &m) == 0 && !m.swaps);
     /* the source alone: run, never swapped */
     CHECK(run(FX_BIT(FX_CELLS), 0, 0, &o, &m) == 0 && o.done == FX_BIT(FX_CELLS) && !m.swaps);
+    /* the mix's source (fx_mix_kernel): the kernel's copy only with the lens's layer done or not planned - a pinhole's
+     * kernel writes black over the frame, its layer gives the light back */
+    {
+        fx_plan p;
+        u32 lens = FX_BIT(FX_LENSK) | FX_BIT(FX_LENSL);
+
+        CHECK(plan(FX_EFFECTS, ALL, 4096, &p) > 0);
+        CHECK(run(FX_EFFECTS, 0, 0, &o, &m) == 1 && fx_mix_kernel(&p, m.mix_done));          /* all done */
+        /* the layer failed - any way: an early refusal (no room, its plan, FXA/FXGM/FXO missing, the window busy for
+         * the heights or the zeros, a block's address) or a request (FXW, a level) - the stage returns 1 */
+        CHECK(run(FX_EFFECTS, FX_BIT(FX_LENSL), 0, &o, &m) == 1 && o.failed == FX_BIT(FX_LENSL));
+        CHECK((m.mix_done & FX_BIT(FX_LENSK)) && !fx_mix_kernel(&p, m.mix_done));            /* the RAW */
+        /* the cells failed (FXK's request refused): the lens's layer skipped with Bloom and Halation, the kernel done */
+        CHECK(run(FX_EFFECTS, FX_BIT(FX_CELLS), 0, &o, &m) == 1 && (o.skipped & FX_BIT(FX_LENSL)));
+        CHECK((m.mix_done & FX_BIT(FX_LENSK)) && !fx_mix_kernel(&p, m.mix_done));            /* the RAW */
+        /* the lens alone, its layer failed: the mix makes the plain copy from the RAW - the still as without the lens */
+        CHECK(plan(lens, ALL, 4096, &p) > 0);
+        CHECK(run(lens, FX_BIT(FX_LENSL), 0, &o, &m) == 1 && !fx_mix_kernel(&p, m.mix_done));
+        CHECK(run(lens, 0, 0, &o, &m) == 1 && fx_mix_kernel(&p, m.mix_done));
+        /* the kernel alone in the plan (a debug build's fx_lens = kernel): its copy is taken */
+        CHECK(plan(FX_BIT(FX_LENSK), ALL, 4096, &p) > 0);
+        CHECK(fx_mix_kernel(&p, FX_BIT(FX_LENSK)) && !fx_mix_kernel(&p, 0));
+    }
 }
 
 int main(void)

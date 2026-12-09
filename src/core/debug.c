@@ -54,7 +54,7 @@
                                                camera leaves USB */
 #define RESTART_TAKEN_MS 5000               /* no power-off this long after the request: the firmware did not take it */
 
-enum { T_CARD_BEGIN = 1, T_CARD_END, T_WINDOW, T_CAM_BUSY, T_CAM_IDLE, T_STUCK, T_MARK, T_BOOT, T_JOB, T_EVENT };
+enum { T_CARD_BEGIN = 1, T_CARD_END, T_WINDOW, T_CAM_BUSY, T_CAM_IDLE, T_STUCK, T_MARK, T_BOOT, T_JOB };
 enum { J_NONE, J_SNAP, J_READ, J_LIST, J_WBEGIN, J_WDATA, J_WCOMMIT, J_WABORT, J_RESTART, J_SHOOT, J_DSP, J_REMOVE };
 
 typedef struct {
@@ -286,25 +286,9 @@ void core_card_write(int begin, const char *what)
     }
 }
 
-/* An event of another service of core (optics.c: a substage armed or passed, the worker task made, a job listed or
- * ended): a mark with its text, a snapshot of the watched tasks and the window of snapshots after it, as after a write
- * to the card - a reset soon after the event leaves the tasks' last states in the RAM log. Core task only */
-void dbg_event(const char *what, const char *arg)
-{
-    if (!on || !cur)
-        return;
-    mark(what, arg);
-    snapshot(T_EVENT, 0);
-    if (window_ms) {
-        window_until = omk_ms() + window_ms;
-        window_last = 0;
-    }
-}
-
 /* [debug] stuck_mem: the words of the ranges given, into the log (the card's and the RAM's) once a stay - what the firmware's
  * state was when the application got stuck, for a camera whose RAM may not outlive what comes next (the battery out) - and
- * on another service's request (optics.c: after every press of its schedule, the same words in a lasting state to compare
- * with). Only memory a read cannot fault on (drv_mem_readable, as GET MEM) */
+ * on another service's request (none now; the CPU's optics layer's schedule, core 1.4x). Only memory a read cannot fault on (drv_mem_readable, as GET MEM) */
 void dbg_mem_dump(const char *why)
 {
     const volatile u8 *m;
@@ -540,7 +524,7 @@ static void job_read(void)
         job_end(DBG_E_OPEN);
         return;
     }
-    n = 0;                                  /* a seek past the end is not relied on (camera, card152: it left 0) */
+    n = 0;                                  /* a seek past the end is not relied on (on the camera it left 0) */
     if (!job.arg[0] || (!drv_fseek(fp, job.arg[0]) && drv_ftell(fp) == job.arg[0]))
         n = drv_fread(xfer, 1, job.arg[1], fp);
     drv_fclose(fp);
@@ -1613,7 +1597,9 @@ void dbg_start(void)
                                        "fx_lens_set", "fx_trace", "restart_mtp",
                                        "session_mtp", "fx_halo2",
                                        "fx_halo2_sigma", "fx_halo2_gain", "fx_halo2_ring", "fx_halo2_core",
-                                       "fx_halo2_cap"};
+                                       "fx_halo2_cap", "fx_bloom", "fx_bloom_sigma", "fx_bloom_gain",
+                                       "fx_black", "fx_white", "fx_mark", "fx_dump_rows", "fx_wait_ms",
+                                       "fx_fail"};
     const char *sec, *key, *val;
     u32 i, k, n;
     int rc = -1;
@@ -1717,7 +1703,7 @@ void dbg_service(u32 now)
         session_mark();
     }
     /* signed: the job just run took its time after `now` (omk_ms at its end), so wlast may be later than now - unsigned,
-     * that dropped the file at once after every WBEGIN and WDATA on the camera (card155) */
+     * that dropped the file at once after every WBEGIN and WDATA on the camera */
     if (wfp && (s32)(now - wlast) >= WRITE_IDLE_MS && job.state != DBG_J_QUEUED) {
         log_printf(OMK_LOG_WARN, "debug: no data for %s for %u s, the temporary file dropped", wtarget, WRITE_IDLE_MS / 1000);
         write_drop();

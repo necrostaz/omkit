@@ -2,6 +2,7 @@
 #include "omk_drv.h"
 #include "omk_ev.h"
 #include "omk_power.h"
+#include "regions.h"
 
 #define CRASH_BASE 0x62ad5580
 #define CRASH_STEP 0x40
@@ -16,8 +17,8 @@
 #define ARENA_TAIL 0x20900                  /* the region's end is not the arena: the DSP service's mailbox 0xa375f700..
                                                0xa375ff00 (dspdrv.c: its setter on CPU 1 takes it as a constant), the
                                                debug service's memory 0xa375ff00..0xa377ff80 (ptp.c, drv_keep_area) and
-                                               the optics layer's crumbs 0xa377ff80..0xa3780000; a reset must not find
-                                               them overwritten by a block */
+                                               the crumbs' words 0xa377ff80..0xa3780000 (the probes' at its end, the rest
+                                               free); a reset must not find them overwritten by a block */
 #else
 #define ARENA_TAIL 0x800                    /* a release build has no debug service's memory and no crumbs: the arena
                                                takes their 128 KB and only the DSP service's mailbox stays out of it, at
@@ -132,8 +133,6 @@ int drv_check(void)
  * first sign of another user */
 extern u32 __image_end[];
 
-#define W1_LO 0xa16a5000u                   /* dspdrv.c's setter has the same bounds */
-#define W1_HI 0xa19e0000u
 #define REGION_ARENA 0
 #define REGION_W1 1
 
@@ -150,7 +149,7 @@ int drv_mem_region(u32 i, drv_mem_area *a)
         a->name = "arena";
         return 1;
     }
-    if (i == REGION_W1) {
+    if (i == REGION_W1 && W1_ON) {         /* (regions.h: OMK_W1) */
         a->base = (void *)W1_LO;
         a->size = W1_HI - W1_LO;
         a->attr = DRV_MEM_SPARE | DRV_MEM_ENGINE;
@@ -180,10 +179,10 @@ int drv_probe_window(u32 i, u8 **lo, u8 **hi)
     return 1;
 }
 
-/* The memory probe's crumbs: the optics crumbs' last 4 words, which they leave unused (0xa377ff80 + 4 * 28; opticsdrv.c's
- * drv_optics_crumb clears its 28 words alone). Out of the arena (ARENA_TAIL), outlive a reset */
+/* The probes' crumbs (the memory probe's, fxprobe.c's, the phase's): the last 4 words of the crumbs' words 0xa377ff80..
+ * 0xa3780000 (the words before them were the CPU's optics layer's, free now). Out of the arena (ARENA_TAIL), outlive a
+ * reset */
 #define PROBE_CRUMB 0xa377fff0u
-typedef char probe_crumb_after_the_optics_ones[0xa377ff80u + 4 * DRV_OPTICS_CRUMB <= PROBE_CRUMB ? 1 : -1];
 
 volatile u32 *drv_probe_crumb(void)
 {
@@ -638,7 +637,7 @@ void drv_reset(u32 cause)
 #define USB_CHOICE 0x621bcb1c
 #define USB_FACTOR 0x621bcbcc               /* the start's factor (getter 0x60d12988): 4 - the cable to a host at the mount */
 #define USB_TPC_STATE 0xa23a0b04            /* u8, TPC_CAMC's state (0x614ba240 writes 2): 1 in MTP, 2 in the dialog and in charge
-                                               only (camera, card163); read past the cache, for the log */
+                                               only (seen on a camera); read past the cache, for the log */
 #define KEY_OK 0x02000004                   /* the OK key's event: code 4 "Ok" (names 0x60258ec8), as Trg1 is 0x2000100 */
 
 enum { USB_MODE, USB_HITS, USB_LAST, USB_SLOTS = 16 };
@@ -730,7 +729,7 @@ int drv_shutter(u32 key, int down, u32 path)
  * mount or an unmount of the card frees every file of the drive without writing anything (0x606b99c4: unmount 0x60698259,
  * mount 0x6068d81f) and its own check (0x606b9a5e) then refuses the pointer with 0x9414 - until the slot is given to the
  * next fopen, which takes the freed slot first (LIFO, 0x606b9821). The number tells the two apart. Static reading of
- * E148 1.1; the refusal - camera, card157 (the PC mode over USB). Read by the core task on CPU 0, where the file task runs */
+ * E148 1.1; the refusal - seen on a camera (the PC mode over USB). Read by the core task on CPU 0, where the file task runs */
 u32 drv_file_id(void *fp)
 {
     const volatile u16 *f = (const volatile u16 *)fp;

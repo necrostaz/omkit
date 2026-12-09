@@ -286,29 +286,13 @@ Core's log gets a line per grain still (route, list built, tile, gain, shift, bu
 grain), a line per finished job (steps, time from W to H3), per-CPU counters every 5 s when they change, the allocator
 mode when it changes, and each tile load (code).
 
-### 3.11. With the lens: the grain on the image engine
+### 3.11. With the effects in RAW
 
-The lens's kernel ([../../config.md](../../config.md) section 6.1) works on the developed picture and would soften grain
-blended before it, so a still with a lens takes its grain after the kernel from the image engine's grain program
-(`OMKIT\DSP\LENSG.DSP`), when it is on the card (code):
-
-- **Route.** On the mask route W gives a still with a gain the list without the blend (as `list`): S and A leave the
-  `0x901` pass alone, and the job's row keeps the gain, the chroma gain and the texture. The texture is built as on every
-  route. With `mask = off` (the `GF` route) a still has no optics step and therefore no lens: it keeps the stock grain.
-- **Texture.** In the lens's step (before H3) the worker reads the job's texture record: its descriptor (16 words at
-  `rec+8`, the address word 0 + (`h+14216` & `rec+92`) as the Grainy Film callback makes it - 0 for a still), the format
-  `0x302`, the width (twice), the height (the picture's rounded up to 32: 3904) and the centre `+24`, `+26` (2592, 1952);
-  the job's gain and the tile's integer mean. The picture's row y falls on the texture's row y + (centre y - H/2) = y + 8,
-  column x on x + 0 (firmware code; that place in the stock blend measured on the camera; read on the step: not yet).
-- **Blend.** The program adds `floor(K(Y) * 4(T - m) / 2^16)` to Y, clipped to 0..255, Cb and Cr unchanged: T the
-  texture's first byte, m the tile's mean, `K(Y)` = gain x w(Y) / 64 from the mask curve's nodes every 8 codes (the
-  tables' section 8 of [../../formats/dsp.md](../../formats/dsp.md)) - by the picture's Y after the kernel rather than
-  before the look's tone. It matches the stock blend of the mask route (`Y + gain/1024 x w/1024 x (T - m)`, rounded
-  down) within 1 code at 1.5-4 % of the pixels (the program run on the computer against a model of the stock blend).
-- **Colour grain** is not made with the lens: the generator of the blend block is not reproduced. Core logs once that the
-  lens's stills get no colour grain.
-- **Checks.** A texture whose format, rows, centre, size or alignment do not fit the program, or a missing one, leaves
-  the grain's group out: the still has the lens without grain and a warning in its job's line (code).
+The lens, Bloom and Halation of the film look ([../../modules/filmlook/optics.md](../../modules/filmlook/optics.md)) are
+made on the image engine from a copy of the still's RAW, before the camera's developments; the camera then develops
+that copy. The grain is blended in the development, as on every still, so it lies on top of the effects and is never
+softened by the lens. A still with grain keeps the mask route above; one without grain takes the firmware's plain route
+with the effects (code).
 
 ## 4. No grain in live view
 

@@ -10,7 +10,8 @@ The ZIP (OMKit-<version>-<platform>-<firmware>.zip, one top folder of the same n
   RELEASE.md       release notes: versions of core and the modules, contents, the patched file's expected SHA-256
   RELEASE.json     the same for programs
   LICENSE, LICENSE-CC-BY-4.0, NOTICE   OMKit's licences and notice (required, except with --test)
-  OMKIT/           the card folder: CORE.BIN, MODULES/, GRAIN/, FILMLOOK/, OMKIT.INI (the bundled modules on)
+  OMKIT/           the card folder: CORE.BIN, MODULES/, GRAIN/, FILMLOOK/, DSP/, LENS/, OMKIT.INI (the bundled
+                   modules on)
   firmware_tool/   omkit_firmware.py, platform.json, patch.json and the launchers for Windows, macOS and Linux
   SHA256SUMS.txt   SHA-256 of every other file (sha256sum -c / shasum -a 256 -c)
 
@@ -18,8 +19,8 @@ No firmware file of any kind goes into the ZIP: users make the patched file on t
 
 The card folder is built with `make -C OMKit card` (on Windows through WSL) into the output folder, or taken from --card.
 Either way it is checked: CORE.BIN's header, sum and version; exactly the modules of RELEASE_MODULES in the Makefile,
-with their names and versions; the grain tiles and FILMLOOK presets equal to their manifests (tools/grainset.py,
-tools/presetset.py); OMKIT.INI byte for byte core's sample with those modules on (tools/cardini.py); nothing else.
+with their names and versions; the grain tiles, FILMLOOK presets, raw phase programs and lens tables equal to their
+manifests (tools/grainset.py, tools/presetset.py, tools/dspset.py); OMKIT.INI byte for byte core's sample with those modules on (tools/cardini.py); nothing else.
 --test builds without LICENSE and from a modified tree; the ZIP is then named and marked TEST and must never be
 published. Output: OMKit/build/release/ (next to the Makefile's default OUT, OMKit/build).
 
@@ -44,6 +45,7 @@ OMKIT = Path(__file__).resolve().parents[1]
 RELEASE = OMKIT / "release"
 sys.path.insert(0, str(OMKIT / "tools"))
 import cardini  # noqa: E402
+import dspset  # noqa: E402
 import grainset  # noqa: E402
 import presetset  # noqa: E402
 
@@ -143,8 +145,9 @@ def check_card(card: Path) -> dict:
         fail(f"{card}: not an OMKIT folder")
     core_ver, modules = core_version(), release_modules()
     top = {p.name for p in card.iterdir()}
-    if top != {"CORE.BIN", "MODULES", "GRAIN", "FILMLOOK", "OMKIT.INI"}:
-        fail(f"{card}: expected CORE.BIN, MODULES, GRAIN, FILMLOOK, OMKIT.INI and nothing else, found {sorted(top)}")
+    if top != {"CORE.BIN", "MODULES", "GRAIN", "FILMLOOK", "DSP", "LENS", "OMKIT.INI"}:
+        fail(f"{card}: expected CORE.BIN, MODULES, GRAIN, FILMLOOK, DSP, LENS, OMKIT.INI and nothing else, "
+             f"found {sorted(top)}")
     check_core((card / "CORE.BIN").read_bytes(), core_ver)
     mods = {p.name for p in (card / "MODULES").iterdir()}
     if mods != {f"{m}.OMM" for m in modules}:
@@ -160,7 +163,11 @@ def check_card(card: Path) -> dict:
     tiles, presets = grainset.check(), presetset.check()
     check_set(card / "GRAIN", tiles, ".GRN", "grain tiles")
     check_set(card / "FILMLOOK", presets, ".ISP", "presets")
-    return {"core": core_ver, "modules": modules, "grain_tiles": len(tiles), "presets": len(presets)}
+    programs, lenses = dspset.check("dsp"), dspset.check("lens")
+    check_set(card / "DSP", programs, ".DSP", "raw phase programs")
+    check_set(card / "LENS", lenses, ".LNS", "lens tables")
+    return {"core": core_ver, "modules": modules, "grain_tiles": len(tiles), "presets": len(presets),
+            "programs": len(programs), "lens_tables": len(lenses)}
 
 
 # --- the firmware tool data --------------------------------------------------------------------------------------
@@ -294,8 +301,9 @@ Install guide: `INSTALL.txt`. Changes: `CHANGELOG.md`. Checksums of every file: 
 {mods}
 
 The card folder `OMKIT/` holds `CORE.BIN`, the modules above in `MODULES/`, {info['grain_tiles']} grain tiles in
-`GRAIN/`, {info['presets']} FILMLOOK presets in `FILMLOOK/` and the settings file `OMKIT.INI`, in which the modules above
-are on. Updating an earlier OMKit release for this firmware needs no firmware tool and no firmware update: copy these
+`GRAIN/`, {info['presets']} FILMLOOK presets in `FILMLOOK/`, {info['programs']} image engine programs of the raw phase in
+`DSP/`, {info['lens_tables']} lens tables in `LENS/` and the settings file `OMKIT.INI`, in which the modules above are
+on. Updating an earlier OMKit release for this firmware needs no firmware tool and no firmware update: copy these
 files into the card's `OMKIT` folder, `OMKIT.INI` too: it may have new settings and no longer have old ones, so
 save your own `OMKIT.INI` first and make your changes again in the new one (`INSTALL.txt`, part B).
 
@@ -383,6 +391,7 @@ def collect(args, platform_dir: Path, card: Path) -> tuple[dict[str, bytes], dic
         "firmware_version": platform["firmware_version_text"],
         "core": content["core"], "modules": content["modules"],
         "grain_tiles": content["grain_tiles"], "presets": content["presets"],
+        "programs": content["programs"], "lens_tables": content["lens_tables"],
         "official_name": platform["official_file"]["name"], "official_sha256": platform["official_file"]["sha256"],
         "patched_size": patch["output"]["size"], "patched_sha256": patch["output"]["sha256"],
         "source_commit": commit, "source_clean": clean,

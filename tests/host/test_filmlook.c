@@ -796,6 +796,18 @@ int main(int argc, char **argv)
             CHECK(rec_get(presets[CHOSEN].key - KEY_EDIT, &r) && r.e.format == EDITS_FORMAT &&
                   !strcmp(r.e.lens, "monocle") && r.e.lens_v == 0);
         }
+        /* a type core does not have (its table gone from the card): asked for all the same - core refuses it at the
+         * stills; Off asks for nothing */
+        copy(presets[CHOSEN].e.lens, "pinhole", LENS_TYPE);
+        presets[CHOSEN].e.lens_v = 2;
+        CHECK(lens_of(&presets[CHOSEN], &lens_variant) == -2 && lens_variant == 0);
+        lens_publish();
+        CHECK(lens_type == OMK_LENS_ABSENT && lens_variant == 2 &&
+              strstr(logtext, "preset 6: lens pinhole not on the card: the stills without it"));
+        presets[CHOSEN].e.lens_v = 0;
+        CHECK(lens_of(&presets[CHOSEN], &lens_variant) == -1);
+        lens_publish();
+        CHECK(lens_type == 0 && lens_variant == 0);
         edits_reset(&presets[CHOSEN].e, OMK_EDIT_LENS);     /* back to the default */
         CHECK(lens_of(&presets[CHOSEN], &lens_variant) == 1 && lens_variant == 3);
     } else if (!strcmp(argv[3], "nolens")) {

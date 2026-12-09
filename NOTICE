@@ -6,14 +6,17 @@ Licences
 OMKit is licensed in two parts:
 
 - Software (source code, build files, scripts, tools, the applications, the
-  agent skill, and everything not listed below) is licensed under the Apache
-  License, Version 2.0. See LICENSE.
+  agent skill, the image engine's programs in resources/dsp/, and everything
+  not listed below) is licensed under the Apache License, Version 2.0. See
+  LICENSE.
 
 - Documentation and data are licensed under the Creative Commons Attribution
   4.0 International licence (CC BY 4.0). See LICENSE-CC-BY-4.0. This covers:
     docs/                      (texts and pictures)
-    resources/                 (module pictures, grain tiles, presets and
-                                their manifests)
+    resources/                 (module pictures, grain tiles, presets, the
+                                lens tables in resources/lens/ and their
+                                manifests; not resources/dsp/, which is
+                                software, above)
     apps/ispkit/data/          (the bundled colour prior)
 
 Files that you make with OMKit (for example your own .isp presets, grain

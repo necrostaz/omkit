@@ -1,6 +1,6 @@
-/* The optics probe's plain parts (opticsdrv.c, the step in the look's still jobs): what kind of address a job buffer
- * has, whether the window the firmware gave for it is the one expected, the read with a sum and the stripes written into
- * the picture. Only plain C, no firmware address or call: the host test (tests/host/test_optprobe.c) runs the very code.
+/* The bus and window checks of the phase `raw` (fxraw.c; first written for the optics probe of core 1.3x): what kind of
+ * address a job buffer has, whether the window the firmware gave for it is the one expected, the read with a sum and the
+ * stripes written into a picture (the host test's). Only plain C, no firmware address or call: the host test (tests/host/test_optprobe.c) runs the very code.
  * The includer defines u32 (omk_types.h).
  *
  * Addresses (firmware code): the window map 0x6006a145 takes a bus address 0xb0000000..0xdfffffff except

@@ -356,4 +356,30 @@ static inline u32 fxr_black_pick(u32 setting, int frame, const u32 *q, u32 *src,
     return fxr_black_mean(q);
 }
 
+/* The phase's flag in the JPEG's EXIF UserComment (pictprof.c drv_exif_flag: the last FXR_EXIF_FLAG of its 117
+ * characters, while a look module's text is there - FILMLOOK's `exif = on`): " RAWFX=ok" - the effects the still asked
+ * for were made; " RAWFX=NN" - not, or not all of them, NN the reason: the record's why (1..29: fxraw.c's W_*), or
+ * FXR_EXIF_FAILED (a stage failed), FXR_EXIF_LEFT (a stage left out), FXR_EXIF_LENS (the lens refused) */
+#define FXR_EXIF_FLAG 9u
+enum { FXR_EXIF_OK = 0, FXR_EXIF_FAILED = 30, FXR_EXIF_LEFT = 31, FXR_EXIF_LENS = 32 };
+
+/* The reason: the first of why, a failed stage, a stage left out, the lens refused; FXR_EXIF_OK - none */
+static inline u32 fxr_exif_code(u32 why, u32 failed, u32 left, u32 lens_refused)
+{
+    return why ? why : failed ? FXR_EXIF_FAILED : left ? FXR_EXIF_LEFT : lens_refused ? FXR_EXIF_LENS : FXR_EXIF_OK;
+}
+
+/* The flag's FXR_EXIF_FLAG characters for the code (codes above 99: 99) */
+static inline void fxr_exif_text(char *t, u32 code)
+{
+    t[0] = ' ', t[1] = 'R', t[2] = 'A', t[3] = 'W', t[4] = 'F', t[5] = 'X', t[6] = '=';
+    if (!code) {
+        t[7] = 'o', t[8] = 'k';
+        return;
+    }
+    code = code > 99u ? 99u : code;
+    t[7] = (char)('0' + code / 10u);
+    t[8] = (char)('0' + code % 10u);
+}
+
 #endif

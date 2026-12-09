@@ -136,6 +136,13 @@ typedef struct {
     u32 keep_next[CPUS];
     u32 evicted[CPUS];                      /* track(): a remembered S gave its place to a new one (all TRACK in use) */
 } isp_t;
+/* The hooks' counters for the log (drv_isp_service, a debug build's lines): a release build neither writes nor reads
+ * them - the latch's seq and the tracks are functional, not counters */
+#ifdef OMK_DEBUG
+#define ISP_COUNT(x) ((x)++)
+#else
+#define ISP_COUNT(x) ((void)sizeof(x))       /* (not evaluated: no access) */
+#endif
 
 /* Only through slot(): the uncached alias; word 1 - the arena block (isp_t), word 2 - the tables (tables_t[2]), word 3 -
  * the tone ring (u16[TONE_RING][256]), word 4 - the mask ring (u16[MASK_RING][256]) */
@@ -170,7 +177,7 @@ static volatile track_t *track(volatile isp_t *s, u32 cpu, u32 ext, int add)
         return 0;
     i = s->track_next[cpu]++ % TRACK;       /* full: the oldest goes; it is forced once more if it comes back, harmless */
     if (s->track[cpu][i].ext)
-        s->evicted[cpu]++;                  /* counted for the log: more than TRACK persistent S on this CPU */
+        ISP_COUNT(s->evicted[cpu]);         /* counted for the log: more than TRACK persistent S on this CPU */
     s->track[cpu][i].ext = ext;
     s->track[cpu][i].gen = 0;
     s->track[cpu][i].mat = 0;
@@ -263,7 +270,7 @@ static void grain_mask(volatile isp_t *s, u32 cpu, u8 *S, const u8 *B, u32 code)
         }
         *(u32 *)(S + S_TONE) = tab;
         *(u32 *)(S + S_FLAGS) &= ~0x100u;
-        s->masked[cpu]++;
+        ISP_COUNT(s->masked[cpu]);
         return;
     }
     if (!is_mask(cur))
@@ -275,11 +282,11 @@ static void grain_mask(volatile isp_t *s, u32 cpu, u8 *S, const u8 *B, u32 code)
         *(u32 *)(S + S_TONE) = k->tone;
         *(u32 *)(S + S_FLAGS) = (*(u32 *)(S + S_FLAGS) & ~0x100u) | k->flags;
         k->S = 0;
-        s->restored[cpu]++;
+        ISP_COUNT(s->restored[cpu]);
     } else {
         *(u32 *)(S + S_TONE) = TONE_LINEAR;   /* never expected: the keep ring is per CPU and holds 4 */
         *(u32 *)(S + S_FLAGS) &= ~0x100u;
-        s->lost[cpu]++;
+        ISP_COUNT(s->lost[cpu]);
     }
 }
 
@@ -296,7 +303,7 @@ void drv_isp_writer(u32 base, u8 *S, u8 *ctx, u32 mask)
     if (!s || !S || !ctx)
         return;
     cpu = cpu_now();
-    s->h2[cpu]++;
+    ISP_COUNT(s->h2[cpu]);
     B = *(u8 **)(ctx + CTX_B);
     ext = *(u32 *)(ctx + CTX_EXT);
     code = *(u32 *)(ctx + CTX_CODE);
@@ -375,8 +382,8 @@ void drv_isp_writer(u32 base, u8 *S, u8 *ctx, u32 mask)
                 break;
         }
         if (n == 3)
-            s->torn[cpu]++;
-        s->patched[cpu]++;
+            ISP_COUNT(s->torn[cpu]);
+        ISP_COUNT(s->patched[cpu]);
         did = 1;
     }
     grain_mask(s, cpu, S, B, code);         /* after the look's tone: at the mask pass the mask wins */
@@ -392,7 +399,7 @@ void drv_isp_writer(u32 base, u8 *S, u8 *ctx, u32 mask)
     want = sgen << 1 | did;
     if (e->gen != want && (did || (e->gen & 1))) {
         *(u32 *)(ctx + CTX_RELOAD) |= 3;
-        s->forced[cpu]++;
+        ISP_COUNT(s->forced[cpu]);
     }
     e->gen = want;
 }
@@ -408,7 +415,7 @@ void drv_isp_builder(u8 *ctx)
     if (!s || !ctx)
         return;
     cpu = cpu_now();
-    s->h1[cpu]++;
+    ISP_COUNT(s->h1[cpu]);
     ext = *(u32 *)(ctx + CTX_EXT);
     if (!s->gen || !ext)
         return;
@@ -421,7 +428,7 @@ void drv_isp_builder(u8 *ctx)
     B = *(u8 **)(ctx + CTX_B);
     if (e->gen >> 1 != s->sgen || !eligible(s, B, job_type(B), *(u32 *)(ctx + CTX_CODE))) {
         *(u32 *)(ctx + CTX_CHANGED) |= CHANGED_ALL;
-        s->rebuilt[cpu]++;
+        ISP_COUNT(s->rebuilt[cpu]);
     }
 }
 

@@ -35,14 +35,13 @@ for group in all cfg mem spare power lever uihold kind; do
     if [ "$out" = ok ]; then pass "core: $group"; else fail "core: $group"; echo "$out" | sed 's/^/        /'; fi
 done
 
-# The optics layer as a user gets it (core/optics.c), both build kinds: 1 - no [optics] section, 2 - no OMKIT.INI (the
-# sample written): on, the field set's values, the stills get the layer; 4 - layer = off: nothing installed. 3, a
-# release build only: the keys of a debug build in [optics] - none read, one warning
-for phase in 1 2 3 4; do
-    [ "$phase" = 3 ] && [ "$KIND" = debug ] && continue
-    mkdir "$tmp/layer_default$phase"
-    out=$("$BIN/test_core" "$tmp/layer_default$phase" layer_default $phase 2>&1)
-    if [ "$out" = ok ]; then pass "core: optics layer by default $phase"; else fail "core: optics layer by default $phase"; echo "$out" | sed 's/^/        /'; fi
+# The effects in RAW as a user sets them (core/fxphase.c), both build kinds: no [optics] section and no programs (a
+# release build: one warning, no phase), effects = off, the old keys of the optics layer (one warning), the programs
+# with lens = off and lens = on without a lens table, the DSP service not started
+for phase in 1 2 3 4 5 6 7; do
+    mkdir "$tmp/effects$phase"
+    out=$("$BIN/test_core" "$tmp/effects$phase" effects $phase 2>&1)
+    if [ "$out" = ok ]; then pass "core: effects in RAW, settings $phase"; else fail "core: effects in RAW, settings $phase"; echo "$out" | sed 's/^/        /'; fi
 done
 
 if [ "$KIND" = debug ]; then
@@ -50,51 +49,6 @@ if [ "$KIND" = debug ]; then
 mkdir "$tmp/memprobe"
 out=$("$BIN/test_core" "$tmp/memprobe" memprobe 2>&1)
 if [ "$out" = ok ]; then pass "core: memory probe"; else fail "core: memory probe"; echo "$out" | sed 's/^/        /'; fi
-
-# The optics probe's cached read (core/optics.c): three power-ons in one folder - armed only with the log and the state on
-# the card, a reset while armed stops it, another run number starts again
-mkdir "$tmp/optics"
-for phase in 1 2 3; do
-    out=$("$BIN/test_core" "$tmp/optics" optics $phase 2>&1)
-    if [ "$out" = ok ]; then pass "core: optics, power-on $phase"; else fail "core: optics, power-on $phase"; echo "$out" | sed 's/^/        /'; fi
-done
-
-# The optics probe's bisection: substages armed one by one with the log and the state on the card, a reset stops it at
-# the one before, another run number starts again; a run from a substage on, a test that resets lets it go on
-mkdir "$tmp/bisect"
-for phase in 1 2 3 4 5 6 7; do
-    out=$("$BIN/test_core" "$tmp/bisect" bisect $phase 2>&1)
-    if [ "$out" = ok ]; then pass "core: optics bisection, power-on $phase"; else fail "core: optics bisection, power-on $phase"; echo "$out" | sed 's/^/        /'; fi
-done
-
-# The optics step's probe of the image engine ([optics] dsp_probe, a debug build's): the keys, the step with the layer
-# off, the image and its blocks after the DSP service's start, each failure turning it off
-for phase in 1 2 3 4 5; do
-    mkdir "$tmp/dsp_probe$phase"
-    out=$("$BIN/test_core" "$tmp/dsp_probe$phase" dsp_probe $phase 2>&1)
-    if [ "$out" = ok ]; then pass "core: optics dsp probe $phase"; else fail "core: optics dsp probe $phase"; echo "$out" | sed 's/^/        /'; fi
-done
-
-# The optics schedule: one entry a press, the loop or the sleep with it, bad entries left out
-mkdir "$tmp/schedule"
-out=$("$BIN/test_core" "$tmp/schedule" schedule 2>&1)
-if [ "$out" = ok ]; then pass "core: optics schedule"; else fail "core: optics schedule"; echo "$out" | sed 's/^/        /'; fi
-
-# The optics layer's settings: strengths alone (the jobs get L4, defaults), a schedule of layer substages (route 403,
-# byte positions, warnings)
-for phase in 1 2; do
-    mkdir "$tmp/layer$phase"
-    out=$("$BIN/test_core" "$tmp/layer$phase" layer $phase 2>&1)
-    if [ "$out" = ok ]; then pass "core: optics layer settings $phase"; else fail "core: optics layer settings $phase"; echo "$out" | sed 's/^/        /'; fi
-done
-# ... and its further sets: schedule entries L4:X with [optics.X] over [optics]
-mkdir "$tmp/layer_sets"
-out=$("$BIN/test_core" "$tmp/layer_sets" layer_sets 2>&1)
-if [ "$out" = ok ]; then pass "core: optics layer settings by the press"; else fail "core: optics layer settings by the press"; echo "$out" | sed 's/^/        /'; fi
-# ... and the field's: [optics] layer = on, the strengths from the look's rows, the steps and the day's keys
-mkdir "$tmp/layer_rows"
-out=$("$BIN/test_core" "$tmp/layer_rows" layer_rows 2>&1)
-if [ "$out" = ok ]; then pass "core: optics layer by the look's rows"; else fail "core: optics layer by the look's rows"; echo "$out" | sed 's/^/        /'; fi
 
 # The test scenario (tests/host/test_shoot.c): its state machine against a simulated camera, by keys and by wifi events
 for path in keys wifi; do
@@ -208,15 +162,11 @@ out=$("$BIN/test_filmlook" "$tmp/filmedits" resources/modules/filmlook/presets e
 if [ "$out" = ok ]; then pass "filmlook edits: the blocks and the pace"; else fail "filmlook edits"; echo "$out" | sed 's/^/        /'; fi
 
 # The driver's plain C parts (src/platform/om5m2/fw1100): the grain texture's fill by rows against the word-by-word
-# one and the definition; the editors' quarter sine table against the full one it replaced; the optics probe's address
-# checks, sum and stripes; the handing of its work to its worker task (request, answer, stop, the limits); the layer's
-# curves, read, Gaussians (their sigma) and words, and the fast code against the first version (the same values); the column's switches;
-# the DSP service's request (post, wait, answer, given up, one caller at a time) and the setter's check of the record;
-# the optics step's probe of the engine (the CPU's sums against the program's model, the band, the states); the
-# two-dial items' steps (the grain item, the lens item); the optics pool's words (the layer's buffer or the lens's
-# containers: take, release, give); the read-only probe's walk of a heap's list; the phase `raw`'s descriptor, requests, mark,
-# guards and dump header
-for t in test_texfill test_edtrig test_optprobe test_optwork test_optpool test_dspwork test_dspprobe test_fxprobe test_fxraw test_lz4 test_optlayer test_rowsw test_dial2; do
+# one and the definition; the editors' quarter sine table against the full one it replaced; the bus and window checks,
+# sum and stripes; the DSP service's request (post, wait, answer, given up, one caller at a time) and the setter's check
+# of the record; the read-only probe's walk of a heap's list; the phase `raw`'s descriptor, requests, mark, guards and
+# dump header; the column's switches; the two-dial items' steps (the grain item, the lens item)
+for t in test_texfill test_edtrig test_optprobe test_dspwork test_fxprobe test_fxraw test_rowsw test_dial2; do
     if out=$("$BIN/$t" 2>&1) && [ "$out" = ok ]; then pass "driver: ${t#test_}"; else fail "driver: ${t#test_}"; echo "$out" | sed 's/^/        /'; fi
 done
 
@@ -242,19 +192,19 @@ mkdir "$tmp/dspimg"
 out=$("$BIN/test_dspimg" "$tmp/dspimg" 2>&1)
 if [ "$out" = ok ]; then pass "core: DSP images"; else fail "core: DSP images"; echo "$out" | sed 's/^/        /'; fi
 
-# The lens (tests/host/test_lens.c): its table's check, the parameter blocks of the engine's programs, its start with the
-# tables and programs on a card and the look owner's choice
+# The lens (tests/host/test_lens.c): its table's check, its records of mode raw read from a card, the types listed to
+# the look's owner and its choice
 mkdir "$tmp/lens"
 out=$("$BIN/test_lens" "$tmp/lens" 2>&1)
 if [ "$out" = ok ]; then pass "core: lens"; else fail "core: lens"; echo "$out" | sed 's/^/        /'; fi
-# ... and its start and switches with the optics pool (the containers in the layer's buffer, read again for the lens)
-mkdir "$tmp/lenspool"
-out=$("$BIN/test_lens" "$tmp/lenspool" pool 2>&1)
-if [ "$out" = ok ]; then pass "core: lens (optics pool)"; else fail "core: lens (optics pool)"; echo "$out" | sed 's/^/        /'; fi
-# ... and with spare memory: the containers and blocks there for good, no pool; spare memory given up - no lens
-mkdir "$tmp/lensspare"
-out=$("$BIN/test_lens" "$tmp/lensspare" spare 2>&1)
-if [ "$out" = ok ]; then pass "core: lens (spare memory)"; else fail "core: lens (spare memory)"; echo "$out" | sed 's/^/        /'; fi
+
+# The look's job hooks (tests/host/test_grain.c): the effects in RAW get them whatever the grain - no grain asked, an
+# empty grain folder, a container left out, with a tile (the grain's own), the install failing, the phase off
+for c in none empty bad tile fail off; do
+    mkdir "$tmp/grain_$c"
+    out=$("$BIN/test_grain" "$tmp/grain_$c" $c 2>&1)
+    if [ "$out" = ok ]; then pass "core: job hooks, $c"; else fail "core: job hooks, $c"; echo "$out" | sed 's/^/        /'; fi
+done
 
 if [ -z "$MODS" ] || [ -z "$TC" ]; then
     echo "  skip  module loader and firmware symbol checks: no MN10300 toolchain (docs/build.md)"

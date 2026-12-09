@@ -89,7 +89,7 @@ run `chkdsk X: /f` (or `fsck.exfat` / `fsck.vfat`) on it.
 
 | Section | Keys |
 |---|---|
-| `[core]` | `log` (on/off), `log_level` (error, warn, info; debug - debug build only), `fw_heap`, `fw_heap_limit`; debug build only: `core_events`, `fw_cache_inv`, `power_rescue`, `dsp_service`, `taskdump`, `taskdump_every`, `taskdump_base`, `taskdump_stuck`. Unknown keys are reported in the log |
+| `[core]` | `log` (on/off), `log_level` (error, warn, info; debug - debug build only), `fw_heap`, `fw_heap_limit`, `dsp_service` (`off` - no effects in RAW); debug build only: `core_events`, `fw_cache_inv`, `power_rescue`, `taskdump`, `taskdump_every`, `taskdump_base`, `taskdump_stuck`. Unknown keys are reported in the log |
 | `[modules]` | `enabled` (off: load nothing), then `NAME = on/off` per module; line order is load order |
 | `[grain]` | the grain of the film look's stills: `mask`, `chroma`; test keys in a debug build only |
 | `[optics]` | Bloom and Halation on the film look's stills: `layer` (on by default) and the settings of the two effects; test keys in a debug build only |
@@ -173,10 +173,8 @@ camera crash loop when the rule was broken). Therefore:
 
 - `core`'s image, `bss` and stack are used through cached addresses and only by the `core` task and CPU 0 hooks;
 - the **arena** (the memory `core` gives to modules, section 7.5) is used through uncached addresses and is the same
-  for every CPU; everything a hook on another CPU reads or writes lives there. The exceptions inside it are a module's
-  image, the optics worker's buffer and the lens's unpack buffer: each a block of whole cache lines used through the
-  cached alias by CPU 0 alone (the worker's buffer is written back before the image engine or `core` use the block
-  past the cache; the unpack buffer is never freed);
+  for every CPU; everything a hook on another CPU reads or writes lives there. The exception inside it is a module's
+  image: whole cache lines used through the cached alias by CPU 0 alone;
 - a module's image - its code, constants and its own variables (`data`, `bss`) - is written through the uncached
   address and then used through the cached alias of the same memory: the code executes there, and the module's
   variables go through the data cache of CPU 0, the only CPU module code runs on. They are therefore CPU 0's, like
@@ -307,7 +305,7 @@ number and CRC-32.
 | Source | Use | Access |
 |---|---|---|
 | Arena: the general memory regions the driver reports as unused by the firmware (a few MB on the first platform) | module images, resources, `core` buffers, module allocations | uncached addresses, all CPUs; a module's image through the cached alias, CPU 0 (section 5) |
-| Spare memory: regions the driver lends - memory the firmware's code does not name (about 3.2 MB on the first platform) | large `core` data kept for good whose owner can do without it: the lens's programs and tables, the grain's tile slot | uncached addresses, all CPUs; data only, never code or module memory; watched (below) |
+| Spare memory: regions the driver lends - memory the firmware's code does not name (about 3.2 MB on the first platform) | large `core` data kept for good whose owner can do without it: the grain's tile slot | uncached addresses, all CPUs; data only, never code or module memory; watched (below) |
 | Firmware heap, only with `fw_heap = on` and `fw_heap_limit` | small module data blocks, when the arena is full | CPU 0 only; never code or resources; `core` leaves at least a quarter of each heap class to the firmware |
 
 - Modules never allocate memory themselves: `api->alloc` and `api->free`. Each module is an owner with counters (used,
@@ -321,8 +319,8 @@ number and CRC-32.
   what it is for (code, data, the image engine's blocks, spare data), and another firmware's driver gives its own map.
 - Spare memory is watched as a guard area is: marks at both ends and every block header in it are checked every 10 s. A
   mark or a header not as written gives the region up for the run (an error in the log): nothing more is made there, the
-  driver stops the image engine's use of it, and its owners go without what they kept there (no lens until a restart;
-  the grain's tile slot moves to the arena). A debug build's memory probe keeps its range out of spare memory for the run.
+  driver stops the image engine's use of it, and its owners go without what they kept there (the grain's tile slot
+  moves to the arena). A debug build's memory probe keeps its range out of spare memory for the run.
 - `core` takes its own buffers first, so modules cannot starve the log and the stores.
 - The log shows the first failure of an owner and then a count every 10 s, a warning when the arena is more than 90 %
   used, and at `debug` level a summary every 30 s.

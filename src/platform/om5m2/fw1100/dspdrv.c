@@ -1,5 +1,5 @@
 /* The DSP service: our own programs on the image engine, as job 13 of the firmware's engine harness. Both builds: the
- * lens effects of the optics layer post their programs through it. A debug build alone has the slot's reset before a
+ * effects in RAW (fxraw.c) post their programs through it. A debug build alone has the slot's reset before a
  * program (DSP_F_RESET, the bench) and the copy of the window's words in the end callback (the bench's result).
  *
  * The harness (firmware 1.100, read from its code): submit 0x6032cd5c(job, 0, record of 19 words, slot) passes a packet
@@ -37,6 +37,7 @@
 #include "omk_core.h"
 #include "omk_log.h"
 #include "dspwork.h"
+#include "regions.h"                        /* W1: the setter takes blocks there while core uses it (drv_mem_use) */
 
 #ifdef OMK_DEBUG
 #define MBOX 0xa375f700u                    /* drv.c: ARENA_TAIL, 0xa375f700..0xa375ff00 */
@@ -47,8 +48,6 @@
 #define IB_AT (MBOX + 0x1c0)                /* the table word's change */
 #define SAFE (MBOX + 0x200)                 /* the safe program, 64-aligned */
 #define ARENA_LO 0xa3470000u                /* drv.c: the arena never starts below; it ends at the mailbox */
-#define W1_LO 0xa16a5000u                   /* drv.c: W1, the spare region core takes: the setter takes blocks there */
-#define W1_HI 0xa19e0000u                   /* only while the mailbox's word w1 says core uses it (drv_mem_use) */
 
 #define TABLE13 0x61e3aee0u                 /* the setter of job 13 in the firmware's table 0x61e3aeac (.data, out of
                                                the range DbgSup guards) */
@@ -136,7 +135,7 @@ static u32 state;                           /* CPU 0 only */
 static u32 w1_word;                         /* DSP_W1_ON while core uses W1 (dsp_w1_use), CPU 0 only */
 static u32 attempts;
 static volatile u32 claimed;                /* a caller inside install, restore or run (dsp_claim, under drv_lock): the
-                                               callers are tasks of CPU 0 - core's bench over USB and the optics worker */
+                                               callers are tasks of CPU 0 - core's bench over USB and the phase `raw` */
 
 /* The service taken for one caller: 1, or 0 - another task of CPU 0 is inside it */
 static int claim(void)
@@ -146,6 +145,18 @@ static int claim(void)
 
     drv_unlock(st);
     return ok;
+}
+
+static int claim_try(void *x)
+{
+    (void)x;
+    return claim();
+}
+
+static void claim_nap(void *x)
+{
+    (void)x;
+    drv_sleep(1);
 }
 
 /* ---- CPU 1 and the interrupt: constants and the mailbox only ---- */
@@ -214,9 +225,10 @@ void drv_dsp_setter(const volatile u32 *r)
 void drv_dsp_done(u32 result)
 {
     dsp_shared_t *s = MB;
-#ifdef OMK_DEBUG                            /* the bench's result: the window's words (a release build copies none) */
     u32 n = s->win_n, i;
 
+    /* the result: the window's words the request asked for (the phase's programs answer with a magic and their rows;
+     * the mailbox is uncached, so run() on CPU 0 reads what is written here) */
     if (n > DSP_WIN_COPY)
         n = DSP_WIN_COPY;
     if (n) {
@@ -225,7 +237,6 @@ void drv_dsp_done(u32 result)
         for (i = 0; i < n; i++)
             s->win[i] = w[i];
     }
-#endif
     dsp_answer(s, result & 0xffff, drv_ticks());
     drv_ev_iset((int)s->ev);
 }
@@ -343,6 +354,7 @@ int drv_dsp_init(void)
     for (p = (u32 *)(uptr)MBOX; p < (u32 *)(uptr)SAFE; p++)
         *(volatile u32 *)p = 0;
     MB->w1 = w1_word;                       /* W1 in core's use since before the service (drv_mem_use) */
+    MB->live = DSP_LIVE;
     state = ST_BROKEN;
     ev = drv_ev_create("OMK_DSPD");
     if (ev < 0) {
@@ -471,8 +483,8 @@ static int run(const drv_dsp_req *q, drv_dsp_res *o)
     if (q->slot > 1 || q->res_words > DSP_WIN_COPY || (q->res_local & 3) || q->res_local > 0x2000 - 4 * q->res_words)
         return -4;
 #ifndef OMK_DEBUG
-    if (q->reset || q->res_words)
-        return -4;                          /* the reset and the window's copy: the debug bench's alone */
+    if (q->reset)
+        return -4;                          /* the reset of the engine's slot: the debug bench's alone */
 #endif
     c.t_post = drv_ticks();
     st = drv_lock();
@@ -547,11 +559,14 @@ static int run(const drv_dsp_req *q, drv_dsp_res *o)
 int drv_dsp_run(const drv_dsp_req *q, drv_dsp_res *o)
 {
     int rc;
+    u32 naps;
 
     if (drv_cpu())
         return -1;
-    if (!claim())
-        return -7;                          /* another task of CPU 0 is posting or changing the setter's word */
+    /* the core task may hold the service for the stock setter put back (a sleep, the power-off: up to CPU1_WAIT_MS):
+     * the request waits for it, a little longer than that */
+    if (!dsp_claim_wait(claim_try, claim_nap, 0, CPU1_WAIT_MS + 10, &naps))
+        return -7;
     rc = run(q, o);
     dsp_release(&claimed);
     return rc;
@@ -566,10 +581,11 @@ void dsp_w1_use(int on)
         MB->w1 = w1_word;
 }
 
-/* The mailbox is cleared by drv_dsp_init: before it, or with the service off, nothing was posted */
+/* The mailbox is cleared by drv_dsp_init: before it, or with the service off, nothing was posted. Any CPU (H3 gives a
+ * lease back on the job's): the mailbox alone, past the cache - not `state`, which CPU 0 keeps in its cache */
 int drv_dsp_pending(void)
 {
-    return state != ST_OFF && dsp_busy(MB);
+    return MB->live == DSP_LIVE && dsp_busy(MB);
 }
 
 #ifdef OMK_EMU

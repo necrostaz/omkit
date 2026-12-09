@@ -86,7 +86,7 @@ void host_files_stale(void)
             open_files[i].stale = 1;
 }
 
-#define HOST_STALE_RC 0x9414                /* the firmware's answer on such a file (camera, card157) */
+#define HOST_STALE_RC 0x9414                /* the firmware's answer on such a file (seen on a camera) */
 
 static FILE *host_fopen(const char *path, const char *mode);
 
@@ -825,12 +825,6 @@ int look_optics(omk_mod *m, u32 entry, const u8 *strength, u32 count)
     return -2;
 }
 
-/* core/optics.c's, for the programs without it (weak: test_core's optics.c and test_lens give their own) */
-__attribute__((weak)) u32 optics_layer_width(void)
-{
-    return 0;
-}
-
 int look_lens(omk_mod *m, u32 entry, u32 type, u32 variant)
 {
     (void)m, (void)entry, (void)type, (void)variant;
@@ -842,7 +836,7 @@ void look_drop_module(omk_mod *m)
     (void)m;
 }
 
-void grain_drop_module(struct omk_mod *m)
+__attribute__((weak)) void grain_drop_module(struct omk_mod *m)   /* grain.c's (test_grain) */
 {
     (void)m;
 }
@@ -855,138 +849,18 @@ int core_in_task(void)
     return host_in_task;
 }
 
-u32 grain_list(struct omk_mod *m, char (*files)[13], u32 max)
+__attribute__((weak)) u32 grain_list(struct omk_mod *m, char (*files)[13], u32 max)
 {
     (void)m, (void)files, (void)max;
     return 0;
 }
 
-/* The optics probe's driver (platform opticsdrv.c) for core/optics.c: the test sets the counts drv_optics_service gives;
- * drv_optics_arm calls host_opt_on_arm (when set) at the moment the driver would get the arming */
-int host_prev_ended = 1;                    /* core_prev_ended (main.c is not in the host build) */
-u32 host_opt_level, host_opt_arms;
-drv_optics_info host_opt;
-void (*host_opt_on_arm)(void);
+/* main.c's (not in the host build) */
+int host_prev_ended = 1;                    /* core_prev_ended */
 
-int core_prev_ended(void)
-{
-    return host_prev_ended;
-}
-
-u32 host_opt_installs;                      /* drv_optics_install calls */
-
-int drv_optics_install(u32 level)
-{
-    host_opt_installs++;
-    host_opt_level = level;
-    return 0;
-}
-
-void drv_optics_arm(void)
-{
-    host_opt_arms++;
-    host_opt.armed = 1;
-    if (host_opt_on_arm)
-        host_opt_on_arm();
-}
-
-void drv_optics_service(drv_optics_info *st)
-{
-    *st = host_opt;
-}
-
-u32 host_opt_sub = 99, host_opt_crumb[DRV_OPTICS_CRUMB];
-
-void drv_optics_sub(u32 sub)
-{
-    host_opt_sub = sub;
-}
-
-u32 host_opt_loop, host_opt_sleep;
-
-void drv_optics_loop(u32 n, u32 sleep_ms)
-{
-    host_opt_loop = n;
-    host_opt_sleep = sleep_ms;
-}
-
-int drv_optics_crumb(u32 boot, u32 *old)
-{
-    u32 i;
-
-    for (i = 0; i < DRV_OPTICS_CRUMB; i++)
-        old[i] = host_opt_crumb[i];
-    host_opt_crumb[0] = 0;
-    host_opt_crumb[1] = boot;
-    return old[0] == 0x4f435242u;
-}
-
-void drv_optics_beat(u32 ms)
-{
-    host_opt_crumb[2] = ms;
-}
-
-const char *drv_optics_sub_name(u32 sub)
-{
-    static const char *const name[DRV_OPTICS_SUBS] = {"N", "A0", "A", "B", "C1", "C2", "C3", "W0", "W1", "W2", "D", "E", "F", "full",
-                                                      "L0", "L1", "L2", "L3", "L4"};
-
-    return sub < DRV_OPTICS_SUBS ? name[sub] : "?";
-}
-
-const char *drv_optics_phase(u32 phase)
-{
-    return phase == 7 ? "250 ms busy" : "a phase";
-}
-
-u32 drv_restart_cause(void)
-{
-    return 0;
-}
-
-int host_opt_worker_rc;                     /* what drv_optics_worker answers */
-u32 host_opt_workers;                       /* its calls */
-
-int drv_optics_worker(u32 *tid)
-{
-    host_opt_workers++;
-    *tid = host_opt_worker_rc ? 0 : 0x77;
-    return host_opt_worker_rc;
-}
-
-/* The optics layer: the settings kept for the test to look at */
-drv_optics_layer_cfg host_opt_layer;
-int host_opt_layer_rc;
-
-int drv_optics_layer(const drv_optics_layer_cfg *c)
-{
-    host_opt_layer = *c;
-    return host_opt_layer_rc;
-}
-
-/* The further sets and the set of each press */
-drv_optics_layer_cfg host_opt_sets[DRV_OPTICS_SETS + 1];
-u32 host_opt_nsets, host_opt_set;
-
-int drv_optics_layer_set(u32 k, const drv_optics_layer_cfg *c)
-{
-    if (!k || k > DRV_OPTICS_SETS)
-        return 1;
-    host_opt_sets[k] = *c;
-    if (k > host_opt_nsets)
-        host_opt_nsets = k;
-    return 0;
-}
-
-void drv_optics_set(u32 k)
-{
-    host_opt_set = k;
-}
-
-/* The strengths: the look's (look_optics_now, what the test sets) and what the driver got; the rows wanted */
+/* The strengths: the look's (look_optics_now, what the test sets); the rows wanted */
 u8 host_look_str[2];
 int host_look_str_on;
-u32 host_opt_str = 0xffffffffu, host_opt_strs;
 int host_look_rows;
 
 int look_optics_now(u8 *out)
@@ -996,35 +870,9 @@ int look_optics_now(u8 *out)
     return host_look_str_on;
 }
 
-int look_optics_chosen(u8 *out)            /* (the look active or not) */
-{
-    out[0] = host_look_str_on ? host_look_str[0] : 0;
-    out[1] = host_look_str_on ? host_look_str[1] : 0;
-    return host_look_str_on;
-}
-
-void drv_optics_strength(u32 bloom, u32 halation, u32 mono, u32 white)
-{
-    host_opt_str = bloom | halation << 8 | mono << 16 | white << 24;
-    host_opt_strs++;
-}
-
 void drv_look_rows(int on)
 {
     host_look_rows = on;
-}
-
-u32 drv_optics_layer_floor(u32 W, u32 *wsize, u32 *wbuf)
-{
-    *wsize = 0;
-    *wbuf = 0;
-    return host_opt_layer.width ? (216 * W + 50 * host_opt_layer.width) / (100 * host_opt_layer.width) : 0;
-}
-
-int drv_optics_worker_test(u32 *us, u32 *work, u32 *state)
-{
-    *us = *work = *state = 0;
-    return -1;
 }
 
 /* ---- the debug service (core/debug.c) ---- */
@@ -1282,7 +1130,7 @@ void drv_reset(u32 cause)
     host_reset_cause = cause;
 }
 
-/* The film look's state and the lens of the optics layer (opticsdrv.c; core/lens.c): what core gives, for the tests */
+/* The film look's state (pictprof.c): what core gives, for the tests */
 int host_look_active = 1;
 
 int drv_look_active(void)
@@ -1290,95 +1138,44 @@ int drv_look_active(void)
     return host_look_active;
 }
 
-drv_lens_progs host_lens_progs;
-int host_lens_progs_calls, host_lens_progs_rc;
-u32 host_lens_progs_have;                   /* bit k: the program of kind k given */
-u32 host_lens_width;
-drv_lens_set host_lens_set[DRV_LENS_SETS];
-u32 host_lens_sets, host_lens_now = 0xffff, host_lens_grain, host_lens_grains, host_grain_changes;
+/* The phase `raw`'s driver (platform fxraw.c) for core/fxphase.c: the settings it got, its set-ups; the rest does
+ * nothing on the host */
+drv_fxr_cfg host_fxr_cfg;
+u32 host_fxr_setups;
 
-int drv_optics_lens_progs(const drv_lens_progs *p)
+u32 drv_fxr_size(void)
 {
-    u32 k;
-
-    host_lens_progs_calls++;
-    host_lens_progs_have = 0;
-    host_lens_width = p->width;
-    host_lens_progs = *p;
-    for (k = 0; k < DRV_LENS_PROGS; k++)
-        host_lens_progs_have |= p->g[k].cont ? 1u << k : 0;
-    return host_lens_progs_rc;
+    return 4096;
 }
 
-/* The optics pool (opticsdrv.c, optpool.h): the block the test gives (host_pool, 0 - none), what it holds, the answer of
- * a release (host_pool_rc, DRV_POOL_*), the releases asked and the rows flag of the last */
-u8 *host_pool;
-u32 host_pool_bytes, host_pool_holds = DRV_POOL_LAYER, host_pool_last = DRV_POOL_LAYER, host_pool_rc, host_pool_releases;
-u32 host_pool_rows, host_pool_gives;
-
-u8 *drv_optics_pool(u32 *bytes)
+int drv_fxr_setup(const drv_fxr_cfg *c, void *mem, u32 bytes)
 {
-    *bytes = host_pool ? host_pool_bytes : 0;
-    return host_pool;
-}
-
-u32 drv_optics_pool_release(u32 rows, u32 *was)
-{
-    host_pool_releases++;
-    host_pool_rows = rows;
-    if (host_pool_holds != DRV_POOL_NONE) {
-        host_pool_last = host_pool_holds;
-        host_pool_holds = DRV_POOL_NONE;
-    }
-    *was = host_pool_last;
-    return host_pool_rc;
-}
-
-void drv_optics_pool_give(u32 what)
-{
-    host_pool_gives++;
-    host_pool_holds = host_pool_last = what;
-}
-
-void drv_optics_lens_grain(u32 gain, u32 level)
-{
-    host_lens_grains++;
-    host_lens_grain = gain | level << 16;
-}
-
-/* grain.c's, for the programs without it (weak) */
-__attribute__((weak)) void grain_lens_changed(void)
-{
-    host_grain_changes++;
-}
-
-int drv_optics_lens_set(u32 k, const drv_lens_set *s)
-{
-    if (!k || k > DRV_LENS_SETS || host_lens_set[k - 1].rec)
-        return -1;
-    host_lens_set[k - 1] = *s;
-    host_lens_sets |= 1u << (k - 1);
+    if (!mem || bytes < drv_fxr_size())
+        return -2;
+    host_fxr_cfg = *c;
+    host_fxr_setups++;
     return 0;
 }
 
-void drv_optics_lens(u32 k)
+void drv_fxr_service(u32 now, int busy)
 {
-    host_lens_now = k;
+    (void)now, (void)busy;
 }
 
-/* The lens's tone (opticsdrv.c): the blocks given and the answer host_lens_tone_rc with host_lens_tone_info */
-u32 host_lens_tones;
-const void *host_lens_tone_block;
-int host_lens_tone_rc = DRV_LENS_TONE_NONE;
-drv_lens_tone host_lens_tone_info;
-
-int drv_optics_lens_tone(const void *block, drv_lens_tone *t)
+void drv_fxr_look(u32 bloom, u32 halation, u32 mono)
 {
-    host_lens_tones++;
-    host_lens_tone_block = block;
-    if (t)
-        *t = host_lens_tone_info;
-    return host_lens_tone_rc;
+    (void)bloom, (void)halation, (void)mono;
+}
+
+void drv_fxr_lens(u32 set)
+{
+    (void)set;
+}
+
+/* fxphase.c's (isp.c calls it when the tables in force change between black and white and colour), for the programs
+ * without it (weak) */
+__attribute__((weak)) void fxphase_look(void)
+{
 }
 
 /* The look's lens item (pictprof.c): the types given, the last values; host_lens_item_rc - the answer of the types */
@@ -1456,17 +1253,6 @@ int drv_dsp_pending(void)
 
 
 #ifdef OMK_DEBUG
-/* The optics step's probe of the image engine: the settings core gives, for the test to look at; answers host_optdsp_rc */
-int host_optdsp_rc, host_optdsps;
-drv_optics_dsp_cfg host_optdsp;
-
-int drv_optics_dsp(const drv_optics_dsp_cfg *c)
-{
-    host_optdsps++;
-    host_optdsp = *c;
-    return host_optdsp_rc;
-}
-
 /* The read-only probes for the effects' pipeline (fxprobe.c): set up as asked, the service does nothing on the host */
 u32 drv_fx_size(void)
 {

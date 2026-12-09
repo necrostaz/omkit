@@ -33,7 +33,7 @@ static void put32(u8 *p, u32 v)
     put16(p + 2, v >> 16);
 }
 
-/* The descriptor FX1 read: b0000000 00000000 14780107 0f481458 0f301440 */
+/* The descriptor a read-only probe read: b0000000 00000000 14780107 0f481458 0f301440 */
 static void desc(u8 *d)
 {
     memset(d, 0, 64);
@@ -217,7 +217,7 @@ static void test_black(void)
     u32 q[4], src, why, v;
 
     memset(d, 0, sizeof(d));
-    put16(d + 240, 1017);                   /* an FX1 still's BlackLevel2 254/257/257/254, in quarters */
+    put16(d + 240, 1017);                   /* a real still's BlackLevel2 254/257/257/254, in quarters */
     put16(d + 242, 1029);
     put16(d + 244, 1030);
     put16(d + 246, 1018);
@@ -225,7 +225,7 @@ static void test_black(void)
     fxr_black_read(d, q);
     check(q[0] == 1017 && q[1] == 1029 && q[2] == 1030 && q[3] == 1018, "black: read R, Gr, Gb, B");
     check(q[0] >> 2 == 254 && q[1] >> 2 == 257 && q[2] >> 2 == 257 && q[3] >> 2 == 254, "black: >> 2 the ORF's");
-    check(fxr_black_check(q) == FXR_BLACK_OK, "black: an FX1 still's plausible");
+    check(fxr_black_check(q) == FXR_BLACK_OK, "black: a real still's plausible");
     check(fxr_black_mean(q) == 256, "black: the mean (4094 / 16 = 255.9 -> 256)");
     v = fxr_black_pick(FXR_BLACK_DEF, 1, q, &src, &why);
     check(v == 256 && src == FXR_BS_FRAME && why == FXR_BLACK_OK, "black: auto takes the frame's");
@@ -245,8 +245,30 @@ static void test_black(void)
     check(v == FXR_BLACK_DEF && src == FXR_BS_FALLBACK && why == FXR_BLACK_APART, "black: channels too far apart");
 }
 
+/* The phase's flag in the JPEG's EXIF: the reason's order and the text */
+static void test_exif(void)
+{
+    char t[FXR_EXIF_FLAG + 1];
+
+    check(fxr_exif_code(0, 0, 0, 0) == FXR_EXIF_OK, "exif: all made");
+    check(fxr_exif_code(8, 1, 1, 1) == 8, "exif: why first");
+    check(fxr_exif_code(0, 4, 1, 1) == FXR_EXIF_FAILED, "exif: a stage failed before left out");
+    check(fxr_exif_code(0, 0, 2, 1) == FXR_EXIF_LEFT, "exif: left out before the lens");
+    check(fxr_exif_code(0, 0, 0, 1) == FXR_EXIF_LENS, "exif: the lens refused");
+    t[FXR_EXIF_FLAG] = 0;
+    fxr_exif_text(t, FXR_EXIF_OK);
+    check(!strcmp(t, " RAWFX=ok"), "exif: ok");
+    fxr_exif_text(t, 8);
+    check(!strcmp(t, " RAWFX=08"), "exif: two digits");
+    fxr_exif_text(t, FXR_EXIF_LENS);
+    check(!strcmp(t, " RAWFX=32"), "exif: the lens");
+    fxr_exif_text(t, 400);
+    check(!strcmp(t, " RAWFX=99"), "exif: at most 99");
+}
+
 int main(void)
 {
+    test_exif();
     test_desc();
     test_band();
     test_mark();

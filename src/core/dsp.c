@@ -1,6 +1,6 @@
 /* The DSP service of core: images of our programs for the image engine (.DSP), the service's start and its power steps
- * (omk_dsp.h). The post and the wait are the driver's (drv_dsp_*). Both builds: the lens effects of the optics layer
- * (core/lens.c) post their programs through it; the probes of the engine and the bench over USB are a debug build's.
+ * (omk_dsp.h). The post and the wait are the driver's (drv_dsp_*). Both builds: the effects in RAW (core/fxphase.c,
+ * platform fxraw.c) post their programs through it; the bench over USB is a debug build's.
  * The image's check (dsp_image_parse) is plain C, run by the host test as it is. */
 #include "omk_types.h"
 #include "omk_dsp.h"
@@ -130,18 +130,28 @@ void *dsp_block(u32 size)
     return engine_block(size);
 }
 
-void *dsp_block_spare(u32 size)
+/* The block a program's image needs by its head h (got bytes of it read): DSP_IMG_LOAD_MAX, or the size the head gives
+ * when that is larger, up to DSP_IMG_PROBE_MAX (the lens's programs on the mosaic are longer than 64 KB) */
+static u32 image_max(const dsp_img_head *h, u32 got)
 {
-    return engine_block_in(size, 1);
+    u32 need;
+
+    if (got != sizeof(*h) || h->magic != DSP_IMG_MAGIC || h->row != DSP_IMG_ROW || h->words > DSP_IMG_WORDS_MAX)
+        return DSP_IMG_LOAD_MAX;            /* the parse below says what is wrong with it */
+    need = DSP_IMG_HEAD + h->words * DSP_IMG_ROW + ((h->const_bytes + DSP_IMG_ROW - 1u) & ~(DSP_IMG_ROW - 1u));
+    return need > DSP_IMG_LOAD_MAX && need <= DSP_IMG_PROBE_MAX ? need : DSP_IMG_LOAD_MAX;
 }
 
-/* An image read into a block of max bytes (DSP_IMG_LOAD_MAX, or a debug build's probe: its own size) */
-static int image_load_max(const char *path, dsp_image *im, void **block, int spare, u32 max)
+/* An image read into a block of max bytes, or (max 0) of the size its head gives (image_max: the head is read once, into
+ * a copy on the stack, then into the block with the rest). quiet: its line at the debug build's info level alone
+ * (log_diag) */
+static int image_load_max(const char *path, dsp_image *im, void **block, int spare, u32 max, int quiet)
 {
     void *fp;
     u8 *b;
     u32 size, got;
     char name[sizeof(im->h.name) + 1];
+    dsp_img_head h;
     int e;
 
     *block = 0;
@@ -150,6 +160,11 @@ static int image_load_max(const char *path, dsp_image *im, void **block, int spa
         log_printf(OMK_LOG_WARN, "dsp: %s: not on the card", path);
         return -1;
     }
+    size = 0;
+    if (!max) {
+        size = drv_fread(&h, 1, sizeof(h), fp);
+        max = image_max(&h, size);
+    }
     /* the size by a seek to the end would be a second request; read up to the limit and see what came */
     b = engine_block_in(max, spare);
     if (!b) {
@@ -157,7 +172,8 @@ static int image_load_max(const char *path, dsp_image *im, void **block, int spa
         log_printf(OMK_LOG_WARN, "dsp: %s: no memory", path);
         return -2;
     }
-    size = 0;
+    if (size)
+        mem_copy(b, &h, size);
     while (size < max && (got = drv_fread(b + size, 1, max - size, fp)) != 0)
         size += got;
     if (size == max) {         /* the buffer full: one byte more means a file longer than any image we load */
@@ -181,15 +197,21 @@ static int image_load_max(const char *path, dsp_image *im, void **block, int spa
     /* the name ends in its 16 bytes or before: core's log_printf has no precision (%.16s), so a copy with its end */
     mem_copy(name, im->h.name, sizeof(im->h.name));
     name[sizeof(im->h.name)] = 0;
-    log_printf(OMK_LOG_INFO, "dsp: %s: '%s', %u words, parameters %u at %x, constants %u at %x, result %u at %x, "
-               "estimate %u us, flags %x", path, name, im->h.words, im->h.param_bytes, im->h.param_local,
-               im->h.const_bytes, im->h.const_local, im->h.result_bytes, im->h.result_local, im->h.est_us, im->h.flags);
+    if (quiet)
+        log_diag("dsp: %s: '%s', %u words, parameters %u at %x, constants %u at %x, result %u at %x, estimate %u us, "
+                 "flags %x", path, name, im->h.words, im->h.param_bytes, im->h.param_local, im->h.const_bytes,
+                 im->h.const_local, im->h.result_bytes, im->h.result_local, im->h.est_us, im->h.flags);
+    else
+        log_printf(OMK_LOG_INFO, "dsp: %s: '%s', %u words, parameters %u at %x, constants %u at %x, result %u at %x, "
+                   "estimate %u us, flags %x", path, name, im->h.words, im->h.param_bytes, im->h.param_local,
+                   im->h.const_bytes, im->h.const_local, im->h.result_bytes, im->h.result_local, im->h.est_us,
+                   im->h.flags);
     return 0;
 }
 
 static int image_load(const char *path, dsp_image *im, void **block, int spare)
 {
-    return image_load_max(path, im, block, spare, DSP_IMG_LOAD_MAX);
+    return image_load_max(path, im, block, spare, DSP_IMG_LOAD_MAX, 0);
 }
 
 int dsp_image_load(const char *path, dsp_image *im, void **block)
@@ -197,30 +219,9 @@ int dsp_image_load(const char *path, dsp_image *im, void **block)
     return image_load(path, im, block, 0);
 }
 
-#ifdef OMK_DEBUG
+/* ---- the programs kept for good (the phase `raw`, fxphase.c) ---- */
 
-/* ---- the optics step's probe (K4F.DSP; opticsdrv.c) ---- */
-
-/* The block a probe's image is read into: DSP_IMG_LOAD_MAX, or the size its head gives when that is larger (up to
- * DSP_IMG_PROBE_MAX: the lens's programs on the mosaic are longer than 64 KB). The head read twice: a debug build's
- * start only */
-static u32 probe_max(const char *path)
-{
-    dsp_img_head h;
-    void *fp = drv_fopen(path, "r");
-    u32 n = 0, need;
-
-    if (!fp)
-        return DSP_IMG_LOAD_MAX;
-    n = drv_fread(&h, 1, sizeof(h), fp);
-    drv_fclose(fp);
-    if (n != sizeof(h) || h.magic != DSP_IMG_MAGIC || h.row != DSP_IMG_ROW || h.words > DSP_IMG_WORDS_MAX)
-        return DSP_IMG_LOAD_MAX;
-    need = DSP_IMG_HEAD + h.words * DSP_IMG_ROW + ((h.const_bytes + DSP_IMG_ROW - 1u) & ~(DSP_IMG_ROW - 1u));
-    return need > DSP_IMG_LOAD_MAX && need <= DSP_IMG_PROBE_MAX ? need : DSP_IMG_LOAD_MAX;
-}
-
-int dsp_probe_load(const char *name, u32 par_bytes, u32 res_bytes, u32 copy_bytes, dsp_probe_blocks *p)
+int dsp_prog_load(const char *name, u32 par_bytes, u32 res_bytes, u32 copy_bytes, dsp_prog_blocks *p)
 {
     char path[OMK_PATH_MAX];
     dsp_image im;
@@ -230,17 +231,17 @@ int dsp_probe_load(const char *name, u32 par_bytes, u32 res_bytes, u32 copy_byte
 
     mem_set(p, 0, sizeof(*p));
     if (!started) {
-        log_printf(OMK_LOG_WARN, "dsp: %s: the service not started: no probe", name);
+        log_printf(OMK_LOG_WARN, "dsp: %s: the service not started: not loaded", name);
         return -2;
     }
     if (omk_path(path, "DSP", name))
         return -1;
-    rc = image_load_max(path, &im, &img, 0, probe_max(path));
+    rc = image_load_max(path, &im, &img, 0, 0, 1);
     if (rc)
         return rc;
     if (im.h.param_bytes != par_bytes || im.h.result_bytes < res_bytes) {
         mem_free(img);
-        log_printf(OMK_LOG_WARN, "dsp: %s: parameters %u bytes and result %u, the probe wants %u and %u: no probe", name,
+        log_printf(OMK_LOG_WARN, "dsp: %s: parameters %u bytes and result %u, wanted %u and %u: not loaded", name,
                    im.h.param_bytes, im.h.result_bytes, par_bytes, res_bytes);
         return -8;
     }
@@ -251,7 +252,8 @@ int dsp_probe_load(const char *name, u32 par_bytes, u32 res_bytes, u32 copy_byte
         mem_free(img);
         mem_free(par);
         mem_free(cp);
-        log_printf(OMK_LOG_WARN, "dsp: %s: no memory for the parameters and a copy of %u bytes: no probe", name, copy_bytes);
+        log_printf(OMK_LOG_WARN, "dsp: %s: no memory for the parameters and a copy of %u bytes: not loaded", name,
+                   copy_bytes);
         return -10;
     }
     p->prog = (u32)(uptr)im.rows;
@@ -262,10 +264,12 @@ int dsp_probe_load(const char *name, u32 par_bytes, u32 res_bytes, u32 copy_byte
     p->par_local = im.h.param_local;
     p->res_local = im.h.result_local;
     p->copy = (u32)(uptr)cp;
-    log_printf(OMK_LOG_INFO, "dsp: %s kept for the optics probe: program %08x, parameters %08x, copy %08x (%u bytes)",
-               name, p->prog, p->par, p->copy, copy_bytes);
+    log_diag("dsp: %s kept: program %08x, parameters %08x, copy %08x (%u bytes)", name, p->prog, p->par, p->copy,
+             copy_bytes);
     return 0;
 }
+
+#ifdef OMK_DEBUG
 
 /* ---- the debug bench ---- */
 
@@ -567,8 +571,8 @@ static int emu_bench(void)
 #endif
 
 /* A debug build at every start (the bench over USB and the probes need it), a release build when an effect needs it
- * (lens_setup, when the service is not running yet). The driver's init is once a start: a second call answers as the
- * first one did */
+ * (fxphase_setup: when the service is not running yet). The driver's init is once a start: a second call
+ * answers as the first one did */
 void dsp_start(void)
 {
     int rc;

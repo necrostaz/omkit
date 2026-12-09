@@ -203,7 +203,7 @@ const volatile u8 *drv_mem_readable(u32 addr, u32 len)
     return mem_read_ok(addr, len, &at) ? 0 : (const volatile u8 *)at;
 }
 
-/* The debug service's memory: the end of the arena's region (drv.c, ARENA_TAIL), below the optics layer's crumbs at
+/* The debug service's memory: the end of the arena's region (drv.c, ARENA_TAIL), below the crumbs' words at
  * 0xa377ff80. The region 0xa3470000..0xa3780000 is not used by the firmware (checked word by word on the camera), and the
  * words at its end outlived resets on the camera */
 #define KEEP_BASE 0xa375ff00
