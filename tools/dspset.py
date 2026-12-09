@@ -5,8 +5,8 @@ against their manifests and copy them to a card.
     python3 OMKit/tools/dspset.py copy dsp|lens DEST [DIR]
     python3 OMKit/tools/dspset.py manifest dsp|lens [DIR]
 
-Two sets: `dsp` - the image engine's programs (.DSP, docs/formats/dsp.md, sections 2 and 6; the card's OMKIT/DSP)
-and `lens` - the lens tables (.LNS, docs/formats/dsp.md, section 7; the card's OMKIT/LENS). DIR is the set folder
+Two sets: `dsp` - the image engine's programs (.DSP, docs/formats/dsp.md, sections 2 and 3; the card's OMKIT/DSP)
+and `lens` - the lens tables (.LNS, docs/formats/dsp.md, section 4; the card's OMKIT/LENS). DIR is the set folder
 (default: the one in the source tree) with manifest.json and the files it lists. `check` (both sets without arguments) verifies every
 listed file: its size and SHA-256, and the file itself - the checks core makes when it loads it (a program: its head,
 sizes, CRC, zero row tails, the local memory areas, and the name in the head equal to the file's; a table: its head,

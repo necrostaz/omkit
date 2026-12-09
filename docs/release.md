@@ -118,7 +118,7 @@ ends.
 | `CORE.BIN` | bad header, length or sum; not the `CORE_VERSION` of `src/core/include/omk_core.h` |
 | Modules | not exactly the `RELEASE_MODULES` of the Makefile, or a module's name or version differs |
 | Grain tiles, presets | `tools/grainset.py check` or `tools/presetset.py check` fails, or the card's files differ from the manifests |
-| Raw phase programs, lens tables | `tools/dspset.py check` fails for `resources/dsp` or `resources/lens` (sizes, SHA-256, the checks `core` makes when it loads a file; [formats/dsp.md](formats/dsp.md#8-the-bundled-sets)), or the card's `DSP` and `LENS` differ from the manifests |
+| Raw phase programs, lens tables | `tools/dspset.py check` fails for `resources/dsp` or `resources/lens` (sizes, SHA-256, the checks `core` makes when it loads a file; [formats/dsp.md](formats/dsp.md#5-the-bundled-sets)), or the card's `DSP` and `LENS` differ from the manifests |
 | `OMKIT.INI` | not byte for byte what `tools/cardini.py` makes from `core`'s sample and `RELEASE_MODULES` |
 | Card folder | anything besides `CORE.BIN`, `OMKIT.INI`, `MODULES`, `GRAIN`, `FILMLOOK`, `DSP`, `LENS` |
 | `platform.json`, `patch.json` | they disagree on the official file; an edit with any field besides the new bytes; more than 4 KiB of edits |

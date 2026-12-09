@@ -258,7 +258,7 @@ python3 OMKit/tools/dspset.py copy dsp <card>/OMKIT/DSP   # check, then copy (ma
 python3 OMKit/tools/dspset.py copy lens <card>/OMKIT/LENS
 ```
 
-Formats and the sets: [formats/dsp.md](formats/dsp.md), sections 2, 6, 7 and 8.
+Formats and the sets: [formats/dsp.md](formats/dsp.md), sections 2 to 5.
 
 ## 5. Tests
 

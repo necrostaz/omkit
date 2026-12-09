@@ -159,8 +159,7 @@ bits to 8. The sectors' luma addition is left out; on the reference presets it m
 result is 0 when the block does not set both the gamma and the tone: the picture mode's own curves are in force then.
 
 Film looks end below 255 more often than not (a print's white): among the reference presets from 205 (Eterna 500) to 255
-(Tri-X 400 SHC). The optics layer of core reads the picture's codes on this scale, so that one strength of Bloom and
-Halation looks alike on every look, and a sharpening's overshoot past the look's white is not taken for a lamp.
+(Tri-X 400 SHC).
 
 ## 5a. CANI: the cassette picture
 

@@ -244,7 +244,7 @@ stored picture mode stays Natural and shooting gets Natural; the colour comes fr
 | `int look_name(omk_mod *m, const char *text)` | 14 | the look's name where the slot's mode name was, in every language: up to 23 printable ASCII characters. 0; -1 - not the owner or bad; -2 - no memory; -3 - the firmware's string table is not as expected |
 | `int look_art(omk_mod *m, u32 index, const void *data, u32 size)` | 14 | the cassette picture of entry `index`: the `CANI` section of an `.isp` file ([formats/isp.md](formats/isp.md)); checked (version 1, at most 64 records and 6144 bytes, every record's operation, segments and points) and copied. 0; -1 - not the owner, bad index, or a section that fails the checks (the log says why); -2 - no memory |
 | `int look_edits(omk_mod *m, const omk_look_edits *e)` | 16 | the editors shown after the look's item for the chosen entry and their values (copied). 0; -1 - not the owner or bad; -2 - editors not available on this firmware |
-| `int look_optics(omk_mod *m, u32 entry, const u8 *strength, u32 count)` | 20 | the Bloom and Halation strengths 0..`OMK_OPTICS_MAX` (5) of entry `entry`, by row (`OMK_OPTICS_BLOOM` 0, `OMK_OPTICS_HALATION` 1; `count` `OMK_OPTICS_ROWS` 2); copied. The rows keep every entry's strengths given and show them at once when a dial chooses that entry, before the module answers; so a module gives all entries' at its start, the chosen entry's last: `core` takes the last ones given as the chosen entry's for the look's stills ([modules/filmlook/optics.md](modules/filmlook/optics.md)). 0; -1 - not the owner or bad; -2 - the rows are not available on this firmware; -3 - no optics layer (`[optics] layer = off`), no rows |
+| `int look_optics(omk_mod *m, u32 entry, const u8 *strength, u32 count)` | 20 | the Bloom and Halation strengths 0..`OMK_OPTICS_MAX` (5) of entry `entry`, by row (`OMK_OPTICS_BLOOM` 0, `OMK_OPTICS_HALATION` 1; `count` `OMK_OPTICS_ROWS` 2); copied. The rows keep every entry's strengths given and show them at once when a dial chooses that entry, before the module answers; so a module gives all entries' at its start, the chosen entry's last: `core` takes the last ones given as the chosen entry's for the look's stills ([modules/filmlook/optics.md](modules/filmlook/optics.md)). 0; -1 - not the owner or bad; -2 - the rows are not available on this firmware; -3 - the effects in RAW off (`[optics] effects = off`, or their programs not on the card), no rows |
 
 Look events (`fn(event, arg, ctx)`):
 
@@ -298,12 +298,12 @@ place, drawn with `tools/dial_label.py`, a shorter word where one does not fit:
 ### 4.13a. Lens (the look's owner)
 
 `core` owns the lens types and their tables (`OMKIT\LENS\*.LNS`) and makes the lens on the look's stills with the
-camera's image engine ([config.md section 6.1](config.md#61-the-lens)). A type has Off and `OMK_LENS_VARIANTS` (4)
+camera's image engine ([config.md section 6](config.md#6-optics)). A type has Off and `OMK_LENS_VARIANTS` (4)
 variants; the owner chooses a type and a variant per entry.
 
 | Function | L | Meaning |
 |---|---|---|
-| `u32 lens_list(omk_mod *m, char (*names)[OMK_LENS_NAME], u32 max)` | 21 | the types' names (lower case, e.g. `monocle`, `kolosov`) in order - a type's number is its index here; returns how many (at most `OMK_LENS_TYPES` 8). The first call, **init only**, takes the service. 0 - no types: the optics layer off, `[optics] lens = off`, no lens tables, or no image engine service (the log says why) |
+| `u32 lens_list(omk_mod *m, char (*names)[OMK_LENS_NAME], u32 max)` | 21 | the types' names (lower case, e.g. `monocle`, `kolosov`) in order - a type's number is its index here; returns how many (at most `OMK_LENS_TYPES` 8). The first call, **init only**, takes the service. 0 - no types: the effects in RAW off, `[optics] lens = off`, no lens tables, or no image engine service (the log says why) |
 | `int look_lens(omk_mod *m, u32 entry, u32 type, u32 variant)` | 21 | the type and the variant 0..4 (0 - Off) of entry `entry`, the one the UI shows; `core` keeps the last one given as the chosen entry's for the look's stills. 0; -1 - not the owner or bad; -2 - no lens service |
 
 The lens item's events are `OMK_EDIT_LENS` 5: index 0 - the type (its number in `lens_list`; the front dial), index 1 -
@@ -377,8 +377,7 @@ is never put on a black-and-white look).
 
 `omk_ispb_white(b)` returns the block's white: the code of Y (1..255) a blown pixel gets - the tone curve's output for
 the gamma's largest input ([formats/isp.md](formats/isp.md), section 5.2); 0 when the block does not set both the gamma
-and the tone curve. `core` takes it from the block in force as the scale of Bloom and Halation
-([modules/filmlook/optics.md](modules/filmlook/optics.md)).
+and the tone curve.
 
 ## 7. The C library
 

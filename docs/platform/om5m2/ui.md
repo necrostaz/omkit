@@ -236,7 +236,7 @@ through a picture number of its own (section 5.3). On the grain and lens items t
 around: a change of the cell under the cursor (the front dial) steps the choice - the tile, the lens type - round, a move
 of the cursor 2201 (the rear dial) steps the strength or the variant and stops at its ends (OMKit code; emulator).
 
-With the optics layer on (`[optics] layer = on`), two rows come before the grain item: Bloom (item 5372) and Halation
+With the effects in RAW on (`[optics] effects = on`), two rows come before the grain item: Bloom (item 5372) and Halation
 (item 5370), each a slider 0..5 per preset ([modules/filmlook/optics.md](../../modules/filmlook/optics.md)). The column is
 then `[111, 5029, 5375, Bloom, Halation, 5374]` and takes two pages (five lines a page, the strip and the look's item
 included): **Halation is the last row of the first page, the grain item is alone on the second**. The firmware has no way to register an item, so the rows are items of OMKit's own: hooks of the
