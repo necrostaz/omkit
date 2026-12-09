@@ -79,7 +79,7 @@ $(OUT)/%.o: src/core/%.c src/core/include/*.h src/sdk/include/*.h
 	@mkdir -p $(OUT)
 	$(TC)gcc $(CFLAGS) -c $< -o $@
 
-$(OUT)/drv.o: src/platform/$(PLATFORM)/drv.c src/core/include/*.h src/sdk/include/*.h
+$(OUT)/drv.o: src/platform/$(PLATFORM)/drv.c src/platform/$(PLATFORM)/regions.h src/core/include/*.h src/sdk/include/*.h
 	@mkdir -p $(OUT)
 	$(TC)gcc $(CFLAGS) -c $< -o $@
 
@@ -98,7 +98,7 @@ $(OUT)/import.o: src/platform/$(PLATFORM)/import.c src/core/include/*.h src/sdk/
 
 # dspwork.h: the plain C part of the DSP service that the host test runs as it is (tests/host/test_dspwork.c);
 # dspprobe.h: the optics step's probe of the engine (opticsdrv.c, a debug build's; tests/host/test_dspprobe.c)
-$(OUT)/dspdrv.o: src/platform/$(PLATFORM)/dspdrv.c src/platform/$(PLATFORM)/dspwork.h src/core/include/*.h src/sdk/include/*.h
+$(OUT)/dspdrv.o: src/platform/$(PLATFORM)/dspdrv.c src/platform/$(PLATFORM)/dspwork.h src/platform/$(PLATFORM)/regions.h src/core/include/*.h src/sdk/include/*.h
 	@mkdir -p $(OUT)
 	$(TC)gcc $(CFLAGS) -c $< -o $@
 

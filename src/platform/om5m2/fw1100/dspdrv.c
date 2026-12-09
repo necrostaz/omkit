@@ -37,6 +37,7 @@
 #include "omk_core.h"
 #include "omk_log.h"
 #include "dspwork.h"
+#include "regions.h"                        /* W1: the setter takes blocks there while core uses it (drv_mem_use) */
 
 #ifdef OMK_DEBUG
 #define MBOX 0xa375f700u                    /* drv.c: ARENA_TAIL, 0xa375f700..0xa375ff00 */
@@ -47,8 +48,6 @@
 #define IB_AT (MBOX + 0x1c0)                /* the table word's change */
 #define SAFE (MBOX + 0x200)                 /* the safe program, 64-aligned */
 #define ARENA_LO 0xa3470000u                /* drv.c: the arena never starts below; it ends at the mailbox */
-#define W1_LO 0xa16a5000u                   /* drv.c: W1, the spare region core takes: the setter takes blocks there */
-#define W1_HI 0xa19e0000u                   /* only while the mailbox's word w1 says core uses it (drv_mem_use) */
 
 #define TABLE13 0x61e3aee0u                 /* the setter of job 13 in the firmware's table 0x61e3aeac (.data, out of
                                                the range DbgSup guards) */

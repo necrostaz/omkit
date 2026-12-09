@@ -2,6 +2,7 @@
 #include "omk_drv.h"
 #include "omk_ev.h"
 #include "omk_power.h"
+#include "regions.h"
 
 #define CRASH_BASE 0x62ad5580
 #define CRASH_STEP 0x40
@@ -132,8 +133,6 @@ int drv_check(void)
  * first sign of another user */
 extern u32 __image_end[];
 
-#define W1_LO 0xa16a5000u                   /* dspdrv.c's setter has the same bounds */
-#define W1_HI 0xa19e0000u
 #define REGION_ARENA 0
 #define REGION_W1 1
 
@@ -150,7 +149,7 @@ int drv_mem_region(u32 i, drv_mem_area *a)
         a->name = "arena";
         return 1;
     }
-    if (i == REGION_W1) {
+    if (i == REGION_W1 && W1_ON) {         /* (regions.h: OMK_W1) */
         a->base = (void *)W1_LO;
         a->size = W1_HI - W1_LO;
         a->attr = DRV_MEM_SPARE | DRV_MEM_ENGINE;
