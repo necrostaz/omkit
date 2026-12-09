@@ -13,6 +13,7 @@ int prof_picture(omk_mod *m, u32 pic, u32 w, u32 h, const u8 *pixels);
 int prof_mono_matrix(omk_mod *m, u32 filter, u32 level, const s16 *matrix);
 int prof_mono_matrix_get(u32 filter, u32 level, s16 *matrix);
 void prof_drop_module(omk_mod *m);          /* the owner failed module_init: release the service */
+const char *prof_owner(void);               /* the service's module, 0 - none (core's summary, main.c) */
 int prof_owned(void);                       /* 1 - a module owns the profiles (prof_service keeps the hooks) */
 void prof_service(u32 now);                 /* core loop while running: the user's choices to the owner, upkeep */
 

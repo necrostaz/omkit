@@ -22,6 +22,7 @@ int look_lens(omk_mod *m, u32 entry, u32 type, u32 variant);             /* API 
 int look_optics_now(u8 *out);
 const char *cani_check(const u8 *b, u32 n);    /* 0 - a drawing core accepts, or why not */
 void look_drop_module(omk_mod *m);          /* the owner failed module_init: release the service */
+const char *look_owner(void);               /* the service's module, 0 - none (core's summary, main.c) */
 void look_service(u32 now);                 /* core loop while running: the user's choices to the owner */
 
 /* api->every (module.c): the modules' periodic calls, from the core loop while running */

@@ -92,7 +92,10 @@ key in `[core]` that `core` does not know gets the warning `config: [core] KEY u
 | `NAME` | switch | (none) | `NAME = on` loads the module `OMKIT\MODULES\NAME.OMM`; `off` or no line - it is not loaded |
 
 - The order of the `NAME` lines is the load order.
-- A module name is 1-8 characters `A-Z 0-9 _`, not `CORE`. At most 16 modules.
+- A module name is 1-8 characters `A-Z 0-9 _`. At most 16 modules.
+- `core` keeps some names for its own folders, INI sections and store: `CORE`, `MODULES`, `LOG`, `STORE`, `GRAIN`, `LENS`, `DSP`, `FX`, `OPTICS`, `DEBUG`, `SHOOT`, `OMKIT`. A module with such a
+  name is not loaded, whatever its file: `module NAME: the name is core's (its folder, INI section or store), not
+  loaded`. The other modules load as usual.
 - A value other than a switch value gets the warning `config: [modules] NAME = value, expected on or off`, and the module
   is not loaded.
 - A module that is listed but has no file: `module NAME: no file MODULES\NAME.OMM`.
@@ -144,8 +147,14 @@ power-on.
 
 | Key | Type | Default | Effect |
 |---|---|---|---|
-| `effects` | switch | `on` | `off` - no Bloom, Halation or lens at all: nothing is started (not the image engine service either), and the look's column has neither the Bloom and Halation rows nor the lens item |
+| `effects` | switch | `on` | `off` - no Bloom, Halation or lens at all: nothing is started (not the image engine service either), and the look's column has neither the Bloom and Halation rows nor the lens item. `on` takes effect only when a module owns the film look (FILMLOOK) |
 | `lens` | switch | `on` | `off` - no lens: the lens tables are not read and the look's column has no lens item; Bloom and Halation stay |
+
+**Only with the film look.** The effects are set up when a module takes the film look (FILMLOOK, at its start): the
+programs, the lens tables, the image engine service, the spare memory and the hooks of the stills' jobs. Without such
+a module (FILMLOOK not loaded, `FILMLOOK = off`, or its start failed) none of them is started and the firmware is not
+changed for them; `effects = on` then does nothing, with one line `fx: effects in RAW not set up: no module owns the
+look ([optics] effects alone does nothing)`.
 
 Everything else about them is fixed in `core` (the field-tested settings). **The keys of the CPU's optics layer of
 0.2.0** (`layer`, `bloom_*`, `halation_*`, `emission`, `day_*`, `white`, `jobs` and the others, and the sections
@@ -206,7 +215,9 @@ The RAW phase of the effects' pipeline (section 6), its modes and settings (debu
 leases a block of the image work heap (under the same conditions as `fx_lease`), runs the phase's stages into a copy of
 the still's RAW there and gives the developments the copy for their input; the second gives the input and the lease
 back (the job's end does it too, if that step did not run). The RAW file is never written. `fx_raw` - the mode;
-without the key `effects` when `[optics] effects` is on (as a release build), else `off`. `fx_raw = lease` - a lease
+without the key `effects` when `[optics] effects` is on (as a release build), else `off`. Without the key the phase
+waits for the look's owner, as in a release build; with `fx_raw` given (or with `fx_probe` or `mem_probe` on) it is
+set up at power-on, with the spare memory, whatever the modules. `fx_raw = lease` - a lease
 alone of `fx_hold` bytes (default the copy's size, about 32.8 MB), held through the developments; `copy` - the image
 engine copies the RAW into the lease (the program `OMKIT\DSP\FXC.DSP`) and the developments read the copy (`fx_swap =
 off`: the copy is made but not given to them); `mark` - the copy and a band of 16 rows across its middle raised, so the

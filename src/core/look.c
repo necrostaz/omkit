@@ -40,15 +40,20 @@ int look_enable(omk_mod *m, const char *slot, omk_look_fn fn, void *ctx)
         return -2;
     if (!slot)
         slot = "";
-    log_printf(OMK_LOG_INFO, "look: installing hooks, slot %s", slot);
-    log_flush();
-    rc = drv_look_install(FW_CACHE_INV, slot);
-    if (rc == -1) {
+    if (!drv_look_slot(slot)) {             /* before anything is set up for the look */
         log_printf(OMK_LOG_ERROR, "look: no slot '%s' here; slots: %s", slot, drv_look_slots());
         return -1;
     }
+    /* What only the look uses comes with its owner: spare memory (the grain's tile, the engine's blocks), then the
+     * effects in RAW - before the hooks, which put the optics rows in when the effects are on */
+    core_spare();
+    fxphase_setup();
+    log_printf(OMK_LOG_INFO, "look: installing hooks, slot %s", slot);
+    log_flush();
+    rc = drv_look_install(FW_CACHE_INV, slot);
     if (rc) {
         log_printf(OMK_LOG_ERROR, "look: hooks not installed, code %d", rc);
+        fxphase_lost();
         return -1;
     }
     owner = m;
@@ -59,6 +64,11 @@ int look_enable(omk_mod *m, const char *slot, omk_look_fn fn, void *ctx)
                drv_look_mode(), slot, drv_prof_stored_mode());
     log_flush();
     return 0;
+}
+
+const char *look_owner(void)
+{
+    return owner ? owner->name : 0;
 }
 
 int look_list(omk_mod *m, const char *const *names, u32 count, u32 current)

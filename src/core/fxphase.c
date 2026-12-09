@@ -67,7 +67,7 @@ enum { MODE_OFF, MODE_LEASE, MODE_COPY, MODE_MARK, MODE_CELLS, MODE_EFFECTS };
 #define DUMP_MAX 8
 #endif
 
-static u32 on, plain, effects, lens_told = ~0u;
+static u32 on, plain, effects, tried, lens_told = ~0u;
 
 /* A key of the CPU's optics layer (core 1.46 and before): [optics] other than effects and lens, or a set
  * [optics.<name>] of its test schedule */
@@ -539,6 +539,48 @@ static void probe_setup(void)
 
 #endif
 
+/* A debug build's keys that want the phase or a probe at start, without a look: [debug] fx_raw given (a probe of the
+ * phase's modes; effects too), fx_probe or mem_probe on. A release build: never - the effects are the look's */
+int fxphase_early(void)
+{
+#ifdef OMK_DEBUG
+    return cfg_str("debug", "fx_raw", 0) || !str_ieq(cfg_str("debug", "fx_probe", "off"), "off") ||
+           !str_ieq(cfg_str("debug", "mem_probe", "off"), "off");
+#else
+    return 0;
+#endif
+}
+
+/* At start (main.c, before the modules): the old keys' line; a debug build's early modes set up now */
+void fxphase_boot(void)
+{
+    old_keys();
+    if (fxphase_early())
+        fxphase_setup();
+}
+
+/* After the modules: the effects asked for, nobody owns the look - nothing of them was set up (one line) */
+void fxphase_modules(void)
+{
+    if (!tried && fxphase_wanted() == MODE_EFFECTS)
+        log_printf(OMK_LOG_INFO, "fx: effects in RAW not set up: no module owns the look ([optics] effects alone does "
+                   "nothing)");
+}
+
+/* The look's hooks failed after the setup (look.c): no phase - no step goes in (grain_fx), the strengths are not asked
+ * for. The programs and the lens's records stay in the arena (kept for good by their loader), the DSP service stays */
+void fxphase_lost(void)
+{
+    if (!on)
+        return;
+    on = effects = 0;
+    drv_look_rows(0);
+    log_printf(OMK_LOG_WARN, "fx: effects in RAW off: the look's hooks not installed (their programs stay in memory "
+               "until the restart)");
+}
+
+/* Once: the look's owner takes its service (look_enable, before its hooks: the optics rows go in with them), or a debug
+ * build's early mode at start */
 void fxphase_setup(void)
 {
     const u32 need = FX_BIT(FX_CELLS) | FX_BIT(FX_MIX_STAGE);
@@ -547,7 +589,9 @@ void fxphase_setup(void)
     void *m;
     int rc;
 
-    old_keys();
+    if (tried)
+        return;
+    tried = 1;
     mode = fxphase_wanted();
     if (!mode) {
 #ifdef OMK_DEBUG

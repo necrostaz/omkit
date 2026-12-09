@@ -236,7 +236,7 @@ stored picture mode stays Natural and shooting gets Natural; the colour comes fr
 
 | Function | L | Meaning |
 |---|---|---|
-| `int look_enable(omk_mod *m, const char *slot, omk_look_fn fn, void *ctx)` | 14 | **init only.** Takes the service in `slot`: `ienhance`, `vivid`, `muted`, `portrait`, `monotone` or `underwater`. `fn(event, arg, ctx)` gets the events below in the `core` task. 0; -1 - no such slot (the log lists them) or no service here; -2 - another owner; -3 - not from `module_init` |
+| `int look_enable(omk_mod *m, const char *slot, omk_look_fn fn, void *ctx)` | 14 | **init only.** Takes the service in `slot`: `ienhance`, `vivid`, `muted`, `portrait`, `monotone` or `underwater`. With the look `core` sets up the effects in RAW (`[optics] effects`), before the hooks: without an owner of the look they are never set up. `fn(event, arg, ctx)` gets the events below in the `core` task. 0; -1 - no such slot (the log lists them) or no service here; -2 - another owner; -3 - not from `module_init` |
 | `int look_list(omk_mod *m, const char *const *names, u32 count, u32 current)` | 14 | the entries (names up to 31 printable characters, at most `OMK_LOOK_MAX` 64) and the chosen one; copied. 0; -1 - not the owner or bad; -2 - no memory |
 | `int look_set(omk_mod *m, int on)` | 14 | turns the look on or off without the UI (e.g. restoring at power-on). 0; -1 - not the owner; -4 - the stored picture mode is not Natural: not turned on |
 | `int look_get(void)` | 14 | 1 - the look is active |
@@ -443,7 +443,7 @@ python3 OMKit/tools/mkmod.py header <res/strings.txt> <res_strings.h>
 | Check or step | Rule |
 |---|---|
 | ELF | 32-bit little-endian, MN10300 |
-| Name | 1-8 of `A-Z 0-9 _`, not `CORE` |
+| Name | 1-8 of `A-Z 0-9 _`, not one of `core`'s: `CORE`, `MODULES`, `LOG`, `STORE`, `GRAIN`, `LENS`, `DSP`, `FX`, `OPTICS`, `DEBUG`, `SHOOT`, `OMKIT` (`core` refuses to load them too) |
 | Image | the loadable sections start at 0; `bss` follows the image |
 | Symbols | no undefined symbols (a module cannot link against the firmware); `_module_init` must exist |
 | Relocations | only absolute 32-bit words (`R_MN10300_32`) are kept, except address differences and references to absolute symbols; relative ones need nothing. Any other absolute relocation is an error |

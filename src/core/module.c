@@ -27,6 +27,23 @@
 static omk_mod mods[MOD_MAX];
 static u32 nmods;
 
+/* The names core keeps for itself: its folders on the card (OMKIT\LOG, STORE, MODULES, GRAIN, LENS, DSP, FX), its
+ * sections of OMKIT.INI ([core], [modules], [grain], [optics], [debug], [shoot]), its store (STORE\CORE.*) and the card's
+ * folder itself. A module of such a name would share them: its folder, its section and its store are its name's
+ * (tools/mkmod.py refuses them too) */
+static const char *const core_names[] = {"CORE", "MODULES", "LOG", "STORE", "GRAIN", "LENS", "DSP", "FX", "OPTICS",
+                                         "DEBUG", "SHOOT", "OMKIT"};
+
+static int core_name(const char *name)
+{
+    u32 i;
+
+    for (i = 0; i < sizeof(core_names) / sizeof(core_names[0]); i++)
+        if (str_ieq(name, core_names[i]))
+            return 1;
+    return 0;
+}
+
 static int call_entry(void *entry, const omk_api *api, omk_mod *m)
 {
     return ((int (*)(const omk_api *, omk_mod *))entry)(api, m);
@@ -209,8 +226,12 @@ static void load_one(const char *key)
     int rc;
     u32 t0;
 
-    if (omk_name83(name, key, 0) || str_ieq(name, "CORE")) {
-        log_printf(OMK_LOG_WARN, "module %s: name must be 1-8 of A-Z 0-9 _ and not CORE", key);
+    if (omk_name83(name, key, 0)) {
+        log_printf(OMK_LOG_WARN, "module %s: name must be 1-8 of A-Z 0-9 _", key);
+        return;
+    }
+    if (core_name(name)) {                  /* before its file is read: nothing of it runs */
+        log_printf(OMK_LOG_WARN, "module %s: the name is core's (its folder, INI section or store), not loaded", name);
         return;
     }
     for (i = 0; i < nmods; i++)

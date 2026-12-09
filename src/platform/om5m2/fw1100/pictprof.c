@@ -2082,6 +2082,16 @@ const char *drv_look_slots(void)
     return "ienhance, vivid, muted, portrait, monotone, underwater";
 }
 
+int drv_look_slot(const char *name)
+{
+    u32 i;
+
+    for (i = 0; i < LOOK_SLOTS; i++)
+        if (str_ieq(look_slots[i].name, name))
+            return 1;
+    return 0;
+}
+
 static u32 look_number(u32 k)
 {
     return k == LOOK_PIC_ITEM ? IMG_CC_ITEM : k == OMK_LOOK_PIC_PREV ? IMG_LOOK_PREV : k == OMK_LOOK_PIC_NEXT ? IMG_LOOK_NEXT :

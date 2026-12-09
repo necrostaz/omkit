@@ -38,7 +38,7 @@ done
 # The effects in RAW as a user sets them (core/fxphase.c), both build kinds: no [optics] section and no programs (a
 # release build: one warning, no phase), effects = off, the old keys of the optics layer (one warning), the programs
 # with lens = off and lens = on without a lens table, the DSP service not started
-for phase in 1 2 3 4 5 6 7; do
+for phase in 1 2 3 4 5 6 7 8 9; do
     mkdir "$tmp/effects$phase"
     out=$("$BIN/test_core" "$tmp/effects$phase" effects $phase 2>&1)
     if [ "$out" = ok ]; then pass "core: effects in RAW, settings $phase"; else fail "core: effects in RAW, settings $phase"; echo "$out" | sed 's/^/        /'; fi
@@ -212,7 +212,7 @@ if [ -z "$MODS" ] || [ -z "$TC" ]; then
 fi
 
 # The module loader with a real HELLO.OMM (tests/host/test_mod.c): relocation, API, refusals, unloading
-for what in load fail power; do
+for what in load fail power names; do
     mkdir "$tmp/mod_$what"
     out=$("$BIN/test_mod" "$tmp/mod_$what" "$MODS/HELLO.OMM" "$what" 2>&1)
     if [ "$out" = ok ]; then pass "loader: $what"; else fail "loader: $what"; echo "$out" | sed 's/^/        /'; fi

@@ -62,6 +62,18 @@ class HelloModuleTest(unittest.TestCase):
         self.assertTrue(any("1/1" in n and "replaces" in n for n in notes), notes)
 
 
+class NameTest(unittest.TestCase):
+    def test_core_names(self):
+        """A module's name: 1-8 of A-Z 0-9 _, and none of the names core keeps (refused before the ELF is read)."""
+        for bad in ("CORE", "GRAIN", "DSP", "OMKIT", "DEBUG", "lower", "TOOLONGNAME", ""):
+            with self.assertRaises(mkmod.ModError, msg=bad):
+                mkmod.build(b"", bad, (1, 0), None, 21)
+        with self.assertRaises(mkmod.ModError) as e:
+            mkmod.build(b"", "LENS", (1, 0), None, 21)
+        self.assertIn("core's", str(e.exception))
+        self.assertEqual(len(mkmod.CORE_NAMES), 12)
+
+
 class StringsTest(unittest.TestCase):
     def test_strings_table(self):
         """Strings: printable ASCII only, unique names, identical texts stored once, ids in line order."""

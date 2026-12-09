@@ -265,6 +265,39 @@ static void test_log(void)
     free(t);
 }
 
+/* core's summary after the modules (main.c log_scopes): both lines whole at the longest names and numbers; the text
+ * after the level fits the log's line (log.c LINE_MAX 192: 189 characters) with the longest time (10 digits, ' I ')
+ * and 16 to spare. A line the log cut ends with '~' */
+static void test_summary(void)
+{
+    static const char tail[] = "the end";
+    char *t, *s, *e;
+    long n, n0 = 0;
+    int k = 0;
+
+    omk_dir(LOG_DIR);
+    log_setup(1, OMK_LOG_INFO);
+    log_flush();
+    free(read_file("LOG/CORE.LOG", &n0));      /* the lines before (test_log): not these */
+    log_printf(OMK_LOG_INFO, CORE_SERVICES_FMT, "ABCDEFGH", "ABCDEFGH", "ABCDEFGH", "ABCDEFGH");
+    log_printf(OMK_LOG_INFO, CORE_STATE_USED_FMT, "off", "off", "out", 4294967295u, 4294967295u, 4294967295u,
+               4294967295u);
+    log_printf(OMK_LOG_INFO, CORE_STATE_FMT, "off", "off", "out", "untouched", 4294967295u, 4294967295u);
+    log_printf(OMK_LOG_INFO, "%s", tail);
+    log_flush();
+    t = read_file("LOG/CORE.LOG", &n);
+    CHECK(t && n > n0 && !strchr(t + n0, '~'));
+    for (s = t ? t + n0 : 0; t && (e = strstr(s, "\r\n")); s = e + 2, k++) {
+        CHECK(strstr(s, " I ") && e - (strstr(s, " I ") + 3) <= 189 - 13 - 16);   /* 16 to spare */
+        if (strstr(s, tail) && strstr(s, tail) < e)
+            break;
+    }
+    CHECK(k == 3);
+    CHECK(t && strstr(t, " I core: services: profiles ABCDEFGH, look ABCDEFGH, ISP ABCDEFGH, grain ABCDEFGH\r\n"));
+    CHECK(t && strstr(t, "spare memory 4294967295 of 4294967295 used; arena 4294967295 of 4294967295 used\r\n"));
+    free(t);
+}
+
 static void test_clock(void)
 {
     u32 a, b;
@@ -1125,10 +1158,11 @@ static void write_dsp(const char *name, u32 par, u32 res)
  *   7 - [debug] fx_wait_ms = 0: a debug build awaits the engine 1 ms, with a warning; a release build does not read it */
 static void test_effects(int phase)
 {
-    static const char *const ini[8] = {
+    static const char *const ini[10] = {
         "", "[core]\nlog = on\n", "[optics]\neffects = off\n",
         "[optics]\nlayer = on\nbloom_gain = 3\neffects = on\n[optics.A]\nbloom_sigma = 4\n", "[optics]\nlens = off\n",
-        "[optics]\nlens = on\n", "[optics]\n", "[optics]\nlens = off\n[debug]\nfx_wait_ms = 0\n"};
+        "[optics]\nlens = on\n", "[optics]\n", "[optics]\nlens = off\n[debug]\nfx_wait_ms = 0\n",
+        "[optics]\neffects = on\n", "[debug]\nfx_raw = copy\n"};
     long n;
     char *t, *w;
     u32 k;
@@ -1147,7 +1181,11 @@ static void test_effects(int phase)
     host_look_rows = 0;
     host_fxr_setups = 0;
     memset(&host_fxr_cfg, 0, sizeof(host_fxr_cfg));
-    fxphase_setup();
+    /* the start (the keys; a debug build's early modes), then the look's owner (look_enable) - in 8 and 9 none */
+    fxphase_boot();
+    if (phase < 8)
+        fxphase_setup();
+    fxphase_modules();
     log_flush();
     t = read_file("LOG/CORE.LOG", &n);     /* none: nothing was said */
     if (!t)
@@ -1194,6 +1232,21 @@ static void test_effects(int phase)
         CHECK(strstr(t, "W fx: fx_wait_ms 0: the engine's answers awaited 1 ms, not 300 (a probe of the timeout)") != 0);
 #else
         CHECK(host_fxr_cfg.wait_ms == FXSET_WAIT_MS && !strstr(t, "fx_wait_ms"));
+#endif
+        break;
+    case 8:                                 /* no module owns the look: nothing of the effects, one line */
+        CHECK(host_fxr_setups == 0 && host_look_rows == 0 && host_dsp_inits == 0 && !fxphase_on());
+        CHECK(strstr(t, "I fx: effects in RAW not set up: no module owns the look ([optics] effects alone does "
+                        "nothing)") != 0);
+        CHECK(!strstr(t, " W ") && !strstr(t, ".DSP"));
+        break;
+    case 9:                                 /* a debug build's probe of the phase: at start, without a look */
+#ifdef OMK_DEBUG
+        CHECK(host_fxr_setups == 1 && host_dsp_inits == 1 && fxphase_on() && fxphase_early());
+        CHECK(!strstr(t, "no module owns the look"));
+#else
+        CHECK(host_fxr_setups == 0 && host_dsp_inits == 0 && !fxphase_early());
+        CHECK(strstr(t, "no module owns the look") != 0);   /* a release build: [debug] not read */
 #endif
         break;
     case 6:
@@ -1413,7 +1466,7 @@ int main(int argc, char **argv)
         test_spare();
     else if (argc > 2 && !strcmp(argv[2], "power"))
         test_power();
-    else if (argc > 3 && !strcmp(argv[2], "effects") && atoi(argv[3]) >= 1 && atoi(argv[3]) <= 7)
+    else if (argc > 3 && !strcmp(argv[2], "effects") && atoi(argv[3]) >= 1 && atoi(argv[3]) <= 9)
         test_effects(atoi(argv[3]));
     else if (argc > 2 && !strcmp(argv[2], "lever"))
         test_lever();
@@ -1426,6 +1479,7 @@ int main(int argc, char **argv)
     else {
         test_cfg_template();
         test_log();
+        test_summary();
         test_clock();
         test_store();
         test_backoff();

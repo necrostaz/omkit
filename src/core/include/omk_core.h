@@ -74,15 +74,33 @@ void grain_service(u32 now);
 struct omk_mod;
 u32 grain_list(struct omk_mod *m, char (*files)[13], u32 max);   /* API 17: the grain containers; the first call takes the service */
 void grain_fx(void);                        /* after the modules: the hooks for the effects in RAW when no grain put them in */
+int grain_hooked(void);                     /* 1: the look's job hooks in (by the grain or for the effects) */
+const char *grain_owner(void);              /* the grain service's module, 0 - none (core's summary, main.c) */
 void grain_drop_module(struct omk_mod *m);  /* the owner failed module_init: no grain, the service is free */
 int grain_look(u32 entry, s32 tile, u32 level);   /* the look owner's choice (look.c checks the owner): 0, -1 bad, -2 no service */
 
 /* fxphase.c: the phase `raw` of the effects' pipeline (both build kinds: a release build's effects with their defaults,
- * a debug build's probes and keys too): its setup at start (it starts the DSP service), its service in the core loop;
- * fxphase_plain - 1: the stills of the look with no grain take the plain route with the phase (grain.c keeps the
- * allocator's large layout for them); fxphase_look - the look's strengths or lens, or the ISP block in force (black and
- * white or colour) changed: to the driver now (look.c, isp.c) */
+ * a debug build's probes and keys too). The effects are the look's: fxphase_boot at start reads the keys alone (a debug
+ * build's probes and early modes set up there); fxphase_setup - once, from look_enable before the look's hooks (it
+ * starts the DSP service, loads the programs and the lens's records); fxphase_lost - the look's hooks failed after it:
+ * the phase off; fxphase_modules - after the modules: the effects asked for but no module owns the look (one line);
+ * fxphase_early - 1: a debug build's keys want the phase or a probe at start, without a look (main.c: spare memory at
+ * start too). Its service in the core loop; fxphase_plain - 1: the stills of the look with no grain take the plain
+ * route with the phase (grain.c keeps the allocator's large layout for them); fxphase_look - the look's strengths or
+ * lens, or the ISP block in force (black and white or colour) changed: to the driver now (look.c, isp.c) */
+void core_spare(void);                      /* main.c: spare memory taken, once (look_enable; a debug build's probes) */
+/* main.c: core's summary after the modules, two INFO lines - each within the log's line (log.c LINE_MAX) at the longest
+ * names (8) and numbers (10 digits): the services' modules ("-" none); the effects, the DSP service, the look's job
+ * hooks, spare memory (used of size, "untouched" - not taken, "none" - the platform has none) and the arena */
+#define CORE_SERVICES_FMT "core: services: profiles %s, look %s, ISP %s, grain %s"
+#define CORE_STATE_FMT "core: effects in RAW %s, DSP %s, the look's job hooks %s; spare memory %s; arena %u of %u used"
+#define CORE_STATE_USED_FMT \
+    "core: effects in RAW %s, DSP %s, the look's job hooks %s; spare memory %u of %u used; arena %u of %u used"
+void fxphase_boot(void);
 void fxphase_setup(void);
+void fxphase_lost(void);
+void fxphase_modules(void);
+int fxphase_early(void);
 void fxphase_service(u32 now, int busy);   /* busy: core's card writes wait (power_writes_wait) */
 int fxphase_on(void);                       /* 1: the phase set up (its steps need the look's job hooks, grain_fx) */
 int fxphase_plain(void);

@@ -1591,8 +1591,8 @@ void dbg_start(void)
 {
     static const char *const keys[] = {"enabled", "write", "card_writes", "ring_level", "tasks", "window_ms",
                                        "window_every", "stuck_ms", "stuck_mem", "emu_restart", "mem_probe",
-                                       "mem_probe_lo", "mem_probe_hi", "mem_probe_pages", "dsp_spare", "fx_probe",
-                                       "fx_before", "fx_nodes", "fx_idle_ms", "fx_lease", "spare", "fx_raw",
+                                       "mem_probe_lo", "mem_probe_hi", "mem_probe_pages", "dsp_spare", "dsp_bench",
+                                       "fx_probe", "fx_before", "fx_nodes", "fx_idle_ms", "fx_lease", "spare", "fx_raw",
                                        "fx_swap", "fx_hold", "fx_plain", "fx_dump", "fx_lines", "fx_lens",
                                        "fx_lens_set", "fx_trace", "restart_mtp",
                                        "session_mtp", "fx_halo2",
