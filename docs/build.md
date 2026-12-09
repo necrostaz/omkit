@@ -286,6 +286,11 @@ Each part prints its result; the target fails on the first failing part and ends
 parts can be run alone: `make -C OMKit test-kinds`, `test-tools`, `test-data`, `test-apps`; `make -C OMKit test-host
 BUILD=debug` and `test-image BUILD=release` run one kind.
 
+The emulator tests are a separate target, not part of `make test`: `make test-emu FIRMWARE=<file>` starts the loader,
+`core` and the modules of both kinds on the camera's own firmware in an emulator, om-emu, and checks their log, the
+menus and the memory they touch. They need `node`, `git` and the manufacturer's official firmware file, which OMKit does
+not include: [emulator.md](emulator.md).
+
 ## 6. Release and apps
 
 - A release ZIP for camera owners: `python3 OMKit/release/build_release.py --version <x.y.z> [--test]` builds the card

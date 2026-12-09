@@ -1,0 +1,209 @@
+# Testing in the emulator
+
+OMKit's emulator tests start the loader, `core` and the modules on the camera's own firmware in
+[om-emu](https://github.com/flatpanda/om-emu), an emulator of camera firmware, and check
+what they do: the log `core` writes to the card, words of memory, the camera's menus, keys and dials. They catch a
+broken start, a module that fails to load, a wrong log line, a store into memory the camera guards, and a firmware
+that asks for a restart - without a camera and without the risk of one.
+
+The tests are for developers of OMKit and of modules. Camera owners do not need them.
+
+- [1. What the emulator shows and what it does not](#1-what-the-emulator-shows-and-what-it-does-not)
+- [2. Requirements](#2-requirements)
+- [3. The firmware](#3-the-firmware)
+- [4. Running the tests](#4-running-the-tests)
+- [5. Results and failures](#5-results-and-failures)
+- [6. The cases](#6-the-cases)
+- [7. Writing a case](#7-writing-a-case)
+- [8. om-emu and our patches](#8-om-emu-and-our-patches)
+
+## 1. What the emulator shows and what it does not
+
+om-emu runs the firmware's own code (the MN103 processor, the RTOS, the camera application) and stands in for the
+hardware it needs to start and to be used: the screen, the keys and dials, the memory card, a shot's file. OMKit runs
+on it as on a camera: the emulator starts the firmware file patched with the OMKit loader, the loader reads
+`OMKIT\CORE.BIN` from the emulated card, `core` loads the modules from `OMKIT\MODULES`.
+
+What a case sees:
+
+| Seen | How |
+|---|---|
+| the loader's start and its refusals (no file, a bad header, checksum or ABI) | the loader's words in memory, no log |
+| `core`'s start, its settings, the modules it loads and refuses, their log lines | `OMKIT\LOG\CORE.LOG` on the emulated card after the session |
+| the menus and editors that `core` and the modules add, as the keys and dials drive them | the firmware's UI state, words of memory, pictures drawn, screenshots |
+| a store through the cached view into the memory the camera's guard watches, a misaligned access | the emulator's strict mode, on in every run |
+| the firmware asking for a restart, or its NMI handler | a tripwire (one of our patches) stops the session |
+| a divide by zero, a read of a flag the instruction before left undefined, a store into the flash view | the emulator's CPU strictness faults (`--cpu-faults strict`, which `drive.mjs` gives): the session stops |
+
+What it does not show (the camera does): the memory guard itself, the data caches and the second and third processor
+cores, so no fault that comes from caches or from another core; no image processing of a shot (a still's jobs do not
+run, so the effects in RAW are set up but never applied); no NAND outside the file system's area, no USB transfer, no
+timing of the real hardware. A passing emulator run is therefore necessary but not enough: the camera has the last word.
+
+## 2. Requirements
+
+| What | Version | For |
+|---|---|---|
+| everything in [build.md](build.md), section 1, and the MN10300 toolchain (section 2) | as there | building `core` and the modules |
+| Linux, or Windows through WSL 2 | as in [build.md](build.md) 1.1 | the tests run inside Linux; macOS is not tested |
+| `git` | any recent | cloning om-emu and applying the patches |
+| `node` | 22 or newer (om-emu's requirement) | om-emu; no npm packages are installed |
+| `python3` | 3.10 or newer | `tests/emu/emu.py`; standard library only |
+| disk | about 400 MB | om-emu (35 MB), the firmware file (87 MB), its unpacked blocks (37 MB), the builds and the cards |
+
+Node.js: the packages of many distributions are older than 22 (Ubuntu 24.04 has 18). Take a current release from
+[nodejs.org](https://nodejs.org/en/download) - for example the Linux x64 archive unpacked into `~/opt` - and put its
+`bin` folder on `PATH` (`export PATH="$HOME/opt/node-v22.<n>-linux-x64/bin:$PATH"`), or give the binary with
+`NODE=<file>`. `setup` and `run` stop with a message when `node` is missing or too old.
+
+Everything the tests make goes under `build/emu/` of the tree; `make clean` removes it with the rest of `build/`.
+
+## 3. The firmware
+
+OMKit does not include the camera's firmware and never distributes it. The tests need the manufacturer's official
+firmware 1.1 update file of the platform's camera, **`OLY_E_148_1100_0000_0000.BIN`** (90 832 896 bytes, SHA-256
+`9de5d77e1d290fa2ed4ebc7d75cee0ed490befbc89566722467d1d421d66d637`, the same file as in
+`release/platforms/om5m2/fw1100/platform.json`). You get it yourself, from the manufacturer, in one of these ways:
+
+1. **om-emu downloads it.** om-emu's own tool asks the manufacturer's update server for the file, the same request the
+   manufacturer's updater sends, checks it against om-emu's `BLOBS.sha256` and unpacks it: om-emu's
+   [BLOBS.md](https://github.com/flatpanda/om-emu/blob/main/BLOBS.md) describes it. The tests call it for you with
+   `--download` (`make test-emu FIRMWARE=download`).
+2. **OMKit's firmware tool already has it.** The tool of an OMKit release (`firmware_tool`,
+   [install.md](platform/om5m2/fw1100/install.md) section 3) gets the same official file and keeps it unchanged as
+   `output/original/DCOLYMP/E1489999.BIN`: give that file (`FIRMWARE=<path>`), the tests check it by size and SHA-256.
+3. **A copy you already have** of the official file, under any name.
+
+The manufacturer's server gives only the latest firmware of a camera. While 1.1 is the latest, ways 1 and 2 work; once a
+newer version is out, only a copy of 1.1 you kept will do (the tests and OMKit are made for exactly this firmware).
+Whatever the way, the file stays on your computer: the tests keep a copy in `build/emu/firmware/` and one in om-emu's
+folder (`build/emu/om-emu/fw/`), where om-emu reads it, and never send it anywhere. A run refuses to start before
+`setup` has unpacked the file, since om-emu's player would otherwise download it by itself.
+
+## 4. Running the tests
+
+From the tree's folder (the one with the `Makefile`):
+
+```sh
+make test-emu FIRMWARE=/path/to/OLY_E_148_1100_0000_0000.BIN     # the first time; or FIRMWARE=download
+make test-emu                                                    # later: setup finds its copy in build/emu/firmware
+make test-emu CASES="good mod film"                              # these cases alone, of both kinds
+```
+
+`make test-emu` runs `tests/emu/emu.py` three times:
+
+| Step | Command | What it does |
+|---|---|---|
+| setup | `python3 tests/emu/emu.py setup [--firmware FILE \| --download]` | clones om-emu into `build/emu/om-emu` at the commit in `tests/emu/patches/UPSTREAM` and applies our patches (`git am`); does nothing when the folder already is that commit with those patches, and makes it again when it is not. Checks the firmware file, copies it into om-emu's `fw/` and has om-emu unpack it (`emu/bin/fetch-fw.mjs`). Makes the firmware for the emulator (`build/emu/loader/E1489999.BIN`: the official file with the loader for the emulator, `tests/emu/loader_emu.json`) and takes the image engine's safe program out of the firmware file (`build/emu/safe.bin`, section 5). Has the firmware format a blank card once (`build/emu/blank.omsd`, om-emu's `bin/card.mjs new`) |
+| build | `python3 tests/emu/emu.py build` | builds `core` of both kinds for the emulator (`build/emu/debug`, `build/emu/release`) and the modules `HELLO`, `CREATPRF` and `FILMLOOK` of each kind; gathers the card's data as a release ships it (`build/emu/bundle`: presets, grain tiles, the image engine's programs, the lens tables, `OMKIT.INI`) with the tree's own tools |
+| run | `python3 tests/emu/emu.py run [CASE ...]` | every case of each kind (or the ones named), one emulator session each, one after another; a line per case; the exit code is 1 when one failed |
+
+The same steps by hand take `--kind debug` or `--kind release` (both by default); `python3 tests/emu/emu.py list`
+names the cases of each kind. Variables: `TC=<prefix>` takes another MN10300 toolchain (as for `make`), `NODE=<file>`
+another `node`, `OMK_EMU_DIR=<folder>` another om-emu folder (made by `setup`).
+
+The two kinds are the two builds of [build.md](build.md) 3.5. The debug build is built with `EXTRA=-DOMK_EMU`, which adds
+what only the emulator needs (the safe program taken from memory instead of the NAND). The release build is the image
+as it ships, with one change made by the tests (`emu.py`, `emu_flash_read`): the call that reads the safe program from
+the NAND, which the emulator does not model, returns the bytes the case put into memory instead (`CORE.SHIP` next to it
+is the image as built). A case runs for each kind it applies to, the debug kind first; a release run also checks that
+the log names a release build and has no line of the debug level and none of the debug service. An expected line that
+the case's debug run first wrote at the debug level (`D`), or that `cases.debug_line()` names, is not expected of the
+release run.
+
+A case takes 15 to 40 seconds; `make test-emu` with both kinds (136 runs of 84 cases) takes about 45 minutes,
+the builds included.
+
+## 5. Results and failures
+
+Each case leaves its folder `build/emu/cases/<kind>/<case>/`:
+
+| File | What |
+|---|---|
+| `result.json` | the verdict and why: `missing` (expected log lines not found), `present` (lines that must not be there), `errors` (the emulator's errors), `strict` (the strict mode's findings that fail a case), `out_of_order`, `counts`, and what the case's own checks found |
+| `run.log` | the session: every key, dial and debug request with its answer, the emulator's summary |
+| `card.omsd` | the card after the session: `python3 tests/emu/card.py <card> cat OMKIT/LOG CORE.LOG` prints `core`'s log, `ls OMKIT` lists a folder |
+| `scen.json` | the session's steps |
+| `*.png` | screenshots the case took |
+
+A case passes when `core`'s log is there (or is not, for the loader's refusals), every expected line is in it, no
+forbidden line is, the emulator reported no error, and the strict mode found no store into the guarded memory
+(`0x60000200` to `0x60cbe800` through the cached view: on the camera that is an NMI and a restart) and no misaligned
+access.
+
+The image engine's safe program: `core` checks the image engine with a program the firmware keeps in its NAND. The
+emulator has no NAND there, so `setup` takes those 1 536 bytes out of the firmware file (component `0x0106`, CRC-32
+`0x6276987c`). A release run puts them into memory before `core` starts, where the build's NAND read finds them (on
+the camera they are always there); a debug run does so when the case names `"safe": True`. Nothing of the firmware is in
+OMKit's tree.
+
+## 6. The cases
+
+`python3 tests/emu/emu.py list` names them by kind. They come in groups (a case named `...again` starts with the card
+an earlier case left, as a second power-on of the camera):
+
+| Group | Cases | What they check |
+|---|---|---|
+| the loader | `good`, `nofile`, `magic`, `sum`, `abi`, `short`, `unaligned`, `empty`, `header`, `long`, `okheld`, `nosections`, `latebits`, `latefile`, `exhaust` | `core` starts from a good `CORE.BIN`; the loader refuses a missing or damaged one (no log then) and a start with OK held, waits for the firmware's sections and for a late card |
+| settings and the store | `again`, `ini`, `relkeys` (release) | the second power-on, `OMKIT.INI` with bad and unknown lines, the debug build's settings in a release build |
+| modules | `mod`, `modev`, `modev2`, `modev3`, `modagain`, `modfail`, `modcrc`, `modoff` | `HELLO` loads, gets its settings, resources and events; a failing, damaged or disabled module is refused alone |
+| power | `pending`, `leverhold` (debug) | the power lever already off when `core` starts: the modules and the card writes wait until it is on again |
+| the debug service | `debugon`, `debugnocard` (debug) | the debug build's RAM log and USB operations, its start without a card |
+| profiles | `prof`, `profedit`, `profmono`, `profalt`, `profaltcase`, `profaltbad`, `profagain` | `CREATPRF`'s colour and monochrome profiles in the picture mode menu, their editors and alternative sets, kept across a power-on |
+| the film look | `film`, `filmprof`, `filmagain`, `filmlong`, `filmlongagain`, `presets`, `film65`, `filmscope`, `filmbadslot`, `filmfast`, `filmcurve` | `FILMLOOK` with the bundled presets: its slot, choosing and restoring a preset, long file names, all 32 presets, too many files, the scope setting, a bad slot, fast dials, the tone curve editor |
+| grain and optics rows | `filmgrain`, `filmgrainagain`, `filmmask`, `filmmaskagain`, `maskcard`, `filmoptics`, `filmopticsagain`, `stocksliders` | the grain item and tiles, the tone mask, the release card's settings, the Bloom and Halation rows, the camera's own sliders unchanged by the hooks |
+| the effects in RAW (debug) | `fxleasecard`, `fxrawlease`, `fxrawmark`, `fxrawcells`, `fxrawoff`, `fxraweffects`, `fxrawhalation`, `fxrawnohalation`, `fxoldhalationkeys`, `fxrawlens`, `fxrawlensnone`, `lensnofxb`, `lensfxb`, `lenspinhole1`, `lenspinhole2`, `lenspinhole4`, `lenszoneplate3`, `lensabsent` | the RAW phase's setup by the settings of `[debug]`: the memory lease, the image engine's programs from the card, Bloom, Halation and the lenses, a missing program or table |
+| the effects in RAW (release) | `fx`, `fxnolens`, `fxnoprog`, `fxoff`, `fxlensoff`, `fxoldkeys`, `fxfullcard`, `fxnograin`, `fxemptygrain`, `fxnofxw` | the phase as a release ships it, with the bundle's programs and lens tables: missing ones, `[optics]` off, old keys, a full card, no grain |
+
+The emulator makes no still with the RAW phase's steps (the image engine's jobs do not run there), so these cases check
+the setup alone; the steps' plain C parts are checked by the host tests (`make test`).
+
+## 7. Writing a case
+
+The cases are the dictionary `CASES` in `tests/emu/cases.py`: a name and what to put on the card, what to do in the
+session and what to expect. A case for your module, for example:
+
+```python
+"mymod": {"file": "good", "log": True,
+          "modules": {"MYMOD": "good"}, "dirs": ["OMKIT/MYMOD"],
+          "card_files": {"OMKIT/MYMOD/DATA.BIN": "build/mymod/DATA.BIN"},
+          "ini": ini("[core]", "log_level = debug", "[modules]", "MYMOD = on"),
+          "expect": [b"module MYMOD 1.0:", b"MYMOD: ready", b"modules: 1 running, 0 failed"],
+          "absent": [b"MYMOD: refused"]},
+```
+
+| Key | Meaning |
+|---|---|
+| `file` | `CORE.BIN` on the card: `good`, a damaged one (`magic`, `sum`, `abi`, `short`, `unaligned`, `empty`, `header`, `long`), `None` for none |
+| `log` | whether `core` must write its log (`False` for the loader's refusals) |
+| `ini` | `OMKIT.INI` (the `ini()` helper writes lines with CR LF); none: `core` writes its sample |
+| `modules` | modules to put into `OMKIT\MODULES`: name and `good` (or `crc`, a damaged copy); a module of `MODULES` in `emu.py` is built by `build`, another one is taken from `build/emu/<kind>/modules/` - build yours there, or give its file with `card_files` |
+| `dirs`, `card_files`, `card_bytes` | folders to make; files from the tree (`card_files`: card path to a path in the tree, `bundle:` for the bundle's files); bytes (`card_bytes`) |
+| `expect`, `absent`, `sequence`, `counts` | log lines (bytes) that must be there, must not be there, must come in this order, must come this many times |
+| `reuse` | start with the card another case left (a second power-on) |
+| `safe` | put the image engine's safe program into memory for a debug run too (the effects in RAW need the engine) |
+| `debug`, `release` | what the case expects of that kind instead (a dictionary of the keys above); `kinds` limits a case to some kinds |
+| the session | `prof`, `film`, `screen` and the other keys of `scenario()` drive the camera's menus; `steps` adds steps of your own (see `drive.mjs`: keys, dials, memory reads and writes, screenshots) |
+
+Lines of the debug level are not expected of a release build: the release run leaves out the expected lines that the
+case's debug run first wrote at the debug level, and those `cases.debug_line()` names (lines a release build does not
+write at all, whatever their level in a debug build). A case of
+a feature that only a debug build has (the debug service, the settings of `[debug]`) names `"kinds": ["debug"]`.
+
+## 8. om-emu and our patches
+
+The tests use om-emu at a pinned commit (`tests/emu/patches/UPSTREAM`: the commit, its date and the URL) with our
+patches (`tests/emu/patches/series`, in `git format-patch` form):
+
+| Patch | What | Why |
+|---|---|---|
+| `0001-extra-tasks.patch` | `OM_EMU_EXTRA_TASKS`: task entries the emulator's kernel guard lets start | the loader and `core` start tasks whose code is loaded from the card into RAM, outside the firmware image; the guard starts only tasks it knows and tasks on patched bytes |
+| `0002-trip.patch` | `OM_EMU_TRIP`: tripwires at firmware addresses a healthy session never reaches | the emulator models no reset: without them a firmware that asks for a restart (or takes an NMI) would pass unseen. The tests set the wires at the restart request and the NMI handler (`TRIPS` in `emu.py`) |
+| `0003-strict-env.patch` | `OM_STRICT` read from the environment again in the player's sessions | since om-emu's data-cache model the player (`bin/play.mjs`, which the tests drive) no longer passes `OM_STRICT` on, and the strict mode was silently off; the tests need it on |
+
+None of them changes anything without its variable. To move to a newer om-emu: clone it, apply the series (`git am`), fix a patch
+that no longer applies, run every case of both kinds on it and compare with the pinned one; then write the new commit
+into `UPSTREAM` and the patches (`git format-patch`) into `tests/emu/patches/`.
+
+om-emu is licensed under the MIT licence (its text is in [NOTICE](../NOTICE)); it is not part of OMKit and is cloned by
+the tests.

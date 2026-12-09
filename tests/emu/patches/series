@@ -1,0 +1,4 @@
+# Our patches to om-emu, in order, on top of the commit in UPSTREAM (tests/emu/emu.py setup applies them with git am)
+0001-extra-tasks.patch
+0002-trip.patch
+0003-strict-env.patch

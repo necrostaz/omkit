@@ -45,9 +45,10 @@ all: $(OUT)/CORE.BIN
 # The build's name in the log's first line and in the debug service's INFO: the git branch and the short commit, "-dirty"
 # with uncommitted changes, so that two test cards of one core version differ. git, else git.exe (WSL in a worktree made by
 # Windows git: WSL's git cannot follow its link), else "unknown"; BUILD_ID=<name> on the command line sets it. The stamp
-# file changes only when the name does: then main.o and debug.o, which print it, are compiled again
-GIT_ID = b=$$($(1) rev-parse --abbrev-ref HEAD 2>/dev/null) && c=$$($(1) rev-parse --short=7 HEAD 2>/dev/null) && \
-	{ $(1) diff --quiet HEAD -- 2>/dev/null && echo "$$b@$$c" || echo "$$b@$$c-dirty"; }
+# file changes only when the name does: then main.o and debug.o, which print it, are compiled again. GIT_ID is one group:
+# in "git || git.exe || unknown" an ungrouped && chain would go on to git.exe after git succeeded
+GIT_ID = { b=$$($(1) rev-parse --abbrev-ref HEAD 2>/dev/null) && c=$$($(1) rev-parse --short=7 HEAD 2>/dev/null) && \
+	{ $(1) diff --quiet HEAD -- 2>/dev/null && echo "$$b@$$c" || echo "$$b@$$c-dirty"; }; }
 ifeq ($(origin BUILD_ID),undefined)
 BUILD_ID := $(shell { $(call GIT_ID,git) || $(call GIT_ID,git.exe) || echo unknown; } | tr -d '\r')
 endif
@@ -340,9 +341,19 @@ test-apps:
 test: test-kinds test-tools test-data test-apps
 	@echo "make test: all passed"
 
+# The emulator tests (docs/emulator.md): the loader, core and the modules of both kinds on the camera's own firmware in
+# om-emu, cloned at the pinned commit with our patches into <tree>/build/emu. Not part of `make test`: they need node,
+# git and the official firmware file, which OMKit does not include - FIRMWARE=<file> gives it (needed once: setup
+# keeps a copy in build/emu/firmware), FIRMWARE=download has om-emu fetch it from the manufacturer's update server.
+# CASES=<names> runs those cases alone
+test-emu:
+	$(PYTHON) tests/emu/emu.py setup $(if $(filter download,$(FIRMWARE)),--download,$(if $(FIRMWARE),--firmware $(FIRMWARE)))
+	TC=$(TC) $(PYTHON) tests/emu/emu.py build
+	$(PYTHON) tests/emu/emu.py run $(CASES)
+
 clean:
 	rm -rf $(OUT)
 
 FORCE:
 
-.PHONY: all clean card toolchain-check test test-hello test-host test-image test-kinds test-tools test-data test-apps FORCE
+.PHONY: all clean card toolchain-check test test-emu test-hello test-host test-image test-kinds test-tools test-data test-apps FORCE

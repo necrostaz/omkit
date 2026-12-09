@@ -54,6 +54,11 @@ and OMKit uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
   ([docs/config.md](https://github.com/necrostaz/omkit/blob/main/docs/config.md#7-debug-debug-build-only)).
 - `[debug] dsp_bench` (default `on`): the DSP bench's service at power-on; `off` leaves the image engine to the
   effects in RAW, as a release build ([docs/debug.md](https://github.com/necrostaz/omkit/blob/main/docs/debug.md)).
+- **Emulator tests for developers.** `make test-emu FIRMWARE=<file>` runs the loader, `core` and the modules of both
+  builds on the camera's own firmware in the om-emu emulator, pinned at a commit with our patches, and checks 84 cases:
+  the loader's refusals, settings, modules, profiles, the film look, grain, the optics rows and the effects in RAW. The
+  firmware file is not included: you get the official one yourself
+  ([docs/emulator.md](https://github.com/necrostaz/omkit/blob/main/docs/emulator.md)).
 
 ### Changed
 
@@ -95,6 +100,12 @@ and OMKit uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 - **The CPU's Bloom and Halation of 0.2.0** and their settings: the effects are made from the RAW instead (see Added).
   Their log lines `optics: ...` are gone; the new ones start with `fx:`
   ([docs/modules/filmlook/optics.md](https://github.com/necrostaz/omkit/blob/main/docs/modules/filmlook/optics.md#5-log-lines)).
+
+### Fixed
+
+- **The build's name for developers.** `make` in a checkout where `git` worked could add a stray `unknown`, or the name
+  again, after `branch@commit` in the log's header line and the debug service's answer; it now gives `branch@commit`
+  alone.
 
 ## [0.2.0] - 2026-11-27
 

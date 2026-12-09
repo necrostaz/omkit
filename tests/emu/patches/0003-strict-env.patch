@@ -1,0 +1,34 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: omkit <omkit@localhost>
+Date: Wed, 9 Dec 2026 18:43:32 +0100
+Subject: [PATCH] OM_STRICT: read it again in the player's sessions
+
+Since the data-cache model came (--strict cache), the lab's simulator takes
+the strict mode from env.strict only, and strictOn's environment defaults to
+none. The session host (bin/session.mjs) passes OM_STRICT on; the player
+(bin/play.mjs) passes nothing, so a play session can no longer have the
+strict mode at all, and OM_STRICT=1 is silently ignored there.
+
+The simulator reads OM_STRICT from the process's environment when the host
+gives no env.strict, as it did before. A host that gives env.strict is not
+changed.
+---
+ emu/src/lab/sim.mjs | 5 ++++-
+ 1 file changed, 4 insertions(+), 1 deletion(-)
+
+diff --git a/emu/src/lab/sim.mjs b/emu/src/lab/sim.mjs
+index 074dee8..103f8b7 100644
+--- a/emu/src/lab/sim.mjs
++++ b/emu/src/lab/sim.mjs
+@@ -64,7 +64,10 @@ export class Simulator {
+     // OM_STRICT; this.strict the log (null: off). env.stockRom, the stock run-time image beside an overlay, gives the
+     // ranges the patch made the boot load (cave-store). Its data-cache model (--strict cache) is CPU 0's: with a second
+     // core running it is refused (--cpu2 native asked for; under it play.mjs makes --cpu2 auto stand-in)
+-    this.strict = env.strict instanceof StrictLog ? env.strict : strictOn(env.strict) ? new StrictLog({ model: MODEL, cache: strictCache(env.strict) }) : null;
++    // omkit: OM_STRICT from the environment when the host gives no env.strict (bin/play.mjs gives none), as before
++    // the data-cache model came; without it a play session cannot have the strict mode
++    const environ = Reflect.get(globalThis, 'process')?.env ?? {};
++    this.strict = env.strict instanceof StrictLog ? env.strict : strictOn(env.strict, environ) ? new StrictLog({ model: MODEL, cache: strictCache(env.strict, environ) }) : null;
+     if (this.strict?.cacheOpts && cores) throw new Error('strict cache: the data-cache model is CPU 0\'s; a second core (--cpu2 native) is not modelled with it');
+     const strict = this.strict?.arm({ rom: env.rom, base: IMAGE_BASE, end: IMAGE_END, preload: BOARD.preload ?? [], loads: this.loads, patchRanges: env.patchRanges ?? null, stock: env.stockRom ?? null, dram: BOARD.dram_size }) ?? null;
+     this.m = createMachine({ rom: env.rom, insnLimit: insnLimit === null ? 1000000 : insnLimit, ...(env.clock ? { clock: env.clock } : {}), mutant, oneInsn, keepStderr, coverage, hdmi, audio, cores, unloaded, acceptAny,

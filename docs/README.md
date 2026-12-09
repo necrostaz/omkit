@@ -15,6 +15,7 @@ For developers:
 | Document | Contents |
 |---|---|
 | [build.md](build.md) | Building from source: requirements and packages, the MN10300 toolchain, `core`, modules and the card bundle, outputs and variables, pictures and data sets, `make test`, troubleshooting, the source tree |
+| [emulator.md](emulator.md) | Testing in the emulator: the loader, `core` and the modules on the camera's own firmware in om-emu, `make test-emu`, the firmware file you get yourself, the cases and writing one for your module |
 | [debug.md](debug.md) | The debug service of a debug build: the RAM log, the computer's tool `omkdebug.py` over USB, file updates, test sessions; its security notes |
 | [release.md](release.md) | Building a release ZIP: layout, `patch.json`, the builder's checks, adding a platform or firmware |
 | [architecture.md](architecture.md) | How OMKit works, from the loader patch to the modules: layers, files on the card, boot sequence, tasks and CPUs, hooks, events, services, log, store, memory, power-off and sleep, failure handling, source layout, porting |
