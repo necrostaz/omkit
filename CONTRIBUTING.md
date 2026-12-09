@@ -27,7 +27,8 @@ not covered here is your call; when in doubt, ask in an issue.
   the tip of `develop` before it is sent.
 - **Do not change version numbers** of `core` or the modules: the maintainers give the next number when they merge.
   The same goes for the numbers of the API: the API level (`OMK_API_VERSION`), event ids, ISP block part bits and
-  picture ids are given at the merge, in the order changes land (section 5.5).
+  picture ids are given by the maintainers at the merge, in the order changes land (section 5.5).
+- **The changelog** is written by the maintainers at the merge; describe the user-visible change in the pull request.
 - In the pull request, say what you tested and where: `make test`, an emulator, a camera (its firmware, the build kind,
   the lines of the log that matter).
 
@@ -52,13 +53,18 @@ issue first.
 
 ### 4.1. The camera stays stock
 
-Nothing persistent is changed in the camera except the loader patch: no writes to flash or ROM, no writes to the
-camera's settings storage, no call of its settings save, and the stored settings keep values the stock firmware knows
+Apart from the loader patch, OMKit writes nothing to the camera's flash or ROM itself
 ([architecture.md, section 1](docs/architecture.md#1-design-principles); rules S1 and S4 in
-[modules.md](docs/modules.md#31-safety)). This includes the camera's own settings - picture mode values, profile values,
-white balance and the like - set through a firmware function: the firmware saves them at power-off, so they outlive
-OMKit. A feature is applied from memory over a stock setting instead. Taking the card out must give a stock camera.
-Changes to the loader patch itself are made by the maintainers only.
+[modules.md](docs/modules.md#31-safety)). The camera's settings, which the firmware saves to its flash on its own, may
+hold only what the stock firmware understands:
+
+- **allowed**: a value in a stock setting cell that the stock firmware itself reads and applies - for example, CREATPRF
+  keeps a profile's values in the camera's own profile cells;
+- **not accepted**: settings of your own in the camera's storage, or a stock cell given a value or a meaning the stock
+  firmware does not take. A contribution that does this is not merged.
+
+Anything else a feature needs is applied from memory over a stock setting. Taking the card out must leave a camera that
+the stock firmware runs as usual. Changes to the loader patch itself are made by the maintainers only.
 
 ### 4.2. The release build is only what the user needs
 
@@ -130,9 +136,9 @@ The module's name gives it its `[NAME]` section in `OMKIT.INI`, its store `STORE
 
 - Pick a distinctive name; a short prefix of your own (for example the first letters of your project) keeps it apart from
   other authors' modules.
-- Do not use the names of the bundled modules (`FILMLOOK`, `CREATPRF`, `HELLO`) nor the names `core` uses for its own
-  folders, stores and sections: `CORE`, `MODULES`, `LOG`, `STORE`, `GRAIN`, `LENS`, `DSP`, `OPTICS`, `DEBUG`, `SHOOT`.
-  `core` refuses only `CORE` today; the others would share a folder, a store file or a config section with `core`.
+- Do not use the names of the bundled modules (`FILMLOOK`, `CREATPRF`, `HELLO`). The names `core` keeps for its own
+  folders, stores and sections are refused by `core` and `tools/mkmod.py`: `CORE`, `MODULES`, `LOG`, `STORE`, `GRAIN`,
+  `LENS`, `DSP`, `FX`, `OPTICS`, `DEBUG`, `SHOOT`, `OMKIT`.
 - Stay inside your space: do not read or write other modules' sections, stores or folders, and do not write files
   outside `OMKIT\NAME\`. Settings for your module go in `[NAME]`, never in `[core]` or another module's section.
 
@@ -176,7 +182,7 @@ first module in load order that asks for one in its `module_init` gets it:
 ### 5.4. API level
 
 - Build against the SDK of the release you target. A module records its API level; `core` refuses a module that needs
-  a newer level.
+  a newer level. The levels are given by the maintainers when a change is merged.
 - In `module_init`, check `api->version` and `api->size` before using the table, and check the level before calling a
   function of a later level ([sdk.md, section 3](docs/sdk.md#3-versions-and-compatibility)). This is a must, not a
   courtesy: it is what keeps a module from calling the wrong function on a `core` it was not built for.
@@ -194,9 +200,10 @@ A module works through `omk_api.h` only ([modules.md](docs/modules.md), rule S2)
 
 While such a proposal is open you may of course run a changed `core` of your own. Then:
 
-- **Its numbers are not OMKit's.** API levels, table slots, event ids and ISP block bits you add in your copy may be
-  given to something else upstream. Do not publish modules built against them as modules for OMKit: on a later OMKit
-  `core` with the same level they would call other functions.
+- **It adds no slots to `omk_api` for modules you publish.** API levels, table slots, event ids and ISP block bits
+  are given upstream at the merge, and the ones you add in your copy may go to something else: a published module
+  built against them would call other functions on a later OMKit `core` with the same level. A way for such additions
+  to live beside OMKit's is planned (section 5.6).
 - **It says it is changed.** Keep the build id in the first line of its log (`BUILD_ID`, by default the git branch and
   commit, or your project's name), and send bug reports from it together with your changes.
 - **Send the changes as pull requests**, in the style of this repository (section 6), each with its test; we would
@@ -204,8 +211,10 @@ While such a proposal is open you may of course run a changed `core` of your own
 
 ### 5.6. Module resources (planned)
 
-A way for a module to declare the resources it needs (memory, hooks, services and the like) so that `core` can check a
-card's modules against each other is being designed. This section will describe it.
+Planned for 0.4.0: a module declares the resources it needs (memory, hooks, services and the like), and `core` sets up
+only what the loaded modules declared. Already in 0.3.0, the effects in RAW are set up only when a module of the film
+look is loaded, and the log has a summary line of what was set up. This section will describe the declaration when it
+is ready.
 
 ## 6. Code style
 
@@ -243,6 +252,7 @@ line is needed.
   `core`; [install.md](docs/platform/om5m2/fw1100/install.md) explains going back to stock).
 - The debug service over USB has its own security notes ([debug.md, section 2](docs/debug.md#2-security)); its
   defaults stay off.
+- To report a security problem, use GitHub's private vulnerability reporting.
 
 ## 8. Licences
 
