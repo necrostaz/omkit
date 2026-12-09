@@ -96,9 +96,12 @@ typedef struct {
     volatile u32 win[DSP_WIN_COPY];
     volatile u32 w1;                        /* the service: DSP_W1_ON - the setter takes blocks in the second area (W1)
                                                too; anything else - the arena alone */
+    volatile u32 live;                      /* the service: DSP_LIVE once the mailbox is cleared (before: whatever the
+                                               memory held) - read by any CPU, past the cache (drv_dsp_pending) */
 } dsp_shared_t;
 
 #define DSP_W1_ON 0x4e4f3157u               /* "W1ON" */
+#define DSP_LIVE 0x4556494cu                /* "LIVE" */
 
 typedef struct {
     void (*wait_done)(void *ctx, u32 ms);   /* the wait on the callback's event, at most ms, the event cleared */

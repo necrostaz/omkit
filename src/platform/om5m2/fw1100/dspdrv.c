@@ -354,6 +354,7 @@ int drv_dsp_init(void)
     for (p = (u32 *)(uptr)MBOX; p < (u32 *)(uptr)SAFE; p++)
         *(volatile u32 *)p = 0;
     MB->w1 = w1_word;                       /* W1 in core's use since before the service (drv_mem_use) */
+    MB->live = DSP_LIVE;
     state = ST_BROKEN;
     ev = drv_ev_create("OMK_DSPD");
     if (ev < 0) {
@@ -580,10 +581,11 @@ void dsp_w1_use(int on)
         MB->w1 = w1_word;
 }
 
-/* The mailbox is cleared by drv_dsp_init: before it, or with the service off, nothing was posted */
+/* The mailbox is cleared by drv_dsp_init: before it, or with the service off, nothing was posted. Any CPU (H3 gives a
+ * lease back on the job's): the mailbox alone, past the cache - not `state`, which CPU 0 keeps in its cache */
 int drv_dsp_pending(void)
 {
-    return state != ST_OFF && dsp_busy(MB);
+    return MB->live == DSP_LIVE && dsp_busy(MB);
 }
 
 #ifdef OMK_EMU
