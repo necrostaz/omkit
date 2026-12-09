@@ -57,7 +57,8 @@ Details: [docs/modules/creatprf/README.md](docs/modules/creatprf/README.md).
 Details: [docs/modules/filmlook/README.md](docs/modules/filmlook/README.md).
 
 Writing your own module: [docs/modules.md](docs/modules.md) and the [SDK](docs/sdk.md); the example module HELLO:
-[docs/modules/hello/README.md](docs/modules/hello/README.md).
+[docs/modules/hello/README.md](docs/modules/hello/README.md). Sending a change, or making a module that lives well
+next to the bundled ones: [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Disclaimer
 
@@ -131,7 +132,8 @@ OMKit is licensed in two parts (details in [NOTICE](NOTICE)):
 What you make with OMKit is yours: your own `.isp` presets, grain tiles, priors and modules are not covered by OMKit's
 licenses. Modules built with the SDK (`src/sdk/`, linked into each module) may use any license their authors choose.
 
-Contributions are accepted under the same licenses (Apache-2.0 section 5; CC BY 4.0 for docs and data).
+Contributions are accepted under the same licenses (Apache-2.0 section 5; CC BY 4.0 for docs and data); how to send
+them: [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Credits
 
