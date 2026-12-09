@@ -216,6 +216,8 @@ int look_lens(omk_mod *m, u32 entry, u32 type, u32 variant)
     if (rc)
         return rc;
     fxphase_look();                         /* the phase `raw`'s lens on the mosaic */
+    if (type == OMK_LENS_ABSENT)            /* a type not on the card: the item shows Off */
+        type = variant = 0;
     rc = drv_look_lens(entry, type, variant);
     if (rc && rc != item_rc)                /* once per code: the stills have the lens all the same */
         log_printf(OMK_LOG_WARN, "look: lens item not shown, code %d", rc);

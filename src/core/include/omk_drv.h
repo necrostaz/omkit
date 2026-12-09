@@ -279,8 +279,10 @@ void drv_grain_look_gain(u32 gain);
 #define DRV_GRAIN_CHROMA_MAX 1024
 void drv_grain_route(u32 route, u32 chroma, u32 tag);
 int drv_grain_route_state(u32 *freed, u32 *live);
-/* The lens's sets (core/lens.c: type x variant, 1..DRV_LENS_SETS; 0 - none) */
+/* The lens's sets (core/lens.c: type x variant, 1..DRV_LENS_SETS; 0 - none; DRV_LENS_ABSENT - a lens asked for whose
+ * table is not on the card: refused at the stills) */
 #define DRV_LENS_SETS 24
+#define DRV_LENS_ABSENT 0xffu
 #ifdef OMK_DEBUG
 /* A debug build's read-only probes for the effects' pipeline ([debug] fx_probe; fxprobe.c): the still job's image work
  * heap and RAW descriptor at W and at a step of its own before the mask's development (before: 1), and the heap in the

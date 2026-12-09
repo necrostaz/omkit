@@ -327,6 +327,12 @@ static void test_raw(void)
     CHECK(lens_look(5, 1, 0) == 0 && lens_raw_now() == 0);      /* variant 0: none */
     CHECK(lens_look(5, 2, 1) == -1 && lens_look(5, 0, OMK_LENS_VARIANTS + 1) == -1);
     CHECK(lens_raw_now() == 0);             /* a refused choice changes nothing */
+    /* a type not on the card asked for: refused at the stills; its Off asks for nothing */
+    CHECK(lens_look(5, OMK_LENS_ABSENT, 2) == 0 && lens_raw_now() == DRV_LENS_ABSENT);
+    CHECK(lens_look(5, OMK_LENS_ABSENT, OMK_LENS_VARIANTS + 1) == -1 && lens_raw_now() == DRV_LENS_ABSENT);
+    CHECK(lens_look(5, OMK_LENS_ABSENT, 0) == 0 && lens_raw_now() == 0);
+    lens_set_name(DRV_LENS_ABSENT, name, sizeof(name));
+    CHECK(!name[0]);
     CHECK(lens_raw_find("kolosov", 4) == 8 && lens_raw_find("monocle", 1) == 1 && !lens_raw_find("monocle", 2) &&
           !lens_raw_find("soft", 1) && !lens_raw_find("kolosov", 0));
     lens_set_name(7, name, sizeof(name));

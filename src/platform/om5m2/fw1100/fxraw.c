@@ -412,7 +412,7 @@ void drv_fxr_lens(u32 set)
     volatile fxr_t *f = fxr();
 
     if (f)
-        f->lset = set <= DRV_LENS_SETS ? set : 0;
+        f->lset = set <= DRV_LENS_SETS || set == DRV_LENS_ABSENT ? set : 0;
 }
 
 /* graindrv.c's W after the ART planner, the mask route (the creator's task, CPU 0), the list's n steps: 1 - the phase
@@ -961,10 +961,11 @@ static u32 across(u32 a, u32 n);
 #endif
 static u32 planned(const fx_plan *p, u32 s);
 
-enum { LR_NONE, LR_SET, LR_REC, LR_TABLES, LR_PLAN, LR_ROOM, LR_WIN, LR_ADDR, LR_COUNT };
+enum { LR_NONE, LR_SET, LR_REC, LR_TABLES, LR_PLAN, LR_ROOM, LR_WIN, LR_ADDR, LR_ABSENT, LR_COUNT };
 static const char *const lr_text[LR_COUNT] = {"?", "no set", "its record refused", "its tables refused",
                                               "the still's plan refused", "no room in the scratch",
-                                              "no window for its blocks", "a request refused"};
+                                              "no window for its blocks", "a request refused",
+                                              "its table not on the card"};
 
 /* bytes at bus through the window, in pieces of a bank each and DUMP_PIECE at most: the lens's block of the heights
  * (geo 1: the words of fxlens_geo_word from its start), else zeros. 0, or 1 (no window) */
@@ -1350,6 +1351,10 @@ static u32 lens_prep(volatile fxr_t *f, volatile fxr_rec_t *r, u32 set, u32 mono
 
     if (!f->lens)
         return 0;
+    if (set == DRV_LENS_ABSENT) {           /* asked for, its table not on the card: refused */
+        r->lrc = LR_ABSENT << 8;
+        return f->lens;
+    }
     if (!set || set > DRV_LENS_SETS || !f->lrec[set - 1]) {
         r->lrc = LR_SET << 8;
         return f->lens;
@@ -1610,8 +1615,11 @@ u32 drv_fxr_raw(u8 *h)
             }
         }
 out:
+        lo = r->lrc && r->lrc >> 8 != LR_SET;   /* the lens asked for and refused */
         if (r->why != W_OFF)                /* an effect asked: what it got, into the JPEG's EXIF */
-            exif_flag(h, fxr_exif_code(r->why, r->failed, r->left, r->lrc && r->lrc >> 8 != LR_SET));
+            exif_flag(h, fxr_exif_code(r->why, r->failed, r->left, lo));
+        else if (lo)                        /* the lens alone asked for, refused: nothing ran */
+            exif_flag(h, FXR_EXIF_LENS);
         r->total_us = drv_ticks_since(t0);
         FXR_TR(f, "fx: R job %u: why %u, detail %08x, %u us", r->job, r->why, r->detail, r->total_us);
         done(r, h);
@@ -2058,7 +2066,7 @@ static void report(volatile fxr_t *f, volatile fxr_rec_t *r)
             log_printf(OMK_LOG_WARN, "fx: after the development: the lease's guards not read (the window busy)");
         return;
     }
-    if (r->why == W_OFF || r->why == W_KEPT)
+    if ((r->why == W_OFF && !r->lrc) || r->why == W_KEPT)
         return;                             /* no effect asked; the phase off (said once, drv_fxr_service) */
     for (s = 0; s < FX_STAGES; s++)
         if (r->left >> s & 1)
@@ -2067,6 +2075,8 @@ static void report(volatile fxr_t *f, volatile fxr_rec_t *r)
     if (r->lrc && r->lrc >> 8 != LR_SET)
         log_printf(OMK_LOG_WARN, "fx: lens: %s%s%s", lr_text[r->lrc >> 8 < LR_COUNT ? r->lrc >> 8 : 0],
                    r->lrc & 0xff ? ": " : "", r->lrc & 0xff ? fxlens_why((int)(r->lrc & 0xff) - 256) : "");
+    if (r->why == W_OFF)
+        return;                             /* the lens alone asked for, refused: said */
     if (r->h2_rc)
         log_printf(OMK_LOG_WARN, "fx: Halation II's source not made: %s", r->h2_rc == H2_REQ ? "a request of the engine "
                    "failed" : fxh2_why((int)(s16)r->h2_rc));

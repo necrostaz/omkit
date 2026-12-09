@@ -91,6 +91,8 @@ typedef void (*omk_look_fn)(u32 event, u32 arg, void *ctx);
 #define OMK_LENS_VARIANTS 4                 /* a type's looks besides Off */
 #define OMK_LENS_TYPES 8                    /* lens types at most */
 #define OMK_LENS_NAME 16                    /* a type's name in lens_list with its terminator */
+#define OMK_LENS_ABSENT 0xffu               /* look_lens's type: the entry's lens is a type core does not have (its table
+                                               not on the card): its stills go without a lens, flagged as refused */
 #define OMK_EDIT_RESET 0x80                 /* with a group: the group back to the entry's own values (index, value 0) */
 #define OMK_EDIT_EVENT(group, index, value) ((u32)(group) << 24 | (u32)(index) << 16 | ((u32)(value) & 0xffff))
 #define OMK_EDIT_GROUP_OF(arg) ((arg) >> 24 & 0x7f)
@@ -340,7 +342,9 @@ typedef struct {
      * look_lens: the type and the variant 0..OMK_LENS_VARIANTS (0 - Off) of entry `entry`, the one the UI shows: core keeps
      * the chosen entry's for the look's stills (the last one given, as look_optics) and the lens item shows them (the
      * editor column's item after the tone curve while the module shows OMK_EDIT_LENS; core given lens types). Only the
-     * owner of the look. 0; -1 not the owner or bad; -2 no lens service */
+     * owner of the look. Type OMK_LENS_ABSENT with a variant 1..OMK_LENS_VARIANTS: the entry asks for a lens core does not
+     * have (its table gone from the card) - the item shows Off, the stills go without a lens and their EXIF flag says it
+     * was refused. 0; -1 not the owner or bad; -2 no lens service */
     u32 (*lens_list)(omk_mod *m, char (*names)[OMK_LENS_NAME], u32 max);
     int (*look_lens)(omk_mod *m, u32 entry, u32 type, u32 variant);
 } omk_api;

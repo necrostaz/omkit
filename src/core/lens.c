@@ -11,7 +11,9 @@
  * Each record of mode raw is checked (its tables in colour and in black and white, omk_fxlens.h) and kept in the arena
  * for good (lens_raw_read); the types are listed to the look's owner and its choice (API 21) goes to the phase's driver
  * (lens_raw_now, fxphase_look). A variant without such a record is listed but its stills go without the lens (said at
- * start). The lens's programs are the phase's (OMKIT\DSP, fxphase.c). */
+ * start). A type the owner asks for that is not listed (its table gone from the card: OMK_LENS_ABSENT) gives
+ * DRV_LENS_ABSENT: its stills go without the lens, refused (the EXIF flag). The lens's programs are the phase's
+ * (OMKIT\DSP, fxphase.c). */
 #include "omk_core.h"
 #include "omk_log.h"
 #include "omk_lens.h"
@@ -53,7 +55,8 @@ static struct {
     u8 sets[TYPES];                         /* bit v - 1: variant v's record read */
     omk_mod *owner;
     int known;                              /* the owner gave a choice */
-    u32 entry, ltype, variant;              /* ... its entry, the listed type, the variant 0..4 */
+    u32 entry, ltype, variant;              /* ... its entry, the listed type (OMK_LENS_ABSENT - one not listed), the
+                                               variant 0..4 */
 #ifdef OMK_DEBUG
     u32 forced;                             /* the set by [debug] fx_lens_set, whatever the choice (0 - none) */
 #endif
@@ -210,10 +213,15 @@ u32 lens_list(omk_mod *m, char (*names)[OMK_LENS_NAME], u32 max)
     return ls.n;
 }
 
-/* The set of the owner's choice, 0 none (no variant, or no record of mode raw of it) */
+/* The set of the owner's choice, 0 none (no variant, or no record of mode raw of it), DRV_LENS_ABSENT - a type not
+ * listed */
 static u32 lens_set_chosen(void)
 {
-    if (!ls.on || !ls.known || !ls.variant || ls.ltype >= ls.n)
+    if (!ls.on || !ls.known || !ls.variant)
+        return 0;
+    if (ls.ltype == OMK_LENS_ABSENT)
+        return DRV_LENS_ABSENT;
+    if (ls.ltype >= ls.n)
         return 0;
     return ls.sets[ls.type[ls.ltype]] >> (ls.variant - 1) & 1 ? set_of(ls.type[ls.ltype], ls.variant) : 0;
 }
@@ -222,7 +230,7 @@ int lens_look(u32 entry, u32 type, u32 variant)
 {
     if (!ls.on)
         return -2;
-    if (type >= ls.n || variant > OMK_LENS_VARIANTS)
+    if ((type >= ls.n && type != OMK_LENS_ABSENT) || variant > OMK_LENS_VARIANTS)
         return -1;
     ls.entry = entry;
     ls.ltype = type;

@@ -273,13 +273,16 @@ static void lens_keys(drv_fxr_cfg *c)
         for (k = 0; v[k] && v[k] != ',' && k < sizeof(type) - 1; k++)
             type[k] = v[k];
         type[k] = 0;
-        set = v[k] == ',' && v[k + 1] >= '1' && v[k + 1] <= '9' && !v[k + 2] ? lens_raw_find(type, (u32)(v[k + 1] - '0'))
-                                                                               : 0;
-        if (set)
-            lens_raw_force(set);
-        else
+        if (type[0] && v[k] == ',' && v[k + 1] >= '1' && v[k + 1] <= '0' + OMK_LENS_VARIANTS && !v[k + 2]) {
+            set = lens_raw_find(type, (u32)(v[k + 1] - '0'));
+            if (!set)                       /* read, but not on the card: every still's lens refused, as the look's */
+                log_printf(OMK_LOG_WARN, "fx: fx_lens_set = %s: not on the card (no such table or variant in "
+                           "OMKIT\\LENS): every still's lens refused", v);
+            lens_raw_force(set ? set : DRV_LENS_ABSENT);
+        } else {
             log_printf(OMK_LOG_WARN, "fx: fx_lens_set = %s: not a type and variant read (<type>,<1..%u>): the look's "
                        "choice", v, OMK_LENS_VARIANTS);
+        }
     }
     log_printf(OMK_LOG_WARN, "fx: the lens on the mosaic (debug): %s%s, %u variants; %s", c->lens == FX_BIT(FX_LENSK) ?
                "the kernel alone" : c->lens == FX_BIT(FX_LENSL) ? "the layer alone" : "kernel and layer",
@@ -614,7 +617,11 @@ void fxphase_look(void)
     if (k != lens_told) {
         lens_told = k;
         lens_set_name(k, name, sizeof(name));
-        log_printf(OMK_LOG_INFO, "fx: lens %s%s", k ? name : "none", k ? " on the stills (the phase raw)" : "");
+        if (k == DRV_LENS_ABSENT)
+            log_printf(OMK_LOG_WARN, "fx: lens not on the card (its table in OMKIT\\LENS): the stills without it, "
+                       "refused");
+        else
+            log_printf(OMK_LOG_INFO, "fx: lens %s%s", k ? name : "none", k ? " on the stills (the phase raw)" : "");
     }
 }
 
