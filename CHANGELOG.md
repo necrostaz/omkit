@@ -52,9 +52,22 @@ and OMKit uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 - The debug build's keys of the effects in RAW, `[debug] fx_*`: the effects' settings, the lens set for every still,
   dumps of the stills' bands, a trace, and `fx_wait_ms` to probe the image engine's timeout
   ([docs/config.md](https://github.com/necrostaz/omkit/blob/main/docs/config.md#7-debug-debug-build-only)).
+- `[debug] dsp_bench` (default `on`): the DSP bench's service at power-on; `off` leaves the image engine to the
+  effects in RAW, as a release build ([docs/debug.md](https://github.com/necrostaz/omkit/blob/main/docs/debug.md)).
 
 ### Changed
 
+- **The effects in RAW come with the film look.** Their programs, lens tables, image engine service, spare memory and
+  the hooks of the stills' jobs are set up only when a module takes the film look (FILMLOOK). Without it nothing of
+  them is started and the firmware is not changed for them; `[optics] effects = on` then gets one line, `fx: effects in
+  RAW not set up: no module owns the look ...` ([docs/config.md](https://github.com/necrostaz/omkit/blob/main/docs/config.md#6-optics)).
+- **A log line of who runs what.** After the modules: `core: services: profiles ..., look ..., ISP ..., grain ...;
+  effects in RAW on|off, DSP on|off, the look's job hooks in|out; spare memory ...; arena U of S used`
+  ([docs/troubleshooting.md](https://github.com/necrostaz/omkit/blob/main/docs/troubleshooting.md#1-the-log-first)).
+- **Names `core` keeps for itself.** A module named `CORE`, `MODULES`, `LOG`, `STORE`, `GRAIN`, `LENS`, `DSP`, `FX`,
+  `OPTICS`, `DEBUG`, `SHOOT` or `OMKIT` is not loaded (one log line), and `tools/mkmod.py` refuses to build it: such a
+  module would share a folder, an INI section or the store with `core`
+  ([docs/config.md](https://github.com/necrostaz/omkit/blob/main/docs/config.md#4-modules)).
 - **`[optics]` has two switches: `effects` and `lens`** (both `on`). The tuning of Bloom and Halation is fixed in
   `core`; the keys of 0.2.0 (`layer`, `bloom_*`, `halation_*`, `jobs`, `white` and the others, and the sections
   `[optics.A]`..`[optics.F]`) are no longer read. An `OMKIT.INI` that still has them gets one log line, `config: N keys
