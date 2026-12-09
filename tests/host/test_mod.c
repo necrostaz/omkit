@@ -546,7 +546,7 @@ static void test_load(void)
     CHECK(t && strstr(t, "module SHORT: file ends inside"));
     CHECK(t && strstr(t, "module CRC: checksum mismatch"));
     CHECK(t && strstr(t, "module MISSING: no file MODULES"));
-    CHECK(t && strstr(t, "module CORE: name must be"));
+    CHECK(t && strstr(t, "module CORE: the name is core's"));
     CHECK(t && strstr(t, "module bad.name: name must be"));
     CHECK(t && strstr(t, "module OTHER: relocation outside the image"));
     CHECK(t && strstr(t, "module TINY: sizes in the header are out of range"));
@@ -646,6 +646,27 @@ static void test_fail(void)
     CHECK(used == image);
 }
 
+/* The names core keeps for itself (module.c core_names): refused before the file is read, the others load */
+static void test_names(void)
+{
+    char *t;
+
+    write_bin("MODULES/GRAIN.OMM", orig, orig_len);         /* on the card: the name alone refuses it */
+    write_ini("[modules]\nGRAIN = on\nHELLO = on\nDsp = on\nLOG = on\nCORE = on\n[HELLO]\nnumber = 42\nmemory = 64K\n");
+    CHECK(cfg_load() == 1);
+    CHECK(modules_load() == 1);
+    CHECK(calls == 1 && modules_count() == 1 && module_at(0)->state == MOD_RUNNING);
+    log_flush();
+    t = read_text("LOG/CORE.LOG");
+    CHECK(t && strstr(t, "module GRAIN: the name is core's (its folder, INI section or store), not loaded"));
+    CHECK(t && strstr(t, "module DSP: the name is core's"));
+    CHECK(t && strstr(t, "module LOG: the name is core's"));
+    CHECK(t && strstr(t, "module CORE: the name is core's"));
+    CHECK(t && !strstr(t, "module GRAIN 1.0") && !strstr(t, "MODULES\\GRAIN.OMM"));
+    CHECK(t && strstr(t, "modules: 1 running, 0 failed"));
+    free(t);
+}
+
 /* A power-off begins while the first module starts: the rest is not read until the camera runs again */
 static void test_power(void)
 {
@@ -714,6 +735,8 @@ int main(int argc, char **argv)
         test_load();
     else if (!strcmp(argv[3], "power"))
         test_power();
+    else if (!strcmp(argv[3], "names"))
+        test_names();
     else
         test_fail();
     if (failed)

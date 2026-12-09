@@ -212,7 +212,7 @@ if [ -z "$MODS" ] || [ -z "$TC" ]; then
 fi
 
 # The module loader with a real HELLO.OMM (tests/host/test_mod.c): relocation, API, refusals, unloading
-for what in load fail power; do
+for what in load fail power names; do
     mkdir "$tmp/mod_$what"
     out=$("$BIN/test_mod" "$tmp/mod_$what" "$MODS/HELLO.OMM" "$what" 2>&1)
     if [ "$out" = ok ]; then pass "loader: $what"; else fail "loader: $what"; echo "$out" | sed 's/^/        /'; fi
