@@ -1646,9 +1646,10 @@ u32 drv_fxr_raw(u8 *h)
         }
 out:
         lo = r->lrc && r->lrc >> 8 != LR_SET;   /* the lens asked for and refused */
-        if (r->why != W_OFF)                /* an effect asked: what it got, into the JPEG's EXIF */
+        /* (only on CPU 0, as F: another CPU's cached write might not reach the JPEG's header - W_CPU goes without) */
+        if (!r->cpu && r->why != W_OFF)     /* an effect asked: what it got, into the JPEG's EXIF */
             exif_flag(h, fxr_exif_code(r->why, r->failed, r->left, lo));
-        else if (lo)                        /* the lens alone asked for, refused: nothing ran */
+        else if (!r->cpu && lo)             /* the lens alone asked for, refused: nothing ran */
             exif_flag(h, FXR_EXIF_LENS);
         r->total_us = drv_ticks_since(t0);
         FXR_TR(f, "fx: R job %u: why %u, detail %08x, %u us", r->job, r->why, r->detail, r->total_us);
