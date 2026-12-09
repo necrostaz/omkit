@@ -5,6 +5,8 @@
 src/modules/*/res/** -text
 resources/modules/*/grain/*.GRN binary
 resources/modules/*/presets/*.ISP binary
+resources/dsp/*.DSP binary
+resources/lens/*.LNS binary
 resources/modules/*/icons/** binary
 docs/**/*.png binary
 docs/**/*.jpg binary

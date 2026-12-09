@@ -1,0 +1,105 @@
+{
+ "format": "OMKit raw phase programs",
+ "version": 1,
+ "dir": "OMKIT/DSP",
+ "files": [
+  {
+   "file": "FXA.DSP",
+   "name": "FXA",
+   "size": 10176,
+   "sha256": "b7089509d8f6adedc159a18b0e400461043c3b13e0a9694ee83d4ab895a8e503",
+   "words": 158
+  },
+  {
+   "file": "FXB.DSP",
+   "name": "FXB",
+   "size": 49408,
+   "sha256": "a41aa46b47f7551aa6f4164d4ef9bc0301ecbd06811ea161379fc4a5540fafba",
+   "words": 771
+  },
+  {
+   "file": "FXC.DSP",
+   "name": "FXC",
+   "size": 10112,
+   "sha256": "c994ebaaf4055d4dd9994b029bc323f47448a292ed9bd1e3554bc4f854cd792a",
+   "words": 157
+  },
+  {
+   "file": "FXD.DSP",
+   "name": "FXD",
+   "size": 49792,
+   "sha256": "adb305e4df5d264c2b564944a7b798ebb9eb5bc97b84b45faebd44dab35d1588",
+   "words": 777
+  },
+  {
+   "file": "FXG.DSP",
+   "name": "FXG",
+   "size": 47104,
+   "sha256": "1e3e5e949b61670bbbe35c469f3e6efe4248306c1be97212bf1d6fbfce1e9f5a",
+   "words": 735
+  },
+  {
+   "file": "FXGM.DSP",
+   "name": "FXGM",
+   "size": 50432,
+   "sha256": "14a5ac980fccd109122a5edfbfde63eabec8ede91fad0972a1206d287eab62a4",
+   "words": 787
+  },
+  {
+   "file": "FXH.DSP",
+   "name": "FXH",
+   "size": 48768,
+   "sha256": "e83c1dd1d40431645383f1f480ddea4269438315479709568c616e3af9d33f3d",
+   "words": 761
+  },
+  {
+   "file": "FXK.DSP",
+   "name": "FXK",
+   "size": 15680,
+   "sha256": "8ba02f817bdc5ff82cf9326ae231cc7bd8056e657a41ca21859904ad95da356d",
+   "words": 244
+  },
+  {
+   "file": "FXL.DSP",
+   "name": "FXL",
+   "size": 87104,
+   "sha256": "f64f743920903406c1ac7dbc6684d47258f0436f9253054204f898bdacfbc314",
+   "words": 1360
+  },
+  {
+   "file": "FXM.DSP",
+   "name": "FXM",
+   "size": 58752,
+   "sha256": "550906c2a75a7893db5b5387d23553352ac1ca2d9145f7ff77208740c2f5d523",
+   "words": 917
+  },
+  {
+   "file": "FXO.DSP",
+   "name": "FXO",
+   "size": 22720,
+   "sha256": "075c04b3fee6b376d83ad94131c6befef9ce301669450d3296c9c36101579d60",
+   "words": 354
+  },
+  {
+   "file": "FXP.DSP",
+   "name": "FXP",
+   "size": 23232,
+   "sha256": "214eca6edf52de764a71ffe8674e14ee5c35b5aa7078a39f7523c375a906a7e7",
+   "words": 362
+  },
+  {
+   "file": "FXU.DSP",
+   "name": "FXU",
+   "size": 35520,
+   "sha256": "62e8fd22adf343b9592a94d8ce805e6432b6cdb4a73b8fb5fc98bccf798c9848",
+   "words": 554
+  },
+  {
+   "file": "FXW.DSP",
+   "name": "FXW",
+   "size": 116992,
+   "sha256": "08cd81b5372c741a2d23b89908f10cce4e014ef1ade23886fcc1886f3d0a7c34",
+   "words": 1827
+  }
+ ]
+}
