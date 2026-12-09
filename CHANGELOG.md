@@ -61,8 +61,8 @@ and OMKit uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
   the hooks of the stills' jobs are set up only when a module takes the film look (FILMLOOK). Without it nothing of
   them is started and the firmware is not changed for them; `[optics] effects = on` then gets one line, `fx: effects in
   RAW not set up: no module owns the look ...` ([docs/config.md](https://github.com/necrostaz/omkit/blob/main/docs/config.md#6-optics)).
-- **A log line of who runs what.** After the modules: `core: services: profiles ..., look ..., ISP ..., grain ...;
-  effects in RAW on|off, DSP on|off, the look's job hooks in|out; spare memory ...; arena U of S used`
+- **Log lines of who runs what.** After the modules: `core: services: profiles ..., look ..., ISP ..., grain ...` and
+  `core: effects in RAW on|off, DSP on|off, the look's job hooks in|out; spare memory ...; arena U of S used`
   ([docs/troubleshooting.md](https://github.com/necrostaz/omkit/blob/main/docs/troubleshooting.md#1-the-log-first)).
 - **Names `core` keeps for itself.** A module named `CORE`, `MODULES`, `LOG`, `STORE`, `GRAIN`, `LENS`, `DSP`, `FX`,
   `OPTICS`, `DEBUG`, `SHOOT` or `OMKIT` is not loaded (one log line), and `tools/mkmod.py` refuses to build it: such a

@@ -25,9 +25,9 @@ The install guide has a short table of its own for the install and the firmware 
 - The lines after it: `config OMKIT.INI` (or how the settings were found, [config.md section 1](config.md#1-where-the-file-comes-from)),
   one line `module NAME <version>: ...` per module, `modules: N running, M failed`, then the modules' own lines
   (`FILMLOOK: ...`) and those of the effects (`fx: ...`, `lens: ...`).
-- After the modules, one line tells who runs what: `core: services: profiles CREATPRF, look FILMLOOK, ISP FILMLOOK,
-  grain FILMLOOK; effects in RAW on, DSP on, the look's job hooks in; spare memory U of S used; arena U of S used`. A
-  service no module took shows `-`; `effects in RAW off` and `DSP off` with `spare memory untouched` mean nothing of
+- After the modules, two lines tell who runs what: `core: services: profiles CREATPRF, look FILMLOOK, ISP FILMLOOK,
+  grain FILMLOOK` and `core: effects in RAW on, DSP on, the look's job hooks in; spare memory U of S used; arena U of S
+  used`. A service no module took shows `-`; `effects in RAW off` and `DSP off` with `spare memory untouched` mean nothing of
   the effects was set up (no module owns the look, or `[optics] effects = off`).
 - The file holds the power-ons one after another and is never cut by OMKit: the newest power-on is at its end. Delete
   it on the computer now and then; the next start makes a new one.
