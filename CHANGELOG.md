@@ -24,7 +24,7 @@ and OMKit uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
   The front dial chooses the type, the rear dial the variant; a long OK turns it Off. `[FILMLOOK] lens_default`
   gives presets not edited a lens. With `exif = on` the JPEG's UserComment carries ` L=TYPE,VARIANT`. A preset whose
-  lens table is gone from the card goes without the lens, with a warning and ` RAWFX=32`.
+  lens table, or a program of the lens, is gone from the card goes without the lens, with a warning and ` RAWFX=32`.
 - **The result of the effects in EXIF.** With `[FILMLOOK] exif = on`, a still that asked for Bloom, Halation or a lens
   ends its UserComment with ` RAWFX=ok`, or ` RAWFX=NN` with the reason when it went without them
   ([docs/modules/filmlook/optics.md](https://github.com/necrostaz/omkit/blob/main/docs/modules/filmlook/optics.md#51-the-result-in-exif)).
@@ -33,6 +33,7 @@ and OMKit uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
   ([docs/config.md](https://github.com/necrostaz/omkit/blob/main/docs/config.md#6-optics)).
 - **What to know about the effects** ([limitations](https://github.com/necrostaz/omkit/blob/main/docs/modules/filmlook/optics.md#4-limitations)):
   - only on the still, never in live view;
+  - they do not need the grain: they work with `[FILMLOOK] grain = off` and with no tiles in `OMKIT\GRAIN`;
   - a still with them is written about 0.3 to 0.6 s later; bursts are taken as usual;
   - RAW+JPEG: only the JPEG gets them, the ORF stays the camera's RAW;
   - not on multi-frame shots, video, other picture modes or CREATPRF profiles;

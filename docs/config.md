@@ -161,15 +161,15 @@ release and the card bundle carry them all:
 | `FXK.DSP`, `FXC.DSP`, `FXM.DSP` | the frame's cells, the copy of the RAW and the mix | no effects at all: one warning at power-on, `fx: effects in RAW off: their programs (OMKIT\DSP) not on the card or not loaded` |
 | `FXD.DSP`, `FXG.DSP`, `FXU.DSP` | Bloom's and Halation's layers | no Bloom and no Halation (`Bloom not loaded`, `Halation not loaded` in the start line) |
 | `FXP.DSP` | Halation's source | no Halation |
-| `FXW.DSP`, `FXH.DSP`, `FXL.DSP`, `FXA.DSP`, `FXGM.DSP`, `FXO.DSP`, `FXB.DSP` | the lens: its halo, its kernel, its levels and ring on the small picture, the kernel of a variant without one | no lens, or (the last four) no variant that needs them |
+| `FXW.DSP`, `FXH.DSP`, `FXL.DSP`, `FXA.DSP`, `FXGM.DSP`, `FXO.DSP`, `FXB.DSP` | the lens: its halo, its kernel, its levels and ring on the small picture, the kernel of a variant without one | the first three: no lens - a still that asks for one goes without it, with ` RAWFX=32` and a warning at power-on; the last four: no variant that needs them |
 | `OMKIT\LENS\<TYPE>.LNS` | a lens type's table (`MONOCLE`, `KOLOSOV`, `SOFT`, `PINHOLE`, `ZONEPL`, `SIEVE`): its variants' records of mode raw | that type is not offered; a variant without its record is offered but its stills go without the lens (a warning at power-on) |
 
 A program that is on the card but fails its checks is named in a warning (`dsp: FILE: ...`, `fx: FILE not loaded`).
 
 **Which stills.** The JPEG of a still made of one frame (not of a mode that merges several frames) taken with the look, while the
 preset has Bloom, Halation or a lens. Of a RAW+JPEG press the JPEG gets them; the ORF stays the camera's RAW, and its
-preview is the camera's own. A RAW alone gets nothing. Stills taken with `[grain] mask = off` get nothing either
-(section 5). Such a still takes longer to save: the camera waits for the effects (the log gives each still's time).
+preview is the camera's own. A RAW alone gets nothing. Stills with grain taken with `[grain] mask = off` get nothing
+either (section 5). Such a still takes longer to save: the camera waits for the effects (the log gives each still's time).
 
 **Memory.** For each such still `core` leases a block of the camera's image work memory (tens of MB: a copy of the RAW
 and the effects' work) from before the first development to the end of the last and gives it back; the RAW in the camera's memory and the RAW file are never
@@ -228,6 +228,9 @@ frame's own black level per colour, which the firmware keeps for the still and w
 `256` when it does not look like one; or a number: that black for all colours), `fx_white` (`4095`); `fx_mark = on` - the debug band too;
 `fx_wait_ms` (1..300, default `300`) - how long the phase awaits each answer of the engine: below the time a request
 takes it probes the timeout (the request left pending, the lease kept until the engine answers), with a warning.
+`fx_fail` (`cells`, `lensk`, `lensl`, `bloom`, `halation`, `mix`; empty - none) - that stage refused at its start on
+every still, with a warning: a probe of how a still goes on without it (the flag `RAWFX=30`, the rest of the
+effects as the plan allows; without the lens's layer the still goes without the lens).
 Halation (Halation II; the first version, a ring of two gaussians of the red with its keys `fx_halation`,
 `fx_halation_sigma`, `fx_halation_gain` and `fx_halation_model`, is gone - those keys are now unknown): its source the
 red of the cells as the RAW gives them, before the lens (right after the cells, in its own 0.56 MB of the lease, 8 blocks more), its

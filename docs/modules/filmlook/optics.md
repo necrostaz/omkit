@@ -32,6 +32,10 @@ They need:
 - in `[FILMLOOK]`, `optics = on` for the Bloom and Halation rows and `lens = on` for the lens item, with `enable_edits =
   on`. All three are the defaults ([README.md section 5](README.md#5-settings)).
 
+They do not need the grain: they work with `grain = off`, with no tiles in `OMKIT\GRAIN` and without the grain
+item. With `enable_edits = off` there are no rows and no item - Bloom and Halation are edits of a preset -, but
+`lens_default` still gives the stills its lens.
+
 Without one of them the rows or the item are not shown, and no still gets those effects. **Every preset starts with
 Bloom and Halation at 0 and the lens Off** (unless `lens_default` is set). The pictures do not change until a preset's
 row or lens is turned up.
@@ -116,7 +120,7 @@ lens TYPE VARIANT on the stills`. The lens comes first, and Bloom and Halation t
 | burst | every frame (section 4) |
 | multi-frame shots (High Res Shot, Live ND, Pro Capture and the like), video | never |
 | other picture modes, CREATPRF profiles | never: only the film look's stills |
-| `[grain] mask = off` | never ([../../config.md section 5](../../config.md#5-grain)) |
+| `[grain] mask = off` | never on a still with grain; a preset without grain gets them ([../../config.md section 5](../../config.md#5-grain)) |
 
 ## 4. Limitations
 
@@ -140,15 +144,19 @@ lens TYPE VARIANT on the stills`. The lens comes first, and Bloom and Halation t
 
 | Line | Meaning |
 |---|---|
-| `fx: effects in RAW: Bloom, Halation, lens on (N variants); the look's strengths` | at power-on: the effects are ready; `not loaded` after a part whose programs are missing, `lens none` with `[optics] lens = off` |
-| `fx: effects in RAW off: REASON` | at power-on: no effects this time (their programs not on the card, the image engine service not started) |
+| `fx: effects in RAW: Bloom, Halation, lens on (N variants); the look's strengths` | at power-on: the effects are ready; `not loaded` after a part whose programs are missing, `lens none` with `[optics] lens = off`, `lens refused (programs)` when a program of the lens is missing (the next line) |
+| `fx: the lens's programs (OMKIT\DSP: FXW, FXH, FXL) not all on the card or not loaded: ...` | at power-on: the stills that ask for a lens go without it, with ` RAWFX=32`; Bloom and Halation as usual |
+| `fx: effects in RAW off: REASON` | at power-on or right after the modules: no effects this time (their programs not on the card, the image engine service not started, `the look's job hooks not installed`) |
+| `grain: no grain; the look's job hooks in for the effects in RAW` | after the modules, when the look has no grain: the effects get the hooks they work through all the same |
 | `lens: TYPE: N of 4 variants ...` | at power-on: a lens table read |
 | `fx: lens TYPE VARIANT on the stills (the phase raw)`, `fx: lens none` | the lens the next stills take (the chosen preset's) |
 | `FILMLOOK: optics rows: on` | the module shows the Bloom and Halation rows; `off (optics or enable_edits)` or `core before API 20` - it does not, and why |
 | `look: optics rows off (the effects in RAW off: [optics] effects)` | `effects = off`: the rows are not shown |
 | `look: optics rows not shown, code N` | the rows could not be put in the column on this firmware; the stills still get the chosen preset's stored strengths |
 | `fx: still: Bloom B, Halation H, lens L; T ms` | a still made with its effects, and the time they took |
-| `fx: a still without effects: REASON`, `fx: STAGE left out: REASON`, `fx: lens: REASON`, `fx: a stage failed (STAGES): REASON` | a still that went without its effects, or without a part of them |
+| `fx: a still without effects: REASON`, `fx: STAGE left out: REASON`, `fx: lens: REASON`, `fx: a stage failed (STAGES): REASON` | a still that went without its effects, or without a part of them; `the engine's service held too long (a sleep or the power-off)` - a still taken right before the camera went to sleep or off |
+| `fx: the cells' right edge not filled (no window): ...` | a still got its effects, but Bloom and Halation are a little weaker at the frame's right edge |
+| `fx: at the job's end a request of the engine still pending: ...`, `fx: N kept leases given back: the engine answered` | the engine had not answered when the still ended: its block of image memory is kept until it answers, then given back at the next still |
 | `fx: lens not on the card (its table in OMKIT\LENS): ...`, `FILMLOOK: preset N: lens TYPE not on the card ...` | the chosen preset's lens type has no table on the card: its stills go without the lens, Bloom and Halation as usual |
 | `config: N keys of the optics layer are no longer read ...` | `OMKIT.INI` still has keys of OMKit 0.2.0's `[optics]` ([../../config.md section 6](../../config.md#6-optics)) |
 
@@ -162,7 +170,7 @@ result, in its last 9 characters:
 | ` RAWFX=ok` | the still got every effect it asked for |
 | ` RAWFX=30` | a stage of the effects failed |
 | ` RAWFX=31` | a stage was left out: its program not loaded, or no room for it |
-| ` RAWFX=32` | the lens was refused: its table is no longer on the card, or the camera could not make it; the log says why |
+| ` RAWFX=32` | the lens was refused: its table or a program of the lens is not on the card, or the camera could not make it; the log says why |
 | ` RAWFX=NN`, another number | the still went without the effects, or a fault came after they were made; the log line of that still says why in words |
 
 A text that reaches into those 9 characters is cut before them and ends in `~`. Of a RAW+JPEG press the ORF carries the
