@@ -1,0 +1,52 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: omkit <omkit@localhost>
+Date: Wed, 9 Dec 2026 18:26:28 +0100
+Subject: [PATCH] OM_EMU_TRIP: stop the session where a healthy firmware never
+ goes
+
+The lab models no reset: when the firmware asks for a restart (or takes an
+NMI) the session goes on as if nothing happened, and a test of code that
+makes a camera restart passes.
+
+OM_EMU_TRIP=ADDR:NAME,... puts tripwires at run-time addresses of the
+firmware (its restart request, its NMI handler and the like). A session that
+reaches one stops with a FirmwareError that names the wire, the running task,
+d0, d1 and the caller. The wires are installed with the card's bring-up, so in
+every play session of a body with a card. Without the variable nothing
+changes.
+---
+ emu/src/lab/storage.mjs | 14 ++++++++++++++
+ 1 file changed, 14 insertions(+)
+
+diff --git a/emu/src/lab/storage.mjs b/emu/src/lab/storage.mjs
+index 612d2d2..7fc254b 100644
+--- a/emu/src/lab/storage.mjs
++++ b/emu/src/lab/storage.mjs
+@@ -100,6 +100,13 @@ import { SlaveFile } from './sasicfile.mjs';
+ import { BOARD } from '../fw/board.mjs';
+ import { STORAGE_E143, STORAGE_LIB, CARD_DETECT_E143, CARD_SLOTS_E143, RECORDER_E143, MEDIA_LIB } from '../fw/facts-const.mjs';
+ import { hex8 as h8 } from '../util/hex.mjs';
++import { TCB_ID } from './kernel.mjs';
++
++// omkit: OM_EMU_TRIP=ADDR:NAME,... - tripwires at run-time addresses of the firmware that a healthy session never
++// reaches (its restart request, its NMI handler: the lab models no reset, so the firmware asking for one would
++// otherwise pass unseen). A session that reaches one stops with a FirmwareError naming it, the task, d0, d1 and the
++// caller. Installed with the card's bring-up (every play session of a body with a card).
++const TRIPS = (globalThis.process?.env?.OM_EMU_TRIP ?? '').split(',').filter(Boolean).map((t) => { const [a, name] = t.split(':'); return [Number(a) >>> 0, name ?? 'tripwire']; });
+ 
+ class StorageError extends FirmwareError {}
+ // The card slots of a body with the second slot's facts (docs/hle-gaps/4.8.md 4.8.12, D): slot n is drive n, the SD host's
+@@ -257,6 +264,13 @@ export class Storage {
+       if (lab.hooks.has(runtime(send))) lab.wrap(send, sw);
+       else lab.hook(send, sw((h, r) => lab.passthrough(r)), 'S-SDSWITCH');
+     }
++    for (const [pc, name] of TRIPS) {                 // omkit: OM_EMU_TRIP
++      if (lab.hooks.has(pc)) throw new StorageError(`OM_EMU_TRIP: ${h8(pc)} (${name}) already has a lab hook`);
++      lab.hook_rt(pc, (h, r) => {
++        const tcb = lab.sim.u32(lab.nk.kcb(96)), task = tcb ? lab.sim.read(tcb + TCB_ID, 1)[0] | lab.sim.read(tcb + TCB_ID + 1, 1)[0] << 8 : null;
++        throw new FirmwareError(`OM_EMU_TRIP: the firmware reached ${name} (${h8(pc)}): task ${task}, d0 ${h8(r.d0)}, d1 ${h8(r.d1)}, called from ${where(r.mdr)}`);
++      }, 'omkit-trip');
++    }
+     if (f.album_init !== null) lab.hook(f.album_init, (h, r) => { this.log.push(['albm', `drive ${r.d0 & 0xFF}: not started`]); h.finish(r, { d0: 0 }); }, 'S-ALBM');
+     lab.wrap(K_CFLUSH, (prev) => (h, r) => {
+       if (disasm(r.mdr) !== f.cflush) return prev(h, r);

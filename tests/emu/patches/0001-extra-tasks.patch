@@ -1,0 +1,41 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: omkit <omkit@localhost>
+Date: Tue, 24 Nov 2026 13:05:33 +0100
+Subject: [PATCH] OM_EMU_EXTRA_TASKS: let the kernel start tasks of code loaded
+ from the card
+
+The lab's kernel guard (LabTask._task_start) starts only the tasks the lab
+knows (the model's extra_tasks) and the tasks whose entry is on patched bytes
+(H-PATCHTASK). A loader patch starts code that it reads from the memory card
+into RAM, outside the firmware image, and that code starts tasks of its own:
+neither rule lets them start.
+
+OM_EMU_EXTRA_TASKS is a comma-separated list of task entries (in the
+disassembler's notation, or the address itself outside the image) that the
+guard lets start beside the model's extra_tasks. Without the variable nothing
+changes.
+---
+ emu/src/lab/kernel.mjs | 6 +++++-
+ 1 file changed, 5 insertions(+), 1 deletion(-)
+
+diff --git a/emu/src/lab/kernel.mjs b/emu/src/lab/kernel.mjs
+index dd4586f..cb9a9dd 100644
+--- a/emu/src/lab/kernel.mjs
++++ b/emu/src/lab/kernel.mjs
+@@ -187,11 +187,15 @@ const INIT_TASK_ENTRY = A(0x5002CCA5);
+ // with interrupts off up to the next idle point (docs/hle-gaps/4.1.md 4.1.27)
+ export const TASK_PSW = 0x0F00;
+ 
++const ENV_TASKS = (globalThis.process?.env?.OM_EMU_EXTRA_TASKS ?? '').split(',').filter(Boolean).map((t) => Number(t) >>> 0);
++
+ export class LabTask {
+   constructor(nk, pri = 1, stack_top = null, stack_size = 0x60000, allow_tasks = []) {
+     this.nk = nk; this.hle = nk.hle; this.sim = nk.hle.sim;
+     this.pri = pri; this.stack_top = stack_top || SP; this.stack_size = stack_size;
+-    this.allow = new Set([...allow_tasks, ...(MODEL_INFO.extra_tasks ?? [])]);
++    // omkit: OM_EMU_EXTRA_TASKS - comma-separated task entries (disassembly notation, or the address itself outside
++    // the image) the kernel's guard lets start beside the model's extra_tasks: the tasks of code loaded from the card
++    this.allow = new Set([...allow_tasks, ...(MODEL_INFO.extra_tasks ?? []), ...ENV_TASKS]);
+     this.tid = null; this.idle_events = []; this.on_idle = null; this.started = [];
+     this.patch_tasks = [];              // H-PATCHTASK: the entries (disassembly notation) of the tasks a patch made
+     this.settle_sem = null; this.settling = false; this.settle_log = []; this._settle_current = null;

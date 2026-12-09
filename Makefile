@@ -340,9 +340,19 @@ test-apps:
 test: test-kinds test-tools test-data test-apps
 	@echo "make test: all passed"
 
+# The emulator tests (docs/emulator.md): the loader, core and the modules of both kinds on the camera's own firmware in
+# om-emu, cloned at the pinned commit with our patches into <tree>/build/emu. Not part of `make test`: they need node,
+# git and the official firmware file, which OMKit does not include - FIRMWARE=<file> gives it (needed once: setup
+# keeps a copy in build/emu/firmware), FIRMWARE=download has om-emu fetch it from the manufacturer's update server.
+# CASES=<names> runs those cases alone
+test-emu:
+	$(PYTHON) tests/emu/emu.py setup $(if $(filter download,$(FIRMWARE)),--download,$(if $(FIRMWARE),--firmware $(FIRMWARE)))
+	TC=$(TC) $(PYTHON) tests/emu/emu.py build
+	$(PYTHON) tests/emu/emu.py run $(CASES)
+
 clean:
 	rm -rf $(OUT)
 
 FORCE:
 
-.PHONY: all clean card toolchain-check test test-hello test-host test-image test-kinds test-tools test-data test-apps FORCE
+.PHONY: all clean card toolchain-check test test-emu test-hello test-host test-image test-kinds test-tools test-data test-apps FORCE

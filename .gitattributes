@@ -12,3 +12,5 @@ docs/**/*.png binary
 docs/**/*.jpg binary
 apps/**/*.npz binary
 release/**/*.bat text eol=crlf
+# om-emu patches go to git am byte for byte
+tests/emu/patches/*.patch -text
