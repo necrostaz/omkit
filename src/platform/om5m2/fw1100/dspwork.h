@@ -28,7 +28,7 @@
 #define DSP_WIN_MAX 0x1700u                 /* the part of the slot's window (the engine's local memory) the setter
                                                writes: the firmware's own set-ups write up to +0x16f0; the window's full
                                                size (8 KB) is not measured */
-#define DSP_WIN_COPY 64                     /* words of the window the debug bench's callback copies back */
+#define DSP_WIN_COPY 64                     /* words of the window the end callback copies back at most */
 
 /* The record's words as the setter sees them: the firmware hands the setter the record from word 2 on */
 enum {
@@ -91,7 +91,7 @@ typedef struct {
     volatile u32 reset;                     /* the setter: the slot's reset - 0 not asked, else the status reads it
                                                took, DSP_RESET_FAILED set if it did not end; written before started */
     volatile u32 reset_us;                  /* the setter: the reset's time */
-    volatile u32 win_at;                    /* the debug bench: where in the window the callback copies from, bytes */
+    volatile u32 win_at;                    /* the request: where in the window the callback copies from, bytes */
     volatile u32 win_n;                     /* ... and how many words (<= DSP_WIN_COPY) */
     volatile u32 win[DSP_WIN_COPY];
     volatile u32 w1;                        /* the service: DSP_W1_ON - the setter takes blocks in the second area (W1)

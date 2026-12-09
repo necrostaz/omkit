@@ -214,9 +214,10 @@ void drv_dsp_setter(const volatile u32 *r)
 void drv_dsp_done(u32 result)
 {
     dsp_shared_t *s = MB;
-#ifdef OMK_DEBUG                            /* the bench's result: the window's words (a release build copies none) */
     u32 n = s->win_n, i;
 
+    /* the result: the window's words the request asked for (the phase's programs answer with a magic and their rows;
+     * the mailbox is uncached, so run() on CPU 0 reads what is written here) */
     if (n > DSP_WIN_COPY)
         n = DSP_WIN_COPY;
     if (n) {
@@ -225,7 +226,6 @@ void drv_dsp_done(u32 result)
         for (i = 0; i < n; i++)
             s->win[i] = w[i];
     }
-#endif
     dsp_answer(s, result & 0xffff, drv_ticks());
     drv_ev_iset((int)s->ev);
 }
@@ -471,8 +471,8 @@ static int run(const drv_dsp_req *q, drv_dsp_res *o)
     if (q->slot > 1 || q->res_words > DSP_WIN_COPY || (q->res_local & 3) || q->res_local > 0x2000 - 4 * q->res_words)
         return -4;
 #ifndef OMK_DEBUG
-    if (q->reset || q->res_words)
-        return -4;                          /* the reset and the window's copy: the debug bench's alone */
+    if (q->reset)
+        return -4;                          /* the reset of the engine's slot: the debug bench's alone */
 #endif
     c.t_post = drv_ticks();
     st = drv_lock();

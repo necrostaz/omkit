@@ -778,7 +778,7 @@ typedef struct {
     u32 wait_ms;                            /* our deadline: the engine's 100 ms and the slot's queue */
     u32 reset;                              /* 1 - the setter resets the slot before the program (the firmware's
                                                reset of a slot, bounded; the debug bench's alone: a release build
-                                               refuses it, -4, and res_words too - its callback copies no words) */
+                                               refuses it, -4) */
 } drv_dsp_req;
 typedef struct drv_dsp_res_s {              /* tagged: omk_dsp.h names it without this header */
     u32 outcome;                            /* DRV_DSP_* */
