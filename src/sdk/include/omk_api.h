@@ -98,6 +98,17 @@ typedef void (*omk_look_fn)(u32 event, u32 arg, void *ctx);
 #define OMK_LENS_NAME 16                    /* a type's name in lens_list with its terminator */
 #define OMK_LENS_ABSENT 0xffu               /* look_lens's type: the entry's lens is a type core does not have (its table
                                                not on the card): its stills go without a lens, flagged as refused */
+#define OMK_EDIT_FAV 6                      /* API 22: the favourites - snapshots of an entry with its edits (look_favs). In
+                                               look_edits' groups: favourites on (the hints on the look's item, the
+                                               favourites row over it while there is a slot). Events: index 0 - a dial
+                                               chose slot `value` (1..count) on the favourites row: the UI has stepped to
+                                               its entry already; index 1 - INFO on the look's item: add the entry shown
+                                               with its edits; index 2 - INFO on the favourites row: remove slot `value` */
+#define OMK_FAV_CHOSEN 0
+#define OMK_FAV_ADD 1
+#define OMK_FAV_REMOVE 2
+#define OMK_FAV_MAX 20                      /* slots at most */
+#define OMK_FAV_SUM 19                      /* a slot's summary line with its terminator, e.g. "L3 B3 H2 G1 FR2 C" */
 #define OMK_EDIT_RESET 0x80                 /* with a group: the group back to the entry's own values (index, value 0) */
 #define OMK_EDIT_EVENT(group, index, value) ((u32)(group) << 24 | (u32)(index) << 16 | ((u32)(value) & 0xffff))
 #define OMK_EDIT_GROUP_OF(arg) ((arg) >> 24 & 0x7f)
@@ -119,6 +130,18 @@ typedef struct omk_look_edits {
     signed char vivid_base[12];             /* a sector's own saturation in the entry, 0.05 a step (rounded, -127..127):
                                                the vertex is drawn at vivid_base + vivid */
 } omk_look_edits;
+/* API 22. The favourites row (look_favs): its slots in their order, what the row and the hints show */
+typedef struct omk_look_favs {
+    u8 count;                               /* slots 0..OMK_FAV_MAX (0: no row) */
+    u8 max;                                 /* the slots the user may fill (count == max or more: the "Full" hint) */
+    u8 shown;                               /* the slot the row shows, 1..count; 0 - none ("-") */
+    u8 match;                               /* the slot equal to the chosen entry with its edits now, 1..count ("Already");
+                                               0 - none */
+    struct {
+        u8 entry;                           /* the slot's entry (its index in look_list) */
+        char sum[OMK_FAV_SUM];              /* its summary under the cassette: a letter and a strength of what is on */
+    } slot[OMK_FAV_MAX];
+} omk_look_favs;
 /* The look's pictures, in meaning values as the profiles' (OMK_ICON_*) */
 #define OMK_LOOK_PIC_MODE 0                 /* the picture mode strip, 66 x 50 */
 #define OMK_LOOK_PIC_LARGE 1                /* the large one, 80 x 60 */
@@ -138,7 +161,12 @@ typedef struct omk_look_edits {
 #define OMK_LOOK_PIC_LENS 14                /* API 21: the editor column's lens item, 66 x 50 */
 #define OMK_LOOK_PIC_LENS_TYPE 15           /* API 21: the lens item's label over the dial that changes the type, up to
                                                56 x 24 (over the variant's dial: OMK_LOOK_PIC_STRENGTH) */
-#define OMK_LOOK_PICTURES 16
+#define OMK_LOOK_PIC_FAV 16                 /* API 22: the editor column's favourites item, 66 x 50 */
+#define OMK_LOOK_PIC_HINT_ADD 17            /* API 22: the hints in place of the camera's "Reset OK Hold", 140 x 40: INFO */
+#define OMK_LOOK_PIC_HINT_REMOVE 18         /* adds (on the look's item), INFO removes (on the favourites row), the */
+#define OMK_LOOK_PIC_HINT_FULL 19           /* slots are full, the entry with its edits is a favourite already */
+#define OMK_LOOK_PIC_HINT_ALREADY 20
+#define OMK_LOOK_PICTURES 21
 
 /* Event handler: data is the event structure from omk_events.h, ctx is what the module passed at registration */
 typedef void (*omk_handler)(omk_ev *ev, void *data, void *ctx);
@@ -360,6 +388,14 @@ typedef struct {
      * only if it shows that row for those entries. Only the owner of the look; copied. 0; -1 not the owner or bad; -2 the
      * row is not available on this firmware (none is shown) */
     int (*look_flags)(omk_mod *m, const u8 *flags, u32 count);
+
+    /* API 22. The favourites row (OMK_EDIT_FAV in look_edits' groups): its slots, the one shown and the one equal to the
+     * entry with its edits now (the hint on the look's item: Add, Full or Already), given again after every change. The
+     * row is over the look's item while count > 0; a dial on it steps the slots as the presets (to the slot's entry at
+     * once) and sends OMK_FAV_CHOSEN; INFO sends OMK_FAV_ADD (the look's item) or OMK_FAV_REMOVE (the row): the module
+     * keeps the slots and answers with look_favs. Only the owner of the look; copied. 0; -1 not the owner or bad; -2 the
+     * row is not available on this firmware */
+    int (*look_favs)(omk_mod *m, const omk_look_favs *f);
 } omk_api;
 
 #define OMK_ISP_LIVE 1

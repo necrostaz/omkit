@@ -212,6 +212,10 @@ int drv_look_lens_labels(void);
  * installed: the column has none). drv_look_filter_labels: 1 - its "Level" dial label picture is in place. Core task */
 int drv_look_flags(const u8 *flags, u32 count);
 int drv_look_filter_labels(void);
+/* The look's favourites row (API 22, platform pictprof.c): drv_look_favs - its slots and what it and the hints show
+ * (copied; checked by core). 0; -1 bad or no look; -2 the row not available (not installed). Core task */
+struct omk_look_favs;
+int drv_look_favs(const struct omk_look_favs *f);
 /* The look's optics rows (API 20, platform pictprof.c): drv_look_optics - entry's strengths (OMK_OPTICS_ROWS of
  * 0..OMK_OPTICS_MAX) to show; another entry than the UI shows: dropped (0). 0, -1 bad, -2 the rows are not available
  * (not installed on this firmware). Core task */

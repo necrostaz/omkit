@@ -3199,7 +3199,7 @@ int drv_look_edits(const struct omk_look_edits *m)
         return -2;
     /* the lens group (API 21): the lens item, shown while core has lens types (drv_look_lens_types) */
     if (!m || m->groups & ~(((1u << OMK_EDIT_GROUPS) - 1) | 1u << OMK_EDIT_GRAIN | 1u << OMK_EDIT_OPTICS |
-                            1u << OMK_EDIT_LENS) || m->filter > 8 || m->level < 1 || m->level > 3)
+                            1u << OMK_EDIT_LENS | 1u << OMK_EDIT_FAV) || m->filter > 8 || m->level < 1 || m->level > 3)
         return -1;
     for (i = 0; i < 3; i++)
         if (m->tone[i] < -7 || m->tone[i] > 7)
@@ -3394,6 +3394,14 @@ int drv_look_flags(const u8 *flags, u32 count)
     sh->flags_n = count;
     drv_unlock(st);
     return filter_service(1) || sh->filter_ok ? 0 : -2;
+}
+
+/* The favourites row's slots from the module (core task). The row (item 5354, a third copy of 5374) is not installed
+ * yet: -2, the module keeps its favourites off */
+int drv_look_favs(const struct omk_look_favs *f)
+{
+    (void)f;
+    return look_installed ? -2 : -1;
 }
 
 /* The entry's lens type (an index of the types) and variant 0..OMK_LENS_VARIANTS from the module (core task). 0, -1 bad,

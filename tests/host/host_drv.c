@@ -837,6 +837,12 @@ int look_flags(omk_mod *m, const u8 *flags, u32 count)
     return -2;
 }
 
+int look_favs(omk_mod *m, const omk_look_favs *f)
+{
+    (void)m, (void)f;
+    return -2;
+}
+
 void look_drop_module(omk_mod *m)
 {
     (void)m;
@@ -1214,6 +1220,13 @@ int drv_look_lens(u32 entry, u32 type, u32 variant)
 int drv_look_lens_labels(void)
 {
     return 0;
+}
+
+/* The look's favourites row (API 22): not installed on the host */
+int drv_look_favs(const struct omk_look_favs *f)
+{
+    (void)f;
+    return -2;
 }
 
 /* The look's Color + Level row (API 22): the flags kept for the tests */

@@ -255,6 +255,24 @@ int look_flags(omk_mod *m, const u8 *flags, u32 count)
     return rc;
 }
 
+int look_favs(omk_mod *m, const omk_look_favs *f)
+{
+    u32 i;
+    int rc;
+
+    if (!m || m != owner || !f || f->count > OMK_FAV_MAX || f->shown > f->count || f->match > f->count)
+        return -1;
+    for (i = 0; i < f->count; i++)
+        if (f->slot[i].entry >= OMK_LOOK_MAX || f->slot[i].sum[OMK_FAV_SUM - 1])
+            return -1;
+    rc = drv_look_favs(f);
+    if (rc && rc != -2)
+        log_printf(OMK_LOG_WARN, "look: favourites not taken, code %d", rc);
+    else if (!rc)
+        log_printf(OMK_LOG_DEBUG, "look: favourites %u of %u, shown %u, match %u", f->count, f->max, f->shown, f->match);
+    return rc;
+}
+
 int look_optics_now(u8 *out)
 {
     u32 i;

@@ -30,6 +30,7 @@
  *   optics = on            ; API 20: the optics rows Bloom and Halation (strengths 0..5 per preset) after the lens item
  *   lens = on              ; API 21: the lens per preset (a type and its variant) when core has lens types
  *   lens_default =         ; the lens of a preset not edited: a type and its variant 1..4 (monocle,3); empty - Off
+ *   favorites = 10         ; API 22: the favourites' slots, at most 20 (more: a warning and 20); 0 - no favourites
  *
  * The grain (core 1.15, API 17): core keeps the grain tiles (OMKIT\GRAIN\*.GRN) and puts the grain on the look's stills;
  * the grain item, the column's last, steps the tile (front dial) and the strength Off, Low, Med, High (rear dial), a long
@@ -50,14 +51,22 @@
  * its edits (EDITS_FORMAT 4; older records: not edited); a preset not edited takes lens_default. The lens item (front dial
  * the type, rear dial the variant, as the grain item) sends OMK_EDIT_LENS where the firmware has it; core keeps the
  * chosen preset's lens for the look's stills ([optics] lens = on and the lens tables on the card).
+ * The favourites (API 22, favs.c): a slot is a snapshot of a preset with all its edits, not edited itself - added by INFO
+ * on the look's item, removed by INFO on the favourites row (over the look's item while there is a slot). A dial on the
+ * row chooses a slot: its preset with the slot's edits, which replace that preset's own (stored as ever); later edits go
+ * to the preset, the slot stays. Not added when every slot is taken or the same snapshot is there. The slots are kept in
+ * the order they were added, in one store record; at the start a slot whose file is not among the presets or changed
+ * (another CRC) is removed. With enable_edits = off: no favourites.
  */
 #include "omk_api.h"
 #include "edits.h"
+#include "favs.h"
 #include "ispfile.h"
 #include "omk_ispb.h"
 
 #define KEY_ACTIVE 1                        /* u32: 1 - the look is on */
 #define KEY_PRESET 2                        /* the chosen preset's file name with its terminator (13 bytes up to 1.0) */
+#define KEY_FAVS 3                          /* API 22: the favourites, favs_t (FAVS_SIZE of its count) */
 #define KEY_EDIT 16                         /* KEY_EDIT + k (k < OMK_LOOK_MAX): one preset's edits, edit_rec */
 #define RES_PICTURE 1                       /* id = OMK_LOOK_PIC_*: u16 w, u16 h, 4-bit meaning values */
 #define PIC_MAX (4 + 64 * 60)
@@ -77,18 +86,14 @@ typedef struct {
     u8 mono;                                /* the file's own block is black and white (omk_ispb_mono): the filter row */
 } preset;
 
-typedef struct {
-    char file[OMK_NAME_MAX];
-    u32 crc;
-    edits_t e;
-} edit_rec;
-
 #define EDIT_REC_V1 (OMK_NAME_MAX + 4 + EDITS_V1_SIZE)   /* a record of format 1 (FILMLOOK 1.3, 1.4): no grain */
 /* A record of format 2 (78 bytes of fields, padded to 80 and stored zeroed) has the size of one of format 3: the optics
  * strengths sit in its padding, the format byte tells them apart. Format 4 adds the lens: 96 bytes */
 #define EDIT_REC_V3 80
-typedef char edit_rec_size_kept[sizeof(edit_rec) == 96 ? 1 : -1];
-#define STORE_SIZE (64 + OMK_LOOK_MAX * (8 + sizeof(edit_rec)))
+/* The store's size: the presets' edits, then the favourites' record (KEY_FAVS) for OMK_FAV_MAX slots - fixed, not by
+ * the INI's favorites: the store file keeps its length whatever the key says (a smaller size with more data stored
+ * would make core refuse both copies) */
+#define STORE_SIZE (64 + OMK_LOOK_MAX * (8 + sizeof(edit_rec)) + 8 + FAVS_SIZE(OMK_FAV_MAX))
 
 enum { NOTHING, APPLY, STOCK };
 
@@ -122,6 +127,10 @@ static char (*ltypes)[OMK_LENS_NAME];       /* API 21: the lens types core has *
 static u32 nltypes;                         /* ... how many (0 - no lens) */
 static s32 ldef_type = -1;                  /* lens_default: its type (-1 none) and variant */
 static u32 ldef_v;
+static favs_t *favs;                        /* API 22: the favourites (favorites > 0, core took look_favs); 0 - off */
+static u32 fav_max, fav_shown;              /* the slots the user may fill; the one the row shows (0 - "-") */
+static omk_look_favs fav_out;               /* what core was given last (look_favs again only when it changes) */
+static int favs_publish(void);
 
 /* The grain tile of a preset: the number of its container, -1 - its file is gone */
 static s32 tile_of(const preset *p)
@@ -520,6 +529,8 @@ static void show(void)
         groups |= 1u << OMK_EDIT_OPTICS;    /* the optics rows: whatever the preset */
     if (edits_on && nltypes)
         groups |= 1u << OMK_EDIT_LENS;      /* the lens item: whatever the preset */
+    if (favs)
+        groups |= 1u << OMK_EDIT_FAV;       /* the favourites' hints and row */
 
     edits_show(base, work, &presets[current].e, groups, &st);
     st.entry = current;
@@ -601,6 +612,7 @@ static int apply(void)
         grain_publish();
         optics_publish(0);
         lens_publish();
+        favs_publish();
     }
     return rc;
 }
@@ -644,13 +656,8 @@ static void save_edits(u32 i)
         keys_used[k / 32] |= 1u << k % 32;
         p->key = KEY_EDIT + k;
     }
-    for (j = 0; j < sizeof(r); j++)         /* the record goes to the card whole: no stack bytes after the name's end
-                                               or in the padding */
-        ((u8 *)&r)[j] = 0;
-    copy(r.file, p->file, sizeof(r.file));
-    r.crc = p->crc;
-    r.e = p->e;
-    r.e.format = EDITS_FORMAT;
+    favs_rec(&r, p->file, p->crc, &p->e);   /* the record goes to the card whole: no stack bytes after the name's end or
+                                               in the padding */
     if (api->store_set(store, (u16)p->key, &r, sizeof(r), OMK_STORE_PERSIST))
         api->log(self, OMK_LOG_WARN, "%s: edits not stored", p->file);
 }
@@ -809,6 +816,200 @@ static void remember(void)
         api->store_set(store, KEY_PRESET, presets[current].file, slen(presets[current].file) + 1, OMK_STORE_PERSIST);
 }
 
+/* ---- the favourites (API 22) ---- */
+static u32 fav_chose;                       /* a slot chose current: the OMK_LOOK_ENTRY of the same step has nothing to do */
+
+static u32 preset_of(const char *file)      /* its index, count - none */
+{
+    u32 i;
+
+    for (i = 0; i < count && !same(presets[i].file, file); i++)
+        ;
+    return i;
+}
+
+/* The summary of preset i with edits e: the values in effect - the defaults resolved, what is off or not shown left out */
+static void fav_sum(u32 i, const edits_t *e, char *out)
+{
+    favs_sum_in in;
+    preset t;
+    s32 lt;
+    u32 v = 0;
+
+    t.e = *e;
+    lt = nltypes ? lens_of(&t, &v) : -1;
+    in.lens = lt >= 0 ? v : 0;
+    in.bloom = optics_on ? e->optics[OMK_OPTICS_BLOOM] : 0;
+    in.halation = optics_on ? e->optics[OMK_OPTICS_HALATION] : 0;
+    in.grain = ntiles && tile_of(&t) >= 0 ? e->grain : 0;
+    in.filter = filter_on && i < count && presets[i].mono ? e->filter : 0;
+    in.level = e->level;
+    in.curve = edits_changed(e) >> OMK_EDIT_TONE & 1;
+    favs_sum(out, &in);
+}
+
+/* The slots to core: the row, its summaries and the hints (match: the chosen preset as it is now). Only when it changed:
+ * apply() calls it at every edit. 0, or core's code */
+static int favs_publish(void)
+{
+    omk_look_favs o;
+    edit_rec r;
+    u32 i, k;
+    int rc;
+
+    if (!favs)
+        return 0;
+    for (i = 0; i < sizeof(o); i++)
+        ((u8 *)&o)[i] = 0;
+    o.count = favs->count;
+    o.max = (u8)fav_max;
+    o.shown = fav_shown <= favs->count ? (u8)fav_shown : 0;
+    if (current < count) {
+        favs_rec(&r, presets[current].file, presets[current].crc, &presets[current].e);
+        o.match = (u8)favs_find(favs, &r);
+    }
+    for (i = 0; i < favs->count; i++) {
+        k = preset_of(favs->slot[i].file);  /* there: favs_init and favs_add keep only slots of the presets */
+        o.slot[i].entry = (u8)(k < count ? k : 0);
+        fav_sum(k, &favs->slot[i].e, o.slot[i].sum);
+    }
+    for (i = 0; i < sizeof(o) && ((u8 *)&o)[i] == ((u8 *)&fav_out)[i]; i++)
+        ;
+    if (i == sizeof(o))
+        return 0;
+    rc = api->look_favs(self, &o);
+    if (!rc)
+        fav_out = o;
+    else
+        api->log(self, OMK_LOG_WARN, "favourites not given to core, code %d", rc);
+    return rc;
+}
+
+static void favs_store(void)
+{
+    int rc = favs->count ? api->store_set(store, KEY_FAVS, favs, FAVS_SIZE(favs->count), OMK_STORE_PERSIST) :
+             api->store_del(store, KEY_FAVS);
+
+    if (rc && favs->count)
+        api->log(self, OMK_LOG_WARN, "favourites not stored");
+}
+
+/* An OMK_EDIT_FAV event: 1 - a slot chose the preset (apply it), 0 - nothing more to do */
+static int fav_event(u32 arg)
+{
+    s32 v = OMK_EDIT_VALUE_OF(arg);
+    char sum[OMK_FAV_SUM];
+    edit_rec r;
+    u32 k;
+    int n;
+
+    switch (OMK_EDIT_INDEX_OF(arg)) {
+    case OMK_FAV_CHOSEN:
+        if (v < 1 || v > favs->count || (k = preset_of(favs->slot[v - 1].file)) >= count)
+            return 0;
+        if (!edits_save && current < count && k != current)
+            edits_reset(&presets[current].e, OMK_EDIT_GROUPS);   /* as a dial's step: an edit lasts while its preset
+                                                                    stays chosen */
+        presets[k].e = favs->slot[v - 1].e; /* the slot's edits replace the preset's (the user's decision) */
+        current = k;
+        fav_shown = (u32)v;
+        fav_chose = 1;
+        save_edits(k);
+        optics_publish(0);
+        api->log(self, OMK_LOG_INFO, "favourite %d chosen: %s", v, presets[k].file);
+        return 1;
+    case OMK_FAV_ADD:                       /* value: the entry the UI shows (its OMK_LOOK_ENTRY may come later) */
+        k = v >= 0 && (u32)v < count ? (u32)v : current;
+        if (k >= count)
+            return 0;
+        favs_rec(&r, presets[k].file, presets[k].crc, &presets[k].e);
+        n = favs_add(favs, &r, fav_max);
+        if (!n) {
+            api->log(self, OMK_LOG_INFO, "favourites full (%u), not added", fav_max);
+        } else if (n < 0) {
+            api->log(self, OMK_LOG_INFO, "already favourite %d", -n);
+        } else {
+            favs_store();
+            fav_sum(k, &presets[k].e, sum);
+            api->log(self, OMK_LOG_INFO, "favourite %d added: %s (%s)", n, presets[k].file, sum[0] ? sum : "no edits");
+        }
+        break;
+    case OMK_FAV_REMOVE:
+        if (v < 1 || !favs_remove(favs, (u32)v))
+            return 0;
+        fav_shown = 0;                      /* the row shows "-": the next step forward is the slot after it */
+        favs_store();
+        api->log(self, OMK_LOG_INFO, "favourite %d removed, %u left", v, favs->count);
+        break;
+    default:
+        return 0;
+    }
+    favs_publish();
+    return 0;
+}
+
+/* After look_list: the favourites from the store, each slot checked against the presets - a file not among them (gone,
+ * or left out by `presets =`) or changed (another CRC) removes its slot, as the presets' edits. Then the row to core: a
+ * core without it (-2) leaves the favourites off and the store as it is */
+static void favs_init(int list_rc)
+{
+    int want, n, rc;
+    u32 i, k, no, dropped = 0, changed = 0;
+
+    want = api->cfg_int(self, "favorites", FAVS_DEFAULT);
+    if (api->version < 22 || api->size < sizeof(*api) || !edits_on || list_rc || !count || want <= 0 || !store) {
+        api->log(self, OMK_LOG_INFO, "favourites: %s", api->version < 22 ? "core before API 22" : !edits_on ?
+                 "off (enable_edits)" : want <= 0 ? "off (favorites = 0)" : !store ? "no store" : "no presets");
+        return;
+    }
+    if (want > OMK_FAV_MAX) {
+        api->log(self, OMK_LOG_WARN, "favorites = %d: at most %u", want, OMK_FAV_MAX);
+        want = OMK_FAV_MAX;
+    }
+    favs = api->alloc(self, sizeof(*favs));
+    if (!favs)
+        return;
+    for (i = 0; i < sizeof(*favs); i++)
+        ((u8 *)favs)[i] = 0;
+    fav_max = (u32)want;
+    n = api->store_get(store, KEY_FAVS, favs, sizeof(*favs));
+    if (n > 0 && !favs_take(favs, n, &dropped) && !dropped && n != FAVS_HEAD) {
+        api->log(self, OMK_LOG_WARN, "favourites: the stored list is damaged, dropped");
+        changed = 1;
+    }
+    if (n <= 0)
+        favs->count = 0;
+    favs->format = FAVS_FORMAT;
+    if (dropped) {
+        api->log(self, OMK_LOG_INFO, "favourites: %u of another format dropped", dropped);
+        changed = 1;
+    }
+    for (i = 0, no = 1; i < favs->count; no++) {
+        k = preset_of(favs->slot[i].file);
+        if (k == count || favs->slot[i].crc != presets[k].crc) {
+            api->log(self, OMK_LOG_INFO, "favourite %u: %s %s, removed", no, favs->slot[i].file, k == count ?
+                     "not among the presets" : "changed");
+            favs_remove(favs, i + 1);
+            changed = 1;
+            continue;
+        }
+        rec_clean(&favs->slot[i].e);
+        i++;
+    }
+    rc = favs_publish();
+    if (rc) {
+        api->log(self, OMK_LOG_WARN, "favourites not available, code %d", rc);
+        api->free(self, favs);
+        favs = 0;
+        return;
+    }
+    if (changed)
+        favs_store();
+    api->log(self, OMK_LOG_INFO, "favourites: %u of %u restored", favs->count, fav_max);
+    if (favs->count > fav_max)
+        api->log(self, OMK_LOG_INFO, "favourites: more than favorites = %u, none added until fewer", fav_max);
+}
+
 /* Core task, about every TICK_MS: what the events asked for */
 static void tick(void *ctx)
 {
@@ -854,6 +1055,11 @@ static void on_look(u32 event, u32 arg, void *ctx)
         api->log(self, OMK_LOG_INFO, "look off");
         break;
     case OMK_LOOK_ENTRY:
+        if (arg < count && arg == current && fav_chose) {
+            fav_chose = 0;                  /* the step of a slot: chosen and applied at its OMK_EDIT_FAV already */
+            return;
+        }
+        fav_chose = 0;
         if (arg < count) {
             if (!edits_save && current < count && arg != current) {
                 edits_reset(&presets[current].e, OMK_EDIT_GROUPS);    /* an edit lasts while its preset stays chosen */
@@ -935,6 +1141,13 @@ static void on_look(u32 event, u32 arg, void *ctx)
                 edit_only = 1;
             pending = APPLY;
             return;
+        }
+        if (favs && OMK_EDIT_GROUP_OF(arg) == OMK_EDIT_FAV) {
+            if (!fav_event(arg))
+                return;
+            edit_only = 0;
+            pending = APPLY;
+            break;                          /* a slot chosen: remembered and applied as a dial's step */
         }
         if (!edits_on || current >= count || OMK_EDIT_GROUP_OF(arg) != OMK_EDIT_TONE ||
             !edits_event(&presets[current].e, arg))
@@ -1172,6 +1385,7 @@ int module_init(const omk_api *a, omk_mod *m)
     if (rc)
         api->log(self, OMK_LOG_WARN, "presets not given to the editor, code %d", rc);
     filter_init(rc);
+    favs_init(rc);
     optics_publish(1);                      /* now, not at the first apply: the column the UI builds when the user steps
                                                onto the look has the optics rows only once core has had their values */
     if (active && count) {

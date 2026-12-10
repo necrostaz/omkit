@@ -214,7 +214,7 @@ $(TEST)/test_ispfile: src/modules/filmlook/ispfile.c src/modules/filmlook/ispfil
 FILMLOOK_SRC := src/modules/filmlook
 $(TEST)/test_filmlook: $(FILMLOOK_SRC)/*.c $(FILMLOOK_SRC)/*.h tests/host/test_filmlook.c src/sdk/include/*.h
 	@mkdir -p $(TEST)
-	$(HOST_CC) $(HOST_CFLAGS) -Isrc/sdk/include -I$(FILMLOOK_SRC) $(FILMLOOK_SRC)/edits.c $(FILMLOOK_SRC)/ispfile.c tests/host/test_filmlook.c -o $@
+	$(HOST_CC) $(HOST_CFLAGS) -Isrc/sdk/include -I$(FILMLOOK_SRC) $(FILMLOOK_SRC)/edits.c $(FILMLOOK_SRC)/ispfile.c $(FILMLOOK_SRC)/favs.c tests/host/test_filmlook.c -o $@
 
 # The driver's plain C parts: the grain texture's fill, the editors' sines and the bus and window checks (optprobe.h)
 $(TEST)/test_texfill: src/platform/$(PLATFORM)/texfill.h tests/host/test_texfill.c src/sdk/include/omk_types.h
@@ -299,11 +299,15 @@ $(TEST)/test_filter: $(FILMLOOK_SRC)/edits.c $(FILMLOOK_SRC)/ispfile.c $(FILMLOO
 	@mkdir -p $(TEST)
 	$(HOST_CC) $(HOST_CFLAGS) -Isrc/sdk/include -I$(FILMLOOK_SRC) $(FILMLOOK_SRC)/edits.c $(FILMLOOK_SRC)/ispfile.c tests/host/test_filter.c -lm -o $@
 
+$(TEST)/test_favs: $(FILMLOOK_SRC)/favs.c $(FILMLOOK_SRC)/*.h tests/host/test_favs.c src/sdk/include/*.h
+	@mkdir -p $(TEST)
+	$(HOST_CC) $(HOST_CFLAGS) -Isrc/sdk/include -I$(FILMLOOK_SRC) $(FILMLOOK_SRC)/favs.c tests/host/test_favs.c -o $@
+
 # HELLO.OMM and hello.elf for the loader and mkmod tests, when the MN10300 toolchain is there
 test-hello:
 	$(if $(HAVE_TC),@$(MAKE) -s -C src/modules MOD=hello BUILD=$(BUILD) OUT=$(abspath $(TEST))/modules >/dev/null)
 
-HOST_TESTS := $(TEST)/test_core $(TEST)/test_mod $(TEST)/test_ispb $(TEST)/test_ispfile $(TEST)/test_filmlook $(TEST)/test_filter $(TEST)/test_lookcol \
+HOST_TESTS := $(TEST)/test_core $(TEST)/test_mod $(TEST)/test_ispb $(TEST)/test_ispfile $(TEST)/test_filmlook $(TEST)/test_filter $(TEST)/test_favs $(TEST)/test_lookcol \
               $(TEST)/test_texfill $(TEST)/test_edtrig $(TEST)/test_optprobe $(TEST)/test_dspwork $(TEST)/test_fxprobe $(TEST)/test_fxraw \
               $(TEST)/test_dspimg $(TEST)/test_lens $(TEST)/test_grain $(TEST)/test_fx $(TEST)/test_fxbh $(TEST)/test_fxh2 $(TEST)/test_fxlens \
               $(TEST)/test_rowsw $(TEST)/test_dial2 $(if $(filter debug,$(BUILD)),$(TEST)/test_shoot $(TEST)/test_debug)

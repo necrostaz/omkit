@@ -126,6 +126,14 @@ static const char *f_cfg_str(omk_mod *m, const char *key, const char *def)
     return !strcmp(key, "presets") ? cfg_presets : !strcmp(key, "lens_default") ? cfg_lens_default : def;
 }
 
+static int cfg_favs = -1;                  /* [FILMLOOK] favorites; -1 - not in the INI */
+
+static int f_cfg_int(omk_mod *m, const char *key, int def)
+{
+    (void)m;
+    return !strcmp(key, "favorites") && cfg_favs >= 0 ? cfg_favs : def;
+}
+
 static int f_cfg_bool(omk_mod *m, const char *key, int def)
 {
     (void)m;
@@ -149,7 +157,7 @@ static void f_free(omk_mod *m, void *p)
 static struct {
     u16 key;
     u16 len;
-    u8 data[256];
+    u8 data[FAVS_SIZE(OMK_FAV_MAX)];       /* the largest: the favourites' record */
 } recs[80];
 static u32 nrecs;
 
@@ -473,6 +481,20 @@ static int f_look_flags(omk_mod *m, const u8 *flags, u32 count)
     return 0;
 }
 
+static omk_look_favs favs_got;              /* look_favs: the last one given, calls; favs_rc - the answer */
+static u32 favs_calls;
+static int favs_rc;
+
+static int f_look_favs(omk_mod *m, const omk_look_favs *f)
+{
+    (void)m;
+    favs_calls++;
+    if (favs_rc)
+        return favs_rc;
+    favs_got = *f;
+    return 0;
+}
+
 static omk_api fake;
 
 static void fake_init(void)
@@ -513,6 +535,8 @@ static void fake_init(void)
     fake.lens_list = f_lens_list;
     fake.look_lens = f_look_lens;
     fake.look_flags = f_look_flags;
+    fake.look_favs = f_look_favs;
+    fake.cfg_int = f_cfg_int;
 }
 
 /* ---- the reference: the bit-wise CRC-32 FILMLOOK had ---- */
@@ -803,6 +827,105 @@ static void run_again(const char *what)
     CHECK(count_of(T_OVERRIDE) == 1 && base_of == 0 && opens_of(presets[0].file) == 2);
 }
 
+/* The favourites (API 22), an empty "card" at "favs", the same store at the later power-ons. favorites = 3: slot 1 the
+ * chosen preset as it is, slot 2 with a curve edit, slot 3 the first preset; the same snapshot and a fourth refused;
+ * a slot chosen from another preset (its edits replace that preset's, the step's OMK_LOOK_ENTRY does nothing more);
+ * slot 1 removed (the others a place up, the row shows "-") */
+static void run_favs(const char *what)
+{
+    u32 n, i;
+
+    cfg_favs = 3;
+    if (!strcmp(what, "favsgone")) {        /* the store of "favsagain": slot 1's file changed, slot 2's not listed */
+        f_store_open(0, 0);
+        for (i = 0; i < nrecs && recs[i].key != KEY_FAVS; i++)
+            ;
+        CHECK(i < nrecs && recs[i].len == FAVS_SIZE(2));
+        if (i < nrecs) {
+            favs_t *f = (favs_t *)(void *)recs[i].data;
+
+            f->slot[0].crc ^= 1;
+            strcpy(f->slot[1].file, "NOSUCH.ISP");
+        }
+        store_write();
+        CHECK(module_init(&fake, (omk_mod *)&fake) == 0);
+        CHECK(favs && favs->count == 0 && favs_got.count == 0 && favs_got.max == 3);
+        CHECK(strstr(logtext, "changed, removed") && strstr(logtext, "favourite 2: NOSUCH.ISP not among the presets, removed"));
+        CHECK(strstr(logtext, "favourites: 0 of 3 restored") && f_store_get(0, KEY_FAVS, &n, 4) < 0);
+        return;
+    }
+    if (!strcmp(what, "favsagain")) {       /* the power-on after "favs": the two slots back, in their order, "-" */
+        CHECK(module_init(&fake, (omk_mod *)&fake) == 0);
+        CHECK(favs && favs->count == 2 && favs_got.count == 2 && favs_got.shown == 0 && favs_got.max == 3);
+        CHECK(favs->slot[0].e.tone[1] == 3 && favs_got.slot[0].entry == CHOSEN && !strcmp(favs_got.slot[0].sum, "C"));
+        CHECK(favs_got.slot[1].entry == 0 && favs_got.slot[1].sum[0] == 0);
+        CHECK(strstr(logtext, "favourites: 2 of 3 restored"));
+        return;
+    }
+    if (!strcmp(what, "favsoff")) {         /* favorites = 0: none, nothing asked of core */
+        cfg_favs = 0;
+        CHECK(module_init(&fake, (omk_mod *)&fake) == 0);
+        CHECK(!favs && !favs_calls && strstr(logtext, "favourites: off (favorites = 0)"));
+        look_active = 1;
+        on_look(OMK_LOOK_ON, CHOSEN, 0);
+        tick_fn(0);
+        CHECK(!(last_edits.groups >> OMK_EDIT_FAV & 1));
+        return;
+    }
+    if (!strcmp(what, "favsnorow")) {       /* core without the row: favourites off, the store not touched */
+        favs_rc = -2;
+        CHECK(module_init(&fake, (omk_mod *)&fake) == 0);
+        CHECK(!favs && favs_calls == 1 && strstr(logtext, "favourites not available, code -2"));
+        return;
+    }
+    CHECK(module_init(&fake, (omk_mod *)&fake) == 0);
+    CHECK(favs && fav_max == 3 && favs_calls == 1 && favs_got.count == 0 && favs_got.max == 3);
+    CHECK(strstr(logtext, "favourites: 0 of 3 restored"));
+    look_active = 1;
+    on_look(OMK_LOOK_ON, CHOSEN, 0);
+    tick_fn(0);
+    CHECK(last_edits.groups >> OMK_EDIT_FAV & 1 && favs_got.match == 0);
+    on_look(OMK_LOOK_EDIT, OMK_EDIT_EVENT(OMK_EDIT_FAV, OMK_FAV_ADD, CHOSEN), 0);
+    CHECK(favs->count == 1 && favs_got.count == 1 && favs_got.match == 1 && favs_got.slot[0].entry == CHOSEN);
+    CHECK(strstr(logtext, "favourite 1 added: ") && strstr(logtext, " (no edits)"));
+    n = favs_calls;
+    on_look(OMK_LOOK_EDIT, OMK_EDIT_EVENT(OMK_EDIT_FAV, OMK_FAV_ADD, CHOSEN), 0);
+    CHECK(favs->count == 1 && strstr(logtext, "already favourite 1") && favs_calls == n);   /* nothing new for core */
+    on_look(OMK_LOOK_EDIT, OMK_EDIT_EVENT(OMK_EDIT_TONE, 1, 3), 0);
+    tick_fn(0);
+    CHECK(favs_got.match == 0);
+    on_look(OMK_LOOK_EDIT, OMK_EDIT_EVENT(OMK_EDIT_FAV, OMK_FAV_ADD, CHOSEN), 0);
+    CHECK(favs->count == 2 && favs_got.match == 2 && !strcmp(favs_got.slot[1].sum, "C"));
+    CHECK(strstr(logtext, "favourite 2 added: ") && strstr(logtext, " (C)"));
+    on_look(OMK_LOOK_ENTRY, 0, 0);          /* the first preset, then INFO: its value names the entry the UI shows */
+    tick_fn(0);
+    on_look(OMK_LOOK_EDIT, OMK_EDIT_EVENT(OMK_EDIT_FAV, OMK_FAV_ADD, 0), 0);
+    CHECK(favs->count == 3 && favs_got.slot[2].entry == 0 && favs_got.match == 3);
+    on_look(OMK_LOOK_EDIT, OMK_EDIT_EVENT(OMK_EDIT_TONE, 0, -2), 0);
+    tick_fn(0);
+    on_look(OMK_LOOK_EDIT, OMK_EDIT_EVENT(OMK_EDIT_FAV, OMK_FAV_ADD, 0), 0);
+    CHECK(favs->count == 3 && strstr(logtext, "favourites full (3), not added"));
+    CHECK(f_store_get(0, KEY_FAVS, &n, 4) == (int)FAVS_SIZE(3));
+    /* slot 1 from the first preset: the chosen preset's own edit (the curve) replaced by the slot's (none) */
+    n = count_of(T_OVERRIDE);
+    on_look(OMK_LOOK_EDIT, OMK_EDIT_EVENT(OMK_EDIT_FAV, OMK_FAV_CHOSEN, 1), 0);
+    CHECK(current == CHOSEN && fav_shown == 1 && presets[CHOSEN].e.tone[1] == 0 && count_of(T_OVERRIDE) == n + 1);
+    CHECK(favs_got.shown == 1 && favs_got.match == 1 && last_edits.entry == CHOSEN && strstr(logtext, "favourite 1 chosen: "));
+    on_look(OMK_LOOK_ENTRY, CHOSEN, 0);     /* the step's own event: applied already */
+    tick_fn(0);
+    CHECK(count_of(T_OVERRIDE) == n + 1 && current == CHOSEN);
+    on_look(OMK_LOOK_EDIT, OMK_EDIT_EVENT(OMK_EDIT_FAV, OMK_FAV_CHOSEN, 2), 0);
+    CHECK(presets[CHOSEN].e.tone[1] == 3 && favs_got.shown == 2 && favs_got.match == 2 && count_of(T_OVERRIDE) == n + 2);
+    on_look(OMK_LOOK_EDIT, OMK_EDIT_EVENT(OMK_EDIT_FAV, OMK_FAV_CHOSEN, 4), 0);   /* no such slot */
+    CHECK(fav_shown == 2 && count_of(T_OVERRIDE) == n + 2);
+    on_look(OMK_LOOK_EDIT, OMK_EDIT_EVENT(OMK_EDIT_FAV, OMK_FAV_REMOVE, 1), 0);
+    CHECK(favs->count == 2 && fav_shown == 0 && favs_got.shown == 0 && favs_got.match == 1 &&
+          favs_got.slot[0].entry == CHOSEN && favs_got.slot[1].entry == 0 && strstr(logtext, "favourite 1 removed, 2 left"));
+    CHECK(f_store_get(0, KEY_FAVS, &n, 4) == (int)FAVS_SIZE(2));
+    CHECK(presets[CHOSEN].key && presets[CHOSEN].e.tone[1] == 3);   /* the preset's edits: the slot's, stored */
+    store_write();                          /* the "card" of the next power-on */
+}
+
 int main(int argc, char **argv)
 {
     if (argc != 4) {
@@ -814,6 +937,8 @@ int main(int argc, char **argv)
     fake_init();
     if (!strcmp(argv[3], "first")) {
         run_first();
+    } else if (!strncmp(argv[3], "favs", 4)) {
+        run_favs(argv[3]);
     } else if (!strcmp(argv[3], "edits")) {
         run_edits();
     } else if (!strcmp(argv[3], "lens")) {
