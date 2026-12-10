@@ -2503,9 +2503,9 @@ u32 drv_look_trace(u32 *from, u32 *lost, u32 *t, u32 *w, u32 max)
  * drv_look_col_check compares the column the look would have now with the one given, and the wrapper remakes it - in
  * the GUI task, in the screen's event, before anything is drawn (emulator: the frame shows the new column at once, the
  * cursor stays on 5029 by 2148, one redraw of the item a step as without it). Only on the look's item: the cursor's item
- * is in both columns. Until the module first publishes its editors the column has the curve (enable_edits is on by
- * default): it then draws nothing of its own and changes nothing; the module's "none" (enable_edits = off) takes it out at
- * the next list. Item 5374 is the grain item (or Color/Vivid, never shown by FILMLOOK); 5375 the tone curve.
+ * is in both columns. Until the module first publishes its editors the column has the curve (FILMLOOK always shows
+ * it): it then draws nothing of its own and changes nothing; a module's "none" (groups 0) takes it out at the next
+ * list. Item 5374 is the grain item (or Color/Vivid, never shown by FILMLOOK); 5375 the tone curve.
  *
  * The cells. The native item code works on the cells of a profile picked by the UI's picture mode; with the slot's mode
  * (7) its lookups find none and a dial step writes setting 0 (emulator). While the look is active the getters of the items'

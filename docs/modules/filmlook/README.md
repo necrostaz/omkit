@@ -74,7 +74,7 @@ curve's window does (core 1.29).
 
 ### 2.3. The editors
 
-With `enable_edits = on` (the default) the look's item is followed by editors of the chosen preset. They change a copy
+The look's item is followed by editors of the chosen preset. They change a copy
 of the preset in memory, never the file, and are kept per preset (section 6). They come in this order: Color + Level (black-and-white
 presets only), the tone curve, the lens, Bloom, Halation and, last, the film grain. An item that is not shown (its key off, no lens types, no grain
 tiles) drops out; the others keep their order.
@@ -172,11 +172,11 @@ to the preset's own edits as before.
   until a step.
 - **Remove.** INFO on the row removes the favourite shown (hint **Remove**); the others move up a number. With the last
   one removed the row goes away and the cursor is on the look's item.
-- **Order** - as added; up to `favorites` (section 5; 10 by default, at most 20, 0 - no favourites). With fewer slots set
-  than favourites kept, nothing is removed, but none can be added.
+- **Order** - as added; up to `favorites` (section 5; 10 by default, at most 20, 0 - no favourites). With `favorites`
+  lowered below the favourites kept, the last ones added are removed at power-on (a log line); 0 keeps them on the card
+  unused.
 - A favourite whose preset file changed (another CRC) or is no longer among the presets (`presets =`, removed from the
   card) is removed at power-on, with a log line.
-- Favourites need `enable_edits = on`.
 
 ## 3. Cassette pictures
 
@@ -249,13 +249,12 @@ case as below.
 | `presets` | empty | file names without `.ISP`, separated by commas | only these presets, in this order. Empty - every `.ISP` of the folder, by name. A name up to 35 characters, spaces inside allowed; a name that is repeated counts once; a file that is not there gets a log line |
 | `scope` | `both` | `both`, `stills`, `live` | where the preset's colour tables apply: live view and stills, stills only, or live view only. Any case (`Stills`); another value - a warning and `both` |
 | `art` | `on` | switch | `off` - the grey rectangle with the name for every preset instead of the cassette pictures |
-| `enable_edits` | `on` | switch | `off` - no editors and no grain item; the presets act exactly as their files. Stored edits are kept but not used |
 | `save_preset_edits` | `on` | switch | `on` - every preset keeps its edits across preset changes and power-offs. `off` - an edit lasts only while its preset stays chosen: choosing another preset resets the edits (the grain too), and nothing is stored |
-| `grain` | `on` | switch | `off` - no grain item and no grain. The grain also needs `enable_edits = on` |
+| `grain` | `on` | switch | `off` - no grain item and no grain |
 | `grain_tile` | empty | a tile's file name, with or without `.GRN` (`CLASS400`) | the tile of a preset not edited yet. Empty, or a tile that is not there (a warning): the first tile by file name |
-| `optics` | `on` | switch | `off` - no Bloom and Halation rows. The rows also need `enable_edits = on`, core API 20 and the effects in RAW on in core (`[optics] effects = on`, [optics.md](optics.md#1-turning-them-on)) |
-| `lens` | `on` | switch | `off` - no lens on the presets and no lens item. The lens also needs `enable_edits = on` for the item, core API 21 and the lens tables and programs on the card ([../../config.md](../../config.md#6-optics)) |
-| `favorites` | `10` | 0..20 | how many favourites can be kept (section 2.6). 0 - none: no row, no hints; more than 20 - a warning and 20 |
+| `optics` | `on` | switch | `off` - no Bloom and Halation rows. The rows also need core API 20 and the effects in RAW on in core (`[optics] effects = on`, [optics.md](optics.md#1-turning-them-on)) |
+| `lens` | `on` | switch | `off` - no lens on the presets and no lens item. The lens also needs core API 21 and the lens tables and programs on the card ([../../config.md](../../config.md#6-optics)) |
+| `favorites` | `10` | 0..20 | how many favourites can be kept (section 2.6). Lowered below the favourites kept - the last ones added are removed at power-on. 0 - none: no row, no hints, the kept ones stay on the card; more than 20 - a warning and 20 |
 | `lens_default` | empty | a type and its variant 1..4 (`monocle,3`) | the lens of a preset not edited. Empty, or a type core does not have (a warning): Off |
 | `exif` | `off` | switch | `on` - write the preset, its edits and its matrix into the JPEG's UserComment (section 7). For checking a preset on the computer |
 
@@ -341,9 +340,9 @@ FILMLOOK writes its lines to `OMKIT\LOG\CORE.LOG` with the prefix `FILMLOOK:`. T
 | `edits of N presets restored` | stored edits found for N presets on the card |
 | `NAME: the file changed, its edits dropped` | see section 6 |
 | `grain: N tiles, the default TILE` | the grain item is on |
-| `grain: off (grain or enable_edits)`, `grain: no tiles from core` | no grain item, and why |
+| `grain: off (grain = off)`, `grain: no tiles from core` | no grain item, and why |
 | `grain_tile = X: no such tile, the first one is the default` | `grain_tile` names a missing tile |
-| `optics rows: on` | the Bloom and Halation rows are shown; `off (optics or enable_edits)`, `core before API 20` - not, and why |
+| `optics rows: on` | the Bloom and Halation rows are shown; `off (optics = off)`, `core before API 20` - not, and why |
 | `preset N: bloom V`, `preset N: halation V` | a Bloom or Halation strength set on the camera |
 | `N cassette pictures, M presets without one` | cassette pictures set at power-on |
 | `FILE (CRC xxxxxxxx): its tables are on, before the presets are read` | power-on with the look on: the chosen preset's colour tables are in force already |
@@ -352,13 +351,14 @@ FILMLOOK writes its lines to `OMKIT\LOG\CORE.LOG` with the prefix `FILMLOOK:`. T
 | `look on, preset N of M`, `look off` | the user chose the look or left it |
 | `preset N 'NAME' (FILE, CRC xxxxxxxx) on, colour` | a preset was applied; `edited` when it has edits; `black and white (no colour grain)` for a black-and-white one |
 | `preset N: grain TILE, strength L` | a grain choice (strength 0 Off .. 3 High) |
-| `filter row: on, N black-and-white presets` | the Color + Level row is shown for those presets; `off (enable_edits)`, `core before API 22` - not, and why; `filter row not available, code N` (a warning) - the firmware cannot show it |
-| `favourites: N of M restored` | the favourites found at power-on and the slots (`favorites`); `off (favorites = 0)`, `off (enable_edits)`, `core before API 22` - none, and why; `favourites not given to core, code N` (a warning) - the firmware cannot show the row |
+| `filter row: on, N black-and-white presets` | the Color + Level row is shown for those presets; `core before API 22` - not, and why; `filter row not available, code N` (a warning) - the firmware cannot show it |
+| `favourites: N of M restored` | the favourites found at power-on and the slots (`favorites`); `off (favorites = 0)`, `core before API 22` - none, and why; `favourites not available, code N` (a warning) - the firmware cannot show the row; `favourites not given to core, code N` (a warning) - a later change of the row was refused |
 | `favourite N added: FILE (SUMMARY)` | INFO on the look's item added a favourite (`no edits` for a preset as its file) |
 | `already favourite N`, `favourites full (M), not added` | INFO on the look's item added nothing |
 | `favourite N chosen: FILE` | a dial's step on the row chose a favourite |
 | `favourite N removed, K left` | INFO on the row removed a favourite |
 | `favourite N: FILE changed, removed`, `... not among the presets, removed` | a favourite dropped at power-on |
+| `favourites: N beyond favorites = M, removed` | `favorites` was lowered: the last N added were dropped at power-on |
 | `preset N: filter F, level L` | a colour filter set on the camera (`none, level 0` - taken off) |
 | `FILE: filter not applied: matrix out of range` | a warning: the preset's matrix has a number beyond 8.0, its filter is not applied |
 | `FILE: <reason>, the camera's own tables stay` | the chosen preset's file failed when it was read again |

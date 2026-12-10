@@ -652,7 +652,7 @@ static void run_edits(void)
     u32 i, k, j, n, t;
 
     CHECK(module_init(&fake, (omk_mod *)&fake) == 0);
-    CHECK(count >= 8 && edits_on);
+    CHECK(count >= 8);
     CHECK(!((uptr)base & 3) && !((uptr)work & 3) && !(ISPB_SIZE & 3));   /* the blocks are copied by words */
     look_active = 1;
     on_look(OMK_LOOK_ON, 0, 0);
@@ -860,6 +860,15 @@ static void run_favs(const char *what)
         CHECK(favs->slot[0].e.tone[1] == 3 && favs_got.slot[0].entry == CHOSEN && !strcmp(favs_got.slot[0].sum, "C"));
         CHECK(favs_got.slot[1].entry == 0 && favs_got.slot[1].sum[0] == 0);
         CHECK(strstr(logtext, "favourites: 2 of 3 restored"));
+        return;
+    }
+    if (!strcmp(what, "favscut")) {         /* a copy of the "favsagain" card, favorites = 1: slot 2 removed, stored */
+        cfg_favs = 1;
+        CHECK(module_init(&fake, (omk_mod *)&fake) == 0);
+        CHECK(favs && favs->count == 1 && favs_got.count == 1 && favs_got.max == 1 && favs->slot[0].e.tone[1] == 3);
+        CHECK(favs_got.slot[0].entry == CHOSEN && favs->slot[1].file[0] == 0);
+        CHECK(strstr(logtext, "favourites: 1 beyond favorites = 1, removed") && strstr(logtext, "favourites: 1 of 1 restored"));
+        CHECK(f_store_get(0, KEY_FAVS, &n, 4) == (int)FAVS_SIZE(1));
         return;
     }
     if (!strcmp(what, "favsoff")) {         /* favorites = 0: none, nothing asked of core */

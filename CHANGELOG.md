@@ -25,7 +25,8 @@ and OMKit uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
     after power-on the row shows "- / N".
   - Hints in place of "Reset OK Hold": Add, Already (the same set is a favourite), Full, Remove.
   - Up to 10 favourites by default, `favorites = 0..20` in `[FILMLOOK]`; kept across power-offs; a favourite whose
-    preset file changed or is no longer among the presets is removed.
+    preset file changed or is no longer among the presets is removed, and so are the last ones added beyond a lowered
+    `favorites`.
   - The store file `FILMLOOK.STA`/`.STB` grows to 8704 bytes and is written anew once; FILMLOOK 1.14 still reads it while
     its edits fit its own size.
 - **SDK, API 22:** `look_favs` gives the favourites row its slots (`omk_look_favs`), the group `OMK_EDIT_FAV` brings its
@@ -35,6 +36,12 @@ and OMKit uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
   dial's step (`OMK_LOOK_FLAG_MONO`); with it the bit `OMK_EDIT_LEVEL` in `look_edits` shows the Color + Level row of such
   an entry right after the look's item ([docs/sdk.md](https://github.com/necrostaz/omkit/blob/main/docs/sdk.md#412-film-look-one-owner)).
   Modules built with this SDK need a `core` with API 22.
+
+### Removed
+
+- **`enable_edits` in `[FILMLOOK]`.** The editors of the look's column, the grain and the favourites are always on; the
+  key is ignored now. A preset acts exactly as its file while its edits stay at their defaults
+  ([docs/modules/filmlook/README.md](https://github.com/necrostaz/omkit/blob/main/docs/modules/filmlook/README.md#5-settings)).
 
 ## [0.3.0] - 2026-12-10
 

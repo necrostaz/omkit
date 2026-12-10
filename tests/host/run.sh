@@ -165,11 +165,13 @@ for what in lens nolens; do
 done
 
 # FILMLOOK's favourites (API 22): the list itself (tests/host/test_favs.c), then the module with it - an empty "card",
-# the power-on after it, the files of its slots changed or not listed, favorites = 0, core without the row
+# the power-on after it, favorites lowered below its slots (a copy of that card), the files of its slots changed or not
+# listed, favorites = 0, core without the row
 if out=$("$BIN/test_favs" 2>&1) && [ "$out" = ok ]; then pass "filmlook: favourites list"; else fail "filmlook: favourites list"; echo "$out" | sed 's/^/        /'; fi
 mkdir "$tmp/filmfavs" "$tmp/filmfavsoff" "$tmp/filmfavsnorow"
-for what in favs favsagain favsgone favsoff favsnorow; do
-    case $what in favsoff|favsnorow) dir="$tmp/film$what" ;; *) dir="$tmp/filmfavs" ;; esac
+for what in favs favsagain favscut favsgone favsoff favsnorow; do
+    case $what in favsoff|favsnorow) dir="$tmp/film$what" ;; favscut) cp -r "$tmp/filmfavs" "$tmp/filmfavscut"; dir="$tmp/filmfavscut" ;;
+        *) dir="$tmp/filmfavs" ;; esac
     out=$("$BIN/test_filmlook" "$dir" resources/modules/filmlook/presets "$what" 2>&1)
     if [ "$out" = ok ]; then pass "filmlook favourites: $what"; else fail "filmlook favourites: $what"; echo "$out" | sed 's/^/        /'; fi
 done

@@ -30,12 +30,11 @@ They need:
   ([../../config.md section 6](../../config.md#6-optics));
 - the programs of the image engine in `OMKIT\DSP` and the lens tables in `OMKIT\LENS`. A release and the card bundle
   carry them all;
-- in `[FILMLOOK]`, `optics = on` for the Bloom and Halation rows and `lens = on` for the lens item, with `enable_edits =
-  on`. All three are the defaults ([README.md section 5](README.md#5-settings)).
+- in `[FILMLOOK]`, `optics = on` for the Bloom and Halation rows and `lens = on` for the lens item. Both are the
+  defaults ([README.md section 5](README.md#5-settings)).
 
 They do not need the grain: they work with `grain = off`, with no tiles in `OMKIT\GRAIN` and without the grain
-item. With `enable_edits = off` there are no rows and no item - Bloom and Halation are edits of a preset -, but
-`lens_default` still gives the stills its lens.
+item.
 
 Without one of them the rows or the item are not shown, and no still gets those effects. **Every preset starts with
 Bloom and Halation at 0 and the lens Off** (unless `lens_default` is set). The pictures do not change until a preset's
@@ -151,7 +150,7 @@ lens TYPE VARIANT on the stills`. The lens comes first, and Bloom and Halation t
 | `grain: no grain; the look's job hooks in for the effects in RAW` | after the modules, when the look has no grain: the effects get the hooks they work through all the same |
 | `lens: TYPE: N of 4 variants ...` | at power-on: a lens table read |
 | `fx: lens TYPE VARIANT on the stills (the phase raw)`, `fx: lens none` | the lens the next stills take (the chosen preset's) |
-| `FILMLOOK: optics rows: on` | the module shows the Bloom and Halation rows; `off (optics or enable_edits)` or `core before API 20` - it does not, and why |
+| `FILMLOOK: optics rows: on` | the module shows the Bloom and Halation rows; `off (optics = off)` or `core before API 20` - it does not, and why |
 | `look: optics rows off (the effects in RAW off: [optics] effects)` | `effects = off`: the rows are not shown |
 | `look: optics rows not shown, code N` | the rows could not be put in the column on this firmware; the stills still get the chosen preset's stored strengths |
 | `fx: still: Bloom B, Halation H, lens L; T ms` | a still made with its effects, and the time they took |

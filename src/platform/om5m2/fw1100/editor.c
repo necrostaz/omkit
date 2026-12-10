@@ -508,8 +508,8 @@ u32 drv_edp_fav(void)
     return hint != 0;
 }
 
-/* The look's editor item without the module's editors (an older module, before its first values, enable_edits = off until
- * the next list): the chosen entry's picture, as on the look's item, rather than the Color Creator ring; the stock labels
+/* The look's editor item without the module's editors (an older module, before its first values, a module that shows
+ * none until the next list): the chosen entry's picture, as on the look's item, rather than the Color Creator ring; the stock labels
  * (without the comma: the item is 5374 or 5375) */
 void drv_edp_look_none(void)
 {

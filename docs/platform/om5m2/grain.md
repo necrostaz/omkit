@@ -310,7 +310,7 @@ OMKit puts no grain on live view or video (W takes job type `0x1000` only) (code
 
 ### 5.1. FILMLOOK's grain item (sign G)
 
-- With `enable_edits = on` and `grain = on` in `[FILMLOOK]` and at least one valid container, the look's editor column
+- With `grain = on` in `[FILMLOOK]` and at least one valid container, the look's editor column
   gets a grain item, its last item (the firmware's own Color/Vivid item, repurposed; see [ui.md](ui.md)) (code).
 - **Front dial** - the next / previous tile (all containers, in file-name order, round); **rear dial** - the strength
   Off / Low / Med / High; **long OK** - Off. Dial labels "Level" on the left, over the rear dial, and "Tile" on the

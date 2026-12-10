@@ -3,7 +3,7 @@
  * through the presets; live view and the pictures get the preset's ISP colour tables at once (API 13). The presets are the
  * .isp files (OMKit/docs/formats/isp.md) in OMKIT\FILMLOOK\ - 8.3 or long names - shown by the title in their header. The chosen preset and
  * whether the look is on are kept in the module's store and brought back at the next power-on.
- * The editors after the look's item (enable_edits) change the chosen preset's values in a copy of its tables (edits.c),
+ * The editors after the look's item change the chosen preset's values in a copy of its tables (edits.c),
  * the file is not touched. Shown, in this order (core's column): the Color + Level row of a black-and-white preset right
  * after the look's item (API 22), the tone curve, the lens item, the optics rows and the grain item last. edits.c also
  * holds the sectors' saturation (Color/Vivid), but it is not shown (show()), and such edits stored by earlier versions
@@ -21,7 +21,6 @@
  *                          ; value - a warning and both)
  *   art = on               ; the presets' cassette pictures; off - the rectangle with the name for every preset
  *   exif = off             ; on: the preset, its CRC and the frame's matrix into the JPEG's UserComment (debugging)
- *   enable_edits = on      ; the editors of the chosen preset in the look's column; off - the presets as in their files
  *   save_preset_edits = on ; keep every preset's edits; off - an edit lasts while its preset stays chosen
  *   grain = on             ; API 17: the grain item (the tile and its strength, per preset; the column's last) when
  *                          ; core has grain tiles
@@ -56,7 +55,7 @@
  * row chooses a slot: its preset with the slot's edits, which replace that preset's own (stored as ever); later edits go
  * to the preset, the slot stays. Not added when every slot is taken or the same snapshot is there. The slots are kept in
  * the order they were added, in one store record; at the start a slot whose file is not among the presets or changed
- * (another CRC) is removed. With enable_edits = off: no favourites.
+ * (another CRC) is removed.
  */
 #include "omk_api.h"
 #include "edits.h"
@@ -102,7 +101,7 @@ static omk_mod *self;
 static omk_store *store;
 static preset *presets;
 static const char *names[OMK_LOOK_MAX];
-static u32 count, current, active, pending, exif, edits_on, edits_save, edits_warned;
+static u32 count, current, active, pending, exif, edits_save, edits_warned;
 static u32 edit_only, applied_ms;           /* pending is the editors' only (a fast change); when the tables went last */
 /* The file being read. A static of the module, not a block from api->alloc: the module's own data is reached through
  * the cache (like its code), a block of the arena is not, and every file is read here and summed twice (its sections,
@@ -120,7 +119,7 @@ static u32 keys_used[2];                    /* the store keys KEY_EDIT + k taken
 static int same(const char *a, const char *b);
 static char (*tiles)[13];                   /* the grain tiles core has (their container files), API 17 */
 static u32 ntiles, tile_default;
-static u32 optics_on;                       /* API 20: the optics rows shown (optics = on, enable_edits = on) */
+static u32 optics_on;                       /* API 20: the optics rows shown (optics = on) */
 static u32 filter_on;                       /* API 22: the filter row of the black-and-white presets (core took look_flags) */
 static u32 filter_said;                     /* the preset whose filter refusal was logged + 1 (once a preset) */
 static char (*ltypes)[OMK_LENS_NAME];       /* API 21: the lens types core has */
@@ -151,7 +150,7 @@ static void grain_publish(void)
 
     if (!ntiles || current >= count)
         return;
-    rc = api->look_grain(self, current, edits_on ? tile_of(&presets[current]) : -1, edits_on ? presets[current].e.grain : 0);
+    rc = api->look_grain(self, current, tile_of(&presets[current]), presets[current].e.grain);
     if (rc)
         api->log(self, OMK_LOG_WARN, "grain not given to core, code %d", rc);
 }
@@ -181,9 +180,7 @@ static void lens_publish(void)
 
     if (!nltypes || current >= count)
         return;
-    t = edits_on ? lens_of(&presets[current], &v) : ldef_type;
-    if (!edits_on)
-        v = ldef_v;
+    t = lens_of(&presets[current], &v);
     if (t == -2) {                          /* asked for, not on the card: core refuses it at the stills (the flag) */
         api->log(self, OMK_LOG_WARN, "preset %u: lens %s not on the card: the stills without it", current + 1,
                  presets[current].e.lens);
@@ -448,7 +445,7 @@ static void exif_text(const u8 *ispb)
         t[k++] = p->file[i] == ' ' ? '_' : p->file[i];
     k = put_str(t, k, " CRC ");
     k = put_num(t, k, (s32)p->crc, 1);
-    if (edits_on && edits_changed(&p->e)) {  /* the edits: the model gets them too */
+    if (edits_changed(&p->e)) {  /* the edits: the model gets them too */
         k = put_str(t, k, " E");
         if (p->e.tone[0] || p->e.tone[1] || p->e.tone[2])
             for (i = 0; i < 3; i++) {
@@ -519,15 +516,15 @@ static void show(void)
     /* an editor only where it can act: the curve needs the gamma and the tone; the filter row a black-and-white preset
      * (the file's own block, as core was told by look_flags). Color/Vivid is taken out until one scheme for the sector
      * editors (with hue and luminosity) is decided; edits.c keeps its arithmetic */
-    if (edits_on && (parts & PART_CURVE) == PART_CURVE)
+    if ((parts & PART_CURVE) == PART_CURVE)
         groups |= 1u << OMK_EDIT_TONE;
     if (filter_on && presets[current].mono)
         groups |= 1u << OMK_EDIT_LEVEL;     /* API 22: the Color + Level row (with core before 22: Color/Level on 5374) */
-    if (edits_on && ntiles)
+    if (ntiles)
         groups |= 1u << OMK_EDIT_GRAIN;     /* the grain item: whatever the preset */
     if (optics_on)
         groups |= 1u << OMK_EDIT_OPTICS;    /* the optics rows: whatever the preset */
-    if (edits_on && nltypes)
+    if (nltypes)
         groups |= 1u << OMK_EDIT_LENS;      /* the lens item: whatever the preset */
     if (favs)
         groups |= 1u << OMK_EDIT_FAV;       /* the favourites' hints and row */
@@ -589,7 +586,7 @@ static int apply(void)
         fresh = 1;
     }
     copy_block(work, base, ISPB_SIZE);
-    if (edits_on) {
+    {
         edits_t e = presets[current].e;
 
         if (!filter_on)                     /* no row to take it off: a stored filter waits for one */
@@ -603,7 +600,7 @@ static int apply(void)
         api->log(self, OMK_LOG_ERROR, "%s: tables refused, code %d", presets[current].file, rc);
     else if (fresh)
         api->log(self, OMK_LOG_INFO, "preset %u '%s' (%s, CRC %08x) on%s, %s", current + 1, presets[current].title,
-                 presets[current].file, presets[current].crc, edits_on && edits_changed(&presets[current].e) ? ", edited" : "",
+                 presets[current].file, presets[current].crc, edits_changed(&presets[current].e) ? ", edited" : "",
                  edits_mono(work) ? "black and white (no colour grain)" : "colour");
     fresh = 0;                              /* told, or refused for good (logged above) */
     if (!rc) {
@@ -755,7 +752,7 @@ static void load_edits(void)
         got++;
     }
     if (got)
-        api->log(self, OMK_LOG_INFO, "edits of %u presets restored%s", got, edits_on ? "" : " (enable_edits = off: not used)");
+        api->log(self, OMK_LOG_INFO, "edits of %u presets restored", got);
 }
 
 /* Power-on, the look was on: the stored preset's tables to the ISP service before the other presets are read (a few
@@ -791,7 +788,7 @@ static void restore_early(const char *saved)
         ((u8 *)&e)[n] = 0;
     /* the preset's edits as load_edits will take them: the same file (name and CRC), a format still read, without the
      * editor taken out. Should the two ever differ, apply() puts it right at the first tick */
-    for (k = 0; store && edits_save && edits_on && k < OMK_LOOK_MAX; k++)
+    for (k = 0; store && edits_save && k < OMK_LOOK_MAX; k++)
         if (rec_get(k, &r) && same(r.file, saved) && r.crc == early_crc && r.e.format >= 1 && r.e.format <= EDITS_FORMAT) {
             rec_clean(&r.e);
             e = r.e;
@@ -799,8 +796,7 @@ static void restore_early(const char *saved)
             if (api->version < 22)          /* no filter row (apply() asks filter_on, known later) */
                 e.filter = e.level = 0;
         }
-    if (edits_on)
-        edits_apply(work, &e);
+    edits_apply(work, &e);
     if (api->isp_override(self, work, ISPB_SIZE))   /* core logs a refusal; apply() tries again and says more */
         return;
     early = 1;
@@ -949,17 +945,18 @@ static int fav_event(u32 arg)
 }
 
 /* After look_list: the favourites from the store, each slot checked against the presets - a file not among them (gone,
- * or left out by `presets =`) or changed (another CRC) removes its slot, as the presets' edits. Then the row to core: a
- * core without it (-2) leaves the favourites off and the store as it is */
+ * or left out by `presets =`) or changed (another CRC) removes its slot, as the presets' edits; with `favorites` lowered
+ * below the slots kept, the last ones added are removed. Then the row to core: a core without it (-2) leaves the
+ * favourites off and the store as it is */
 static void favs_init(int list_rc)
 {
     int want, n, rc;
     u32 i, k, no, dropped = 0, changed = 0;
 
     want = api->cfg_int(self, "favorites", FAVS_DEFAULT);
-    if (api->version < 22 || api->size < sizeof(*api) || !edits_on || list_rc || !count || want <= 0 || !store) {
-        api->log(self, OMK_LOG_INFO, "favourites: %s", api->version < 22 ? "core before API 22" : !edits_on ?
-                 "off (enable_edits)" : want <= 0 ? "off (favorites = 0)" : !store ? "no store" : "no presets");
+    if (api->version < 22 || api->size < sizeof(*api) || list_rc || !count || want <= 0 || !store) {
+        api->log(self, OMK_LOG_INFO, "favourites: %s", api->version < 22 ? "core before API 22" :
+                 want <= 0 ? "off (favorites = 0)" : !store ? "no store" : "no presets");
         return;
     }
     if (want > OMK_FAV_MAX) {
@@ -996,6 +993,12 @@ static void favs_init(int list_rc)
         rec_clean(&favs->slot[i].e);
         i++;
     }
+    if (favs->count > fav_max) {            /* favorites lowered: the first ones added stay */
+        api->log(self, OMK_LOG_INFO, "favourites: %u beyond favorites = %u, removed", favs->count - fav_max, fav_max);
+        while (favs->count > fav_max)
+            favs_remove(favs, favs->count);
+        changed = 1;
+    }
     rc = favs_publish();
     if (rc) {
         api->log(self, OMK_LOG_WARN, "favourites not available, code %d", rc);
@@ -1006,8 +1009,6 @@ static void favs_init(int list_rc)
     if (changed)
         favs_store();
     api->log(self, OMK_LOG_INFO, "favourites: %u of %u restored", favs->count, fav_max);
-    if (favs->count > fav_max)
-        api->log(self, OMK_LOG_INFO, "favourites: more than favorites = %u, none added until fewer", fav_max);
 }
 
 /* Core task, about every TICK_MS: what the events asked for */
@@ -1072,7 +1073,7 @@ static void on_look(u32 event, u32 arg, void *ctx)
         break;
     case OMK_LOOK_EDIT:                     /* one or many in a row: applied once, at the tick after them. Color/Vivid
                                                is not shown (see show) */
-        if (edits_on && current < count && OMK_EDIT_GROUP_OF(arg) == OMK_EDIT_GRAIN && ntiles) {
+        if (current < count && OMK_EDIT_GROUP_OF(arg) == OMK_EDIT_GRAIN && ntiles) {
             preset *p = &presets[current];
             s32 v = OMK_EDIT_VALUE_OF(arg);
 
@@ -1105,7 +1106,7 @@ static void on_look(u32 event, u32 arg, void *ctx)
                 exif_text(work);
             return;
         }
-        if (edits_on && current < count && OMK_EDIT_GROUP_OF(arg) == OMK_EDIT_LENS && nltypes) {
+        if (current < count && OMK_EDIT_GROUP_OF(arg) == OMK_EDIT_LENS && nltypes) {
             preset *p = &presets[current];
             s32 v = OMK_EDIT_VALUE_OF(arg), lt;
             u32 cv;
@@ -1149,7 +1150,7 @@ static void on_look(u32 event, u32 arg, void *ctx)
             pending = APPLY;
             break;                          /* a slot chosen: remembered and applied as a dial's step */
         }
-        if (!edits_on || current >= count || OMK_EDIT_GROUP_OF(arg) != OMK_EDIT_TONE ||
+        if (current >= count || OMK_EDIT_GROUP_OF(arg) != OMK_EDIT_TONE ||
             !edits_event(&presets[current].e, arg))
             return;
         save_edits(current);
@@ -1165,16 +1166,15 @@ static void on_look(u32 event, u32 arg, void *ctx)
 }
 
 /* API 22: which presets are black and white (their file's block) to core, so that the UI shows their filter row at a
- * dial's step at once; the row is then shown for them (show). Not with enable_edits = off or a list core refused */
+ * dial's step at once; the row is then shown for them (show). Not with a list core refused */
 static void filter_init(int list_rc)
 {
     u8 flags[OMK_LOOK_MAX];
     u32 i, n = 0;
     int rc;
 
-    if (api->version < 22 || api->size < sizeof(*api) || !edits_on || list_rc || !count) {
-        api->log(self, OMK_LOG_INFO, "filter row: %s", api->version < 22 ? "core before API 22" : !edits_on ?
-                 "off (enable_edits)" : "no presets");
+    if (api->version < 22 || api->size < sizeof(*api) || list_rc || !count) {
+        api->log(self, OMK_LOG_INFO, "filter row: %s", api->version < 22 ? "core before API 22" : "no presets");
         return;
     }
     for (i = 0; i < count; i++) {
@@ -1197,8 +1197,8 @@ static void grain_init(void)
     char want[GRAIN_FILE];
     u32 i, k;
 
-    if (api->version < 17 || !edits_on || !api->cfg_bool(self, "grain", 1)) {
-        api->log(self, OMK_LOG_INFO, "grain: %s", api->version < 17 ? "core before API 17" : "off (grain or enable_edits)");
+    if (api->version < 17 || !api->cfg_bool(self, "grain", 1)) {
+        api->log(self, OMK_LOG_INFO, "grain: %s", api->version < 17 ? "core before API 17" : "off (grain = off)");
         return;
     }
     tiles = api->alloc(self, OMK_GRAIN_TILES * 13);
@@ -1327,7 +1327,6 @@ int module_init(const omk_api *a, omk_mod *m)
         return 2;
     for (i = 0; i < OMK_LOOK_MAX * sizeof(preset); i++)
         ((u8 *)presets)[i] = 0;
-    edits_on = api->cfg_bool(self, "enable_edits", 1);
     edits_save = api->cfg_bool(self, "save_preset_edits", 1);
     arts_on = api->cfg_bool(self, "art", 1);   /* art = off: the rectangle with the name for every preset */
     store = api->store_open(self, STORE_SIZE);
@@ -1372,9 +1371,9 @@ int module_init(const omk_api *a, omk_mod *m)
     if (store && edits_save)
         load_edits();
     grain_init();
-    optics_on = api->version >= 20 && edits_on && api->cfg_bool(self, "optics", 1);
+    optics_on = api->version >= 20 && api->cfg_bool(self, "optics", 1);
     api->log(self, OMK_LOG_INFO, "optics rows: %s", optics_on ? "on" : api->version < 20 ? "core before API 20" :
-             "off (optics or enable_edits)");
+             "off (optics = off)");
     lens_init();
     load_pictures();
     rc = api->look_name(self, api->cfg_str(self, "name", "Film Look"));

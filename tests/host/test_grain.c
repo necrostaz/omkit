@@ -1,6 +1,6 @@
 /* The look's job hooks and the effects in RAW (core/grain.c): the hooks are the effects' too, so they go in whatever the
  * grain's settings - by the grain's owner with tiles, or after the modules for the effects alone (grain_fx): no grain
- * asked ([FILMLOOK] grain = off or enable_edits = off: no grain_list), an empty OMKIT\GRAIN, a container left out.
+ * asked ([FILMLOOK] grain = off: no grain_list), an empty OMKIT\GRAIN, a container left out.
  * The driver's side is counted here. One case a run (the service's state is the process's):
  *
  *   test_grain <dir> off | none | empty | bad | tile | fail
@@ -230,7 +230,7 @@ int main(int argc, char **argv)
     fx_on = strcmp(c, "off") != 0;
     install_rc = strcmp(c, "fail") ? 0 : 70 + 2;
     if (!strcmp(c, "off") || !strcmp(c, "none") || !strcmp(c, "fail")) {
-        /* the owner without grain ([FILMLOOK] grain = off, enable_edits = off): no grain_list */
+        /* the owner without grain ([FILMLOOK] grain = off): no grain_list */
     } else if (!strcmp(c, "empty")) {
         card_grain(0, 0);
         CHECK(owner_grain() == 0 && installs == 0);         /* no containers: no hooks by the grain */

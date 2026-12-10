@@ -100,7 +100,7 @@ A still gets them only when all of these hold ([modules/filmlook/optics.md secti
 | `fx: the lens's programs (OMKIT\DSP: FXW, FXH, FXL) not all on the card or not loaded: ...` | no lens on any still; Bloom and Halation as usual |
 | `lens: TYPE: N of 4 variants ...` | a lens table read; a type without a line is not offered |
 | `dsp: FILE: ...`, `fx: FILE not loaded` | a file on the card that failed its checks: copy it again from the release |
-| `look: optics rows off (the effects in RAW off: [optics] effects)`, `FILMLOOK: optics rows: off (optics or enable_edits)` | no Bloom and Halation rows: `[optics] effects = off`, or in `[FILMLOOK]` `optics = off` or `enable_edits = off`; no lens item also with `[optics] lens = off` or `[FILMLOOK] lens = off` ([modules/filmlook/optics.md section 1](modules/filmlook/optics.md#1-turning-them-on)) |
+| `look: optics rows off (the effects in RAW off: [optics] effects)`, `FILMLOOK: optics rows: off (optics = off)` | no Bloom and Halation rows: `[optics] effects = off`, or in `[FILMLOOK]` `optics = off`; no lens item also with `[optics] lens = off` or `[FILMLOOK] lens = off` ([modules/filmlook/optics.md section 1](modules/filmlook/optics.md#1-turning-them-on)) |
 
 **Missing files.** The effects need the programs in `OMKIT\DSP` (`.DSP`) and the lens tables in `OMKIT\LENS` (`.LNS`).
 A release carries them all; an update from an earlier release must copy both folders. Which file serves which effect,

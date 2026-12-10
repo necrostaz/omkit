@@ -32,7 +32,7 @@
  * The effects in RAW (core/fxphase.c: Bloom, Halation, the lens) run before the developments of the stills of the mask
  * route and of those without grain (the plain route): the grain is blended on the development of the picture they made.
  * Their steps go in through these hooks (W and H3), so the hooks are the effects' too: with no grain taken - its owner
- * without grain ([FILMLOOK] grain = off, enable_edits = off), no containers, no room for the slot - core puts them in
+ * without grain ([FILMLOOK] grain = off), no containers, no room for the slot - core puts them in
  * for the effects alone after the modules (grain_fx): no slot, no tiles, the look's stills on the plain route.
  * A release build has mask = film | flat | off and chroma; the test levels step and list, mask_test with its bisection
  * and chroma_test are a debug build's (BIS_ON) */

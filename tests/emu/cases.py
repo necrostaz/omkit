@@ -408,7 +408,7 @@ CASES = {
                    "cells": [111, 615, 616, 901, 7, 8, 59] + list(range(928, 940)) + list(range(2197, 2205)),
                    "expect": [b"look: optics rows in place: Bloom 5372, Halation 5370", b"FILMLOOK: optics rows: on",
                               b"look: the user turned it on", b"FILMLOOK: preset 1: bloom 5", b"FILMLOOK: preset 2: bloom 1",
-                              b"FILMLOOK: preset 1: halation 3", b"FILMLOOK: preset 2: halation 2", b"FILMLOOK: 16 pictures set",
+                              b"FILMLOOK: preset 1: halation 3", b"FILMLOOK: preset 2: halation 2", b"FILMLOOK: 21 pictures set",
                               b"modules: 1 running, 0 failed"],
                    "sequence": [b"look: entry 1: bloom 0, halation 0",
                                 b"group 4 index 0 value 1", b"group 4 index 0 value 2", b"group 4 index 0 value 3",
