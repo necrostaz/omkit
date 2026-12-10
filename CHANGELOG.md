@@ -17,6 +17,20 @@ and OMKit uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
     on the look's item.
   - The filter is kept per preset with the other edits; with `exif = on` the JPEG's UserComment carries ` l=FILTER,LEVEL`.
   - A filter stored by an earlier FILMLOOK had another meaning and is read as no filter.
+- **Favourites of film looks.** INFO on the look's item keeps the preset with all its edits (the curve, the filter, the
+  lens, Bloom, Halation, the grain) as a favourite; a heart row above the look's item, shown once there is one, steps
+  the favourites with both dials as the look's item steps the presets, and INFO on it removes the one shown
+  ([docs/modules/filmlook/README.md](https://github.com/necrostaz/omkit/blob/main/docs/modules/filmlook/README.md#26-favourites)).
+  - Under the cassette: the heart, "n / N" and a summary of the edits (`L3 B3 H2 G1 FR2 C`). Before the first choice
+    after power-on the row shows "- / N".
+  - Hints in place of "Reset OK Hold": Add, Already (the same set is a favourite), Full, Remove.
+  - Up to 10 favourites by default, `favorites = 0..20` in `[FILMLOOK]`; kept across power-offs; a favourite whose
+    preset file changed or is no longer among the presets is removed.
+  - The store file `FILMLOOK.STA`/`.STB` grows to 8704 bytes and is written anew once; FILMLOOK 1.14 still reads it while
+    its edits fit its own size.
+- **SDK, API 22:** `look_favs` gives the favourites row its slots (`omk_look_favs`), the group `OMK_EDIT_FAV` brings its
+  events (chosen, add, remove), and the pictures `OMK_LOOK_PIC_FAV` and the hints 17..20 are new
+  ([docs/sdk.md](https://github.com/necrostaz/omkit/blob/main/docs/sdk.md#412-film-look-one-owner)).
 - **SDK, API 22:** `look_flags` tells the UI which entries of the look are black and white before the module answers a
   dial's step (`OMK_LOOK_FLAG_MONO`); with it the bit `OMK_EDIT_LEVEL` in `look_edits` shows the Color + Level row of such
   an entry right after the look's item ([docs/sdk.md](https://github.com/necrostaz/omkit/blob/main/docs/sdk.md#412-film-look-one-owner)).

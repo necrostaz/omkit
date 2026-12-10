@@ -154,6 +154,30 @@ the one rule of [formats/isp.md section 5.1](../../formats/isp.md#51-black-and-w
 has the Color + Level row (section 2.3); with a filter it stays black and white. The log line of a preset says which it
 is (section 8). Of the bundled presets 9 are black and white ([presets.md](presets.md)).
 
+### 2.6. Favourites
+
+A favourite keeps a preset together with all its edits - the tone curve, the filter, the lens, Bloom, Halation and the
+grain - as one set to come back to. It is never edited: it is added or removed. Choosing it loads the set; later edits go
+to the preset's own edits as before.
+
+- **Add.** INFO on the look's item adds the preset shown with its edits now. The hint in place of "Reset OK Hold" says
+  what INFO does: **Add**, **Already** (this preset with these very edits is a favourite: INFO adds nothing) or **Full**
+  (all `favorites` slots taken: INFO adds nothing).
+- **The row.** Once there is a favourite, a row with a heart comes in above the look's item (at once, the cursor stays on
+  the look's item). Both dials step the favourites as the look's item steps the presets: the next or the previous one,
+  round. A step chooses the favourite at once: its preset and its edits. Under the preset's cassette: a heart (filled - a
+  favourite shown), "n / N" and a summary - a letter and a strength of each edit that is on, in the order lens (`L3`),
+  Bloom (`B3`), Halation (`H2`), grain (`G1`), filter (`FR2`: the filter's colour and level - `FYE`, `FOR`, `FR`, `FG`,
+  `FGY`, `FM`, `FB`, `FC`), `C` when the tone curve is edited. After power-on, and after a removal, the row shows "- / N"
+  until a step.
+- **Remove.** INFO on the row removes the favourite shown (hint **Remove**); the others move up a number. With the last
+  one removed the row goes away and the cursor is on the look's item.
+- **Order** - as added; up to `favorites` (section 5; 10 by default, at most 20, 0 - no favourites). With fewer slots set
+  than favourites kept, nothing is removed, but none can be added.
+- A favourite whose preset file changed (another CRC) or is no longer among the presets (`presets =`, removed from the
+  card) is removed at power-on, with a log line.
+- Favourites need `enable_edits = on`.
+
 ## 3. Cassette pictures
 
 A preset may carry its own cassette picture (the `CANI` section of its file, [formats/isp.md section
@@ -231,6 +255,7 @@ case as below.
 | `grain_tile` | empty | a tile's file name, with or without `.GRN` (`CLASS400`) | the tile of a preset not edited yet. Empty, or a tile that is not there (a warning): the first tile by file name |
 | `optics` | `on` | switch | `off` - no Bloom and Halation rows. The rows also need `enable_edits = on`, core API 20 and the effects in RAW on in core (`[optics] effects = on`, [optics.md](optics.md#1-turning-them-on)) |
 | `lens` | `on` | switch | `off` - no lens on the presets and no lens item. The lens also needs `enable_edits = on` for the item, core API 21 and the lens tables and programs on the card ([../../config.md](../../config.md#6-optics)) |
+| `favorites` | `10` | 0..20 | how many favourites can be kept (section 2.6). 0 - none: no row, no hints; more than 20 - a warning and 20 |
 | `lens_default` | empty | a type and its variant 1..4 (`monocle,3`) | the lens of a preset not edited. Empty, or a type core does not have (a warning): Off |
 | `exif` | `off` | switch | `on` - write the preset, its edits and its matrix into the JPEG's UserComment (section 7). For checking a preset on the computer |
 
@@ -247,6 +272,10 @@ The module's store is `OMKIT\STORE\FILMLOOK.STA` and `.STB` (two copies, written
 | whether the look is on | brought back at power-on (if the stored picture mode is still Natural) |
 | the chosen preset | by its file name |
 | each preset's edits: the tone curve's three points, the grain tile and strength, the Bloom and Halation strengths | by the preset's file name and the CRC-32 of the whole file; at most 64 presets with edits |
+| the favourites (section 2.6), in their order | each by the preset's file name, its CRC-32 and the edits; at most 20 |
+
+The store files are 8704 bytes since the favourites (6720 before): the first save writes both anew once. FILMLOOK 1.14
+reads the new files as long as the edits it knows fit its own size; otherwise it starts with an empty store.
 
 Edits are dropped when:
 
@@ -324,6 +353,12 @@ FILMLOOK writes its lines to `OMKIT\LOG\CORE.LOG` with the prefix `FILMLOOK:`. T
 | `preset N 'NAME' (FILE, CRC xxxxxxxx) on, colour` | a preset was applied; `edited` when it has edits; `black and white (no colour grain)` for a black-and-white one |
 | `preset N: grain TILE, strength L` | a grain choice (strength 0 Off .. 3 High) |
 | `filter row: on, N black-and-white presets` | the Color + Level row is shown for those presets; `off (enable_edits)`, `core before API 22` - not, and why; `filter row not available, code N` (a warning) - the firmware cannot show it |
+| `favourites: N of M restored` | the favourites found at power-on and the slots (`favorites`); `off (favorites = 0)`, `off (enable_edits)`, `core before API 22` - none, and why; `favourites not given to core, code N` (a warning) - the firmware cannot show the row |
+| `favourite N added: FILE (SUMMARY)` | INFO on the look's item added a favourite (`no edits` for a preset as its file) |
+| `already favourite N`, `favourites full (M), not added` | INFO on the look's item added nothing |
+| `favourite N chosen: FILE` | a dial's step on the row chose a favourite |
+| `favourite N removed, K left` | INFO on the row removed a favourite |
+| `favourite N: FILE changed, removed`, `... not among the presets, removed` | a favourite dropped at power-on |
 | `preset N: filter F, level L` | a colour filter set on the camera (`none, level 0` - taken off) |
 | `FILE: filter not applied: matrix out of range` | a warning: the preset's matrix has a number beyond 8.0, its filter is not applied |
 | `FILE: <reason>, the camera's own tables stay` | the chosen preset's file failed when it was read again |

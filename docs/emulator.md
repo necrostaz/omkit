@@ -111,7 +111,7 @@ the log names a release build and has no line of the debug level and none of the
 the case's debug run first wrote at the debug level (`D`), or that `cases.debug_line()` names, is not expected of the
 release run.
 
-A case takes 15 to 40 seconds; `make test-emu` with both kinds (138 runs of 85 cases) takes about 45 minutes,
+A case takes 15 to 40 seconds; `make test-emu` with both kinds (144 runs of 88 cases) takes about 47 minutes,
 the builds included.
 
 ## 5. Results and failures
@@ -150,7 +150,7 @@ an earlier case left, as a second power-on of the camera):
 | power | `pending`, `leverhold` (debug) | the power lever already off when `core` starts: the modules and the card writes wait until it is on again |
 | the debug service | `debugon`, `debugnocard` (debug) | the debug build's RAM log and USB operations, its start without a card |
 | profiles | `prof`, `profedit`, `profmono`, `profalt`, `profaltcase`, `profaltbad`, `profagain` | `CREATPRF`'s colour and monochrome profiles in the picture mode menu, their editors and alternative sets, kept across a power-on |
-| the film look | `film`, `filmprof`, `filmagain`, `filmlong`, `filmlongagain`, `presets`, `film65`, `filmscope`, `filmbadslot`, `filmfast`, `filmcurve`, `filmfilter` | `FILMLOOK` with the bundled presets: its slot, choosing and restoring a preset, long file names, all 32 presets, too many files, the scope setting, a bad slot, fast dials, the tone curve editor, the Color + Level row of black-and-white presets |
+| the film look | `film`, `filmprof`, `filmagain`, `filmlong`, `filmlongagain`, `presets`, `film65`, `filmscope`, `filmbadslot`, `filmfast`, `filmcurve`, `filmfilter`, `filmfav`, `filmfavagain`, `filmfavcrc` | `FILMLOOK` with the bundled presets: its slot, choosing and restoring a preset, long file names, all 32 presets, too many files, the scope setting, a bad slot, fast dials, the tone curve editor, the Color + Level row of black-and-white presets, the favourites row (add, already, full, steps, remove, the last removed, INFO on the Color + Level row, after a restart, a slot's file changed) |
 | grain and optics rows | `filmgrain`, `filmgrainagain`, `filmmask`, `filmmaskagain`, `maskcard`, `filmoptics`, `filmopticsagain`, `stocksliders` | the grain item and tiles, the tone mask, the release card's settings, the Bloom and Halation rows, the camera's own sliders unchanged by the hooks |
 | the effects in RAW (debug) | `fxleasecard`, `fxrawlease`, `fxrawmark`, `fxrawcells`, `fxrawoff`, `fxraweffects`, `fxrawhalation`, `fxrawnohalation`, `fxoldhalationkeys`, `fxrawlens`, `fxrawlensnone`, `lensnofxb`, `lensfxb`, `lenspinhole1`, `lenspinhole2`, `lenspinhole4`, `lenszoneplate3`, `lensabsent` | the RAW phase's setup by the settings of `[debug]`: the memory lease, the image engine's programs from the card, Bloom, Halation and the lenses, a missing program or table |
 | the effects in RAW (release) | `fx`, `fxnolens`, `fxnoprog`, `fxoff`, `fxlensoff`, `fxoldkeys`, `fxfullcard`, `fxnograin`, `fxemptygrain`, `fxnofxw` | the phase as a release ships it, with the bundle's programs and lens tables: missing ones, `[optics]` off, old keys, a full card, no grain |
