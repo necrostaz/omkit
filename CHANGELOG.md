@@ -6,6 +6,21 @@ and OMKit uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- **Choosing the emulator tests.** `tests/emu/emu.py run` takes `--tag`, `--changed[=BASE]`, `--smoke`, `--failed` and
+  `--dry` (`make test-emu TAGS=... CHANGED=...`): the cases of a topic, of what a branch changed, the ones that failed
+  last; each run leaves `build/emu/summary.json`. Topics and areas are in `tests/emu/tags.py` and `tests/areas.py`.
+- **Cases of your own module.** An extension file (`OMK_EMU_EXT` or `--ext`) adds cases, card sources, modules, checks
+  and tools to the emulator tests without a change to `cases.py` (docs/emulator.md 7.1).
+
+### Changed
+
+- **Faster emulator tests.** A session ends when the emulator does, not three seconds later; `OMK_EMU_WORK` moves the
+  tests' folder to a fast disk (under WSL: the Linux disk). A short case takes about half the time it did.
+- **One emulator at a time.** The emulator tests hold a lock for each session and stop, or wait with `--wait`, while
+  another session runs on the machine.
+
 ## [0.3.0] - 2026-12-10
 
 ### Added
