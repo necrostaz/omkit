@@ -38,9 +38,9 @@ Details: [docs/modules/creatprf/README.md](docs/modules/creatprf/README.md).
 
 ### Film look (FILMLOOK)
 
-| ![The film look over live view: the cursor on the preset item, the preset's cassette and its number of 32 beside it, the dials' Prev and Next; below it the tone curve, Grain and Bloom](docs/img/filmlook_column.png) |
+| ![The film look over live view: the cursor on the preset item, the preset's cassette and its number of 32 beside it, the dials' Prev and Next; below it the tone curve, the lens and Bloom](docs/img/filmlook_column.png) |
 |---|
-| The film look's column over live view: its preset under the cursor (between the arrows), with the preset's cassette and number drawn beside it, then the tone curve, Grain (G) and Bloom (B, at the preset's ±0); Halation (H) is on the column's next page |
+| The film look's column over live view: its preset under the cursor (between the arrows), with the preset's cassette and number drawn beside it, then the tone curve, the lens (L) and Bloom (B, at the preset's ±0); Halation (H) and the grain (G) are on the column's next page |
 
 - A **film look** in the place of one stock picture mode (i-Enhance by default): the dials step through **presets** -
   `.ISP` files on the card, each a set of the camera's own colour tables - and live view and the pictures take the chosen
@@ -53,6 +53,21 @@ Details: [docs/modules/creatprf/README.md](docs/modules/creatprf/README.md).
   highlights as on film ([the tiles](docs/modules/filmlook/grain.md)).
 - **Bloom and Halation** on the stills, strength 0-5 per preset: the glow of a diffusion filter, and the red-orange halo
   around lamps of a film without an anti-halation layer ([how they work and their limits](docs/modules/filmlook/optics.md)).
+- **Lenses** on the stills, per preset: the lens item (L) chooses a lens type with the front dial and its variant Off,
+  1-4 with the rear dial; Bloom and Halation then take the light the lens gives
+  ([the lens types](docs/modules/filmlook/optics.md#21-what-each-effect-does)).
+  - **MONOCLE** - a monocle, a single-element meniscus lens: a sharp core in a near glow, with soft corners and slight
+    colour fringes; softest at 1, sharpest at 4.
+  - **KOLOSOV** - a monocle too, a single-element concave meniscus lens of Kolosov's design: like MONOCLE, a glow around
+    a sharp core and soft corners, but its glow reaches further and its colour fringes are much stronger.
+  - **SOFT** - a soft-focus portrait lens: the picture stays mostly sharp under a soft glow around its bright parts,
+    which grows from variant 1 to 4.
+  - **PINHOLE** - a hole instead of a lens (0.3, 0.2, 0.4 or 0.5 mm): nothing is sharp, the whole picture is soft and
+    its corners darker, softer with each variant.
+  - **ZONE PLATE** - a zone plate, rings instead of a lens: a faint sharp image in a bright haze, with weak rings around
+    the lights at some variants, from the mildest at 1 to the haziest at 4.
+  - **SIEVE** - a soft-focus lens with a sieve stop: a sharp image with a glow and a ring of light around each lamp from
+    the stop's ring of holes, both taking more of the light from variant 1 to 4.
 
 Details: [docs/modules/filmlook/README.md](docs/modules/filmlook/README.md).
 
@@ -146,3 +161,5 @@ OMKit a great deal.
 - [olympus-firmware-notes](https://github.com/nsud-dev/olympus-firmware-notes) - notes on the firmware of Olympus
   cameras.
 - [oly_fw_analysis](https://github.com/fishcu/oly_fw_analysis) - an analysis of Olympus camera firmware.
+- [fenykl](https://github.com/atx/fenykl) - an SDK for custom firmware of an Olympus camera and an analysis of the DSP of
+  its image engine: a codec of the microcode's fields, an assembler and an emulator.
