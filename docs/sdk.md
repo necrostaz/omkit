@@ -62,8 +62,9 @@ keep working data that only the module touches in static variables).
 - The table **only grows**: new functions are added at the end, existing slots keep their place and meaning. A function
   that is removed keeps its slot and returns a failure (`overlay_removed`).
 - The build stores the SDK's `OMK_API_VERSION` in the `.OMM` header. `core` refuses to load a module whose level is
-  newer than its own (`needs a newer core API`). A module built with this SDK (level 21) therefore runs only on a `core`
-  with level 21 or later (`core` with the lens); the bundled modules of a release are built so.
+  newer than its own (`needs a newer core API`). A module built with this SDK (level 22) therefore runs only on a `core`
+  with level 22 or later (`core` with the Color + Level row of black-and-white looks); the bundled modules of a release
+  are built so.
 - A module checks in `module_init` that the table is big enough for what it uses, and checks `api->version` before
   calling a function of a later level. The modules in this tree start with
   `if (a->version < OMK_API_VERSION || a->size < sizeof(*a)) return 1;`.
@@ -244,6 +245,7 @@ stored picture mode stays Natural and shooting gets Natural; the colour comes fr
 | `int look_name(omk_mod *m, const char *text)` | 14 | the look's name where the slot's mode name was, in every language: up to 23 printable ASCII characters. 0; -1 - not the owner or bad; -2 - no memory; -3 - the firmware's string table is not as expected |
 | `int look_art(omk_mod *m, u32 index, const void *data, u32 size)` | 14 | the cassette picture of entry `index`: the `CANI` section of an `.isp` file ([formats/isp.md](formats/isp.md)); checked (version 1, at most 64 records and 6144 bytes, every record's operation, segments and points) and copied. 0; -1 - not the owner, bad index, or a section that fails the checks (the log says why); -2 - no memory |
 | `int look_edits(omk_mod *m, const omk_look_edits *e)` | 16 | the editors shown after the look's item for the chosen entry and their values (copied). 0; -1 - not the owner or bad; -2 - editors not available on this firmware |
+| `int look_flags(omk_mod *m, const u8 *flags, u32 count)` | 22 | what the UI must know of every entry before the module answers a dial's step: `flags[i]` for entry `i` of `look_list`, `OMK_LOOK_FLAG_*` bits; copied. `OMK_LOOK_FLAG_MONO` 1 - a black-and-white entry: its column has the Color + Level row (`OMK_EDIT_LEVEL`) right after the look's item, and a dial's step onto such an entry or off it brings the row or takes it away at once, the cursor staying on the look's item. Give them after `look_list` (and again with a new list), only if the module shows that row for those entries. 0; -1 - not the owner or bad; -2 - the row is not available on this firmware (none is shown) |
 | `int look_optics(omk_mod *m, u32 entry, const u8 *strength, u32 count)` | 20 | the Bloom and Halation strengths 0..`OMK_OPTICS_MAX` (5) of entry `entry`, by row (`OMK_OPTICS_BLOOM` 0, `OMK_OPTICS_HALATION` 1; `count` `OMK_OPTICS_ROWS` 2); copied. The rows keep every entry's strengths given and show them at once when a dial chooses that entry, before the module answers; so a module gives all entries' at its start, the chosen entry's last: `core` takes the last ones given as the chosen entry's for the look's stills ([modules/filmlook/optics.md](modules/filmlook/optics.md)). 0; -1 - not the owner or bad; -2 - the rows are not available on this firmware; -3 - the effects in RAW off (`[optics] effects = off`, or their programs not on the card), no rows |
 
 Look events (`fn(event, arg, ctx)`):
@@ -261,7 +263,7 @@ Editor groups (`omk_look_edits.groups` and `.edited` are bit masks `1 << OMK_EDI
 |---|---|---|
 | `OMK_EDIT_TONE` 0 | 16 | index 0 shadows, 1 middle, 2 highlights; value -7..7 |
 | `OMK_EDIT_VIVID` 1 | 16 | index 0..11, a hue sector; value -5..5, a shift of 0.05 per step from the entry's own saturation |
-| `OMK_EDIT_LEVEL` 2 | 16 | index 0 the filter 0..8 (0 - the entry's own), index 1 the level 1..3 |
+| `OMK_EDIT_LEVEL` 2 | 16 | index 0 the filter 0..8 (0 - none; 1 Ye, 2 Or, 3 R, 4 G, 5 GY, 6 M, 7 B, 8 C), index 1 the level 1..3; a long OK - the group's reset. Level 22: the bit in `groups` shows the Color + Level row of a black-and-white entry right after the look's item (with `look_flags`): the rear dial steps the filter round the ring, the front dial the level. Before level 22 the bit showed the Color/Level editor as the column's last item |
 | `OMK_EDIT_GRAIN` 3 | 17 | index 0 the grain tile (its number in `grain_list`; the front dial), index 1 the strength 0..3 (Off, Low, Med, High; the rear dial) |
 | `OMK_EDIT_LENS` 5 | 21 | the lens item (section 4.13a): index 0 the type, index 1 the variant 0..4 |
 | `OMK_EDIT_OPTICS` 4 | 20 | the Bloom and Halation rows after the lens item, before the grain item (the bit in `groups`: the rows are shown); index `OMK_OPTICS_BLOOM` 0 or `OMK_OPTICS_HALATION` 1, value the strength 0..5; a long OK on a row - value 0 |

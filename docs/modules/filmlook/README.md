@@ -1,11 +1,11 @@
 # FILMLOOK: film looks in the picture mode screen
 
-FILMLOOK (version 1.14, needs core API 21: it is built with that SDK level) puts a film look into the
+FILMLOOK (version 1.14, needs core API 22: it is built with that SDK level) puts a film look into the
 camera's picture mode screen. One stock picture mode of the strip - the **slot**, i-Enhance by default - is replaced by
 the look. In its place the user steps with the dials through **presets**: `.ISP` files on the card, each a set of colour
 tables for the camera's image processor, usually made to look like one film. Live view and the pictures take the chosen
-preset at once. In the same screen the user can bend the preset's tone curve and add film grain, Bloom and Halation to
-the stills; all are kept per preset.
+preset at once. In the same screen the user can bend the preset's tone curve, put a colour filter in front of a black-and-white
+preset and add film grain, Bloom and Halation to the stills; all are kept per preset.
 
 | Page | Contents |
 |---|---|
@@ -75,17 +75,29 @@ curve's window does (core 1.29).
 ### 2.3. The editors
 
 With `enable_edits = on` (the default) the look's item is followed by editors of the chosen preset. They change a copy
-of the preset in memory, never the file, and are kept per preset (section 6). They come in this order: the tone curve,
-the lens, Bloom, Halation and, last, the film grain. An item that is not shown (its key off, no lens types, no grain
+of the preset in memory, never the file, and are kept per preset (section 6). They come in this order: Color + Level (black-and-white
+presets only), the tone curve, the lens, Bloom, Halation and, last, the film grain. An item that is not shown (its key off, no lens types, no grain
 tiles) drops out; the others keep their order.
 
 | Item | Shown when | Rear dial | Front dial | INFO | Long OK |
 |---|---|---|---|---|---|
+| Color + Level | the chosen preset is black and white | the filter: none, Ye, Or, R, M, B, C, G, GY, round ("Color", the left label) | the level 1, 2, 3 ("Level", the right label) | - | no filter |
 | Tone curve | the preset has a gamma and a tone curve (every bundled one does) | the highlights ("Hi", the right label), as in the camera's Highlight & Shadow screen | the shadows ("Sh", the left label) | both dials edit the mid tones; again - back | all three back to 0 |
 | Lens | `lens = on` and lens types from core (`[optics] lens = on`, the lens tables and programs on the card) | the variant Off, 1, 2, 3, 4 ("Level") | the lens type ("Lens") | - | Off |
 | Bloom, Halation | `optics = on` and the effects in RAW on in core (`[optics] effects = on` and their programs on the card) | the strength 0..5 on a slider | the same | - | 0 (off) |
 | Film grain | `grain = on` and at least one valid tile in `OMKIT\GRAIN\` | the strength Off, Low, Med, High ("Level") | the tile ("Tile") | - | strength Off |
 
+- **Color + Level.** The camera's colour filter of its Monotone mode, in front of the film: a black-and-white preset
+  (its file's matrix has equal rows) gets the row right after the look's item; a colour preset never has it. A dial's
+  step on the look's item from a colour preset to a black-and-white one brings the row at once, and a step back takes it
+  away; the cursor stays on the look's item. The rear dial steps the filter round the ring (none, yellow, orange, red,
+  magenta, blue, cyan, green, green-yellow), the first filter chosen starts at level 2; the front dial sets the level
+  1..3; a long OK takes the filter off. The filter acts as the camera's own does - on the camera's RGB, before the
+  film's mix of the channels: the preset's channel mix after the camera's filter matrix of that colour and level,
+  reduced to one row of luma weights (BT.601) and written into all three rows of the preset's matrix. The picture stays
+  black and white; the film's tone curves and toning stay as they are. With a film whose mix is the plain luma the
+  result equals the camera's Monotone with the same filter. Live view follows at once; the stills get it too. The
+  filter is kept per preset, like the other edits.
 - **Tone curve.** The drawing shows the preset's own curve with three points: shadows, mid tones, highlights. Each point
   moves -7..+7 steps; a step lifts or lowers the curve's output at that point by about 2 % of the range, smoothly to both
   sides; the ends of the curve stay. Live view follows at once. The dial labels stand as on the camera's Highlight &
@@ -115,17 +127,18 @@ tiles) drops out; the others keep their order.
 - **Pages.** The screen shows five lines of the column a page, the strip of picture modes and the look's item included.
   With every item shown the first page ends with Bloom, and Halation and the grain item are on the second; without the
   lens item the first page ends with Halation and the grain item is alone on the second; without the Bloom and Halation
-  rows the column fits one page. The cursor comes back to the item it was on when the screen is opened again.
+  rows the column fits one page. On a black-and-white preset the Color + Level row comes in after the look's item and
+  moves the others one line down. The cursor comes back to the item it was on when the screen is opened again.
 
-**Not shown.** The code also holds a saturation editor per colour sector (Color/Vivid) and a black-and-white filter
-editor (Color/Level), but both are taken out in this version: they are not shown, and edits of them stored by earlier
-versions are dropped (section 6).
+**Not shown.** The code also holds a saturation editor per colour sector (Color/Vivid); it is taken out in this version:
+it is not shown, and edits of it stored by earlier versions are dropped (section 6). The Color/Level editor of
+FILMLOOK 1.3 (the last item, on any preset) is replaced by the Color + Level row of black-and-white presets.
 
 ### 2.4. What the pictures get
 
 | | Live view | Stills |
 |---|---|---|
-| the preset's colour tables, with the tone curve edit | yes, with `scope = both` or `live` | yes, with `scope = both` or `stills` |
+| the preset's colour tables, with the tone curve and the colour filter | yes, with `scope = both` or `live` | yes, with `scope = both` or `stills` |
 | grain | never | when the strength is not Off; not on multi-frame shots (High Res Shot and the like) |
 | colour grain (`[grain] chroma`) | never | colour presets only |
 | Bloom, Halation, lens | never | when the preset's strength is not 0 or its lens not Off; the JPEG only, without colour on a black-and-white preset ([optics.md](optics.md#3-what-the-pictures-get)) |
@@ -137,8 +150,9 @@ grain in detail: [../../platform/om5m2/grain.md](../../platform/om5m2/grain.md#3
 
 A preset is black and white when its colour gains remove all colour, or when its colour matrix makes R, G and B one mix -
 the one rule of [formats/isp.md section 5.1](../../formats/isp.md#51-black-and-white-blocks); a toned black and white
-(tinted by its curves) still counts as black and white. A black-and-white preset never gets colour grain. The log line
-of a preset says which it is (section 8). Of the bundled presets 9 are black and white ([presets.md](presets.md)).
+(tinted by its curves) still counts as black and white. A black-and-white preset never gets colour grain and is the only kind that
+has the Color + Level row (section 2.3); with a filter it stays black and white. The log line of a preset says which it
+is (section 8). Of the bundled presets 9 are black and white ([presets.md](presets.md)).
 
 ## 3. Cassette pictures
 
@@ -242,8 +256,9 @@ Edits are dropped when:
 - the file is renamed: the edits stay in the store under the old name and come back if the old name does;
 - `save_preset_edits = off`: edits are not stored, and choosing another preset resets the edits of the one left;
 - they were made by FILMLOOK 1.2 or older, or stored in a format newer than this version knows (`edits of an older
-  FILMLOOK dropped` in both cases), or they are Color/Vivid or Color/Level edits of an earlier version (`Color/Vivid and
-  Color/Level edits dropped`): those editors are not shown in this version;
+  FILMLOOK dropped` in both cases), or they are Color/Vivid edits of an earlier version (`Color/Vivid edits dropped`): that
+  editor is not shown in this version. A filter stored by a version before the Color + Level row had another meaning:
+  it is read as no filter;
 - the stored grain tile's file is gone: the grain item shows "NONE" and the preset gets no grain until a tile is chosen.
 
 The edits are stored in the format of the version that saved them. A FILMLOOK with the Bloom and Halation rows saves a
@@ -260,14 +275,14 @@ everything the module keeps, delete `FILMLOOK.STA` and `FILMLOOK.STB` from `OMKI
 With `exif = on` every JPEG taken with the look carries a text in its EXIF UserComment (at most 117 characters):
 
 ```
-FILMLOOK <file> CRC <crc> [E [t=<shadows>,<mid>,<highlights>] [g=<tile>,<strength>] [o=<bloom>,<halation>]] [L=<lens>,<variant>] [F <matrix>] '<profile name>'
+FILMLOOK <file> CRC <crc> [E [t=<shadows>,<mid>,<highlights>] [l=<filter>,<level>] [g=<tile>,<strength>] [o=<bloom>,<halation>]] [L=<lens>,<variant>] [F <matrix>] '<profile name>'
 ```
 
 | Part | Meaning |
 |---|---|
 | `<file>` | the preset's file name; spaces in it are written as `_` |
 | `CRC <crc>` | the CRC-32 of the whole file, 8 hex digits: tells which version of the file it was |
-| `E ...` | present only when the preset is edited: `t=` the tone curve's points -7..7, `g=` the grain tile (file name without `.GRN`) and strength 1 Low, 2 Med, 3 High, `o=` the Bloom and Halation strengths 0..5 (when either is not 0) |
+| `E ...` | present only when the preset is edited: `t=` the tone curve's points -7..7, `l=` the colour filter 1..8 (1 Ye, 2 Or, 3 R, 4 G, 5 GY, 6 M, 7 B, 8 C) and its level 1..3, `g=` the grain tile (file name without `.GRN`) and strength 1 Low, 2 Med, 3 High, `o=` the Bloom and Halation strengths 0..5 (when either is not 0) |
 | `L=<lens>,<variant>` | the preset's lens type and variant 1..4, when not Off (edited or `lens_default`) |
 | `F <matrix>` | the preset's colour matrix, 9 numbers in three groups (rows), 128 = 1.0 |
 | `'<profile name>'` | the name in the file's header |
@@ -308,6 +323,9 @@ FILMLOOK writes its lines to `OMKIT\LOG\CORE.LOG` with the prefix `FILMLOOK:`. T
 | `look on, preset N of M`, `look off` | the user chose the look or left it |
 | `preset N 'NAME' (FILE, CRC xxxxxxxx) on, colour` | a preset was applied; `edited` when it has edits; `black and white (no colour grain)` for a black-and-white one |
 | `preset N: grain TILE, strength L` | a grain choice (strength 0 Off .. 3 High) |
+| `filter row: on, N black-and-white presets` | the Color + Level row is shown for those presets; `off (enable_edits)`, `core before API 22` - not, and why; `filter row not available, code N` (a warning) - the firmware cannot show it |
+| `preset N: filter F, level L` | a colour filter set on the camera (`none, level 0` - taken off) |
+| `FILE: filter not applied: matrix out of range` | a warning: the preset's matrix has a number beyond 8.0, its filter is not applied |
 | `FILE: <reason>, the camera's own tables stay` | the chosen preset's file failed when it was read again |
 | `the film look is not available in slot X, code N` | wrong `slot` (or the look is taken): the module stops |
 | `the ISP service is not available, code N` | another module took the colour table service: the module stops |
