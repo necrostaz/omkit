@@ -539,16 +539,18 @@ CASES = {
     # comes above it at once, the column made again once, the cursor staying on the look's item), again - already; a
     # second preset - added, then full; on the row both dials step the slots (the slot's preset chosen), INFO removes the
     # slot shown (the rest shift), the last one takes the row away with the cursor back on the look's item. The hint
-    # word of the Reset text: Add, Already, Full on the look's item, Remove on the row at a slot, the camera's 10167 at
-    # "-" and on the other items. INFO on the Color + Level row changes nothing (the level steps as before). Tri-X with
-    # Ye 3 added last: kept for filmfavagain
-    "filmfav": {"file": "good", "log": True, "modules": {"FILMLOOK": "good"}, "dirs": ["OMKIT/FILMLOOK"], "filmfav": True,
-                "timeout": 400,
-                "card_files": {f"OMKIT/FILMLOOK/{n}.ISP": f"resources/modules/filmlook/presets/{n}.ISP"
-                               for n in ("EKTAR", "PORTRA400", "TRIX")},
+    # word of the Reset text: Add, Already, Full on the look's item (Bloom 1 on the slot's preset: Add, back to 0:
+    # Already), Remove on the row at a slot, the camera's 10167 at "-" and on the other items. INFO on the Color + Level
+    # row changes nothing (the level steps as before). Tri-X with Ye 3 added last: kept for filmfavagain. The effects'
+    # programs on the card: the Bloom row in both kinds
+    "filmfav": {"file": "good", "log": True, "modules": {"FILMLOOK": "good"}, "dirs": ["OMKIT/FILMLOOK", "OMKIT/DSP"],
+                "filmfav": True, "timeout": 400,
+                "card_files": {**FX_PROGRAMS, **{f"OMKIT/FILMLOOK/{n}.ISP": f"resources/modules/filmlook/presets/{n}.ISP"
+                                                 for n in ("EKTAR", "PORTRA400", "TRIX")}},
                 "ini": ini("[core]", "log_level = debug", "[modules]", "FILMLOOK = on", "[FILMLOOK]", "favorites = 2"),
                 "expect": [b"look: favourites row in place: 5354", b"modules: 1 running, 0 failed", b"FYE3)"],
                 "sequence": [b"FILMLOOK: favourite 1 added: EKTAR.ISP (", b"FILMLOOK: already favourite 1",
+                             b"FILMLOOK: preset 1: bloom 1", b"FILMLOOK: preset 1: bloom 0",
                              b"FILMLOOK: favourite 2 added: PORTRA400.ISP (",
                              b"FILMLOOK: favourites full (2), not added", b"FILMLOOK: favourite 1 chosen: EKTAR.ISP",
                              b"FILMLOOK: favourite 2 chosen: PORTRA400.ISP", b"FILMLOOK: favourite 1 chosen: EKTAR.ISP",
@@ -2057,7 +2059,13 @@ def film_fav(d: Path) -> list[dict]:
     s += press("down", 1500) + item("cc") + hint("start") + hits("start")
     s += press("info", 2500) + item("add1") + hint("add1") + hits("add1")         # added: the row comes, Already
     s += press("info", 2500) + hint("again") + hits("again")                      # already
+    down2, up2 = press("down", 1500) * 2, press("up", 1500) * 2                    # 5029 <-> Bloom (the curve between)
+    s += down2 + turn("main", 1, 2000) + up2 + hint("bloom")                      # Ektar, Bloom 1: no slot, Add
+    s += down2 + turn("main", -1, 2000) + up2 + hint("bloom0")                    # Bloom 0: slot 1 again, Already
     s += turn("sub", -1, 3000) + hint("portra")                                   # Portra 400: Add
+    # a step to Ektar (slot 1) and back: read, not checked - the step's own redraw shows Add (the module's match for
+    # the new entry comes after it, and nothing draws the item again)
+    s += turn("sub", 1, 3000) + hint("stepback") + turn("sub", -1, 3000)
     s += press("info", 2500) + hint("add2") + hits("add2")                        # added: Full
     s += turn("sub", -1, 3000) + press("info", 2500) + hint("full")               # Tri-X: full
     s += press("up", 1500) + item("row") + hint("dash")                           # the row: "-", no hint
@@ -2104,7 +2112,8 @@ def film_fav_check(res: dict, log: str, reads: dict, d: Path) -> None:
     want = {"add1": 1, "again": 0, "add2": 0, "rm1": 0, "rm2": 1, "add3": 1}
     res["hits_ok"] = all(counts.get(t) == n for t, n in want.items())
     res["hints"] = {k[5:]: int.from_bytes(bytes.fromhex(v), "little") for k, v in reads.items() if k.startswith("hint_") and v}
-    want = {"start": HINT_ADD, "add1": HINT_ALREADY, "again": HINT_ALREADY, "portra": HINT_ADD, "add2": HINT_FULL,
+    want = {"start": HINT_ADD, "add1": HINT_ALREADY, "again": HINT_ALREADY, "bloom": HINT_ADD, "bloom0": HINT_ALREADY,
+            "portra": HINT_ADD, "add2": HINT_FULL,
             "full": HINT_FULL, "dash": HINT_STOCK, "slot1": HINT_REMOVE, "rm1": HINT_BLANK, "rm2": HINT_ADD}
     res["hints_ok"] = all(res["hints"].get(t) == v for t, v in want.items())
     res["ok"] = res["ok"] and res["items_ok"] and res["hits_ok"] and res["hints_ok"]

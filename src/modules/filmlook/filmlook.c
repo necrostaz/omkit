@@ -845,7 +845,8 @@ static void fav_sum(u32 i, const edits_t *e, char *out)
 }
 
 /* The slots to core: the row, its summaries and the hints (match: the chosen preset as it is now). Only when it changed:
- * apply() calls it at every edit. 0, or core's code */
+ * apply() and the edits that go without one (grain, optics, lens) call it at every edit, so the hints follow the edits.
+ * 0, or core's code */
 static int favs_publish(void)
 {
     omk_look_favs o;
@@ -1087,6 +1088,7 @@ static void on_look(u32 event, u32 arg, void *ctx)
                      tiles[tile_of(p)] : "(none)", p->e.grain);
             save_edits(current);
             grain_publish();
+            favs_publish();             /* match: no apply() follows this edit */
             if (base_of == current)
                 exif_text(work);
             return;
@@ -1102,6 +1104,7 @@ static void on_look(u32 event, u32 arg, void *ctx)
             api->log(self, OMK_LOG_INFO, "preset %u: %s %d", current + 1, i == OMK_OPTICS_BLOOM ? "bloom" : "halation", v);
             save_edits(current);
             optics_publish(0);
+            favs_publish();
             if (base_of == current)
                 exif_text(work);
             return;
@@ -1125,6 +1128,7 @@ static void on_look(u32 event, u32 arg, void *ctx)
             api->log(self, OMK_LOG_INFO, "preset %u: lens %s, variant %u", current + 1, ltypes[lt], cv);
             save_edits(current);
             lens_publish();
+            favs_publish();
             if (base_of == current)
                 exif_text(work);
             return;

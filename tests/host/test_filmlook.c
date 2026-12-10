@@ -900,6 +900,11 @@ static void run_favs(const char *what)
     n = favs_calls;
     on_look(OMK_LOOK_EDIT, OMK_EDIT_EVENT(OMK_EDIT_FAV, OMK_FAV_ADD, CHOSEN), 0);
     CHECK(favs->count == 1 && strstr(logtext, "already favourite 1") && favs_calls == n);   /* nothing new for core */
+    /* an edit without apply() (optics) tells core the match at once: Bloom 3 is no slot (Add), back to 0 slot 1 again */
+    on_look(OMK_LOOK_EDIT, OMK_EDIT_EVENT(OMK_EDIT_OPTICS, OMK_OPTICS_BLOOM, 3), 0);
+    CHECK(favs_got.match == 0 && favs_calls == n + 1);
+    on_look(OMK_LOOK_EDIT, OMK_EDIT_EVENT(OMK_EDIT_OPTICS, OMK_OPTICS_BLOOM, 0), 0);
+    CHECK(favs_got.match == 1 && favs_calls == n + 2);
     on_look(OMK_LOOK_EDIT, OMK_EDIT_EVENT(OMK_EDIT_TONE, 1, 3), 0);
     tick_fn(0);
     CHECK(favs_got.match == 0);
