@@ -1768,10 +1768,11 @@ WIDGET_DRAW = ["0x60d4e1b8", "0x60d4e1ca"]  # a layout widget's picture draw: d0
 GRAIN_LAST = True       # the grain item is the column's last (after the lens item and the optics rows)
 
 
-def look_col(lens: bool = False, rows: bool = True) -> list[int]:
-    """The look's column after the strip (111): 5029, the curve, the grain item, the lens item, the rows - in the tree's order"""
+def look_col(lens: bool = False, rows: bool = True, mono: bool = False) -> list[int]:
+    """The look's column after the strip (111): 5029, the Color + Level row (5356, a black-and-white preset: mono), the
+    curve, the grain item, the lens item, the rows - in the tree's order"""
     mid = ([5358] if lens else []) + ([5372, 5370] if rows else [])
-    return [5029, 5375] + (mid + [5374] if GRAIN_LAST else [5374] + mid)
+    return [5029] + ([5356] if mono else []) + [5375] + (mid + [5374] if GRAIN_LAST else [5374] + mid)
 
 
 def walk(col: list[int], frm: int, to: int, wait: int = 1500) -> list[dict]:
@@ -1850,9 +1851,10 @@ def film_optics(d: Path) -> list[dict]:
     s += turn("main", 1, 1200, "opt_h3.png")                                       # Halation 3: the cursor came back there
     s += walk(col, 5370, 5029) + item("cc")                                        # Bloom, (5374,) 5375, 5029
     s += turn("main", 1, 3000, "opt_trix.png")                                     # preset 2, Tri-X
-    s += walk(col, 5029, 5372) + item("trix_bloom") + turn("main", 1)              # Bloom 1
+    mono = look_col(mono=True)              # Tri-X is black and white: its Color + Level row after the look's item
+    s += walk(mono, 5029, 5372) + item("trix_bloom") + turn("main", 1)             # Bloom 1
     s += press("down", 1500) + turn("main", 1) + turn("main", 1, 1200, "opt_trix_h.png")              # Halation 1, 2
-    s += walk(col, 5370, 5029) + turn("main", -1, 3000, "opt_portra.png")          # Portra 400
+    s += walk(mono, 5370, 5029) + turn("main", -1, 3000, "opt_portra.png")         # Portra 400
     s += walk(col, 5029, 5372) + item("portra_bloom") + turn("main", 1)            # Bloom 2
     s += press("ok", 2000) + [{"frame": "opt_end.png"}, {"token": "WAIT:6000"}]   # the store written
     return s
@@ -2006,8 +2008,8 @@ def film_filter_check(res: dict, log: str, card: Card, d: Path) -> None:
 
 def film_curve(d: Path) -> list[dict]:
     """FILMLOOK 1.4, column [111, 5029, 5375]: Portra 400 - the curve (Hi, Sh, two dials at once, Mid by
-    INFO, a long OK, a step after it), a step down past the curve (2148 read: not 5374); Tri-X - the curve Sh +1, a step down
-    past it. The item under the cursor is read (2148) after every move. The dial labels and pictograms (core 1.28): their
+    INFO, a long OK, a step after it), a step down past the curve (2148 read: not 5374); Tri-X - past its Color + Level row to the
+    curve, Sh +1, a step down past it. The item under the cursor is read (2148) after every move. The dial labels and pictograms (core 1.28): their
     picture words and the pictures the widgets draw (in layout order) on the look's item, on the curve, after INFO; the
     comma's word with them (core 1.31), and before the screen opens"""
     quick = lambda d_, n: [{"input": {"type": "dial", "id": d_, "detents": n}}]
@@ -2030,7 +2032,7 @@ def film_curve(d: Path) -> list[dict]:
     s += press("up", 1500) + item("back")
     s += press("up", 1500) + item("cc") + dial_words("back")                       # 5029: the stock pictograms again
     s += turn("sub", -1, 3000, "curve_trix.png")                                   # preset 2, Tri-X
-    s += press("down", 1500) + item("trix") + turn("main", 1, 1500)                # Sh +1
+    s += press("down", 1500) + press("down", 1500) + item("trix") + turn("main", 1, 1500)   # past Color + Level: Sh +1
     s += press("down", 1500) + item("trix_past")
     s += press("ok", 2000) + [{"frame": "curve_closed.png"}, {"token": "WAIT:1500"}] + dial_words("closed")
     return s
