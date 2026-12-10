@@ -6,7 +6,7 @@ and OMKit uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-## [0.3.0] - 2026-12-09
+## [0.3.0] - 2026-12-10
 
 ### Added
 
