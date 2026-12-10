@@ -367,6 +367,7 @@ static const omk_api api = {
     look_optics,
     lens_list,
     look_lens,
+    look_flags,
 };
 
 const omk_api *omk_api_get(void)

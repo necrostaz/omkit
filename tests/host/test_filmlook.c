@@ -16,11 +16,13 @@
  *   gone       as again, but the stored preset's file is not on the card: no early tables, the first preset instead;
  *   notlisted  as again, with `presets =` naming other files: no early tables, the list's first preset;
  *   format2    as again, the stored record made one of format 2 (FILMLOOK 1.5..1.12: no optics strengths, its last two
- *              bytes padding - set to garbage here): read with the optics rows at 0, the other edits kept;
+ *              bytes padding - set to garbage here; a filter of the earlier meaning): read with the optics rows at 0
+ *              and no filter, the other edits kept;
  *   edits      (its own empty work dir) every preset chosen in turn and its curve edited: each block given to the ISP
  *              service is, byte for byte, the file's ISPB block with the edits applied (built here apart from the
  *              module's cached copies); an edit sooner than 41 ms after the last tables waits first and is built and
- *              given once; the editors' values without Color/Vivid differ from those with it in the colours only. */
+ *              given once; the editors' values without Color/Vivid differ from those with it in the colours only; the
+ *              Color + Level row of the black-and-white presets (look_flags, the group, the filter's equal rows). */
 #include <dirent.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -457,6 +459,20 @@ static int f_look_lens(omk_mod *m, u32 entry, u32 type, u32 variant)
     return type < lens_types && variant <= OMK_LENS_VARIANTS ? 0 : -1;
 }
 
+static u8 flags_got[OMK_LOOK_MAX];          /* look_flags: the last flags, how many, calls */
+static u32 flags_n, flags_calls;
+
+static int f_look_flags(omk_mod *m, const u8 *flags, u32 count)
+{
+    (void)m;
+    if (count > OMK_LOOK_MAX)
+        return -1;
+    memcpy(flags_got, flags, count);
+    flags_n = count;
+    flags_calls++;
+    return 0;
+}
+
 static omk_api fake;
 
 static void fake_init(void)
@@ -496,6 +512,7 @@ static void fake_init(void)
     fake.look_optics = f_look_optics;
     fake.lens_list = f_lens_list;
     fake.look_lens = f_look_lens;
+    fake.look_flags = f_look_flags;
 }
 
 /* ---- the reference: the bit-wise CRC-32 FILMLOOK had ---- */
@@ -635,7 +652,34 @@ static void run_edits(void)
             check_block(i);
             CHECK(last_edits.entry == i && last_edits.tone[0] == steps[k][0]);
         }
+        /* API 22: the Color + Level row of a black-and-white preset (core told by look_flags): the rear dial's filter,
+         * the front dial's level, a long OK - one row of weights in all three rows; a colour preset takes none */
+        CHECK(flags_n == count && (flags_got[i] & OMK_LOOK_FLAG_MONO) == presets[i].mono);
+        CHECK(!(last_edits.groups >> OMK_EDIT_LEVEL & 1) == !presets[i].mono);
+        n = count_of(T_OVERRIDE);
+        on_look(OMK_LOOK_EDIT, OMK_EDIT_EVENT(OMK_EDIT_LEVEL, 0, 3), 0);
+        on_look(OMK_LOOK_EDIT, OMK_EDIT_EVENT(OMK_EDIT_LEVEL, 1, 3), 0);
+        tick_fn(0);
+        if (presets[i].mono) {
+            CHECK(presets[i].e.filter == 3 && presets[i].e.level == 3 && count_of(T_OVERRIDE) == n + 1);
+            check_block(i);
+            CHECK(omk_ispb_mono(last_block));
+            for (j = 0; j < 6; j++)
+                CHECK(last_block[OMK_ISPB_MATRIX + j] == last_block[OMK_ISPB_MATRIX + 6 + j] &&
+                      last_block[OMK_ISPB_MATRIX + j] == last_block[OMK_ISPB_MATRIX + 12 + j]);
+            CHECK(last_edits.filter == 3 && last_edits.level == 3);
+            on_look(OMK_LOOK_EDIT, OMK_EDIT_EVENT(OMK_EDIT_LEVEL | OMK_EDIT_RESET, 0, 0), 0);
+            tick_fn(0);
+            CHECK(!presets[i].e.filter && !presets[i].e.level);
+            check_block(i);
+        } else {
+            CHECK(!presets[i].e.filter && count_of(T_OVERRIDE) == n);
+        }
     }
+    CHECK(flags_calls == 1);
+    for (i = 0, n = 0; i < count; i++)
+        n += presets[i].mono;
+    CHECK(n >= 4 && n < count);             /* the bundled presets: both kinds */
     /* The pace: the service takes tables 40 ms apart. An edit 10 ms after the last tables: the module waits out the
      * rest of its 41 ms first, then builds and gives the block once - never refused, never built twice */
     ntrace = 0;
@@ -705,6 +749,8 @@ static void run_again(const char *what)
             r->e.format = 2;
             r->e.optics[0] = 7;
             r->e.optics[1] = 9;
+            r->e.filter = 3;                /* a filter of the earlier meaning (formats before 5): taken as none */
+            r->e.level = 2;
         }
         store_write();
     }
@@ -722,6 +768,7 @@ static void run_again(const char *what)
         CHECK(count == count_of(T_OPEN) - 1 && opens_of(saved) == 2);
         CHECK(current == CHOSEN && !strcmp(presets[current].file, saved) && base_of == current);
         CHECK(presets[current].e.tone[0] == 3);            /* the stored edit is back, by the file's name and CRC */
+        CHECK(!presets[current].e.filter && !presets[current].e.level);
         CHECK(presets[current].e.optics[OMK_OPTICS_BLOOM] == (format2 ? 0 : 3) && !presets[current].e.optics[1]);
         CHECK(trace[first_of(T_LIST)].arg == (count << 8 | CHOSEN));
         CHECK(optics_all_given(CHOSEN));    /* the stored strengths: the chosen preset's, the others 0 */

@@ -107,8 +107,8 @@ cat > "$tmp/ispb.in" <<'EOF'
 EOF
 # Expected, line by line: equal-row matrix with zero gains, near-equal rows (within 2), a colour matrix, rows 2 and 3
 # apart (2/3 threshold), gains absent so the matrix decides, Cb 0 with gains given, no matrix (the base mode's colour),
-# nothing present, a black-and-white filter keeps zero-gain mono, a filter's unequal rows make a row-equal mono a colour
-# one, a filter sets the matrix bit with unequal rows
+# nothing present, a black-and-white filter keeps zero-gain mono, the filter's equal rows keep a row-equal mono one
+# black and white, a colour preset takes no filter (no matrix part: the base mode's colour)
 cat > "$tmp/ispb.want" <<'EOF'
 1 1
 1 1
@@ -120,7 +120,7 @@ cat > "$tmp/ispb.want" <<'EOF'
 0 0
 0 0
 1 1
-1 0
+1 1
 0 0
 EOF
 if "$BIN/test_ispb" < "$tmp/ispb.in" | sed 's/ *$//' > "$tmp/ispb.out" && cmp -s "$tmp/ispb.out" "$tmp/ispb.want"; then
@@ -128,6 +128,15 @@ if "$BIN/test_ispb" < "$tmp/ispb.in" | sed 's/ *$//' > "$tmp/ispb.out" && cmp -s
 else
     fail "ispb: black-and-white rule"
     diff "$tmp/ispb.want" "$tmp/ispb.out" | sed 's/^/        /'
+fi
+
+# FILMLOOK's colour filter of black-and-white presets (tests/host/test_filter.c): equal rows summing to 128 within a step
+# of the real numbers, for every filter and level on the bundled black-and-white presets and the identity; the bounds
+if out=$("$BIN/test_filter" resources/modules/filmlook/presets 2>&1) && [ "$out" = ok ]; then
+    pass "filmlook: colour filter"
+else
+    fail "filmlook: colour filter"
+    echo "$out" | sed 's/^/        /'
 fi
 
 # FILMLOOK's .isp file code (tests/host/test_ispfile.c): the table CRC-32 against the bit-wise one, and the bundled
@@ -165,8 +174,8 @@ if [ "$out" = ok ]; then pass "filmlook edits: the blocks and the pace"; else fa
 # one and the definition; the editors' quarter sine table against the full one it replaced; the bus and window checks,
 # sum and stripes; the DSP service's request (post, wait, answer, given up, one caller at a time) and the setter's check
 # of the record; the read-only probe's walk of a heap's list; the phase `raw`'s descriptor, requests, mark, guards and
-# dump header; the column's switches; the two-dial items' steps (the grain item, the lens item)
-for t in test_texfill test_edtrig test_optprobe test_dspwork test_fxprobe test_fxraw test_rowsw test_dial2; do
+# dump header; the column's switches; the two-dial items' steps (the grain item, the lens item); the look's column
+for t in test_texfill test_edtrig test_optprobe test_dspwork test_fxprobe test_fxraw test_rowsw test_dial2 test_lookcol; do
     if out=$("$BIN/$t" 2>&1) && [ "$out" = ok ]; then pass "driver: ${t#test_}"; else fail "driver: ${t#test_}"; echo "$out" | sed 's/^/        /'; fi
 done
 

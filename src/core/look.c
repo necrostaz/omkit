@@ -236,6 +236,25 @@ int look_lens(omk_mod *m, u32 entry, u32 type, u32 variant)
     return 0;
 }
 
+/* API 22: which entries are black and white (their Color + Level row): to the driver, which builds the column at a
+ * dial's step before the module answers */
+int look_flags(omk_mod *m, const u8 *flags, u32 count)
+{
+    u32 i, n = 0;
+    int rc;
+
+    if (!m || m != owner || !flags || count > OMK_LOOK_MAX)
+        return -1;
+    for (i = 0; i < count; i++)
+        n += flags[i] & OMK_LOOK_FLAG_MONO;
+    rc = drv_look_flags(flags, count);
+    if (rc)
+        log_printf(OMK_LOG_WARN, "look: filter row not available, code %d", rc);
+    else
+        log_printf(OMK_LOG_DEBUG, "look: %u entries, %u black and white", count, n);
+    return rc;
+}
+
 int look_optics_now(u8 *out)
 {
     u32 i;

@@ -53,7 +53,8 @@
 #define EDP_VIVID 2
 #define EDP_CURVE 3
 #define EDP_LOOK 4                          /* the film look's item: the native Color Creator item 5029 in its column */
-#define EDP_LOOK_LEVEL 5                    /* the film look's editors (item 5374 of a black-and-white preset): Color/Level */
+#define EDP_LOOK_LEVEL 5                    /* the film look's editors (the Color + Level row of a black-and-white preset):
+                                               Color/Level */
 #define EDP_LOOK_VIVID 6                    /* item 5374 of a colour preset: Color/Vivid on the preset's sectors (drv_edp_lk) */
 #define EDP_LOOK_CURVE 7                    /* item 5375: the preset's curve (drv_edp_lk) and its three points */
 #define EDP_LOOK_GRAIN 8                    /* item 5374 of the look as its grain item: the tile's name, the four strengths */
@@ -102,6 +103,7 @@ static volatile u32 *edl(void)
 #define ITEM_CURVE 5375
 #define ITEM_CC 5029
 #define ITEM_LENS 5358                      /* pictprof.c: the lens item, on item 5374's native code */
+#define ITEM_FILTER 5356                    /* pictprof.c: the look's Color + Level row, on the same code */
 #define CELL_C_TONE 976                     /* + 3k: Hi, Mid, Sh (-7..7) */
 #define CELL_M_TONE 1021
 #define CELL_C_TONE_MID 2189                /* + k: 1 - INFO chose Mid (both dials edit it), 0 - Hi and Sh */
@@ -139,7 +141,7 @@ static volatile u32 *edl(void)
 /* LABELS_STOCK is the native Color Creator item (and every other screen); the rest are our items. LABELS_PLAIN: the stock
  * words and pictograms on one of our items (Color/Vivid of a colour profile, the look's editor item without values) */
 enum { LABELS_STOCK, LABELS_PLAIN, LABELS_LEVEL, LABELS_CURVE, LABELS_CURVE_MID, LABELS_LOOK, LABELS_LOOK_VIVID,
-       LABELS_GRAIN, LABELS_LENS };
+       LABELS_GRAIN, LABELS_LENS, LABELS_FILTER };
 #define PIC_PREV 4234                       /* pictprof.c IMG_LOOK_PREV, IMG_LOOK_NEXT: the film look's dial labels */
 #define PIC_NEXT 4235
 #define PIC_TYPE 4240                       /* pictprof.c IMG_LOOK_TYPE, IMG_LOOK_STRENGTH: the grain item's dial labels */
@@ -230,6 +232,10 @@ static void labels(u32 state)
     } else if (state == LABELS_LENS && drv_look_lens_labels()) {
         front = PIC_STRENGTH;               /* as the grain item's: the variant over the rear dial, */
         rear = PIC_LENS_TYPE;               /* the type over the front dial */
+    } else if (state == LABELS_FILTER && drv_look_filter_labels()) {
+        rear = PIC_STRENGTH;                /* the look's Color + Level row: the camera's "Color" stays over the dial of
+                                               the cursor 2201 (the rear dial: the filter, as the camera's Color/Level), the
+                                               module's "Level" over the dial of the cells 928.. (the front dial) */
     }
     label_put(LABEL_FRONT, PIC_COLOR, front);
     label_put(LABEL_REAR, PIC_VIVID, rear);
@@ -237,7 +243,8 @@ static void labels(u32 state)
     icon_put(ICON_REAR, swap ? PIC_DIAL_REAR : PIC_DIAL_FRONT);
     /* the film look's Color/Vivid: the camera's sample of hue i is not the colour of the preset's sector i. The comma:
        without a sample before it on every item of ours */
-    samples(state == LABELS_LOOK || state == LABELS_LOOK_VIVID || state == LABELS_GRAIN || state == LABELS_LENS,
+    samples(state == LABELS_LOOK || state == LABELS_LOOK_VIVID || state == LABELS_GRAIN || state == LABELS_LENS ||
+            state == LABELS_FILTER,
             state != LABELS_STOCK,
             state == LABELS_LOOK);
 }
@@ -354,7 +361,7 @@ void drv_edp_look_level(u32 filter, u32 level)
     e[EDP_VALUE] = (filter & 0xff) | (level & 0xff) << 8;
     e[EDP_MODE] = EDP_LOOK_LEVEL;
     e[EDP_SEQ]++;
-    labels(LABELS_LEVEL);
+    labels(LABELS_FILTER);
 }
 
 void drv_edp_look_vivid(const signed char *sat, u32 cur, u32 mask, const u8 *angle, const u32 *rgba)
@@ -434,6 +441,16 @@ u32 drv_edp_lens(void)
     return drv_look_item(ITEM_LENS);
 }
 
+/* GUI task, from _drv_item_filter (API 22), after item 5374's handler on the look's Color + Level row: its values for the
+ * drawing. 1 - a filter chosen: the trampoline shows the Reset hint */
+u32 drv_edp_filter(void)
+{
+    volatile u32 *e = edp();
+
+    e[EDP_ITEMS]++;
+    return drv_look_item(ITEM_FILTER);
+}
+
 /* The look's editor item without the module's editors (an older module, before its first values, enable_edits = off until
  * the next list): the chosen entry's picture, as on the look's item, rather than the Color Creator ring; the stock labels
  * (without the comma: the item is 5374 or 5375) */
@@ -472,10 +489,11 @@ void drv_edp_service(void)
     if (mode != EDP_OFF) {
         item = g[0] == 0x04 && g[1] == 0x18 ? drv_look_item_now() : 0;   /* the lens item: 111 stored in its place */
         if (item != (mode == EDP_LEVEL ? ITEM_LEVEL :
-                     mode == EDP_VIVID || mode == EDP_LOOK_VIVID || mode == EDP_LOOK_LEVEL || mode == EDP_LOOK_GRAIN ? ITEM_VIVID :
-                     mode == EDP_LOOK_LENS ? ITEM_LENS : mode == EDP_LOOK ? ITEM_CC : ITEM_CURVE) &&
-            !(mode == EDP_LOOK && (item == ITEM_VIVID || item == ITEM_CURVE || item == ITEM_LENS)))   /* the look's editors
-                                                                                                   without values */
+                     mode == EDP_VIVID || mode == EDP_LOOK_VIVID || mode == EDP_LOOK_GRAIN ? ITEM_VIVID :
+                     mode == EDP_LOOK_LEVEL ? ITEM_FILTER : mode == EDP_LOOK_LENS ? ITEM_LENS :
+                     mode == EDP_LOOK ? ITEM_CC : ITEM_CURVE) &&
+            !(mode == EDP_LOOK && (item == ITEM_VIVID || item == ITEM_CURVE || item == ITEM_LENS ||
+                                   item == ITEM_FILTER)))   /* the look's editors without values */
             e[EDP_MODE] = mode = EDP_OFF;
     }
     if (mode == EDP_OFF || mode > EDP_LAST)   /* every mode of ours keeps its words (labels, pictograms, the blank comma) */

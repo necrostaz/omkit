@@ -4,10 +4,11 @@
  * .isp files (OMKit/docs/formats/isp.md) in OMKIT\FILMLOOK\ - 8.3 or long names - shown by the title in their header. The chosen preset and
  * whether the look is on are kept in the module's store and brought back at the next power-on.
  * The editors after the look's item (enable_edits) change the chosen preset's values in a copy of its tables (edits.c),
- * the file is not touched. Shown, in this order (core's column): the tone curve, the lens item, the optics rows and the
- * grain item last. edits.c also holds the sectors' saturation (Color/Vivid) and the black-and-white filter (Color/Level),
- * but they are not shown (show()), and such edits stored by earlier versions are dropped at load. The edits of every
- * preset are kept in the store by its file name and CRC (save_preset_edits); a changed file drops them.
+ * the file is not touched. Shown, in this order (core's column): the Color + Level row of a black-and-white preset right
+ * after the look's item (API 22), the tone curve, the lens item, the optics rows and the grain item last. edits.c also
+ * holds the sectors' saturation (Color/Vivid), but it is not shown (show()), and such edits stored by earlier versions
+ * are dropped at load. The edits of every preset are kept in the store by its file name and CRC (save_preset_edits); a
+ * changed file drops them.
  *
  *   [modules]
  *   FILMLOOK = on
@@ -39,6 +40,12 @@
  * The optics rows (API 20): Bloom and Halation, strengths 0 (off) .. 5 per preset, kept with its edits (EDITS_FORMAT 3;
  * older records: 0); a long OK on a row sets it to 0. Core keeps the chosen preset's strengths for the look's stills; the
  * effects themselves are core's optics layer ([optics] layer = on in OMKIT.INI; without it the rows are not shown).
+ * The colour filter (API 22): the Color + Level row of a black-and-white preset (the block's rule, omk_ispb.h, on the
+ * file's own block) - the rear dial the filter (none, Ye, Or, R, M, B, C, G, GY), the front dial its level 1..3, a long OK
+ * no filter. The camera's filter matrix in front of the film: one row of luma weights y P F (P the preset's matrix, F
+ * the filter's) in all three rows, so the frame stays black and white and the preset's curves and toning stay (edits.c).
+ * Kept with the preset's edits (EDITS_FORMAT 5; older records: no filter). Core is told which presets are black and white
+ * (look_flags) so that the row comes and goes at a dial's step at once.
  * The lens (API 21): a type core has (lens_list: monocle, kolosov, ...) and its variant Off or 1..4 per preset, kept with
  * its edits (EDITS_FORMAT 4; older records: not edited); a preset not edited takes lens_default. The lens item (front dial
  * the type, rear dial the variant, as the grain item) sends OMK_EDIT_LENS where the firmware has it; core keeps the
@@ -67,6 +74,7 @@ typedef struct {
     u32 crc;                                /* CRC-32 of the whole file: identifies it on the computer */
     edits_t e;                              /* the user's edits */
     u32 key;                                /* their store key, 0 - none */
+    u8 mono;                                /* the file's own block is black and white (omk_ispb_mono): the filter row */
 } preset;
 
 typedef struct {
@@ -108,6 +116,8 @@ static int same(const char *a, const char *b);
 static char (*tiles)[13];                   /* the grain tiles core has (their container files), API 17 */
 static u32 ntiles, tile_default;
 static u32 optics_on;                       /* API 20: the optics rows shown (optics = on, enable_edits = on) */
+static u32 filter_on;                       /* API 22: the filter row of the black-and-white presets (core took look_flags) */
+static u32 filter_said;                     /* the preset whose filter refusal was logged + 1 (once a preset) */
 static char (*ltypes)[OMK_LENS_NAME];       /* API 21: the lens types core has */
 static u32 nltypes;                         /* ... how many (0 - no lens) */
 static s32 ldef_type = -1;                  /* lens_default: its type (-1 none) and variant */
@@ -296,6 +306,7 @@ static int add(const char *file)
     if (!i)
         copy(p->title, file, NAME);
     p->crc = isp_crc32(0, buf, n);
+    p->mono = ispb_n == ISPB_SIZE && omk_ispb_mono(ispb) ? 1 : 0;   /* the block without edits (the file read anyway) */
     names[count] = p->title;
     if (arts_on && cani && !api->look_art(self, count, cani, cani_n))   /* the entry's number is its place in the list */
         arts++;
@@ -496,12 +507,13 @@ static void show(void)
     u32 parts = get16(base + OMK_ISPB_PRESENT), groups = 0;
     int rc;
 
-    /* an editor only where it can act: the curve needs the gamma and the tone. Only the curve is shown: Color/Vivid and
-     * Color/Level are taken out until one scheme for the sector editors (with hue and luminosity) and the toned
-     * black-and-white presets is decided; edits.c keeps their arithmetic. When they come back: Color/Level only where
-     * edits_mono(base), Color/Vivid only where not - the one rule (omk_ispb.h) */
+    /* an editor only where it can act: the curve needs the gamma and the tone; the filter row a black-and-white preset
+     * (the file's own block, as core was told by look_flags). Color/Vivid is taken out until one scheme for the sector
+     * editors (with hue and luminosity) is decided; edits.c keeps its arithmetic */
     if (edits_on && (parts & PART_CURVE) == PART_CURVE)
         groups |= 1u << OMK_EDIT_TONE;
+    if (filter_on && presets[current].mono)
+        groups |= 1u << OMK_EDIT_LEVEL;     /* API 22: the Color + Level row (with core before 22: Color/Level on 5374) */
     if (edits_on && ntiles)
         groups |= 1u << OMK_EDIT_GRAIN;     /* the grain item: whatever the preset */
     if (optics_on)
@@ -516,6 +528,24 @@ static void show(void)
         edits_warned = 1;
         api->log(self, OMK_LOG_WARN, "the editors are not shown, code %d", rc);
     }
+}
+
+/* What became of the chosen preset's filter (edits_apply), told once a preset: a matrix the filter cannot take (a log
+ * line of the release), a colour preset's filter (a record made before its file was replaced: a debug line) */
+static void filter_told(int rc)
+{
+    if (rc != EDITS_FILTER_COLOUR && rc != EDITS_FILTER_RANGE) {
+        if (rc == EDITS_FILTER_NONE && filter_said == current + 1)
+            filter_said = 0;
+        return;
+    }
+    if (filter_said == current + 1)
+        return;
+    filter_said = current + 1;
+    if (rc == EDITS_FILTER_RANGE)
+        api->log(self, OMK_LOG_WARN, "%s: filter not applied: matrix out of range", presets[current].file);
+    else
+        OMK_LOG_D(api, self, "%s: filter not applied: a colour preset", presets[current].file);
 }
 
 /* The chosen preset's tables, with its edits, to the ISP service. Its block is read from the card once, when it becomes
@@ -545,8 +575,13 @@ static int apply(void)
         fresh = 1;
     }
     copy_block(work, base, ISPB_SIZE);
-    if (edits_on)
-        edits_apply(work, &presets[current].e);
+    if (edits_on) {
+        edits_t e = presets[current].e;
+
+        if (!filter_on)                     /* no row to take it off: a stored filter waits for one */
+            e.filter = e.level = 0;
+        filter_told(edits_apply(work, &e));
+    }
     rc = api->isp_override(self, work, ISPB_SIZE);
     if (rc == -2)
         return rc;
@@ -630,6 +665,9 @@ static int rec_get(u32 k, edit_rec *r)
         !(n == EDIT_REC_V1 && r->e.format == 1))
         return 0;                           /* format 1 (no grain): its fields as they are, the grain 0 - Off; formats 2
                                                and 3: no lens (the bytes past them zero) - not edited */
+    if (r->e.format < 5)                    /* formats 1..4: the filter of an earlier meaning (taken out at load since
+                                               FILMLOOK 1.4) - none */
+        r->e.filter = r->e.level = 0;
     if (r->e.format < 4) {
         for (i = 0; i < LENS_TYPE; i++)
             r->e.lens[i] = 0;
@@ -658,6 +696,12 @@ static void rec_clean(edits_t *e)
     e->lens[LENS_TYPE - 1] = 0;
     if (e->lens_v > OMK_LENS_VARIANTS)
         e->lens_v = 0;
+    if (e->filter > 8)
+        e->filter = 0;
+    if (!e->filter)
+        e->level = 0;
+    else if (e->level < 1 || e->level > 3)
+        e->level = 2;
 }
 
 /* The stored edits back: by the file name, if the file is the same (CRC); a changed file drops them. Records of files not
@@ -691,10 +735,9 @@ static void load_edits(void)
         rec_clean(&r.e);
         presets[i].e = r.e;
         presets[i].key = KEY_EDIT + k;
-        if (edits_changed(&r.e) & (1u << OMK_EDIT_VIVID | 1u << OMK_EDIT_LEVEL)) {   /* editors taken out (see show) */
+        if (edits_changed(&r.e) & 1u << OMK_EDIT_VIVID) {   /* the editor taken out (see show) */
             edits_reset(&presets[i].e, OMK_EDIT_VIVID);
-            edits_reset(&presets[i].e, OMK_EDIT_LEVEL);
-            api->log(self, OMK_LOG_INFO, "%s: Color/Vivid and Color/Level edits dropped", presets[i].file);
+            api->log(self, OMK_LOG_INFO, "%s: Color/Vivid edits dropped", presets[i].file);
             save_edits(i);
             if (!presets[i].key)
                 continue;
@@ -737,13 +780,14 @@ static void restore_early(const char *saved)
     for (n = 0; n < sizeof(e); n++)
         ((u8 *)&e)[n] = 0;
     /* the preset's edits as load_edits will take them: the same file (name and CRC), a format still read, without the
-     * editors taken out. Should the two ever differ, apply() puts it right at the first tick */
+     * editor taken out. Should the two ever differ, apply() puts it right at the first tick */
     for (k = 0; store && edits_save && edits_on && k < OMK_LOOK_MAX; k++)
         if (rec_get(k, &r) && same(r.file, saved) && r.crc == early_crc && r.e.format >= 1 && r.e.format <= EDITS_FORMAT) {
             rec_clean(&r.e);
             e = r.e;
             edits_reset(&e, OMK_EDIT_VIVID);
-            edits_reset(&e, OMK_EDIT_LEVEL);
+            if (api->version < 22)          /* no filter row (apply() asks filter_on, known later) */
+                e.filter = e.level = 0;
         }
     if (edits_on)
         edits_apply(work, &e);
@@ -817,8 +861,8 @@ static void on_look(u32 event, u32 arg, void *ctx)
             edit_only = 0;
         }
         break;
-    case OMK_LOOK_EDIT:                     /* one or many in a row: applied once, at the tick after them. Only the curve
-                                               is shown (see show) */
+    case OMK_LOOK_EDIT:                     /* one or many in a row: applied once, at the tick after them. Color/Vivid
+                                               is not shown (see show) */
         if (edits_on && current < count && OMK_EDIT_GROUP_OF(arg) == OMK_EDIT_GRAIN && ntiles) {
             preset *p = &presets[current];
             s32 v = OMK_EDIT_VALUE_OF(arg);
@@ -875,6 +919,20 @@ static void on_look(u32 event, u32 arg, void *ctx)
                 exif_text(work);
             return;
         }
+        if (filter_on && current < count && OMK_EDIT_GROUP_OF(arg) == OMK_EDIT_LEVEL) {
+            static const char *const fname[9] = {"none", "Ye", "Or", "R", "G", "GY", "M", "B", "C"};
+            preset *p = &presets[current];
+
+            if (!p->mono || !edits_event(&p->e, arg))
+                return;                     /* a colour preset has no row: an event of the one before, dropped */
+            api->log(self, OMK_LOG_INFO, "preset %u: filter %s, level %u", current + 1, fname[p->e.filter < 9 ?
+                     p->e.filter : 0], p->e.filter ? p->e.level : 0u);
+            save_edits(current);
+            if (pending == NOTHING)
+                edit_only = 1;
+            pending = APPLY;
+            return;
+        }
         if (!edits_on || current >= count || OMK_EDIT_GROUP_OF(arg) != OMK_EDIT_TONE ||
             !edits_event(&presets[current].e, arg))
             return;
@@ -888,6 +946,32 @@ static void on_look(u32 event, u32 arg, void *ctx)
     }
     remember();
     tick(0);                                /* at once if the ISP service takes it now, otherwise at the next tick */
+}
+
+/* API 22: which presets are black and white (their file's block) to core, so that the UI shows their filter row at a
+ * dial's step at once; the row is then shown for them (show). Not with enable_edits = off or a list core refused */
+static void filter_init(int list_rc)
+{
+    u8 flags[OMK_LOOK_MAX];
+    u32 i, n = 0;
+    int rc;
+
+    if (api->version < 22 || api->size < sizeof(*api) || !edits_on || list_rc || !count) {
+        api->log(self, OMK_LOG_INFO, "filter row: %s", api->version < 22 ? "core before API 22" : !edits_on ?
+                 "off (enable_edits)" : "no presets");
+        return;
+    }
+    for (i = 0; i < count; i++) {
+        flags[i] = presets[i].mono ? OMK_LOOK_FLAG_MONO : 0;
+        n += presets[i].mono;
+    }
+    rc = api->look_flags(self, flags, count);
+    if (rc) {
+        api->log(self, OMK_LOG_WARN, "filter row not available, code %d", rc);
+        return;
+    }
+    filter_on = 1;
+    api->log(self, OMK_LOG_INFO, "filter row: on, %u black-and-white presets", n);
 }
 
 /* The grain tiles core has (API 17): the grain item and the look's grain; the default tile of a preset not edited */
@@ -1084,6 +1168,7 @@ int module_init(const omk_api *a, omk_mod *m)
     rc = api->look_list(self, names, count, current);
     if (rc)
         api->log(self, OMK_LOG_WARN, "presets not given to the editor, code %d", rc);
+    filter_init(rc);
     optics_publish(1);                      /* now, not at the first apply: the column the UI builds when the user steps
                                                onto the look has the optics rows only once core has had their values */
     if (active && count) {

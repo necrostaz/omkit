@@ -153,6 +153,7 @@ lens_panel_back = 0x60e4a5ac;           /* the redraw's end past movhu (4456,a0)
 lens_panel_editor = 0x60e4a5fe;         /* ... the case of 662, 5374, 5373, 5375: mov 2,d0 -> panel +809 */
 lens_info_back = 0x60e3caa9;            /* the column's INFO (36884) past exthu d0; cmp 5374,d0: its beq */
 lens_info_child = 0x60e3cab1;           /* ... the case of 5374, 5375: the event to the item's child */
+f_screen_column = 0x60e3cc23;           /* make the picture mode screen's column again: a0 the screen (call ..,[a2,a3],16) */
 lens_open_back = 0x60e3c4be;            /* the column's start past the item's call and exthu d0: cmp 5029,d0 */
 lens_open_editor = 0x60e3c4dc;          /* ... the case of 5029, 662, 5373, 5374, 5375: clr d0 -> +84 */
 

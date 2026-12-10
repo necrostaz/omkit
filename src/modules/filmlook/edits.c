@@ -125,9 +125,89 @@ static void tone_edit(u8 *ispb, const signed char *v)
     }
 }
 
-void edits_apply(u8 *ispb, const edits_t *e)
+/* The camera's filter matrix of filter 1..8 at level 1..3 (Q8), each row brought back to 256 on its diagonal, as the
+ * firmware does with the matrix it takes (0x603e4f0c) */
+void edits_filter_q8(u32 filter, u32 level, s32 *fq)
 {
-    u32 i, r, c;
+    const s16 *m = filters[filter - 1][level - 1];
+    u32 r, c;
+    s32 sum;
+
+    for (r = 0; r < 3; r++) {
+        sum = 0;
+        for (c = 0; c < 3; c++) {
+            fq[r * 3 + c] = m[r * 3 + c];
+            sum += m[r * 3 + c];
+        }
+        fq[r * 3 + r] += 256 - sum;
+    }
+}
+
+/* The black-and-white filter in front of the film: the preset's matrix P (Q7; the identity 128 without its matrix part)
+ * after the camera's filter Fq (Q8), M = P Fq, and the frame's luma y M - one row of weights w = y P Fq written into all
+ * three rows (equal rows: the frame stays black and white, the preset's own curves and toning stay). y: the BT.601 luma
+ * weights x 256 (the firmware's colourless path writes the Cb and Cr gains of 0.114 and 0.299, and the camera's
+ * measurements fit BT.601). 32-bit integers: a_k = sum y_i P_ik (|P| <= EDITS_P_MAX: |a| <= 2^18), w_c = sum a_k Fq_kc
+ * (the largest column sum of |Fq| is 1123: |w| < 2^29), Q23 to Q7 by the largest remainders so that the row sums to 128
+ * (the preset's white kept white) */
+static const s32 luma_y[3] = {77, 150, 29};
+
+int edits_filter_row(const u8 *ispb, u32 filter, u32 level, s16 *row, s32 *short_by)
+{
+    s32 fq[9], p[9], a[3], w[3], q[3], rem[3], d, base, extra;
+    u32 i, k, c, j, order[3], t;
+
+    if (filter < 1 || filter > 8 || level < 1 || level > 3)
+        return EDITS_FILTER_NONE;
+    for (i = 0; i < 9; i++)
+        p[i] = rd16(ispb + OFF_PRESENT) & OMK_ISPB_P_MATRIX ? (s16)rd16(ispb + OFF_MATRIX + 2 * i) : i % 4 ? 0 : 128;
+    for (i = 0; i < 9; i++)
+        if (p[i] > EDITS_P_MAX || p[i] < -EDITS_P_MAX)
+            return EDITS_FILTER_RANGE;
+    edits_filter_q8(filter, level, fq);
+    for (k = 0; k < 3; k++) {
+        a[k] = 0;
+        for (i = 0; i < 3; i++)
+            a[k] += luma_y[i] * p[i * 3 + k];
+    }
+    d = 128;
+    for (c = 0; c < 3; c++) {
+        w[c] = 0;
+        for (k = 0; k < 3; k++)
+            w[c] += a[k] * fq[k * 3 + c];
+        q[c] = w[c] >> 16;                  /* the floor (an arithmetic shift) */
+        rem[c] = w[c] - (q[c] << 16);       /* 0..65535 */
+        d -= q[c];
+    }
+    /* what the floors left short of 128: d / 3 to every column (rounded down), the rest one each to the columns with
+     * the largest remainders - equal ones in the order G, R, B */
+    order[0] = 1;
+    order[1] = 0;
+    order[2] = 2;
+    for (i = 1; i < 3; i++)
+        for (j = i; j > 0 && rem[order[j]] > rem[order[j - 1]]; j--) {
+            t = order[j];
+            order[j] = order[j - 1];
+            order[j - 1] = t;
+        }
+    base = d >= 0 ? d / 3 : -((-d + 2) / 3);
+    extra = d - 3 * base;                   /* 0..2 */
+    for (c = 0; c < 3; c++)
+        q[c] += base;
+    for (i = 0; i < (u32)extra; i++)
+        q[order[i]]++;
+    for (c = 0; c < 3; c++)
+        row[c] = (s16)q[c];
+    if (short_by)
+        *short_by = d;
+    return EDITS_FILTER_ON;
+}
+
+int edits_apply(u8 *ispb, const edits_t *e)
+{
+    u32 i, r;
+    s16 row[3];
+    int rc = EDITS_FILTER_NONE;
 
     tone_edit(ispb, e->tone);
     for (i = 0; i < 12; i++)
@@ -136,28 +216,23 @@ void edits_apply(u8 *ispb, const edits_t *e)
 
             wr16(ispb + OFF_REC + REC * i + REC_SAT, (u32)(u16)(s16)(a < -SAT_MAX ? -SAT_MAX : a > SAT_MAX ? SAT_MAX : a));
         }
-    if (e->filter >= 1 && e->filter <= 8 && e->level >= 1 && e->level <= 3) {
-        const s16 *m = filters[e->filter - 1][e->level - 1];
-        s32 out[9], sum, v;
-
-        for (r = 0; r < 3; r++) {           /* Q8 to Q7, halves away from 0; the row back to 128 on the diagonal */
-            sum = 0;
-            for (c = 0; c < 3; c++) {
-                v = m[r * 3 + c];
-                v = v >= 0 ? (v + 1) / 2 : -((-v + 1) / 2);
-                out[r * 3 + c] = v;
-                sum += v;
-            }
-            out[r * 3 + r] += 128 - sum;
-        }
-        for (i = 0; i < 9; i++)
-            wr16(ispb + OFF_MATRIX + 2 * i, (u32)(u16)(s16)out[i]);
-        wr16(ispb + OFF_PRESENT, rd16(ispb + OFF_PRESENT) | OMK_ISPB_P_MATRIX);
-    }
+    if (!e->filter)
+        return rc;
+    if (!omk_ispb_mono(ispb))               /* a colour preset never takes a filter (a record made before its file was
+                                               replaced): the matrix and the gains, the rule's inputs, are the file's */
+        return EDITS_FILTER_COLOUR;
+    rc = edits_filter_row(ispb, e->filter, e->level, row, 0);
+    if (rc != EDITS_FILTER_ON)
+        return rc;
+    for (r = 0; r < 3; r++)
+        for (i = 0; i < 3; i++)
+            wr16(ispb + OFF_MATRIX + 2 * (r * 3 + i), (u32)(u16)row[i]);
+    wr16(ispb + OFF_PRESENT, rd16(ispb + OFF_PRESENT) | OMK_ISPB_P_MATRIX);
+    return rc;
 }
 
-/* A black-and-white preset (with its edits: a black-and-white filter writes equal rows): the rule core uses for the look's
- * grain - no colour grain on it (omk_ispb.h) */
+/* A black-and-white preset (with its edits: the filter writes equal rows): the rule core uses for the look's grain - no
+ * colour grain on it (omk_ispb.h) */
 int edits_mono(const u8 *ispb)
 {
     return omk_ispb_mono(ispb);
