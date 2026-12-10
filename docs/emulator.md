@@ -56,7 +56,8 @@ Node.js: the packages of many distributions are older than 22 (Ubuntu 24.04 has 
 `bin` folder on `PATH` (`export PATH="$HOME/opt/node-v22.<n>-linux-x64/bin:$PATH"`), or give the binary with
 `NODE=<file>`. `setup` and `run` stop with a message when `node` is missing or too old.
 
-Everything the tests make goes under `build/emu/` of the tree; `make clean` removes it with the rest of `build/`.
+Everything the tests make goes under `build/emu/` of the tree (or under `OMK_EMU_WORK`, section 4.2); `make clean`
+removes `build/emu/` with the rest of `build/`.
 
 ## 3. The firmware
 
@@ -88,6 +89,8 @@ From the tree's folder (the one with the `Makefile`):
 make test-emu FIRMWARE=/path/to/OLY_E_148_1100_0000_0000.BIN     # the first time; or FIRMWARE=download
 make test-emu                                                    # later: setup finds its copy in build/emu/firmware
 make test-emu CASES="good mod film"                              # these cases alone, of both kinds
+make test-emu TAGS=filmlook                                      # the cases of a topic (section 4.1)
+make test-emu CHANGED=develop                                    # the cases of what changed since develop
 ```
 
 `make test-emu` runs `tests/emu/emu.py` three times:
@@ -96,11 +99,13 @@ make test-emu CASES="good mod film"                              # these cases a
 |---|---|---|
 | setup | `python3 tests/emu/emu.py setup [--firmware FILE \| --download]` | clones om-emu into `build/emu/om-emu` at the commit in `tests/emu/patches/UPSTREAM` and applies our patches (`git am`); does nothing when the folder already is that commit with those patches, and makes it again when it is not. Checks the firmware file, copies it into om-emu's `fw/` and has om-emu unpack it (`emu/bin/fetch-fw.mjs`). Makes the firmware for the emulator (`build/emu/loader/E1489999.BIN`: the official file with the loader for the emulator, `tests/emu/loader_emu.json`) and takes the image engine's safe program out of the firmware file (`build/emu/safe.bin`, section 5). Has the firmware format a blank card once (`build/emu/blank.omsd`, om-emu's `bin/card.mjs new`) |
 | build | `python3 tests/emu/emu.py build` | builds `core` of both kinds for the emulator (`build/emu/debug`, `build/emu/release`) and the modules `HELLO`, `CREATPRF` and `FILMLOOK` of each kind; gathers the card's data as a release ships it (`build/emu/bundle`: presets, grain tiles, the image engine's programs, the lens tables, `OMKIT.INI`) with the tree's own tools |
-| run | `python3 tests/emu/emu.py run [CASE ...]` | every case of each kind (or the ones named), one emulator session each, one after another; a line per case; the exit code is 1 when one failed |
+| run | `python3 tests/emu/emu.py run [CASE ...] [choice]` | every case of each kind (or the ones chosen, section 4.1), one emulator session each, one after another; a line per case; the exit code is 1 when one failed, 3 when the emulator was busy |
 
 The same steps by hand take `--kind debug` or `--kind release` (both by default); `python3 tests/emu/emu.py list`
 names the cases of each kind. Variables: `TC=<prefix>` takes another MN10300 toolchain (as for `make`), `NODE=<file>`
-another `node`, `OMK_EMU_DIR=<folder>` another om-emu folder (made by `setup`).
+another `node`, `OMK_EMU_DIR=<folder>` another om-emu folder (made by `setup`), `OMK_EMU_WORK=<folder>` another
+folder for all that `build/emu/` holds (section 4.2), `OMK_EMU_EXT=<file>` an extension with cases of your own
+(section 7.1).
 
 The two kinds are the two builds of [build.md](build.md) 3.5. The debug build is built with `EXTRA=-DOMK_EMU`, which adds
 what only the emulator needs (the safe program taken from memory instead of the NAND). The release build is the image
@@ -111,12 +116,46 @@ the log names a release build and has no line of the debug level and none of the
 the case's debug run first wrote at the debug level (`D`), or that `cases.debug_line()` names, is not expected of the
 release run.
 
-A case takes 15 to 40 seconds; `make test-emu` with both kinds (144 runs of 88 cases) takes about 47 minutes,
-the builds included.
+A case takes 12 to 30 seconds (7 to 25 on a Linux disk, section 4.2); `make test-emu` with both kinds (144 runs of 88
+cases) takes about 30 minutes, the builds included.
+
+### 4.1. Choosing the cases
+
+| Option of `run` | The cases |
+|---|---|
+| `CASE ...` | these (a case that starts with another's card, `reuse`, brings that case along) |
+| `--tag T[,T...]` | of these topics: a case's main topic (its `feature`: `loader`, `core`, `ini`, `modules`, `power`, `debugsvc`, `creatprf`, `filmlook`, `fx` ...) or another of its tags (`grain`, `lens`, `optics`, `smoke`, `slow`, `private` ...), from `tests/emu/tags.py` |
+| `--changed[=BASE]` | of the topics the changes since the branch `BASE` (`develop` by default) touch - its commits, the work tree and new files, by the areas in `tests/areas.py` - and the smoke set; a change to the runner itself (`tests/emu/`) chooses every case |
+| `--smoke` | the smoke set: a few cases that touch every part once |
+| `--failed` | the cases that failed in the last run |
+| `--private`, `--no-private` | only the extensions' cases (with no other choice), or none of them |
+| `--dry` | prints the plan - the cases, their topics and the time it will take by the last runs - and runs nothing |
+
+Choices add up (`--tag fx --smoke`). Without a choice `run` takes every case. Each run writes `summary.json` (each
+case's kind, result and seconds, and the tree's commit) into `build/emu/` and adds it as a line to `history.jsonl`
+there: `--failed`, `--dry` and the tag `slow` (a case that took longer than 25 seconds) read them.
+
+### 4.2. Speed and one emulator at a time
+
+Most of a short case is the emulator's start and the firmware's boot, which read om-emu and the firmware from disk.
+Under WSL a tree on a Windows drive (`/mnt/c/...`) is read slowly; put om-emu and the tests' folder on the Linux disk
+and keep the tree where it is:
+
+```sh
+export OMK_EMU_DIR=~/omkit-cache/om-emu              # one om-emu for all your trees
+export OMK_EMU_WORK=~/omkit-cache/emu/<tree>         # builds, cards and results of this tree
+make test-emu
+```
+
+On one machine one emulator session runs at a time: the runner takes an exclusive lock (`flock` on
+`/tmp/omkit-emu.lock`, `OMK_EMU_LOCK=<file>` another) for each session and stops with exit code 3 when another
+session holds it. `--wait` waits for it instead, up to an hour (`OMK_EMU_WAIT=SECONDS` sets another time and waits
+without `--wait`). A
+script of yours that starts the emulator takes the same lock with `flock -w SECONDS "${OMK_EMU_LOCK:-/tmp/omkit-emu.lock}" ...`.
 
 ## 5. Results and failures
 
-Each case leaves its folder `build/emu/cases/<kind>/<case>/`:
+Each case leaves its folder `build/emu/cases/<kind>/<case>/` (and its line in `build/emu/summary.json`):
 
 | File | What |
 |---|---|
@@ -189,6 +228,51 @@ Lines of the debug level are not expected of a release build: the release run le
 case's debug run first wrote at the debug level, and those `cases.debug_line()` names (lines a release build does not
 write at all, whatever their level in a debug build). A case of
 a feature that only a debug build has (the debug service, the settings of `[debug]`) names `"kinds": ["debug"]`.
+
+A new case needs a topic: a rule of `tests/emu/tags.py` by its name gives it (`film*` is `filmlook`), or the case
+names it (`"feature": "mymod"`); the runner refuses a case without one.
+
+### 7.1. Cases of your own module
+
+Cases of a module that is not part of OMKit do not need a change to `cases.py`: put them into an extension, a Python
+file the runner loads when you name it (`--ext FILE`, or `OMK_EMU_EXT=FILE`; several files with `:` between them, `;`
+on Windows):
+
+```python
+# mymod_cases.py
+from pathlib import Path
+import cases                                    # the public cases' helpers (ini, press, read ...)
+
+API = 1                                         # the runner refuses another version
+HERE = Path(__file__).resolve().parent
+
+
+def register(r):
+    r.source("mymod", HERE)                     # card_files: "mymod:data/X.BIN" is HERE/data/X.BIN
+    r.module("MYMOD", lambda ctx: HERE / "build" / ctx.kind / "MYMOD.OMM")   # your build of the run's kind
+    r.case("mymod", {"file": "good", "log": True, "modules": {"MYMOD": "good"}, "dirs": ["OMKIT/MYMOD"],
+                     "card_files": {"OMKIT/MYMOD/X.BIN": "mymod:data/X.BIN"},
+                     "ini": cases.ini("[modules]", "MYMOD = on"),
+                     "expect": [b"MYMOD: ready", b"modules: 1 running, 0 failed"]}, feature="mymod")
+```
+
+```sh
+python3 tests/emu/emu.py run --ext mymod_cases.py --private      # your cases alone
+```
+
+| Call | What it adds |
+|---|---|
+| `r.case(name, spec, tags=(), feature=None)` | a case (the keys of section 7); a name the public cases have is refused |
+| `r.source(prefix, folder)` | `card_files` and `ini_file` paths `"<prefix>:<path>"`, from that folder |
+| `r.blob(name, fn)` | bytes for `pre_bytes` (`(address, name)`, written into memory before `core` starts): `fn(ctx)` |
+| `r.module(name, fn)` | a module for `modules`: `fn(ctx)` gives the path of its `.OMM` of the run's kind (`ctx.kind`) |
+| `r.steps(key, fn)` | steps of a case that has this key: `fn(ctx, case, folder)`, before the session's end |
+| `r.check(key, fn)` | a check of a case that has this key: `fn(ctx, case, res, reads, log, card, folder)`, after the common ones; it adds to `res` and may set `res["ok"] = False` |
+| `r.areas({topic: [patterns]})` | the tree's paths of your topic, for `--changed` |
+| `r.tool(name, fn)` | `emu.py tool NAME [ARG ...]`: `fn(ctx, args)`, not a case and not part of a run; `emu.session(ctx, name, case, steps)` runs a session as a case does, without the verdict |
+
+An extension adds and does not change: the public cases stay as `cases.py` has them, and a key of `steps` or `check`
+that a public case uses is refused.
 
 ## 8. om-emu and our patches
 
