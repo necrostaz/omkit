@@ -71,6 +71,11 @@ try {
 } catch (e) {
   log('ERROR', e.message);
 } finally {
+  // The player ends its session on 'quit' within a few hundredths of a second: the driver ends with it. Three seconds
+  // are only the limit for a player that does not end by itself
+  const done = () => process.exit(0);
+  if (child.exitCode !== null || child.signalCode !== null) done();
+  child.on('exit', done);
   try { await post('/api/input', { type: 'control', op: 'quit' }); } catch {}
-  setTimeout(() => { child.kill(); process.exit(0); }, 3000);
+  setTimeout(() => { log('player still running 3 s after quit: killed'); child.kill(); done(); }, 3000);
 }
