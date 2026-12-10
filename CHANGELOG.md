@@ -20,7 +20,8 @@ and OMKit uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
   The rows **B** and **H** keep their place and their strengths 0..5 per preset.
 - **Lenses.** A new item **L** in the look's column, right after the tone curve, gives each preset the light of a lens:
-  - six types - `MONOCLE`, `KOLOSOV`, `SOFT`, `PINHOLE`, `ZONEPL` (zone plate), `SIEVE` (photon sieve);
+  - six types, as the item names them - MONOCLE and KOLOSOV (two monocles), SOFT, PINHOLE, ZONE PLATE, SIEVE (a lens
+    with a sieve stop); what each looks like: [README](https://github.com/necrostaz/omkit/blob/main/README.md#film-look-filmlook);
   - four variants each, for example an aperture or a pinhole's size;
   - Off by default.
 
