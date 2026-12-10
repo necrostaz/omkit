@@ -1478,16 +1478,21 @@ _drv_fw_job_cancel:
 	.equ	ROW_N, 6
 	.equ	ROW_STR, 0x7f00
 	.equ	LENS_I, 5358			# the lens item (pictprof.c ITEM_LENS): its descriptor is the third of drv_row_desc
+	.equ	FILTER_I, 5356			# the Color + Level row (pictprof.c ITEM_FILTER): the fourth
 	.global	_drv_row_find1, _drv_row_find2, _drv_row_fac0, _drv_row_fac1, _drv_row_bar, _drv_row_hold
 	.global	_drv_row_stop, _drv_row_order, _drv_row_sign, _drv_row_digit, _drv_row_str
 	.global	_drv_ui_count, _drv_ui_byidx, _drv_ui_selectable
 
 # The redraw's item table search, 0x60e49d6b (mov d3,a0; movhu (a0),d2; mov 0x611b50f8,a0): our descriptors first (the
-# rows', the lens item's)
+# rows', the lens item's, the Color + Level row's)
 _drv_row_find1:
 	mov	d3,a0
 	movhu	(a0),d2
 	mov	_drv_row_desc,a0
+	movhu	(a0),d0
+	cmp	d2,d0
+	beq	1f
+	add	40,a0
 	movhu	(a0),d0
 	cmp	d2,d0
 	beq	1f
@@ -1509,6 +1514,10 @@ _drv_row_find2:
 	exthu	d3
 	clr	d1
 	mov	_drv_row_desc,a3
+	movhu	(a3),d0
+	cmp	d3,d0
+	beq	1f
+	add	40,a3
 	movhu	(a3),d0
 	cmp	d3,d0
 	beq	1f
@@ -1555,6 +1564,8 @@ _drv_row_hold:
 	cmp	ROW_I1,d0
 	beq	1f
 	cmp	LENS_I,d0
+	beq	3f
+	cmp	FILTER_I,d0
 	beq	3f
 	cmp	5029,d0
 	jmp	hold_back
@@ -1616,6 +1627,8 @@ _drv_row_sign:
 	beq	1f
 	cmp	LENS_I,d0
 	beq	1f
+	cmp	FILTER_I,d0
+	beq	1f
 	jmp	sign_back
 1:	jmp	sign_11
 _drv_row_digit:
@@ -1626,6 +1639,8 @@ _drv_row_digit:
 	cmp	ROW_I1,d0
 	beq	1f
 	cmp	LENS_I,d0
+	beq	1f
+	cmp	FILTER_I,d0
 	beq	1f
 	jmp	digit_back
 1:	jmp	digit_11
@@ -1833,7 +1848,8 @@ _drv_ev_iset:
 
 # ------------------------------------------------------------------------------------------------------------------
 # The lens item (pictprof.c, "The look's optics rows": ITEM_LENS as 5374). GUI task, CPU 0
-	.global	_drv_item_lens, _drv_lens_redraw, _drv_lens_panel, _drv_lens_info, _drv_lens_open
+	.global	_drv_item_lens, _drv_lens_redraw, _drv_lens_panel, _drv_lens_info, _drv_lens_open, _drv_item_filter
+	.global	_drv_scr_act0, _drv_scr_act1, _drv_scr_act2, _drv_scr_act3
 
 # Its redraw case (switch 0x611b79a8): as _drv_item_vivid - item 5374's own handler (its child, cells and dial labels' place),
 # then the lens's drawing (drv_edp_lens, editor.c) and the Color Creator item's "background", so the GUI frame orders
@@ -1857,11 +1873,33 @@ _drv_item_lens:
 	movbu	d0,(17,a3)
 	jmp	item_back
 
+# The Color + Level row's redraw case (switch 0x611b79a8, API 22): as _drv_item_lens, its values drv_edp_filter
+_drv_item_filter:
+	mov	a3,a0
+	mov	a0,a1
+	call	item_vivid_fw,[d2,d3,a2,a3],68
+	add	-32,sp
+	call	_drv_edp_filter,[],0
+	add	32,sp
+	mov	4278,a0
+	add	a3,a0
+	movbu	d0,(8,a0)			# the "Reset OK Hold" hint: 1 - a filter chosen
+	clr	d0
+	movbu	d0,(9,a0)
+	mov	0xfff8,d0
+	movhu	d0,(10,a0)
+	mov	1,d0
+	movbu	d0,(12,a0)
+	movbu	d0,(17,a3)
+	jmp	item_back
+
 # The redraw's "editor" branch, 0x60e49d90 (movhu (a0),d0; cmp 5029,d0; then beq 0x60e49db0 for 5029, 662, 5374, 5373):
 # the lens item takes it too (no strip of modes, no title)
 _drv_lens_redraw:
 	movhu	(a0),d0
 	cmp	LENS_I,d0
+	beq	1f
+	cmp	FILTER_I,d0
 	beq	1f
 	cmp	5029,d0
 	jmp	lens_redraw_back		# its beq, on these flags
@@ -1872,6 +1910,8 @@ _drv_lens_panel:
 	movhu	(4456,a0),d0
 	cmp	LENS_I,d0
 	beq	1f
+	cmp	FILTER_I,d0
+	beq	1f
 	cmp	662,d0
 	jmp	lens_panel_back
 1:	jmp	lens_panel_editor
@@ -1881,14 +1921,23 @@ _drv_lens_info:
 	exthu	d0
 	cmp	LENS_I,d0
 	beq	1f
+	cmp	FILTER_I,d0
+	beq	1f
 	cmp	5374,d0
 	jmp	lens_info_back
 1:	jmp	lens_info_child
 
 # The column's start on its item, 0x60e3c4b2 (mov (a2),d1; exthu d0; mov d1,a0; mov (a0),a1; then mov (16,a1),a1;
 # calls (a1) - the item at the cursor -> d0; exthu d0; cmp 5029,d0 ...: +84 = 0 for 5029, 662, 5373, 5374, 5375): the
-# call made here, the lens item to their case
+# call made here, the lens item and the Color + Level row to their case. First drv_screen_open(a3 = the screen, made by
+# the constructor 0x60e3c45a just now): its "default" actions wrapped; d0 (the call's result at 0x60e3c4b0) kept
 _drv_lens_open:
+	add	-36,sp
+	mov	d0,(32,sp)
+	mov	a3,d0
+	call	_drv_screen_open,[],0
+	mov	(32,sp),d0
+	add	36,sp
 	mov	(a2),d1
 	exthu	d0
 	mov	d1,a0
@@ -1898,5 +1947,37 @@ _drv_lens_open:
 	exthu	d0
 	cmp	LENS_I,d0
 	beq	1f
+	cmp	FILTER_I,d0
+	beq	1f
 	jmp	lens_open_back			# cmp 5029,d0 and on
 1:	jmp	lens_open_editor		# clr d0: +84 = 0
+
+# The picture mode screen's "default" actions (screen +52 left, +56 right, +60 main, +64 sub; copied from 0x61e54c38 by
+# its constructor), wrapped by drv_screen_open: called as the dial sets call them (calls (52..64,a3): a0 the screen, d0
+# and d1 the event), the native action first, then drv_look_col_check; 1 - the column made again (0x60e3cc23, "make the
+# screen's column again": a0 the screen, as the constructor and the strip's step call it), before the set's tail asks
+# for the frame (+84 = 1). The native's d0 is returned. GUI task, CPU 0
+_drv_scr_act0:
+	mov	0x60e3c6ed,a1
+	bra	scr_act
+_drv_scr_act1:
+	mov	0x60e3c7e9,a1
+	bra	scr_act
+_drv_scr_act2:
+	mov	0x60e3c8ec,a1
+	bra	scr_act
+_drv_scr_act3:
+	mov	0x60e3c9e4,a1
+scr_act:
+	movm	[d2,a2],(sp)
+	add	-36,sp
+	mov	a0,a2				# the screen
+	calls	(a1)
+	mov	d0,d2
+	call	_drv_look_col_check,[],0
+	cmp	0,d0
+	beq	1f
+	mov	a2,a0
+	call	f_screen_column,[a2,a3],16
+1:	mov	d2,d0
+	ret	[d2,a2],44

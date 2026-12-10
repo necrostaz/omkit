@@ -831,6 +831,12 @@ int look_lens(omk_mod *m, u32 entry, u32 type, u32 variant)
     return -2;
 }
 
+int look_flags(omk_mod *m, const u8 *flags, u32 count)
+{
+    (void)m, (void)flags, (void)count;
+    return -2;
+}
+
 void look_drop_module(omk_mod *m)
 {
     (void)m;
@@ -1206,6 +1212,28 @@ int drv_look_lens(u32 entry, u32 type, u32 variant)
 }
 
 int drv_look_lens_labels(void)
+{
+    return 0;
+}
+
+/* The look's Color + Level row (API 22): the flags kept for the tests */
+u8 host_look_flags[OMK_LOOK_MAX];
+u32 host_look_flags_n, host_look_flags_calls;
+
+int drv_look_flags(const u8 *flags, u32 count)
+{
+    u32 i;
+
+    if (count > OMK_LOOK_MAX)
+        return -1;
+    for (i = 0; i < count; i++)
+        host_look_flags[i] = flags[i];
+    host_look_flags_n = count;
+    host_look_flags_calls++;
+    return 0;
+}
+
+int drv_look_filter_labels(void)
 {
     return 0;
 }

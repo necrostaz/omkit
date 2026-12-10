@@ -6,6 +6,22 @@ and OMKit uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- **Color + Level for black-and-white film looks.** A black-and-white preset gets a row right after the look's item with
+  the camera's colour filters of its Monotone mode - yellow, orange, red, magenta, blue, cyan, green and green-yellow, at
+  levels 1..3 - placed in front of the film: the film's own mix of the channels, its tone curves and toning stay, and the
+  picture stays black and white ([docs/modules/filmlook/README.md](https://github.com/necrostaz/omkit/blob/main/docs/modules/filmlook/README.md#23-the-editors)).
+  - As in the camera: the rear dial steps the filter, the front dial the level; a long OK takes the filter off.
+  - The row comes and goes at once when a dial steps between a colour preset and a black-and-white one; the cursor stays
+    on the look's item.
+  - The filter is kept per preset with the other edits; with `exif = on` the JPEG's UserComment carries ` l=FILTER,LEVEL`.
+  - A filter stored by an earlier FILMLOOK had another meaning and is read as no filter.
+- **SDK, API 22:** `look_flags` tells the UI which entries of the look are black and white before the module answers a
+  dial's step (`OMK_LOOK_FLAG_MONO`); with it the bit `OMK_EDIT_LEVEL` in `look_edits` shows the Color + Level row of such
+  an entry right after the look's item ([docs/sdk.md](https://github.com/necrostaz/omkit/blob/main/docs/sdk.md#412-film-look-one-owner)).
+  Modules built with this SDK need a `core` with API 22.
+
 ## [0.3.0] - 2026-12-10
 
 ### Added

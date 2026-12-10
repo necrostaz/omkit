@@ -207,6 +207,11 @@ int drv_look_grain(u32 entry, s32 tile, u32 level);
 int drv_look_lens_types(const char *const *names, u32 count);
 int drv_look_lens(u32 entry, u32 type, u32 variant);
 int drv_look_lens_labels(void);
+/* The look's Color + Level row (API 22, platform pictprof.c): drv_look_flags - OMK_LOOK_FLAG_* of every entry (copied,
+ * count <= OMK_LOOK_MAX); the row is installed at the first call. 0; -1 bad or no look; -2 the row not available (not
+ * installed: the column has none). drv_look_filter_labels: 1 - its "Level" dial label picture is in place. Core task */
+int drv_look_flags(const u8 *flags, u32 count);
+int drv_look_filter_labels(void);
 /* The look's optics rows (API 20, platform pictprof.c): drv_look_optics - entry's strengths (OMK_OPTICS_ROWS of
  * 0..OMK_OPTICS_MAX) to show; another entry than the UI shows: dropped (0). 0, -1 bad, -2 the rows are not available
  * (not installed on this firmware). Core task */

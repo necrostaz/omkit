@@ -8,7 +8,7 @@
 #include "omk_types.h"
 #include "omk_events.h"
 
-#define OMK_API_VERSION 21
+#define OMK_API_VERSION 22
 
 #define OMK_LOG_OFF 0
 #define OMK_LOG_ERROR 1
@@ -60,6 +60,7 @@ typedef void (*omk_prof_fn)(u32 prof, void *ctx);
 #define OMK_LOOK_ENTRY 2                    /* a dial chose another entry; arg: its index */
 #define OMK_LOOK_EDIT 3                     /* API 16: an editor of the look's column changed a value; arg: OMK_EDIT_EVENT */
 #define OMK_LOOK_MAX 64                     /* entries */
+#define OMK_LOOK_FLAG_MONO 1                /* API 22, look_flags: a black-and-white entry (its Color + Level row) */
 #define OMK_NAME_MAX 40                     /* API 15: a long file name of the module folder with its terminator */
 typedef void (*omk_look_fn)(u32 event, u32 arg, void *ctx);
 
@@ -67,7 +68,11 @@ typedef void (*omk_look_fn)(u32 event, u32 arg, void *ctx);
 #define OMK_EDIT_TONE 0                     /* the tone curve: index 0 shadows, 1 middle, 2 highlights; value -7..7 */
 #define OMK_EDIT_VIVID 1                    /* Color/Vivid: index 0..11 a sector of the entry; value -5..5, its shift from the
                                                entry's own saturation, 0.05 a step */
-#define OMK_EDIT_LEVEL 2                    /* Color/Level: index 0 the filter 0..8 (0 - the entry's own), 1 the level 1..3 */
+#define OMK_EDIT_LEVEL 2                    /* Color/Level: index 0 the filter 0..8 (0 - none; 1 Ye, 2 Or, 3 R, 4 G, 5 GY,
+                                               6 M, 7 B, 8 C), 1 the level 1..3; a long OK: the group's reset. API 22: in
+                                               look_edits' groups - the Color + Level row of a black-and-white entry, right
+                                               after the look's item (core given look_flags): the rear dial steps the
+                                               filter, the front dial the level (before API 22: item Color/Level last) */
 #define OMK_EDIT_GROUPS 3
 #define OMK_EDIT_GRAIN 3                    /* API 17: the grain item, the column's last. In look_edits' groups: the item is
                                                shown. Events: index 0 - the grain tile (the front dial), value its number in
@@ -347,6 +352,14 @@ typedef struct {
      * was refused. 0; -1 not the owner or bad; -2 no lens service */
     u32 (*lens_list)(omk_mod *m, char (*names)[OMK_LENS_NAME], u32 max);
     int (*look_lens)(omk_mod *m, u32 entry, u32 type, u32 variant);
+
+    /* API 22. What the UI must know of every entry before the module answers a dial's step (the column is built in that
+     * step): flags[i] for entry i of look_list, count of them, OMK_LOOK_FLAG_* bits. OMK_LOOK_FLAG_MONO - a black-and-white
+     * entry: its column has the Color + Level row (OMK_EDIT_LEVEL) right after the look's item, and a dial's step onto or
+     * off it brings the row or takes it away at once. A module gives them after look_list (and again with a new list)
+     * only if it shows that row for those entries. Only the owner of the look; copied. 0; -1 not the owner or bad; -2 the
+     * row is not available on this firmware (none is shown) */
+    int (*look_flags)(omk_mod *m, const u8 *flags, u32 count);
 } omk_api;
 
 #define OMK_ISP_LIVE 1

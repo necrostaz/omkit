@@ -494,6 +494,25 @@ CASES = {
                                b"group 0 index 0 value -1", b"look: entry 1 of 2 chosen", b"group 0 index 0 value 1"],
                   "counts": {b"look: edit group 0 reset": 1, b"look: edit group 1": 0, b"look: edit group 2": 0,
                              b"editor changes lost": 0}},
+    # The Color + Level row of black-and-white presets (API 22): Ektar, Portra 400, Tri-X. On the look's item a step from a
+    # colour preset to Tri-X brings row 5356 right after it at once and a step back takes it away, the cursor staying on
+    # the look's item; the column is made again once a step that changes it and never on a step that does not, and the
+    # item is redrawn as often as on a step without it. On the row the rear dial (sub) steps the filter, the front (main)
+    # the level, a long OK takes the filter off; every filter is the preset's matrix in equal rows (the look matrix core
+    # logs, against filter_rows); closed on the row and opened again, the cursor is back there. The stored cells untouched
+    "filmfilter": {"file": "good", "log": True, "modules": {"FILMLOOK": "good"}, "dirs": ["OMKIT/FILMLOOK"], "filmfilter": True,
+                   "timeout": 400,
+                   "card_files": {f"OMKIT/FILMLOOK/{n}.ISP": f"resources/modules/filmlook/presets/{n}.ISP"
+                                  for n in ("EKTAR", "PORTRA400", "TRIX")},
+                   "ini": ini("[core]", "log_level = debug", "[modules]", "FILMLOOK = on"),
+                   "cells": [111, 615, 616, 901, 7, 8, 59] + list(range(928, 940)) + list(range(2197, 2205)),
+                   "expect": [b"FILMLOOK: filter row: on, 1 black-and-white presets", b"look: the user turned it on",
+                              b"modules: 1 running, 0 failed"],
+                   "sequence": [b"FILMLOOK: preset 3: filter Ye, level 2", b"FILMLOOK: preset 3: filter Or, level 2",
+                                b"FILMLOOK: preset 3: filter Or, level 3", b"FILMLOOK: preset 3: filter Or, level 1",
+                                b"FILMLOOK: preset 3: filter none, level 0", b"FILMLOOK: preset 3: filter GY, level 2",
+                                b"FILMLOOK: preset 3: filter GY, level 3"],
+                   "absent": [b"filter not applied", b"filter row not available", b"editor changes lost", b"not installed"]},
     # The memory the effects in RAW lease from the camera, with the spare memory left alone ([debug] spare = off)
     "fxleasecard": {
         "file": "good",
@@ -1749,10 +1768,11 @@ WIDGET_DRAW = ["0x60d4e1b8", "0x60d4e1ca"]  # a layout widget's picture draw: d0
 GRAIN_LAST = True       # the grain item is the column's last (after the lens item and the optics rows)
 
 
-def look_col(lens: bool = False, rows: bool = True) -> list[int]:
-    """The look's column after the strip (111): 5029, the curve, the grain item, the lens item, the rows - in the tree's order"""
+def look_col(lens: bool = False, rows: bool = True, mono: bool = False) -> list[int]:
+    """The look's column after the strip (111): 5029, the Color + Level row (5356, a black-and-white preset: mono), the
+    curve, the grain item, the lens item, the rows - in the tree's order"""
     mid = ([5358] if lens else []) + ([5372, 5370] if rows else [])
-    return [5029, 5375] + (mid + [5374] if GRAIN_LAST else [5374] + mid)
+    return [5029] + ([5356] if mono else []) + [5375] + (mid + [5374] if GRAIN_LAST else [5374] + mid)
 
 
 def walk(col: list[int], frm: int, to: int, wait: int = 1500) -> list[dict]:
@@ -1831,9 +1851,10 @@ def film_optics(d: Path) -> list[dict]:
     s += turn("main", 1, 1200, "opt_h3.png")                                       # Halation 3: the cursor came back there
     s += walk(col, 5370, 5029) + item("cc")                                        # Bloom, (5374,) 5375, 5029
     s += turn("main", 1, 3000, "opt_trix.png")                                     # preset 2, Tri-X
-    s += walk(col, 5029, 5372) + item("trix_bloom") + turn("main", 1)              # Bloom 1
+    mono = look_col(mono=True)              # Tri-X is black and white: its Color + Level row after the look's item
+    s += walk(mono, 5029, 5372) + item("trix_bloom") + turn("main", 1)             # Bloom 1
     s += press("down", 1500) + turn("main", 1) + turn("main", 1, 1200, "opt_trix_h.png")              # Halation 1, 2
-    s += walk(col, 5370, 5029) + turn("main", -1, 3000, "opt_portra.png")          # Portra 400
+    s += walk(mono, 5370, 5029) + turn("main", -1, 3000, "opt_portra.png")         # Portra 400
     s += walk(col, 5029, 5372) + item("portra_bloom") + turn("main", 1)            # Bloom 2
     s += press("ok", 2000) + [{"frame": "opt_end.png"}, {"token": "WAIT:6000"}]   # the store written
     return s
@@ -1887,10 +1908,108 @@ def comma_ok(words: dict, ours: tuple[str, ...], stock: tuple[str, ...]) -> bool
     return all(words.get(t) == COMMA_BLANK for t in ours) and all(words.get(t) == COMMA_STOCK for t in stock)
 
 
+# The picture mode screen's "make the column again" (0x60e3cc23) and the item redraw (0x60e49dd9), as the probe's hits
+# name them (the disassembler's numbering: the address - 0x10021020)
+F_COLUMN, ITEM_REDRAW = 0x60E3CC23, 0x60E49DD9
+FW_DISASM = 0x10021020
+
+
+def film_filter(d: Path) -> list[dict]:
+    """The Color + Level row (case filmfilter): Ektar (1), Portra 400 (2), Tri-X (3). The probe's hits are taken after
+    every step of the preset on the look's item; the row memory read after every move (GET:2148)"""
+    dbg = lambda i, op, **kw: {"debug": {"id": i, "op": op, **kw}, "max": 300}
+    hits = lambda tag: [dbg(f"hits_{tag}", "hits")]
+    item = lambda name: [{"token": "GET:2148", "max": 2000}, {"frame": f"filter_{name}.png"}]
+    s = [dbg("probe", "probe", pcs=[hex(F_COLUMN), hex(ITEM_REDRAW)])]
+    s += press("ok", 1500) + press("ok", 1500)
+    s += turn("sub", 1, 900) + turn("sub", 1, 2500, "filter_slot.png")             # Natural -> Vivid -> the slot (Ektar)
+    s += press("down", 1500) + item("cc") + hits("start")
+    s += turn("sub", -1, 3000) + item("portra") + hits("portra")                  # colour -> colour: the column as it was
+    s += turn("sub", -1, 3000) + item("trix") + hits("trix")                      # -> Tri-X: the row comes
+    s += press("down", 1500) + item("row")                                         # the row right after the look's item
+    s += turn("sub", -1, 2000, "filter_ye.png")                                    # Ye (level 2)
+    s += turn("sub", -1, 2000) + turn("main", 1, 2000, "filter_or3.png")          # Or, level 3
+    s += turn("main", -1, 2000) + turn("main", -1, 2000)                           # Or 2, 1
+    s += hold("ok", 2500, 2000) + [{"frame": "filter_reset.png"}]                 # no filter
+    s += turn("sub", 1, 2000)                                                      # back on the ring: GY (level 2)
+    s += press("up", 1500) + item("cc2") + hits("before")
+    s += turn("sub", 1, 3000) + item("portra2") + hits("portra2")                 # -> Portra: the row goes
+    s += press("down", 1500) + item("curve") + press("up", 1500) + item("cc3")    # the curve after the look's item
+    s += hits("before2") + turn("sub", -1, 3000) + item("trix2") + hits("trix2")  # -> Tri-X: the row again
+    s += press("down", 1500) + item("row2")
+    s += press("ok", 2000) + item("closed") + press("ok", 1500) + press("ok", 2000) + item("reopen")
+    s += turn("main", 1, 2000, "filter_reopen.png")                                # GY 3: the cursor came back to the row
+    s += press("ok", 2000) + [{"frame": "filter_end.png"}, dbg("probe_off", "probe"), {"token": "WAIT:3000"}]
+    return s
+
+
+def filter_rows(p: list[int], f: int, level: int) -> list[int]:
+    """The host model of the equal rows (src/modules/filmlook/edits.c edits_filter_row): w = y P Fq, Q23 to Q7 by the
+    largest remainders, the camera's filter matrices as edits.c has them (from the firmware)"""
+    src = (Path(__file__).resolve().parents[2] / "src/modules/filmlook/edits.c").read_text(encoding="utf-8")
+    body = src[src.index("static const s16 filters[8][3][9]"):]
+    nums = [int(x) for x in re.findall(r"-?\d+", body[body.index("{"):body.index("};")])]
+    m = nums[((f - 1) * 3 + level - 1) * 9:][:9]
+    fq = [m[i] + (256 - sum(m[i // 3 * 3:i // 3 * 3 + 3]) if i % 4 == 0 else 0) for i in range(9)]
+    y = (77, 150, 29)
+    a = [sum(y[i] * p[i * 3 + k] for i in range(3)) for k in range(3)]
+    w = [sum(a[k] * fq[k * 3 + c] for k in range(3)) for c in range(3)]
+    q = [x >> 16 for x in w]
+    rem = [w[c] - (q[c] << 16) for c in range(3)]
+    short = 128 - sum(q)
+    base = short // 3 if short >= 0 else -((-short + 2) // 3)
+    q = [x + base for x in q]
+    for c in sorted([1, 0, 2], key=lambda c: -rem[c])[:short - 3 * base]:      # equal remainders: G, R, B
+        q[c] += 1
+    return q
+
+
+def film_filter_check(res: dict, log: str, card: Card, d: Path) -> None:
+    """filmfilter: the row memory after every move, the column remade once on each step that changes it and never on one
+    that does not, the item redrawn as often as on a step without the remake; a debug build: every row of the filter the
+    module wrote is the host model's on Tri-X's matrix (core's look matrix line of the preset)"""
+    res["items"] = [int(m.group(1)) for m in re.finditer(r'"get":\{"id":2148,"value":(-?\d+)\}', log)]
+    tags = ("cc", "portra", "trix", "row", "cc2", "portra2", "curve", "cc3", "trix2", "row2", "closed", "reopen")
+    it = dict(zip(tags, res["items"][-len(tags):])) if len(res["items"]) >= len(tags) else {}
+    res["items_ok"] = bool(it) and all(it[t] == 5029 for t in ("cc", "portra", "trix", "cc2", "portra2", "cc3", "trix2")) \
+        and it["curve"] == 5375 and it["row"] == it["row2"] and it["row"] not in (5029, 5375)
+    counts = {}
+    rec = d / "run.jsonl"
+    for line in (rec.read_text(encoding="utf-8", errors="replace").splitlines() if rec.exists() else []):
+        o = json.loads(line)
+        i = (o.get("debug") or {}).get("id", "")
+        if i.startswith("hits_"):
+            pcs = [int(h["pc"], 16) + FW_DISASM for h in (o.get("r") or {}).get("hits", []) if h.get("kind") == "pc"]
+            counts[i[5:]] = (pcs.count(F_COLUMN), pcs.count(ITEM_REDRAW))
+    res["hits"] = counts
+    want = {"portra": 0, "trix": 1, "portra2": 1, "trix2": 1}
+    res["hits_ok"] = (all(t in counts and counts[t][0] == n for t, n in want.items()) and
+                      len({counts[t][1] for t in want if t in counts}) == 1)
+    try:
+        text = (card.get("OMKIT/LOG", "CORE.LOG") or b"").decode("ascii", "replace")
+    except SystemExit:
+        text = ""
+    rows = [tuple(map(int, m.groups())) for m in re.finditer(r"preset 3: filter row (-?\d+) (-?\d+) (-?\d+)", text)]
+    steps = [(m.group(1), int(m.group(2))) for m in re.finditer(r"preset 3: filter (\w+), level (\d)", text)]
+    first = text.find("preset 3: filter row ")
+    mats = re.findall(r"isp: look matrix ([-\d /]+)", text[:first]) if first >= 0 else []
+    names = ["none", "Ye", "Or", "R", "G", "GY", "M", "B", "C"]
+    if re.search(r"OMKit core \S+ release \(", text):
+        res["rows_ok"] = not rows           # a release build: no lines of the debug level, the rows not told
+    elif mats and rows:                     # Tri-X's matrix (the last slow change before the filter): each step's row
+        p = [int(x) for x in re.findall(r"-?\d+", mats[-1])]
+        model = [tuple(filter_rows(p, names.index(f), n)) for f, n in steps if f != "none"]
+        res["rows"], res["model"] = sorted(set(rows)), sorted(set(model))
+        res["rows_ok"] = res["rows"] == res["model"]
+    else:
+        res["rows_ok"] = False
+    res["ok"] = res["ok"] and res["items_ok"] and res["hits_ok"] and res["rows_ok"]
+
+
 def film_curve(d: Path) -> list[dict]:
     """FILMLOOK 1.4, column [111, 5029, 5375]: Portra 400 - the curve (Hi, Sh, two dials at once, Mid by
-    INFO, a long OK, a step after it), a step down past the curve (2148 read: not 5374); Tri-X - the curve Sh +1, a step down
-    past it. The item under the cursor is read (2148) after every move. The dial labels and pictograms (core 1.28): their
+    INFO, a long OK, a step after it), a step down past the curve (2148 read: not 5374); Tri-X - past its Color + Level row to the
+    curve, Sh +1, a step down past it. The item under the cursor is read (2148) after every move. The dial labels and pictograms (core 1.28): their
     picture words and the pictures the widgets draw (in layout order) on the look's item, on the curve, after INFO; the
     comma's word with them (core 1.31), and before the screen opens"""
     quick = lambda d_, n: [{"input": {"type": "dial", "id": d_, "detents": n}}]
@@ -1913,7 +2032,7 @@ def film_curve(d: Path) -> list[dict]:
     s += press("up", 1500) + item("back")
     s += press("up", 1500) + item("cc") + dial_words("back")                       # 5029: the stock pictograms again
     s += turn("sub", -1, 3000, "curve_trix.png")                                   # preset 2, Tri-X
-    s += press("down", 1500) + item("trix") + turn("main", 1, 1500)                # Sh +1
+    s += press("down", 1500) + press("down", 1500) + item("trix") + turn("main", 1, 1500)   # past Color + Level: Sh +1
     s += press("down", 1500) + item("trix_past")
     s += press("ok", 2000) + [{"frame": "curve_closed.png"}, {"token": "WAIT:1500"}] + dial_words("closed")
     return s
@@ -2028,6 +2147,8 @@ def scenario(ctx, case: dict) -> dict:
                                       read("comma_end", 0x610C1808, 4), read("frame_end", 0x610C1830, 4)]
     if case.get("filmcurve"):
         steps += film_curve(case["_dir"])
+    if case.get("filmfilter"):
+        steps += film_filter(case["_dir"])
     if case.get("filmgrain"):
         steps += film_grain(case["_dir"])
     if case.get("filmoptics"):
@@ -2148,6 +2269,8 @@ def check(ctx, case: dict, res: dict, reads: dict, log: str, card: Card, d: Path
         res["ok"] = (res["ok"] and len(res["items"]) >= 10 and not {5370, 5372} & set(res["items"]) and
                      all(c == 5 and size == 80 and p == res["signs"][0][1] for c, p, size in res["signs"]) and
                      len(set(res["pics"].values())) == 3)
+    if case.get("filmfilter"):
+        film_filter_check(res, log, card, d)
     if case.get("filmcurve"):               # the items under the cursor: never Color/Vivid or Color/Level (5374)
         res["items"] = [int(m.group(1)) for m in re.finditer(r'"get":\{"id":2148,"value":(-?\d+)\}', log)]
         res["ok"] = res["ok"] and len(res["items"]) >= 6 and 5374 not in res["items"] and res["items"][0] == 5375
