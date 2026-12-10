@@ -28,6 +28,11 @@ icons of the same places (sign height and line width measured on them):
   id 13 Halation row's sign  46 x 46   "H" cut out of a disc, left of the number                  profile icon
   id 14 lens item            66 x 50   "L" cut out of a disc, left: in line with G, B and H          profile icon
   id 15 lens: type dial      <= 56 x 24  "Lens", over the dial that steps the lens type        dial_label.py
+  id 16 favourites item      66 x 50   a filled heart, centred                                     profile icon
+  id 17 hint: INFO adds      140 x 40  "[INFO] heart Add", the heart an outline: in place of the camera's
+  id 18 hint: INFO removes   140 x 40  "[INFO] heart Remove"                  "Reset [OK Hold]" hint
+  id 19 hint: slots full     140 x 40  "heart Full" (no button: INFO does nothing there)
+  id 20 hint: a favourite    140 x 40  "heart Already" (the same)
 
 The grain item, the lens item and the optics rows (ids 9, 14, 12, 13) share one sign, "a letter in a disc": a disc 28 px
 across, as the camera's own row signs (the "S" of a slider row, 46 x 46, in whose place the row signs stand), with a
@@ -40,6 +45,13 @@ The dial labels (ids 6, 7, 10, 11, 15) are drawn by dial_label.py in the face, s
 ("Color", "Vivid"), as every module's dial label is; "Tile" and "Level" stand for "Type" and "Strength" (FILMLOOK 1.9),
 which do not fit: "Type" has descenders, "Strength" is wider than the stock 56 px widget. The lens item shows "Lens" over
 its type dial and the grain's "Level" over its variants (Off, 1..4).
+
+The hints (ids 17..20) stand in the 140 x 40 picture of the camera's "Reset [OK Hold]" hint and keep its parts: the
+button a rounded frame on the same rows (4..35: halo, outline, then a filled plate) with its word cut out of the plate,
+dark in the outline's colour, as the camera's "OK"; the words in the dial labels' face (dial_label.py, scaled to the
+16 px cap height of the camera's "Hold"; "Already" keeps its y, the 40 rows have room under the base line), with the
+labels' outline, edge and halo; the heart before the word (an outline where INFO adds, filled elsewhere). All four
+start at the left edge, as the camera's hint; the tool refuses a hint that does not fit the 140 columns.
 
 Method: shapes are boolean masks of samples, 4 x 4 per pixel (sample centres at (i + 0.5) / 4), built from rectangles
 (optionally with round corners), the letter's strokes and capsules; a pixel's coverage gives the sign (>= 0.75 -> 1) and
@@ -83,6 +95,11 @@ PICTURES = {
     13: (46, 46, "icon", ("disc", "H", 23.0), 3.0),
     14: (66, 50, "icon", ("disc", "L", 20.0), 3.0),
     15: ((None, 56), 24, "dial", "Lens", None),
+    16: (66, 50, "icon", ("heart", 33.0), 3.0),
+    17: (140, 40, "hint", (True, False, "Add"), None),
+    18: (140, 40, "hint", (True, True, "Remove"), None),
+    19: (140, 40, "hint", (False, True, "Full"), None),
+    20: (140, 40, "hint", (False, True, "Already"), None),
 }
 # The words of the item picture id 8: letters as strokes in a box 0..w x 0..1 (y down, 1 = the cap height; lower
 # case from 0.3)
@@ -247,6 +264,99 @@ def negative(g, b, s):
     return m_andnot(m, letter_f(g, (px0 + px1) / 2 - fw / 2 + 0.5, y0 + (H - fh) / 2, fw, fh, s))
 
 
+def erode(g, m, r):
+    """The samples of m at least r px inside it"""
+    R = r * SS
+    offs = [(dx, dy) for dy in range(-int(R), int(R) + 1) for dx in range(-int(R), int(R) + 1) if dx * dx + dy * dy <= R * R]
+    full = (1 << (g.w * SS)) - 1
+    out = []
+    for j in range(len(m)):
+        row = full
+        for dx, dy in offs:
+            if not 0 <= j + dy < len(m):
+                row = 0
+                break
+            q = m[j + dy]
+            row &= q >> dx if dx >= 0 else (q << -dx) & full
+        out.append(row)
+    return out
+
+
+HEART_X, HEART_Y = 1.138, (1.236, -1.0)            # the box of (x^2 + y^2 - 1)^3 <= x^2 y^3 (y up)
+
+
+def heart(g, x0, y0, x1, y1, line=None):
+    """A heart in the box: the curve (x^2 + y^2 - 1)^3 = x^2 y^3 - round lobes, a dip between them, a point at the
+    bottom; line: only a ring of that width (the outline heart)"""
+    m = g.empty()
+    cx, sx = (x0 + x1) / 2, (x1 - x0) / 2 / HEART_X
+    sy = (y1 - y0) / (HEART_Y[0] - HEART_Y[1])
+    i0, i1 = g.cols(x0 - 1, x1 + 1)
+    for j in range(*g.rows(y0 - 1, y1 + 1)):
+        y = HEART_Y[0] - (g.ys[j] - y0) / sy
+        bits = 0
+        for i in range(i0, i1):
+            x = (g.xs[i] - cx) / sx
+            if (x * x + y * y - 1) ** 3 <= x * x * y ** 3:
+                bits |= 1 << i
+        m[j] = bits
+    return m if line is None else m_andnot(m, erode(g, m, line))
+
+
+# The hints: the word's scale in the dial labels' face (16 px cap, as the camera's "Hold"), its rows, the button
+HINT_K = 0.84
+HINT_Y0 = 12.0 - HINT_K * dial_label.TOP            # capitals from row 12, the base line in row 28: the button's middle
+BUTTON_ROWS = (4, 35)                               # the camera's "OK" frame: halo, outline, plate, outline, halo
+BUTTON_PAD = 3                                      # plate columns either side of the word
+GAP_HEART, GAP_WORD = 4, 4                          # ink to ink: the button's frame to the heart, the heart to the word
+
+
+def hint(w, h, button, filled, text):
+    """A hint picture: (w, rows of meaning values); ValueError if it does not fit"""
+    k, y0 = HINT_K, HINT_Y0
+    cov = [[0.0] * w for _ in range(h)]
+    x = 0
+    bv = None
+    if button:                                    # the button: frame and plate, "INFO" cut out of the plate
+        ink = dial_label.layout("INFO")[1] * k
+        bw = 2 + BUTTON_PAD + math.ceil(ink) + BUTTON_PAD + 2
+        lc = dial_label.coverage("INFO", w, 2 + BUTTON_PAD, k, h, y0)
+        r0, r1 = BUTTON_ROWS
+        bv = {}
+        for yy in range(r0, r1 + 1):
+            for xx in range(bw):
+                top, bot, left, right = yy == r0, yy == r1, xx == 0, xx == bw - 1
+                if (top or bot) and (left or right):
+                    continue                      # the frame's corners are round: clear
+                if top or bot or left or right:
+                    bv[xx, yy] = 6
+                elif yy in (r0 + 1, r1 - 1) or xx in (1, bw - 2):
+                    bv[xx, yy] = 2
+                elif yy in (r0 + 2, r1 - 2) and xx in (2, bw - 3):
+                    bv[xx, yy] = 4                # the plate's corners: a step to the outline
+                else:
+                    c = lc[yy][xx]
+                    bv[xx, yy] = 2 if c >= SIGN_T[0] else 4 if c >= SIGN_T[1] else 3 if c > SIGN_T[2] else 1
+        x = bw - 1 + GAP_HEART
+    g = Grid(w, h)
+    cap0, cap1 = y0 + k * dial_label.TOP, y0 + k * dial_label.BASE
+    hw = 15.0
+    m = heart(g, x, cap0 + 0.5, x + hw, cap1, line=None if filled else 2.0)
+    hv = [[sum(bin((r >> (xx * SS)) & ((1 << SS) - 1)).count("1") for r in m[yy * SS:(yy + 1) * SS]) / SS ** 2
+           for xx in range(w)] for yy in range(h)]
+    wc = dial_label.coverage(text, w, math.ceil(x + hw) + GAP_WORD, k, h, y0)
+    cov = [[max(hv[yy][xx], wc[yy][xx]) for xx in range(w)] for yy in range(h)]
+    v = dial_label.values(cov)
+    if bv:
+        for (xx, yy), val in bv.items():
+            if v[yy][xx]:
+                raise ValueError(f"hint {text!r}: the heart's rings reach the button")
+            v[yy][xx] = val
+    if any(row[-1] for row in v) or any(v[0]) or any(v[-1]):
+        raise ValueError(f"hint {text!r}: wider than {w} columns or out of the rows")
+    return v
+
+
 def disc(g, cx, cy, r):
     """A disc of radius r"""
     return rect(g, cx - r, cy - r, cx + r, cy + r, r=r)
@@ -381,10 +491,15 @@ def render(rid):
     if prof == "dial":                            # a dial label: the camera's face, cut and centred by dial_label.py
         w, rows = dial_label.label(box)
         return w, h, bytes(k for row in rows for k in row)
+    if prof == "hint":
+        rows = hint(width, h, *box)
+        return width, h, bytes(k for row in rows for k in row)
     wmax = width[1] if isinstance(width, tuple) else width
     g = Grid(wmax, h)
     if box[0] == "disc":
         m = disc_sign(g, box[1], box[2], s)
+    elif box[0] == "heart":                       # the favourites item: a heart 30 x 27, as wide as the discs
+        m = heart(g, box[1] - 15.0, 11.5, box[1] + 15.0, 38.5)
     elif isinstance(box[0], str):                 # two lines, as the profiles' "Color Level": cap 13 px, 21 px apart
         m = m_or(word(g, box[0], s, 13.0, 6.0), word(g, box[1], s, 13.0, 27.0))
     else:
@@ -470,7 +585,7 @@ def main(argv):
     for rid, data, _, _, _ in icons:
         (out / f"1_{rid}.bin").write_bytes(data)
     if "--sheet" in argv:
-        sheet(icons, argv[argv.index("--sheet") + 1], cells=(132, 64))
+        sheet(icons, argv[argv.index("--sheet") + 1], cells=(144, 64))
     print(f"{len(icons)} pictures -> {out}")
     return 0
 

@@ -33,6 +33,7 @@
 #include "omk_log.h"
 #include "rowsw.h"
 #include "dial2.h"
+#include "favstep.h"
 #include "lookcol.h"
 
 #define NATURAL 1                           /* setting 111 value of Natural as the UI object reads and writes it */
@@ -283,6 +284,15 @@ typedef struct {
     u32 rows_ok;                            /* the optics rows were installed whole (written by the core task) */
     u32 lens_ok;                            /* the lens item was installed whole (written by the core task) */
     u32 filter_ok;                          /* the Color + Level row was installed whole (written by the core task) */
+    /* The favourites row (API 22, item 5354): installed whole (the core task); the module's slots as it gave them last
+     * (look_favs, the core task under drv_lock); what the row and the hints show (GUI task: a dial's step and INFO change it
+     * at once, predicted; the module's values replace it when they agree or when fav_hold is over); the native code's
+     * cells on the row (dial2.h, the shadow) */
+    u32 fav_ok;
+    omk_look_favs fv;
+    fav_state fs;
+    u32 fav_hold;                           /* the last step or INFO (drv_ticks | 1), 0 - none */
+    dial2_t f;
     /* The entries' OMK_LOOK_FLAG_* (API 22, look_flags; the core task writes them once a list): the column at a dial's
      * step knows the new entry's rows before the module answers; flags_n - how many given, 0 none */
     u8 look_flags[OMK_LOOK_MAX];
@@ -332,6 +342,7 @@ static int look_changed_ui(volatile shared_t *sh, u32 on);
 static int rows_service(int first);
 static int lens_service(int first);
 static int filter_service(int first);
+static int fav_service(int first);
 static void sign_list_fix(void);
 static int look_column_put(void);
 static u32 look_icons_put(void);
@@ -498,11 +509,14 @@ static int row_shown(volatile shared_t *sh);
 static int row_ready(u32 who);
 static int lens_shown(volatile shared_t *sh);
 #define ID_ITEM_NOW 2148                    /* the picture mode screen's item under the cursor: 111 the strip, 5029 the item */
+#define ITEM_CC_ID 5029
 #define ITEM_BLOOM 5372                     /* the optics rows' items (the look's column only) */
 #define ITEM_HALATION 5370
 #define ITEMS_ROWS 1                        /* row_ready, row_install: the optics rows, the lens item, the Color + Level row */
 #define ITEMS_LENS 2
 #define ITEMS_FILTER 4
+#define ITEMS_FAV 8
+#define ITEM_FAV 5354                       /* the favourites row (the look's column only, API 22): as ITEM_FILTER, home index 4 */
 #define ITEM_FILTER 5356                    /* the Color + Level row of a black-and-white entry (the look's column only, API
                                                22): an id no stock list has, its home index (6) free in every switch of the
                                                column (no probing, no clash with the rows' and the lens item's) */
@@ -510,13 +524,16 @@ static int lens_shown(volatile shared_t *sh);
 static int filter_shown(volatile shared_t *sh);
 #define ITEM_LENS 5358                      /* the lens item (the look's column only): an id no stock list has, its home index
                                                free in every switch of the column (pictprof.c, "The look's optics rows") */
-typedef char lc_ids_are_ours[LC_ID_FILTER == ITEM_FILTER && LC_ID_LENS == ITEM_LENS && LC_ID_BLOOM == ITEM_BLOOM &&
+static int fav_row_shown(volatile shared_t *sh);
+typedef char lc_ids_are_ours[LC_ID_FAV == ITEM_FAV && LC_ID_FILTER == ITEM_FILTER && LC_ID_LENS == ITEM_LENS && LC_ID_BLOOM == ITEM_BLOOM &&
                              LC_ID_HALATION == ITEM_HALATION ? 1 : -1];
 
-/* An item of ours the row memory keeps (stored as the strip) is in the column now. GUI task */
+/* An item of ours the row memory keeps (stored as the strip) is in the column now; the look's item 5029 kept there when
+ * the last favourite went with the cursor on its row (drv_look_info_key): while the look is on. GUI task */
 static int own_shown(volatile shared_t *sh, u32 item)
 {
-    return item == ITEM_LENS ? lens_shown(sh) : item == ITEM_FILTER ? filter_shown(sh) : row_shown(sh);
+    return item == ITEM_LENS ? lens_shown(sh) : item == ITEM_FILTER ? filter_shown(sh) : item == ITEM_FAV ?
+           fav_row_shown(sh) : item == ITEM_CC_ID ? (int)sh->look : row_shown(sh);
 }
 #define ROW_SET 0x7e00                      /* the rows' virtual settings ROW_SET + row (OMK_OPTICS_*): their slider children's
                                                ids; no setting of the firmware (thunks.s answers count and values for them) */
@@ -608,7 +625,8 @@ u32 drv_ui_write_fix(u32 id, u32 value)
     if (id == ID_ITEM_NOW) {                /* the row memory: an optics row's item is not a stock one (it must never be
                                                stored - the camera without OMKit would open the screen on it): the strip
                                                is stored, the row kept here and given back to the UI's reads */
-        if (sh->look && (value == ITEM_BLOOM || value == ITEM_HALATION || value == ITEM_LENS || value == ITEM_FILTER)) {
+        if (sh->look && (value == ITEM_BLOOM || value == ITEM_HALATION || value == ITEM_LENS || value == ITEM_FILTER ||
+                         value == ITEM_FAV)) {
             sh->row_item = value;
             return ID_COLORTONE;
         }
@@ -1821,6 +1839,8 @@ static u32 tables_service(void)
         n++;
     if (look_installed && filter_service(0) > 0)
         n++;
+    if (look_installed && fav_service(0) > 0)
+        n++;
     for (slot = 0; slot < MF_SLOTS; slot++)
         if (mf_code[slot] && *mem_word(mf_entry[slot]) == mf_stock[slot]) {
             put_word(mf_entry[slot], (u32)mf_handler[slot]);
@@ -2022,8 +2042,9 @@ u32 drv_ui_read_id(u32 id, u32 ret)
 #define IMG_LOOK_HALATION 4243
 #define IMG_LOOK_LENS 4244                  /* stub numbers (free next to the dial labels): the lens item's picture and */
 #define IMG_LOOK_LENS_TYPE 4245             /* its type dial's label */
+#define IMG_LOOK_FAV 4246                   /* stub numbers (free next to the dial labels): the favourites row's picture and */
+#define IMG_LOOK_HINT 4247                  /* its hints Add, Remove, Full, Already (4247..4250, OMK_LOOK_PIC_HINT_*) */
 #define MODE_CC 21                          /* Color Creator, the UI's picture mode */
-#define ITEM_CC_ID 5029
 
 typedef struct {
     char name[12];
@@ -2055,8 +2076,14 @@ static const look_slot_t look_slots[] = {
 /* the dial labels (PREV, NEXT, TYPE, STRENGTH) at most 56 wide: the stock widgets, which show every label at one place */
 /* the optics rows' signs (BLOOM, HALATION) 46 x 46: the left column's slider signs (S 11424) and their place {4, 67 + 60k,
  * 46, 46}; the lens item (LENS) as the grain item, its type dial's label (LENS_TYPE) as the other labels */
-static const u8 look_w[OMK_LOOK_PICTURES] = {66, 80, LABEL_W, PANEL_W, SHOOT_W, 66, 56, 56, 66, 66, 56, 56, 46, 46, 66, 56};
-static const u8 look_h[OMK_LOOK_PICTURES] = {50, 60, LABEL_H, PANEL_H, SHOOT_H, 50, 24, 24, 50, 50, 24, 24, 46, 46, 50, 24};
+/* the favourites row (FAV) as the lens item; its hints 140 x 40, as the "Reset OK Hold" text 10167 they take the place of */
+static const u8 look_w[OMK_LOOK_PICTURES] = {66,  80, LABEL_W, PANEL_W, SHOOT_W, 66, 56, 56, 66, 66, 56,
+                                             56,  46, 46,      66,      56,      66, 140, 140, 140, 140};
+static const u8 look_h[OMK_LOOK_PICTURES] = {50,  60, LABEL_H, PANEL_H, SHOOT_H, 50, 24, 24, 50, 50, 24,
+                                             24,  46, 46,      50,      24,      50, 40, 40, 40, 40};
+typedef char look_pictures_known[OMK_LOOK_PICTURES == 21 && OMK_LOOK_PIC_FAV == 16 && OMK_LOOK_PIC_HINT_ADD == 17 &&
+                                 OMK_LOOK_PIC_HINT_REMOVE == 18 && OMK_LOOK_PIC_HINT_FULL == 19 &&
+                                 OMK_LOOK_PIC_HINT_ALREADY == 20 ? 1 : -1];
 
 static const look_slot_t *look_at;
 static u32 look_obj[OMK_LOOK_PICTURES], look_cap[OMK_LOOK_PICTURES], look_native[OMK_LOOK_PICTURES];
@@ -2124,7 +2151,9 @@ static u32 look_number(u32 k)
            k == OMK_LOOK_PIC_LEVEL ? IMG_LOOK_LEVEL : k == OMK_LOOK_PIC_GRAIN ? IMG_LOOK_GRAIN :
            k == OMK_LOOK_PIC_TYPE ? IMG_LOOK_TYPE : k == OMK_LOOK_PIC_STRENGTH ? IMG_LOOK_STRENGTH :
            k == OMK_LOOK_PIC_BLOOM ? IMG_LOOK_BLOOM : k == OMK_LOOK_PIC_HALATION ? IMG_LOOK_HALATION :
-           k == OMK_LOOK_PIC_LENS ? IMG_LOOK_LENS : k == OMK_LOOK_PIC_LENS_TYPE ? IMG_LOOK_LENS_TYPE : look_at->pic[k];
+           k == OMK_LOOK_PIC_LENS ? IMG_LOOK_LENS : k == OMK_LOOK_PIC_LENS_TYPE ? IMG_LOOK_LENS_TYPE :
+           k == OMK_LOOK_PIC_FAV ? IMG_LOOK_FAV : k >= OMK_LOOK_PIC_HINT_ADD ? IMG_LOOK_HINT + k - OMK_LOOK_PIC_HINT_ADD :
+           look_at->pic[k];
 }
 
 /* The column function's entry of key (mode + 1): its index, -1 none */
@@ -2254,7 +2283,7 @@ int drv_look_picture(u32 pic, u32 w, u32 h, const u8 *pixels)
     volatile u32 *t = (volatile u32 *)IMG_TABLE;
     u32 num, now, exact = pic == OMK_LOOK_PIC_MODE || pic == OMK_LOOK_PIC_LARGE || pic == LOOK_PIC_ITEM ||
                           pic == OMK_LOOK_PIC_LEVEL || pic == OMK_LOOK_PIC_GRAIN || pic == OMK_LOOK_PIC_BLOOM ||
-                          pic == OMK_LOOK_PIC_HALATION || pic == OMK_LOOK_PIC_LENS;
+                          pic == OMK_LOOK_PIC_HALATION || pic == OMK_LOOK_PIC_LENS || pic == OMK_LOOK_PIC_FAV;
     u32 stub = pic == OMK_LOOK_PIC_PREV || pic == OMK_LOOK_PIC_NEXT || pic == OMK_LOOK_PIC_LEVEL || pic >= OMK_LOOK_PIC_GRAIN;
 
     if (!look_at || pic >= OMK_LOOK_PICTURES || !w || w > look_w[pic] || h != look_h[pic] || (exact && w != look_w[pic]))
@@ -2332,6 +2361,11 @@ static void look_step(volatile shared_t *sh, s32 d)
         sh->ed.l.stale = 1;
         row_entry(sh);
         drv_edp_look(sh->look_names, sh->look_index, n);
+        if (sh->fav_ok) {                   /* the slot equal to the look's state: not known for another entry until the
+                                               module says (Add rather than a stale Already) */
+            sh->fs.match = 0;
+            sh->fav_hold = drv_ticks() | 1;
+        }
     }
     drv_unlock(st);
 }
@@ -2558,6 +2592,19 @@ static int filter_shown(volatile shared_t *sh)
            row_ready(ITEMS_FILTER);
 }
 
+/* The module keeps favourites (OMK_EDIT_FAV in its groups: the same for every entry) and the row is installed */
+static int fav_on(volatile shared_t *sh)
+{
+    return sh->look && sh->fav_ok && sh->fs.max && sh->ed.known && sh->ed.groups >> OMK_EDIT_FAV & 1;
+}
+
+/* The favourites row is in the column: favourites on, a slot at least (as the driver shows them: INFO's prediction
+ * included) and everything of the row in place. GUI task */
+static int fav_row_shown(volatile shared_t *sh)
+{
+    return fav_on(sh) && sh->fs.count && row_ready(ITEMS_FAV);
+}
+
 static int ed_screen(void);
 
 /* The look's column now, as LC_* bits (lookcol.h). GUI task */
@@ -2573,6 +2620,8 @@ static u32 look_col_bits(volatile shared_t *sh)
         k |= LC_LENS;
     if (filter_shown(sh))
         k |= LC_FILTER;
+    if (fav_row_shown(sh))
+        k |= LC_FAV;
     return k;
 }
 
@@ -2597,16 +2646,32 @@ u32 drv_look_column(void)
     return (u32)sh->col;
 }
 
+static u32 item_now(volatile shared_t *sh);
+static int fav_commit(volatile shared_t *sh);
+
 /* After a "default" action of the picture mode screen (thunks.s, the wrapper of the screen's +52..+64; GUI task): 1 - the
- * look's column is not the one given (a dial's step on the look's item brought or took the Color + Level row), the
- * wrapper makes it again (0x60e3cc23). Only while the cursor is on the look's item: it is in every column, and the new
- * column finds it by 2148 */
+ * look's column is not the one given (a dial's step on the look's item or on the favourites row brought or took the Color
+ * + Level row; a prediction of the favourites corrected), the wrapper makes it again (0x60e3cc23). Only while the cursor
+ * is on the look's item or on the favourites row: they are in every column that has them, and the new column finds them
+ * by 2148 (the row through its row memory). The favourites row's writes of this action are its step first (fav_commit:
+ * the entry it chose is known now, not at the item's redraw) */
 u32 drv_look_col_check(void)
 {
     volatile shared_t *sh = shared();
+    u32 item, st;
+    int ev;
 
-    if (!sh || !sh->look || drv_cpu() || sh->col_bits == LC_NONE || !ed_screen() ||
-        drv_setting_read(ID_ITEM_NOW) != ITEM_CC_ID || look_col_bits(sh) == sh->col_bits)
+    if (!sh || !sh->look || drv_cpu() || sh->col_bits == LC_NONE || !ed_screen())
+        return 0;
+    item = item_now(sh);
+    if (item == ITEM_FAV) {
+        st = drv_lock();
+        ev = fav_commit(sh);
+        drv_unlock(st);
+        if (ev)
+            drv_wake();
+    }
+    if ((item != ITEM_CC_ID && item != ITEM_FAV) || look_col_bits(sh) == sh->col_bits)
         return 0;
     sh->col_rebuilds++;
     return 1;
@@ -2629,7 +2694,7 @@ void drv_screen_open(u32 screen)
     volatile u32 *w = (volatile u32 *)(screen + SCR_ACT_AT);
     u32 k;
 
-    if (!sh || drv_cpu() || screen < GUARD_HI || !(sh->filter_ok))
+    if (!sh || drv_cpu() || screen < GUARD_HI || !(sh->filter_ok || sh->fav_ok))
         return;
     for (k = 0; k < SCR_ACTS; k++)
         if (w[k] == scr_native[k])
@@ -2650,8 +2715,8 @@ static u32 item_now(volatile shared_t *sh)
 {
     u32 item = drv_setting_read(ID_ITEM_NOW);
 
-    return item == ID_COLORTONE && (sh->row_item == ITEM_LENS || sh->row_item == ITEM_FILTER) &&
-           own_shown(sh, sh->row_item) ? sh->row_item : item;
+    return item == ID_COLORTONE && (sh->row_item == ITEM_LENS || sh->row_item == ITEM_FILTER || sh->row_item == ITEM_FAV ||
+                                    sh->row_item == ITEM_CC_ID) && own_shown(sh, sh->row_item) ? sh->row_item : item;
 }
 
 /* For editor.c (core task): the item under the cursor, as above */
@@ -2671,7 +2736,8 @@ static u32 ed_item(volatile shared_t *sh)
     if (drv_cpu() || !sh->look || !ed_screen())
         return 0;
     item = item_now(sh);
-    return item == ITEM_ED_VIVID || item == ITEM_ED_CURVE || item == ITEM_LENS || item == ITEM_FILTER ? item : 0;
+    return item == ITEM_ED_VIVID || item == ITEM_ED_CURVE || item == ITEM_LENS || item == ITEM_FILTER || item == ITEM_FAV ?
+           item : 0;
 }
 
 /* Item 5374 is the grain item: the module shows the grain and not Color/Vivid (until it published, whenever core has
@@ -2757,7 +2823,9 @@ static void look_ed_read(volatile shared_t *sh, u32 id, u32 ret, u32 *where)
     }
     if (!ed_read_cell(id) || !(k = ed_item(sh)))
         return;
-    if ((d = ed_dial(e, k, 0, 0)) != 0) {  /* the grain item, the lens item: the native code's own cells */
+    if ((d = ed_dial(e, k, 0, 0)) != 0 || (k == ITEM_FAV && (d = &sh->f) != 0)) {   /* the grain item, the lens item, the
+                                                                                     favourites row: the native code's
+                                                                                     own cells */
         if (id == ID_ED_KEY)
             *where = ED_PROFILE;
         else if (id == CELL_ED_ONE)
@@ -2932,6 +3000,16 @@ static int look_ed_write(volatile shared_t *sh, u32 id, u32 kind, u32 value)
     if (!ed_profile_cell(id) || !(item = ed_item(sh)))
         return 0;
     st = drv_lock();
+    if (item == ITEM_FAV) {                 /* the favourites row: the writes are steps of the slot (favstep.h), taken
+                                               after the action (drv_look_col_check) or at the row's redraw; a long OK
+                                               nothing. INFO never comes here: the column's trampoline takes it */
+        if (!fav_on(sh) || kind || !d2_write(&sh->f, id, v))
+            ed_odd(e, id, kind, value);
+        else if (id != CELL_ED_ONE)
+            e->wr_t = drv_ticks();
+        drv_unlock(st);
+        return 1;
+    }
     if ((dl = ed_dial(e, item, 0, 0)) != 0) {   /* the grain item, the lens item: the writes are steps; commit at the
                                                    item's redraw */
         if (!dl->known || dl->stale || kind || !d2_write(dl, id, v))
@@ -2990,6 +3068,194 @@ static int look_ed_write(volatile shared_t *sh, u32 id, u32 kind, u32 value)
     if (ev)
         drv_wake();                         /* the core task takes it now rather than at the end of its 250 ms wait */
     return 1;
+}
+
+/* The favourites row (API 22, item 5354). Its steps: the writes since the last one (favstep.h) step the slot shown; the
+ * slot's entry is chosen at once, as a dial's step on the look's item chooses one (look_step), and the editors are stale
+ * even for the same entry (the slot's edits are another state); the module is told (OMK_FAV_CHOSEN) and answers with the
+ * entry's values. The slot shown is then the look's state: the hint's "Already". Under drv_lock (GUI task; the core task
+ * for writes no action took). 1 - an event queued */
+static int fav_commit(volatile shared_t *sh)
+{
+    s32 s = fav_dial(&sh->f);
+    u32 k, entry;
+
+    if (!s || !fav_on(sh) || !(k = fav_next(sh->fs.shown, sh->fs.count, s)) || k == sh->fs.shown || k > sh->fv.count)
+        return 0;
+    entry = sh->fv.slot[k - 1].entry;
+    sh->fs.shown = k;
+    sh->fs.match = k;
+    sh->fav_hold = drv_ticks() | 1;
+    if (entry < sh->look_count && entry != sh->look_index) {
+        sh->look_index = entry;
+        sh->look_pick++;
+        drv_edp_look(sh->look_names, entry, sh->look_count);
+    }
+    sh->ed.stale = 1;
+    sh->ed.g.stale = 1;
+    sh->ed.l.stale = 1;
+    row_entry(sh);
+    return ed_push(&sh->ed, OMK_EDIT_EVENT(OMK_EDIT_FAV, OMK_FAV_CHOSEN, k));
+}
+
+static void fav_get(volatile shared_t *sh, fav_state *f)
+{
+    f->count = sh->fs.count;
+    f->max = sh->fs.max;
+    f->match = sh->fs.match;
+    f->shown = sh->fs.shown;
+}
+
+static void fav_set(volatile shared_t *sh, const fav_state *f)
+{
+    sh->fs.count = f->count;
+    sh->fs.max = f->max;
+    sh->fs.match = f->match;
+    sh->fs.shown = f->shown;
+}
+
+/* The module's values are what the row shows (no step or INFO of the GUI waits for its answer). Under drv_lock */
+static void fav_take(volatile shared_t *sh)
+{
+    sh->fs.count = sh->fv.count;
+    sh->fs.max = sh->fv.max;
+    sh->fs.match = sh->fv.match;
+    sh->fs.shown = sh->fv.shown;
+    sh->fav_hold = 0;
+}
+
+void drv_edp_hint(u32 pic);                 /* editor.c: the hint's word now (0 - blank) */
+u32 drv_edp_cc(void);                       /* editor.c: the look's item's drawing, labels and hint */
+u32 drv_look_cc_hint(void);
+static u32 fav_row_hint(void);
+
+/* INFO on the look's item 5029 (add) or on the favourites row (remove the slot shown) - thunks.s _drv_lens_info, the
+ * column's INFO, GUI task, CPU 0. The module never sees a key: an event OMK_FAV_ADD (value: the entry the UI shows, its
+ * OMK_LOOK_ENTRY may come later) or OMK_FAV_REMOVE (value: the slot) goes into the editors' ring, and the row and the hint
+ * show at once what the module will answer (favstep.h fav_info, from its last values; its own replace them when they
+ * agree or after ED_HOLD_US). The native path follows as before (it does nothing on these items: the screen's event table
+ * has no INFO). What the trampoline then does on the screen (a2): bit 0 - make the column again (0x60e3cc23: the first
+ * slot added, the last removed), bit 1 - and the child under the cursor (0x60e3cc61: the row left with the cursor on it;
+ * the row memory then gives 5029, the item under it), bit 2 - ask for the frame (+84 = 1: no redraw follows INFO
+ * otherwise). 0 - nothing of ours */
+u32 drv_look_info_key(u32 item)
+{
+    volatile shared_t *sh = shared();
+    fav_state f;
+    u32 st, bits, v = 0, r = 0, row = item == ITEM_FAV;
+
+    if (!sh || drv_cpu() || !sh->look || !ed_screen() || (row && !fav_row_shown(sh)))
+        return 0;
+    st = drv_lock();
+    if (fav_on(sh)) {
+        fav_get(sh, &f);
+        bits = fav_info(&f, row, &v);
+        if (bits & FAV_EVENT &&
+            ed_push(&sh->ed, OMK_EDIT_EVENT(OMK_EDIT_FAV, row ? OMK_FAV_REMOVE : OMK_FAV_ADD, row ? v : sh->look_index))) {
+            fav_set(sh, &f);
+            sh->fav_hold = drv_ticks() | 1;
+            r = 4;
+            if (bits & FAV_COLUMN) {
+                r |= 1;
+                if (row) {
+                    sh->row_item = ITEM_CC_ID;  /* the cursor's row memory (2148 stores the strip for the row): 5029 */
+                    r |= 2;
+                }
+            }
+        }
+    }
+    drv_unlock(st);
+    if (r) {
+        drv_wake();
+        /* the hint as it is now: the frame INFO asks for (+84) draws the hint's word again, but redraws no item (the
+           items' handlers put it otherwise). Only the word: the Reset text stays on as the item last set it, so "none"
+           is the blank picture until the item's next redraw (emulator) */
+        if (r & 2)
+            drv_edp_cc();                   /* the look's item under the cursor now: its drawing, labels and hint (the
+                                               child made again draws no item; emulator) */
+        else
+            drv_edp_hint(row ? fav_row_hint() : drv_look_cc_hint());
+    }
+    return r;
+}
+
+/* A hint's picture (OMK_LOOK_PIC_HINT_*; 0 - none): its stub number while the module's picture is in the table, 0
+ * otherwise */
+static u32 fav_pic(u32 pic)
+{
+    volatile u32 *t = (volatile u32 *)IMG_TABLE;
+
+    return pic >= OMK_LOOK_PIC_HINT_ADD && look_at && table_ok() && look_obj[pic] &&
+           t[look_number(pic)] == look_obj[pic] ? look_number(pic) : 0;
+}
+
+static const u8 fav_hint_pic[5] = {0, OMK_LOOK_PIC_HINT_ADD, OMK_LOOK_PIC_HINT_REMOVE, OMK_LOOK_PIC_HINT_FULL,
+                                   OMK_LOOK_PIC_HINT_ALREADY};
+
+/* editor.c, the look's item 5029 (GUI task): the hint in place of "Reset OK Hold" - its stub number (Add, Already, Full),
+ * 0 none (favourites off, or the picture not in place) */
+u32 drv_look_cc_hint(void)
+{
+    volatile shared_t *sh = shared();
+    fav_state f;
+    u32 st;
+
+    if (!sh || drv_cpu() || !fav_on(sh))
+        return 0;
+    st = drv_lock();
+    fav_get(sh, &f);
+    drv_unlock(st);
+    return fav_pic(fav_hint_pic[fav_hint(&f, 0)]);
+}
+
+/* The favourites row's hint now: Remove while it shows a slot; 0 none */
+static u32 fav_row_hint(void)
+{
+    volatile shared_t *sh = shared();
+    fav_state f;
+    u32 st;
+
+    if (!sh || drv_cpu())
+        return 0;
+    st = drv_lock();
+    fav_get(sh, &f);
+    drv_unlock(st);
+    return fav_pic(fav_hint_pic[fav_hint(&f, 1)]);
+}
+
+/* editor.c, from _drv_item_fav after item 5374's handler on the favourites row (GUI task): the row's writes of this
+ * action into its step (unless drv_look_col_check took them), then what it draws - *v the slot's entry (0xff none) | the
+ * slot shown (0 "-") << 8 | the slots << 16, sum[5] its summary (OMK_FAV_SUM bytes and a zero); the Remove hint's stub
+ * number, 0 none */
+u32 drv_look_fav_view(u32 *v, u32 *sum)
+{
+    volatile shared_t *sh = shared();
+    fav_state f;
+    u8 b[20];
+    u32 st, i, entry = 0xff, c;
+    int ev = 0;
+
+    for (i = 0; i < 20; i++)
+        b[i] = 0;
+    f.count = f.max = f.match = f.shown = 0;
+    if (sh && !drv_cpu()) {
+        st = drv_lock();
+        if (fav_on(sh))
+            ev = fav_commit(sh);
+        fav_get(sh, &f);
+        if (f.shown && f.shown <= sh->fv.count) {
+            entry = sh->fv.slot[f.shown - 1].entry;
+            for (i = 0; i < OMK_FAV_SUM - 1 && (c = (u8)sh->fv.slot[f.shown - 1].sum[i]) != 0; i++)
+                b[i] = (u8)(c >= 32 && c < 127 ? c : '?');
+        }
+        drv_unlock(st);
+        if (ev)
+            drv_wake();
+    }
+    *v = entry | (f.shown & 0xff) << 8 | (f.count & 0xff) << 16;
+    for (i = 0; i < 5; i++)
+        sum[i] = b[4 * i] | b[4 * i + 1] << 8 | b[4 * i + 2] << 16 | (u32)b[4 * i + 3] << 24;
+    return f.count ? fav_pic(fav_hint_pic[fav_hint(&f, 1)]) : 0;
 }
 
 void drv_edp_look_grain(u32 names, u32 tile, u32 count, u32 level);   /* editor.c: the grain item, */
@@ -3396,12 +3662,31 @@ int drv_look_flags(const u8 *flags, u32 count)
     return filter_service(1) || sh->filter_ok ? 0 : -2;
 }
 
-/* The favourites row's slots from the module (core task). The row (item 5354, a third copy of 5374) is not installed
- * yet: -2, the module keeps its favourites off */
+/* The favourites row's slots from the module (core task: at its start and whenever they change); the first call installs
+ * the row (fav_service). What the row shows takes them unless a step or INFO of the GUI waits for the module's answer
+ * and they do not agree with it (the module's answer to an earlier event; the hold's end takes them in any case). 0, -1
+ * bad, -2 the row not installed (the module keeps its favourites off) */
 int drv_look_favs(const struct omk_look_favs *f)
 {
-    (void)f;
-    return look_installed ? -2 : -1;
+    volatile shared_t *sh = shared();
+    const u8 *b = (const u8 *)f;
+    volatile u8 *to;
+    u32 i, st;
+
+    if (!look_installed || !sh || !f || f->count > OMK_FAV_MAX || f->max > OMK_FAV_MAX || f->shown > f->count ||
+        f->match > f->count)
+        return -1;
+    if (!fav_service(1) && !sh->fav_ok)
+        return -2;
+    st = drv_lock();
+    to = (volatile u8 *)&sh->fv;
+    for (i = 0; i < sizeof(*f); i++)
+        to[i] = b[i];
+    if (!sh->fav_hold || (f->count == sh->fs.count && f->shown == sh->fs.shown))
+        fav_take(sh);
+    sh->fs.max = f->max;
+    drv_unlock(st);
+    return 0;
 }
 
 /* The entry's lens type (an index of the types) and variant 0..OMK_LENS_VARIANTS from the module (core task). 0, -1 bad,
@@ -3462,6 +3747,10 @@ u32 drv_look_edit_take(u32 *ev, u32 max, u32 *lost)
         e->l.hold = 0;
     if (e->o_hold && drv_ticks_since(e->o_hold) >= ED_HOLD_US)
         e->o_hold = 0;
+    if (sh->fav_hold && drv_ticks_since(sh->fav_hold) >= ED_HOLD_US)
+        fav_take(sh);                       /* the module's last values: a prediction it did not confirm is dropped */
+    if (sh->f.wr && drv_ticks_since(e->wr_t) >= ED_LATE_US)
+        fav_commit(sh);                     /* the favourites row's writes no action or redraw took */
     if ((e->wr_sat || e->wr_tone) && !e->stale && drv_ticks_since(e->wr_t) >= ED_LATE_US)
         ed_commit(e);                       /* writes no item redraw took (the native code's action ended elsewhere) */
     if (e->g.wr && !e->g.stale && drv_ticks_since(e->wr_t) >= ED_LATE_US)
@@ -3529,7 +3818,7 @@ extern void drv_row_find1(void), drv_row_find2(void), drv_row_fac0(void), drv_ro
 extern void drv_row_hold(void), drv_row_stop(void), drv_row_order(void), drv_row_sign(void), drv_row_digit(void);
 extern void drv_row_str(void), drv_ui_count(void), drv_ui_byidx(void), drv_ui_selectable(void);
 extern void drv_lens_redraw(void), drv_lens_panel(void), drv_lens_info(void), drv_lens_open(void), drv_item_lens(void);
-extern void drv_item_filter(void);
+extern void drv_item_filter(void), drv_item_fav(void);
 /* The lens item (API 21) is an item of the native Color/Vivid item 5374's own kind on the same native code, with its own
  * id ITEM_LENS: its descriptor a copy of 5374's (0x611b52d8: the id, the picture record +28; no lists, no title) with our
  * picture record {u16 3, u16 IMG_LOOK_LENS, u32 5374's text}; 5374's cases in the seven switches that have one (none in
@@ -3542,7 +3831,10 @@ extern void drv_item_filter(void);
  * The Color + Level row (API 22) is a second copy of the same kind, id ITEM_FILTER: its descriptor the fourth of
  * drv_row_desc with the picture record {u16 3, u16 IMG_LOOK_LEVEL, u32 5374's text}, 5374's cases in the same seven
  * switches with our redraw case drv_item_filter, and every comparison above that takes ITEM_LENS takes ITEM_FILTER too
- * (the same hooks: thunks.s). It is installed when the module gives look_flags (filter_service) */
+ * (the same hooks: thunks.s). It is installed when the module gives look_flags (filter_service).
+ * The favourites row (API 22) is the third copy, id ITEM_FAV: the fifth descriptor (IMG_LOOK_FAV), redraw case
+ * drv_item_fav, the same comparisons - but its INFO is not the child's: the column's INFO trampoline takes it
+ * (drv_look_info_key). It is installed when the module first gives look_favs (fav_service) */
 #define DESC_VIVID 0x611b52d8               /* item 5374's descriptor: {u16 5374, 0 x 6, u32 picture record, 0, 0} */
 #define REC_VIVID 0x611b4ce0                /* ... its picture record {u16 3, u16 11397, u32 0x611b42ac} */
 #define REC_VIVID_TEXT 0x611b42ac
@@ -3552,13 +3844,15 @@ static const u32 row_title[OMK_OPTICS_ROWS][2] = {{4u | (u32)ROW_STR << 16, 0x61
                                                   {4u | (u32)(ROW_STR + 1) << 16, 0x611b46ac}};
 static const u32 lens_rec[2] = {3u | (u32)IMG_LOOK_LENS << 16, REC_VIVID_TEXT};
 static const u32 filter_rec[2] = {3u | (u32)IMG_LOOK_LEVEL << 16, REC_VIVID_TEXT};
+static const u32 fav_rec[2] = {3u | (u32)IMG_LOOK_FAV << 16, REC_VIVID_TEXT};
 /* As item 5376's descriptor 0x611b5378: the id, the title, the sign; the lens item's as 5374's (DESC_VIVID); drv_row_find1/2
  * read them (GUI task) */
-const u32 drv_row_desc[OMK_OPTICS_ROWS + 2][10] = {
+const u32 drv_row_desc[OMK_OPTICS_ROWS + 3][10] = {
     {ITEM_BLOOM, 0, 0, 0, (u32)row_title[0], 0, (u32)ROW_SIGN << 16, 0, 0, 0},
     {ITEM_HALATION, 0, 0, 0, (u32)row_title[1], 0, (u32)(ROW_SIGN + 1) << 16, 0, 0, 0},
     {ITEM_LENS, 0, 0, 0, 0, 0, 0, (u32)lens_rec, 0, 0},
-    {ITEM_FILTER, 0, 0, 0, 0, 0, 0, (u32)filter_rec, 0, 0}};
+    {ITEM_FILTER, 0, 0, 0, 0, 0, 0, (u32)filter_rec, 0, 0},
+    {ITEM_FAV, 0, 0, 0, 0, 0, 0, (u32)fav_rec, 0, 0}};
 /* The titles, UTF-16LE (drv_row_str: 24 bytes apart), the same in every language */
 const u16 drv_row_text[OMK_OPTICS_ROWS][12] = {{'B', 'l', 'o', 'o', 'm', 0}, {'H', 'a', 'l', 'a', 't', 'i', 'o', 'n', 0}};
 static const u32 row_tabs[ROW_TABS][2] = {{0x611a0618, 32}, {0x611a0718, 32}, {0x611a0818, 32}, {0x611a0918, 32},
@@ -3568,25 +3862,25 @@ static const u32 row_tabs[ROW_TABS][2] = {{0x611a0618, 32}, {0x611a0718, 32}, {0
 static const u32 row_vt[3][3] = {{24, 0x608ef279, (u32)drv_ui_count}, {28, 0x608ef4a1, (u32)drv_ui_byidx},
                                  {36, 0x608eee71, (u32)drv_ui_selectable}};
 /* The code hooks (each site checked: whole instructions, no relative ones, within a 16-byte line,
- * nothing jumps into them), by who needs them: bits of ITEMS_ROWS, ITEMS_LENS, ITEMS_FILTER */
+ * nothing jumps into them), by who needs them: bits of ITEMS_ROWS, ITEMS_LENS, ITEMS_FILTER, ITEMS_FAV */
 static const struct {
     u32 site;
     u8 before[5];
     u8 who;
     void (*f)(void);
 } row_hooks[ROW_HOOKS] = {
-    {0x60e49d6b, {0xf1, 0xec, 0xf0, 0x68, 0xfc}, 7, drv_row_find1},  /* mov d3,a0; movhu (a0),d2; mov 0x611b50f8,a0 */
-    {0x60e4a1a2, {0x1f, 0x04, 0xfc, 0xdf, 0xf8}, 7, drv_row_find2},  /* exthu d3; clr d1; mov 0x611b50f8,a3 */
-    {0x60e3ca64, {0x1c, 0xfa, 0xc8, 0xa5, 0x13}, 7, drv_row_hold},   /* exthu d0; cmp 5029,d0 */
+    {0x60e49d6b, {0xf1, 0xec, 0xf0, 0x68, 0xfc}, 15, drv_row_find1},  /* mov d3,a0; movhu (a0),d2; mov 0x611b50f8,a0 */
+    {0x60e4a1a2, {0x1f, 0x04, 0xfc, 0xdf, 0xf8}, 15, drv_row_find2},  /* exthu d3; clr d1; mov 0x611b50f8,a3 */
+    {0x60e3ca64, {0x1c, 0xfa, 0xc8, 0xa5, 0x13}, 15, drv_row_hold},   /* exthu d0; cmp 5029,d0 */
     {0x60e2c46a, {0x00, 0x90, 0x74, 0xf1, 0x7c}, 1, drv_row_stop},   /* clr d0; mov 116,a0; add a3,a0 */
     {0x60e2c637, {0x5c, 0x10, 0xf0, 0x60, 0xfa}, 1, drv_row_order},  /* mov (16,sp),a0; movhu (a0),d0; cmp 469,d0 */
-    {0x60e4b043, {0xfa, 0xc8, 0x00, 0x15, 0xc8}, 7, drv_row_sign},   /* cmp 5376,d0; beq 0x60e4b07b */
-    {0x60e4b0b4, {0xfa, 0xc8, 0x00, 0x15, 0xc8}, 7, drv_row_digit},  /* cmp 5376,d0; beq 0x60e4b0ec */
+    {0x60e4b043, {0xfa, 0xc8, 0x00, 0x15, 0xc8}, 15, drv_row_sign},   /* cmp 5376,d0; beq 0x60e4b07b */
+    {0x60e4b0b4, {0xfa, 0xc8, 0x00, 0x15, 0xc8}, 15, drv_row_digit},  /* cmp 5376,d0; beq 0x60e4b0ec */
     {0x60d52edb, {0x14, 0x54, 0xfc, 0xdc, 0x30}, 1, drv_row_str},    /* extbu d0; asl2 d0; mov 0x61e53d30,a0 */
-    {0x60e49d90, {0xf0, 0x60, 0xfa, 0xc8, 0xa5}, 6, drv_lens_redraw},   /* movhu (a0),d0; cmp 5029,d0 */
-    {0x60e4a5a4, {0xfa, 0x60, 0x68, 0x11, 0xfa}, 6, drv_lens_panel},    /* movhu (4456,a0),d0; cmp 662,d0 */
-    {0x60e3caa4, {0x1c, 0xfa, 0xc8, 0xfe, 0x14}, 6, drv_lens_info},     /* exthu d0; cmp 5374,d0 */
-    {0x60e3c4b2, {0x76, 0x1c, 0xf1, 0xe4, 0xf0}, 6, drv_lens_open}};    /* mov (a2),d1; exthu d0; mov d1,a0; mov (a0),a1 */
+    {0x60e49d90, {0xf0, 0x60, 0xfa, 0xc8, 0xa5}, 14, drv_lens_redraw},   /* movhu (a0),d0; cmp 5029,d0 */
+    {0x60e4a5a4, {0xfa, 0x60, 0x68, 0x11, 0xfa}, 14, drv_lens_panel},    /* movhu (4456,a0),d0; cmp 662,d0 */
+    {0x60e3caa4, {0x1c, 0xfa, 0xc8, 0xfe, 0x14}, 14, drv_lens_info},     /* exthu d0; cmp 5374,d0 */
+    {0x60e3c4b2, {0x76, 0x1c, 0xf1, 0xe4, 0xf0}, 14, drv_lens_open}};    /* mov (a2),d1; exthu d0; mov d1,a0; mov (a0),a1 */
 static u32 *sign_list;                      /* arena: SIGN_N choices of 4 words; 0 - not made */
 
 /* row + 1 for a row's virtual setting, or for its item read on the picture mode screen with the look on; 0 */
@@ -3643,16 +3937,17 @@ static u32 row_target(u32 i, u32 r, u32 item7)
     return item7;
 }
 
-/* A copy of 5374 (ITEMS_LENS, ITEMS_FILTER): its id, its target in switch i - our redraw case; item 5374's elsewhere (0 -
- * it has none there: neither has the copy) */
+/* A copy of 5374 (ITEMS_LENS, ITEMS_FILTER, ITEMS_FAV): its id, its target in switch i - our redraw case; item 5374's
+ * elsewhere (0 - it has none there: neither has the copy) */
 static u32 copy_item(u32 who)
 {
-    return who == ITEMS_LENS ? ITEM_LENS : ITEM_FILTER;
+    return who == ITEMS_LENS ? ITEM_LENS : who == ITEMS_FILTER ? ITEM_FILTER : ITEM_FAV;
 }
 
 static u32 copy_target(u32 i, u32 who)
 {
-    return i == TAB_REDRAW ? (u32)(who == ITEMS_LENS ? drv_item_lens : drv_item_filter) : sw_target(i, ITEM_ED_VIVID - 6u);
+    return i == TAB_REDRAW ? (u32)(who == ITEMS_LENS ? drv_item_lens : who == ITEMS_FILTER ? drv_item_filter : drv_item_fav) :
+                             sw_target(i, ITEM_ED_VIVID - 6u);
 }
 
 /* Everything the items of who (ITEMS_ROWS, ITEMS_LENS, ITEMS_FILTER) need is in place: the method words, the hooks and the switch
@@ -3663,7 +3958,8 @@ static int row_ready(u32 who)
     volatile shared_t *sh = shared();
     u32 i, r, t;
 
-    if (!sh || (who == ITEMS_ROWS ? !sh->rows_ok : who == ITEMS_LENS ? !sh->lens_ok : !sh->filter_ok))
+    if (!sh || (who == ITEMS_ROWS ? !sh->rows_ok : who == ITEMS_LENS ? !sh->lens_ok : who == ITEMS_FILTER ? !sh->filter_ok :
+                !sh->fav_ok))
         return 0;
     for (i = 0; who == ITEMS_ROWS && i < 3; i++)
         if (*mem_word(UI_VT + row_vt[i][0]) != row_vt[i][2])
@@ -3864,6 +4160,35 @@ static int filter_service(int first)
     sh->filter_ok = 1;
     if (first)
         log_printf(OMK_LOG_INFO, "look: filter row in place: %u", ITEM_FILTER);
+    return 1;
+}
+
+/* Core task: the favourites row when the module first gives look_favs (first), then at every service as lens_service. 1 -
+ * installed (first) or something put back */
+static int fav_service(int first)
+{
+    volatile shared_t *sh = shared();
+    u32 bad, st;
+
+    if (!sh || (!first && !sh->fav_ok) || (first && sh->fav_ok))
+        return 0;
+    if (!first && row_ready(ITEMS_FAV))
+        return 0;
+    bad = row_install(ITEMS_FAV);
+    if (bad) {
+        sh->fav_ok = 0;
+        log_printf(OMK_LOG_WARN, "look: favourites row not %s (%x): the column has none", first ? "installed" : "put back",
+                   bad);
+        return 0;
+    }
+    if (first) {
+        st = drv_lock();
+        d2_cells_reset(&sh->f);
+        drv_unlock(st);
+    }
+    sh->fav_ok = 1;
+    if (first)
+        log_printf(OMK_LOG_INFO, "look: favourites row in place: %u", ITEM_FAV);
     return 1;
 }
 

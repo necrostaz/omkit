@@ -184,8 +184,9 @@ if [ "$out" = ok ]; then pass "filmlook edits: the blocks and the pace"; else fa
 # one and the definition; the editors' quarter sine table against the full one it replaced; the bus and window checks,
 # sum and stripes; the DSP service's request (post, wait, answer, given up, one caller at a time) and the setter's check
 # of the record; the read-only probe's walk of a heap's list; the phase `raw`'s descriptor, requests, mark, guards and
-# dump header; the column's switches; the two-dial items' steps (the grain item, the lens item); the look's column
-for t in test_texfill test_edtrig test_optprobe test_dspwork test_fxprobe test_fxraw test_rowsw test_dial2 test_lookcol; do
+# dump header; the column's switches; the two-dial items' steps (the grain item, the lens item); the favourites row's
+# steps, hints and INFO; the look's column
+for t in test_texfill test_edtrig test_optprobe test_dspwork test_fxprobe test_fxraw test_rowsw test_dial2 test_favstep test_lookcol; do
     if out=$("$BIN/$t" 2>&1) && [ "$out" = ok ]; then pass "driver: ${t#test_}"; else fail "driver: ${t#test_}"; echo "$out" | sed 's/^/        /'; fi
 done
 

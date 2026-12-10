@@ -7,7 +7,7 @@ The labels the camera shows over the two dials of the Color Creator layout (widg
 and 23 the edge and the halo at most). A module's label must look the same - the same face, size and rows - so that it
 stands at the same distance under its dial pictogram as the camera's own. This file draws a word in that face; the
 generators of the modules (mkicons_creatprf.py, mkicons_film.py) take their labels from here, and nothing else should
-draw one.
+draw one. The other words of the module pictures in this face (the FILMLOOK hints) take it scaled: coverage(..., k).
 
     python3 OMKit/tools/dial_label.py Level Prev       # print the words as meaning values (a check by eye)
 
@@ -161,6 +161,49 @@ def g_d(x):
     return [ring(x, XH - OVER, x + w, BASE + OVER), rect(x + w - STEM, TOP, x + w, BASE)]
 
 
+def g_O(x):
+    return [ring(x, TOP - OVER, x + 13.4, BASE + OVER, n=2.3)]
+
+
+def g_I(x):
+    return [rect(x, TOP, x + STEM + 0.15, BASE)]
+
+
+def g_A(x):
+    w = 13.6
+    m = w / 2
+    return [poly([(x, BASE), (x + 2.6, BASE), (x + m + 1.5, TOP), (x + m - 1.5, TOP)]),
+            poly([(x + w, BASE), (x + w - 2.6, BASE), (x + m - 1.5, TOP), (x + m + 1.5, TOP)]),
+            rect(x + 3.0, 14.6, x + w - 3.0, 14.6 + BAR)]
+
+
+def g_R(x):
+    w = 10.8
+    mid = 11.6
+    return g_P(x) + [poly([(x + 4.0, mid - 0.6), (x + 6.6, mid - 0.6), (x + w + 0.2, BASE), (x + w - 2.6, BASE)])]
+
+
+def g_a(x):
+    """Two storeys: an arch over the right stem, its end short of the left side, and a closed bowl under it"""
+    w = 9.4
+    yc = XH - OVER + 5.0
+    arch = ring(x + 0.2, XH - OVER, x + w, XH - OVER + 10.0, side=STEM,
+                keep=lambda px, py: py < yc and px > x + 1.2)
+    return [arch, rect(x + w - STEM, yc - 0.5, x + w, BASE),
+            ring(x, 13.4, x + w - STEM + 1.2, BASE + OVER, side=BOWL - 0.2, keep=lambda px, py: px < x + w - STEM + 0.5)]
+
+
+def g_y(x):
+    """The v's arms, the right one on down to a short foot under the base line (a descender: never in a dial label)"""
+    w = 10.0
+    m = w / 2
+    dx = (m - 1.2) / (BASE - XH)                    # the right arm's run per row
+    d = 4.0                                         # how far the arm goes under the base line
+    return [poly([(x, XH), (x + 2.4, XH), (x + m + 1.2, BASE), (x + m - 1.2, BASE)]),
+            poly([(x + w, XH), (x + w - 2.4, XH), (x + m - 1.2 - d * dx, BASE + d), (x + m + 1.2 - d * dx, BASE + d)]),
+            rect(x + 0.6, BASE + d - BAR, x + m + 1.2 - d * dx - 0.3, BASE + d)]
+
+
 def g_L(x):
     return [rect(x, TOP, x + STEM + 0.15, BASE), rect(x, BASE - BAR, x + 9.0, BASE)]
 
@@ -262,6 +305,8 @@ def g_s(x):
 
 # character: (ink width, left side, right side, shapes)
 GLYPHS = {
+    "A": (13.6, "d", "d", g_A), "I": (STEM + 0.15, "s", "s", g_I), "O": (13.4, "r", "r", g_O),
+    "R": (10.8, "s", "d", g_R),
     "C": (11.3, "r", "r", g_C), "F": (9.0, "s", "d", g_F), "H": (12.25, "s", "s", g_H), "L": (9.0, "s", "d", g_L),
     "M": (16.0, "s", "s", g_M), "N": (12.25, "s", "s", g_N), "P": (10.2, "s", "r", g_P), "S": (9.8, "r", "r", g_S),
     "T": (11.0, "d", "d", g_T), "V": (13.6, "d", "d", g_V),
@@ -270,7 +315,9 @@ GLYPHS = {
     "o": (11.3, "r", "r", g_o), "r": (6.6, "s", "d", g_r), "s": (8.4, "r", "r", g_s), "t": (7.0, "d", "r", g_t),
     "u": (9.5, "s", "s", g_u),
     "v": (10.0, "d", "d", g_v), "x": (10.0, "d", "d", g_x),
+    "a": (9.4, "r", "s", g_a), "y": (10.0, "d", "d", g_y),
 }
+DESCENDERS = "gjpqy"                                # below the base line: drawn (y), but never in a dial label
 
 
 def layout(text):
@@ -288,30 +335,32 @@ def layout(text):
     return out, x
 
 
-def coverage(text, w, x0):
-    """Coverage (rows of floats, H x w) of the word with its ink from x0"""
+def coverage(text, w, x0, k=1.0, h=H, y0=0.0):
+    """Coverage (rows of floats, h x w) of the word with its ink from x0, the face scaled by k (1: the dial labels' size;
+    the rows above are then y0 + k * those of the label - the other pictures in this face, the hints); each glyph starts
+    at a whole pixel of the picture"""
     shapes = []
     for c, x in layout(text)[0]:
-        shapes += GLYPHS[c][3](x0 + x)
+        shapes += GLYPHS[c][3](round(x0 + k * x) / k)
     inv = 1.0 / SS
-    hit = [[0] * w for _ in range(H)]       # a sample is inside the word if any shape takes it
-    seen = [[None] * w for _ in range(H)]
+    hit = [[0] * w for _ in range(h)]       # a sample is inside the word if any shape takes it
+    seen = [[None] * w for _ in range(h)]
     for (bx0, by0, bx1, by1), inside in shapes:
-        for py in range(max(0, int(by0)), min(H, int(by1) + 1)):
-            for px in range(max(0, int(bx0)), min(w, int(bx1) + 1)):
+        for py in range(max(0, int(y0 + k * by0)), min(h, int(y0 + k * by1) + 1)):
+            for px in range(max(0, int(k * bx0)), min(w, int(k * bx1) + 1)):
                 s = seen[py][px]
                 if s is None:
                     s = seen[py][px] = bytearray(SS * SS)
                 for j in range(SS):
-                    y = py + (j + 0.5) * inv
+                    y = (py + (j + 0.5) * inv - y0) / k
                     for i in range(SS):
-                        if not s[j * SS + i] and inside(px + (i + 0.5) * inv, y):
+                        if not s[j * SS + i] and inside((px + (i + 0.5) * inv) / k, y):
                             s[j * SS + i] = 1
-    for py in range(H):
+    for py in range(h):
         for px in range(w):
             if seen[py][px] is not None:
                 hit[py][px] = sum(seen[py][px])
-    return [[hit[y][x] / (SS * SS) for x in range(w)] for y in range(H)]
+    return [[hit[y][x] / (SS * SS) for x in range(w)] for y in range(h)]
 
 
 def _grow(sel, r2):
@@ -357,6 +406,8 @@ def values(cov):
 def label(text):
     """A dial label: (width, rows of meaning values), 24 rows, cut to the halo plus MARGIN columns each side, so the
     camera, which centres it in the widget, centres the ink. ValueError if it does not fit the stock widget"""
+    if any(c in DESCENDERS for c in text):
+        raise ValueError(f"{text!r}: a descender, the label has no room under the base line: use another word")
     ink = layout(text)[1]
     w = int(ink) + 16
     v = values(coverage(text, w, (w - round(ink)) // 2))

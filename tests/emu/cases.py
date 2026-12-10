@@ -513,6 +513,39 @@ CASES = {
                                 b"FILMLOOK: preset 3: filter none, level 0", b"FILMLOOK: preset 3: filter GY, level 2",
                                 b"FILMLOOK: preset 3: filter GY, level 3"],
                    "absent": [b"filter not applied", b"filter row not available", b"editor changes lost", b"not installed"]},
+    # The favourites row (API 22; favorites = 2): Ektar, Portra 400, Tri-X. INFO on the look's item adds (the row 5354
+    # comes above it at once, the column made again once, the cursor staying on the look's item), again - already; a
+    # second preset - added, then full; on the row both dials step the slots (the slot's preset chosen), INFO removes the
+    # slot shown (the rest shift), the last one takes the row away with the cursor back on the look's item. The hint
+    # word of the Reset text: Add, Already, Full on the look's item, Remove on the row at a slot, the camera's 10167 at
+    # "-" and on the other items. INFO on the Color + Level row changes nothing (the level steps as before). Tri-X with
+    # Ye 3 added last: kept for filmfavagain
+    "filmfav": {"file": "good", "log": True, "modules": {"FILMLOOK": "good"}, "dirs": ["OMKIT/FILMLOOK"], "filmfav": True,
+                "timeout": 400,
+                "card_files": {f"OMKIT/FILMLOOK/{n}.ISP": f"resources/modules/filmlook/presets/{n}.ISP"
+                               for n in ("EKTAR", "PORTRA400", "TRIX")},
+                "ini": ini("[core]", "log_level = debug", "[modules]", "FILMLOOK = on", "[FILMLOOK]", "favorites = 2"),
+                "expect": [b"look: favourites row in place: 5354", b"modules: 1 running, 0 failed", b"FYE3)"],
+                "sequence": [b"FILMLOOK: favourite 1 added: EKTAR.ISP (", b"FILMLOOK: already favourite 1",
+                             b"FILMLOOK: favourite 2 added: PORTRA400.ISP (",
+                             b"FILMLOOK: favourites full (2), not added", b"FILMLOOK: favourite 1 chosen: EKTAR.ISP",
+                             b"FILMLOOK: favourite 2 chosen: PORTRA400.ISP", b"FILMLOOK: favourite 1 chosen: EKTAR.ISP",
+                             b"FILMLOOK: favourite 1 removed, 1 left", b"FILMLOOK: favourite 1 chosen: PORTRA400.ISP",
+                             b"FILMLOOK: favourite 1 removed, 0 left", b"FILMLOOK: preset 3: filter Ye, level 2",
+                             b"FILMLOOK: preset 3: filter Ye, level 3", b"FILMLOOK: favourite 1 added: TRIX.ISP ("],
+                "absent": [b"favourites not given", b"favourites not stored", b"editor changes lost", b"not installed",
+                           b"favourite 2 removed"]},
+    # After filmfav, the camera on again: the slot restored, the row there with "-" until a step, which chooses it
+    "filmfavagain": {"file": "good", "log": True, "reuse": "filmfav", "timeout": 200, "filmfavagain": True,
+                     "ini": ini("[core]", "log_level = debug", "[modules]", "FILMLOOK = on", "[FILMLOOK]", "favorites = 2"),
+                     "expect": [b"FILMLOOK: favourites: 1 of 2 restored", b"FILMLOOK: favourite 1 chosen: TRIX.ISP"],
+                     "absent": [b"changed, removed", b"not among the presets", b"favourites not given"]},
+    # The slot's preset file replaced (another CRC): the slot removed at the start, no row
+    "filmfavcrc": {"file": "good", "log": True, "reuse": "filmfav", "timeout": 150,
+                   "card_files": {"OMKIT/FILMLOOK/TRIX.ISP": "resources/modules/filmlook/presets/HP5SC.ISP"},
+                   "ini": ini("[core]", "log_level = debug", "[modules]", "FILMLOOK = on", "[FILMLOOK]", "favorites = 2"),
+                   "expect": [b"FILMLOOK: favourite 1: TRIX.ISP changed, removed"],
+                   "absent": [b"favourites not given", b"1 of 2 restored"]},
     # The memory the effects in RAW lease from the camera, with the spare memory left alone ([debug] spare = off)
     "fxleasecard": {
         "file": "good",
@@ -1964,6 +1997,76 @@ def filter_rows(p: list[int], f: int, level: int) -> list[int]:
     return q
 
 
+# The "Reset OK Hold" text's picture word (editor.c HINT_WORD): the camera's 10167, or the favourites' hints
+HINT_WORD = 0x610C1868
+HINT_STOCK, HINT_ADD, HINT_REMOVE, HINT_FULL, HINT_ALREADY, HINT_BLANK = 10167, 4247, 4248, 4249, 4250, 4236
+
+
+def film_fav(d: Path) -> list[dict]:
+    """The favourites row (case filmfav): Ektar (1), Portra 400 (2), Tri-X (3), favorites = 2. The probe's hits after
+    every INFO; the row memory (GET:2148) and the hint word after the moves that change them"""
+    dbg = lambda i, op, **kw: {"debug": {"id": i, "op": op, **kw}, "max": 300}
+    hits = lambda tag: [dbg(f"hits_{tag}", "hits")]
+    item = lambda name: [{"token": "GET:2148", "max": 2000}, {"frame": f"fav_{name}.png"}]
+    hint = lambda tag: [read(f"hint_{tag}", HINT_WORD, 4)]
+    s = [dbg("probe", "probe", pcs=[hex(F_COLUMN), hex(ITEM_REDRAW)])]
+    s += press("ok", 1500) + press("ok", 1500)
+    s += turn("sub", 1, 900) + turn("sub", 1, 2500)                                # Natural -> Vivid -> the slot (Ektar)
+    s += press("down", 1500) + item("cc") + hint("start") + hits("start")
+    s += press("info", 2500) + item("add1") + hint("add1") + hits("add1")         # added: the row comes, Already
+    s += press("info", 2500) + hint("again") + hits("again")                      # already
+    s += turn("sub", -1, 3000) + hint("portra")                                   # Portra 400: Add
+    s += press("info", 2500) + hint("add2") + hits("add2")                        # added: Full
+    s += turn("sub", -1, 3000) + press("info", 2500) + hint("full")               # Tri-X: full
+    s += press("up", 1500) + item("row") + hint("dash")                           # the row: "-", no hint
+    s += turn("main", 1, 3000) + hint("slot1")                                    # slot 1 (Ektar): Remove
+    s += turn("main", 1, 3000)                                                    # slot 2 (Portra 400)
+    s += turn("sub", -1, 3000) + item("row2") + hits("pre_rm")                    # slot 1 again
+    s += press("info", 2500) + hint("rm1") + hits("rm1")                          # removed, "-"
+    s += turn("main", 1, 3000)                                                    # slot 1: Portra 400 now
+    s += press("info", 3000) + item("rm2") + hint("rm2") + hits("rm2")            # the last: no row, the look's item
+    s += press("down", 1500) + item("after")                                      # the curve after it (Portra 400)
+    s += press("up", 1500) + turn("sub", -1, 3000) + press("down", 1500) + item("filter")   # Tri-X: its filter row
+    s += turn("sub", -1, 2000) + press("info", 2000) + turn("main", 1, 2000)      # Ye 2; INFO: nothing; level 3
+    s += press("up", 1500) + hits("pre_add3") + press("info", 3000) + item("add3") + hits("add3")   # Tri-X, Ye 3 added
+    s += press("ok", 2000) + [{"frame": "fav_end.png"}, dbg("probe_off", "probe"), {"token": "WAIT:3000"}]
+    return s
+
+
+def film_fav_again(d: Path) -> list[dict]:
+    """filmfavagain: the strip at the restored look, down to the row ("-"), a step chooses the slot"""
+    return (press("ok", 1500) + press("ok", 2000) + press("down", 1500) + [{"token": "GET:2148", "max": 2000}] +
+            [read("hint_dash", HINT_WORD, 4)] + turn("main", 1, 3000, "favagain_slot.png") +
+            [read("hint_slot", HINT_WORD, 4)] + press("ok", 2000) + [{"token": "WAIT:2000"}])
+
+
+def film_fav_check(res: dict, log: str, reads: dict, d: Path) -> None:
+    """filmfav: the row memory after the moves, the column made again only when the row comes or goes, the hint word"""
+    res["items"] = [int(m.group(1)) for m in re.finditer(r'"get":\{"id":2148,"value":(-?\d+)\}', log)]
+    tags = ("cc", "add1", "row", "row2", "rm2", "after", "filter", "add3")
+    it = dict(zip(tags, res["items"][-len(tags):])) if len(res["items"]) >= len(tags) else {}
+    # 2148 as stored: the strip (111) for the rows of ours (pictprof.c's row memory gives the UI their items); after the
+    # last slot removed on the row the strip stays stored and the memory gives 5029 - the next step down is the curve
+    res["items_ok"] = (bool(it) and all(it[t] == 5029 for t in ("cc", "add1", "add3")) and it["rm2"] in (5029, 111) and
+                       it["after"] == 5375 and it["row"] == it["row2"] == it["filter"] == 111)
+    counts = {}
+    rec = d / "run.jsonl"
+    for line in (rec.read_text(encoding="utf-8", errors="replace").splitlines() if rec.exists() else []):
+        o = json.loads(line)
+        i = (o.get("debug") or {}).get("id", "")
+        if i.startswith("hits_"):
+            pcs = [int(h["pc"], 16) + FW_DISASM for h in (o.get("r") or {}).get("hits", []) if h.get("kind") == "pc"]
+            counts[i[5:]] = pcs.count(F_COLUMN)
+    res["hits"] = counts
+    want = {"add1": 1, "again": 0, "add2": 0, "rm1": 0, "rm2": 1, "add3": 1}
+    res["hits_ok"] = all(counts.get(t) == n for t, n in want.items())
+    res["hints"] = {k[5:]: int.from_bytes(bytes.fromhex(v), "little") for k, v in reads.items() if k.startswith("hint_") and v}
+    want = {"start": HINT_ADD, "add1": HINT_ALREADY, "again": HINT_ALREADY, "portra": HINT_ADD, "add2": HINT_FULL,
+            "full": HINT_FULL, "dash": HINT_STOCK, "slot1": HINT_REMOVE, "rm1": HINT_BLANK, "rm2": HINT_ADD}
+    res["hints_ok"] = all(res["hints"].get(t) == v for t, v in want.items())
+    res["ok"] = res["ok"] and res["items_ok"] and res["hits_ok"] and res["hints_ok"]
+
+
 def film_filter_check(res: dict, log: str, card: Card, d: Path) -> None:
     """filmfilter: the row memory after every move, the column remade once on each step that changes it and never on one
     that does not, the item redrawn as often as on a step without the remake; a debug build: every row of the filter the
@@ -2149,6 +2252,10 @@ def scenario(ctx, case: dict) -> dict:
         steps += film_curve(case["_dir"])
     if case.get("filmfilter"):
         steps += film_filter(case["_dir"])
+    if case.get("filmfav"):
+        steps += film_fav(case["_dir"])
+    if case.get("filmfavagain"):
+        steps += film_fav_again(case["_dir"])
     if case.get("filmgrain"):
         steps += film_grain(case["_dir"])
     if case.get("filmoptics"):
@@ -2271,6 +2378,11 @@ def check(ctx, case: dict, res: dict, reads: dict, log: str, card: Card, d: Path
                      len(set(res["pics"].values())) == 3)
     if case.get("filmfilter"):
         film_filter_check(res, log, card, d)
+    if case.get("filmfav"):
+        film_fav_check(res, log, reads, d)
+    if case.get("filmfavagain"):
+        res["hints"] = [int.from_bytes(bytes.fromhex(reads.get(k) or "00000000"), "little") for k in ("hint_dash", "hint_slot")]
+        res["ok"] = res["ok"] and res["hints"] == [HINT_STOCK, HINT_REMOVE]
     if case.get("filmcurve"):               # the items under the cursor: never Color/Vivid or Color/Level (5374)
         res["items"] = [int(m.group(1)) for m in re.finditer(r'"get":\{"id":2148,"value":(-?\d+)\}', log)]
         res["ok"] = res["ok"] and len(res["items"]) >= 6 and 5374 not in res["items"] and res["items"][0] == 5375

@@ -931,10 +931,13 @@ _drv_item_cc:
 1:	mov	a3,a0				# as the branch 0x60e49e1f: the item's handler, then the dispatcher's end
 	mov	a0,a1
 	call	item_cc_handler,[d2,d3,a2,a3],44
+	add	-32,sp
+	call	_drv_edp_cc_hint,[],0		# d0 = 1: the favourites' hint (Add, Already, Full) in the Reset text's word
+	add	32,sp
 	mov	4278,a0
 	add	a3,a0
+	movbu	d0,(8,a0)			# else no "Reset OK Hold": the look has nothing to reset (the handler sets it from 615/616)
 	clr	d0
-	movbu	d0,(8,a0)			# no "Reset OK Hold": the look has nothing to reset (the handler sets it from 615/616)
 	movbu	d0,(9,a0)			# nor its button (the handler's kind 2/3; 0 as at 615 = 616 = 0)
 	movhu	d0,(2,a0)			# the rear dial's value text ("+-0", widget 0x3dc): empty
 	jmp	item_back
@@ -1479,16 +1482,21 @@ _drv_fw_job_cancel:
 	.equ	ROW_STR, 0x7f00
 	.equ	LENS_I, 5358			# the lens item (pictprof.c ITEM_LENS): its descriptor is the third of drv_row_desc
 	.equ	FILTER_I, 5356			# the Color + Level row (pictprof.c ITEM_FILTER): the fourth
+	.equ	FAV_I, 5354			# the favourites row (pictprof.c ITEM_FAV): the fifth
 	.global	_drv_row_find1, _drv_row_find2, _drv_row_fac0, _drv_row_fac1, _drv_row_bar, _drv_row_hold
 	.global	_drv_row_stop, _drv_row_order, _drv_row_sign, _drv_row_digit, _drv_row_str
 	.global	_drv_ui_count, _drv_ui_byidx, _drv_ui_selectable
 
 # The redraw's item table search, 0x60e49d6b (mov d3,a0; movhu (a0),d2; mov 0x611b50f8,a0): our descriptors first (the
-# rows', the lens item's, the Color + Level row's)
+# rows', the lens item's, the Color + Level row's, the favourites row's)
 _drv_row_find1:
 	mov	d3,a0
 	movhu	(a0),d2
 	mov	_drv_row_desc,a0
+	movhu	(a0),d0
+	cmp	d2,d0
+	beq	1f
+	add	40,a0
 	movhu	(a0),d0
 	cmp	d2,d0
 	beq	1f
@@ -1514,6 +1522,10 @@ _drv_row_find2:
 	exthu	d3
 	clr	d1
 	mov	_drv_row_desc,a3
+	movhu	(a3),d0
+	cmp	d3,d0
+	beq	1f
+	add	40,a3
 	movhu	(a3),d0
 	cmp	d3,d0
 	beq	1f
@@ -1566,6 +1578,8 @@ _drv_row_hold:
 	cmp	LENS_I,d0
 	beq	3f
 	cmp	FILTER_I,d0
+	beq	3f
+	cmp	FAV_I,d0
 	beq	3f
 	cmp	5029,d0
 	jmp	hold_back
@@ -1629,6 +1643,8 @@ _drv_row_sign:
 	beq	1f
 	cmp	FILTER_I,d0
 	beq	1f
+	cmp	FAV_I,d0
+	beq	1f
 	jmp	sign_back
 1:	jmp	sign_11
 _drv_row_digit:
@@ -1641,6 +1657,8 @@ _drv_row_digit:
 	cmp	LENS_I,d0
 	beq	1f
 	cmp	FILTER_I,d0
+	beq	1f
+	cmp	FAV_I,d0
 	beq	1f
 	jmp	digit_back
 1:	jmp	digit_11
@@ -1849,7 +1867,7 @@ _drv_ev_iset:
 # ------------------------------------------------------------------------------------------------------------------
 # The lens item (pictprof.c, "The look's optics rows": ITEM_LENS as 5374). GUI task, CPU 0
 	.global	_drv_item_lens, _drv_lens_redraw, _drv_lens_panel, _drv_lens_info, _drv_lens_open, _drv_item_filter
-	.global	_drv_scr_act0, _drv_scr_act1, _drv_scr_act2, _drv_scr_act3
+	.global	_drv_scr_act0, _drv_scr_act1, _drv_scr_act2, _drv_scr_act3, _drv_item_fav
 
 # Its redraw case (switch 0x611b79a8): as _drv_item_vivid - item 5374's own handler (its child, cells and dial labels' place),
 # then the lens's drawing (drv_edp_lens, editor.c) and the Color Creator item's "background", so the GUI frame orders
@@ -1893,6 +1911,27 @@ _drv_item_filter:
 	movbu	d0,(17,a3)
 	jmp	item_back
 
+# The favourites row's redraw case (switch 0x611b79a8, API 22): as _drv_item_lens, its values drv_edp_fav; d0 = 1 - the
+# Remove hint (its picture in the Reset text's word, no button frame)
+_drv_item_fav:
+	mov	a3,a0
+	mov	a0,a1
+	call	item_vivid_fw,[d2,d3,a2,a3],68
+	add	-32,sp
+	call	_drv_edp_fav,[],0
+	add	32,sp
+	mov	4278,a0
+	add	a3,a0
+	movbu	d0,(8,a0)
+	clr	d0
+	movbu	d0,(9,a0)
+	mov	0xfff8,d0
+	movhu	d0,(10,a0)
+	mov	1,d0
+	movbu	d0,(12,a0)
+	movbu	d0,(17,a3)
+	jmp	item_back
+
 # The redraw's "editor" branch, 0x60e49d90 (movhu (a0),d0; cmp 5029,d0; then beq 0x60e49db0 for 5029, 662, 5374, 5373):
 # the lens item takes it too (no strip of modes, no title)
 _drv_lens_redraw:
@@ -1900,6 +1939,8 @@ _drv_lens_redraw:
 	cmp	LENS_I,d0
 	beq	1f
 	cmp	FILTER_I,d0
+	beq	1f
+	cmp	FAV_I,d0
 	beq	1f
 	cmp	5029,d0
 	jmp	lens_redraw_back		# its beq, on these flags
@@ -1912,20 +1953,59 @@ _drv_lens_panel:
 	beq	1f
 	cmp	FILTER_I,d0
 	beq	1f
+	cmp	FAV_I,d0
+	beq	1f
 	cmp	662,d0
 	jmp	lens_panel_back
 1:	jmp	lens_panel_editor
 
-# The column's INFO (36884), 0x60e3caa4 (exthu d0; cmp 5374,d0; then beq 0x60e3cab1 for 5374, 5375: to the child)
+# The column's INFO (36884), 0x60e3caa4 (exthu d0; cmp 5374,d0; then beq 0x60e3cab1 for 5374, 5375: to the child; the
+# others - a2 the screen, d3 the event, (4,sp) its argument - to the screen's event table (68,a2), which has no INFO).
+# The lens item and the Color + Level row to the child, as 5374. The look's item 5029 and the favourites row: first
+# drv_look_info_key(item) (the module's event; 0 - nothing of ours), then by its bits F_col (0x60e3cc23, a0 the screen), F_child
+# (0x60e3cc61, a0 = a1 the screen) and the frame (+84 = 1), then the native path of 5029 (nothing): the row's INFO never
+# goes to its child (its writes would be dial steps). d0, d1, a0, a1 kept around the calls; a2, d3, a3 are callee-saved
 _drv_lens_info:
 	exthu	d0
 	cmp	LENS_I,d0
 	beq	1f
 	cmp	FILTER_I,d0
 	beq	1f
-	cmp	5374,d0
+	cmp	FAV_I,d0
+	beq	2f
+	cmp	5029,d0
+	beq	2f
+3:	cmp	5374,d0
 	jmp	lens_info_back
 1:	jmp	lens_info_child
+2:	add	-52,sp
+	mov	d0,(36,sp)
+	mov	d1,(40,sp)
+	mov	a0,(44,sp)
+	mov	a1,(48,sp)
+	call	_drv_look_info_key,[],0
+	mov	d0,(32,sp)			# its bits, kept over the firmware's calls
+	btst	1,d0
+	beq	4f
+	mov	a2,a0
+	call	f_screen_column,[a2,a3],16
+4:	mov	(32,sp),d0
+	btst	2,d0
+	beq	5f
+	mov	a2,a0
+	mov	a2,a1
+	call	f_screen_child,[d2,d3,a2,a3],20
+5:	mov	(32,sp),d0
+	btst	4,d0
+	beq	6f
+	mov	1,d0
+	movhu	d0,(84,a2)			# ask for the frame: no redraw follows INFO otherwise
+6:	mov	(36,sp),d0
+	mov	(40,sp),d1
+	mov	(44,sp),a0
+	mov	(48,sp),a1
+	add	52,sp
+	bra	3b
 
 # The column's start on its item, 0x60e3c4b2 (mov (a2),d1; exthu d0; mov d1,a0; mov (a0),a1; then mov (16,a1),a1;
 # calls (a1) - the item at the cursor -> d0; exthu d0; cmp 5029,d0 ...: +84 = 0 for 5029, 662, 5373, 5374, 5375): the
@@ -1948,6 +2028,8 @@ _drv_lens_open:
 	cmp	LENS_I,d0
 	beq	1f
 	cmp	FILTER_I,d0
+	beq	1f
+	cmp	FAV_I,d0
 	beq	1f
 	jmp	lens_open_back			# cmp 5029,d0 and on
 1:	jmp	lens_open_editor		# clr d0: +84 = 0

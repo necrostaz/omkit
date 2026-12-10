@@ -47,6 +47,10 @@
 #define EDP_GVALUE 21                       /* ... the tile shown (0xff none) | the number of tiles << 8 | the strength << 16;
                                                the lens item: the type | the number of types << 8 | the variant << 16 */
 #define EDP_DROPPED 22                      /* points that did not fit a path (MAX_PTS, MAX_SEG): that drawing is incomplete */
+#define EDP_HINT 23                         /* film look, GUI task: the look's item shows a favourites' hint (its trampoline) */
+#define EDP_FAV 24                          /* the favourites row: the slot's entry (0xff none) | the slot (0 "-") << 8 |
+                                               the slots << 16 */
+#define EDP_FSUM 25                         /* ... its summary, 20 bytes (5 words) with a zero */
 #define EDP_WORDS 32
 #define EDP_OFF 0
 #define EDP_LEVEL 1
@@ -60,7 +64,9 @@
 #define EDP_LOOK_GRAIN 8                    /* item 5374 of the look as its grain item: the tile's name, the four strengths */
 #define EDP_LOOK_LENS 9                     /* the look's lens item (pictprof.c ITEM_LENS): the type's name, Off and the four
                                                variants */
-#define EDP_LAST EDP_LOOK_LENS
+#define EDP_LOOK_FAV 10                     /* the look's favourites row (pictprof.c ITEM_FAV): the slot's cassette, the heart,
+                                               "n / N" and the summary */
+#define EDP_LAST EDP_LOOK_FAV
 #define LOOK_NAME 32
 #define HUES 12
 #define MAX_PTS 320                         /* points per path (one fill) */
@@ -104,6 +110,7 @@ static volatile u32 *edl(void)
 #define ITEM_CC 5029
 #define ITEM_LENS 5358                      /* pictprof.c: the lens item, on item 5374's native code */
 #define ITEM_FILTER 5356                    /* pictprof.c: the look's Color + Level row, on the same code */
+#define ITEM_FAV 5354                       /* pictprof.c: the look's favourites row, on the same code */
 #define CELL_C_TONE 976                     /* + 3k: Hi, Mid, Sh (-7..7) */
 #define CELL_M_TONE 1021
 #define CELL_C_TONE_MID 2189                /* + k: 1 - INFO chose Mid (both dials edit it), 0 - Hi and Sh */
@@ -162,6 +169,31 @@ enum { LABELS_STOCK, LABELS_PLAIN, LABELS_LEVEL, LABELS_CURVE, LABELS_CURVE_MID,
  * button (widget 0x3d6: 10180, 10181, 10180): blank on the film look's item */
 static const struct { u32 word, pic; } blanks[] = {
     {0x610c1808, 10834}, {0x610c1830, 10180}, {0x610c1840, 10181}, {0x610c1850, 10180}};
+
+/* The "Reset OK Hold" text (widget 0x3d7 of the Color Creator layout): its state list 0x610c185c {0xffff, 7, 7, 10167},
+ * the picture word 0x610c1868 (firmware data, section 7, CPU 0 only), read at every draw as the labels' words. The look's
+ * item and the favourites row show the favourites' hints there (pictprof.c IMG_LOOK_HINT 4247..4250: Add, Remove, Full,
+ * Already); every other item and screen the camera's 10167. Written only while it holds one of them */
+#define HINT_WORD 0x610c1868
+#define PIC_HINT_STOCK 10167
+#define PIC_HINT_FIRST 4247
+#define PIC_HINT_LAST 4250
+
+static void hint_put(u32 to)
+{
+    volatile u32 *w = (volatile u32 *)HINT_WORD;
+    u32 v = *w;
+
+    if (v != to && (v == PIC_HINT_STOCK || v == PIC_BLANK || (v >= PIC_HINT_FIRST && v <= PIC_HINT_LAST)))
+        *w = to;
+}
+
+/* pictprof.c, INFO on the look's item or the favourites row (GUI task): the hint's word now - pic, or blank (no item
+ * redraw follows INFO to turn the Reset text off) */
+void drv_edp_hint(u32 pic)
+{
+    hint_put(pic ? pic : PIC_BLANK);
+}
 
 /* A label word: written only while it holds one of the pictures we put there */
 static void label_put(u32 a, u32 stock, u32 to)
@@ -247,12 +279,15 @@ static void labels(u32 state)
             state == LABELS_FILTER,
             state != LABELS_STOCK,
             state == LABELS_LOOK);
+    hint_put(PIC_HINT_STOCK);               /* the favourites' items put their hint after this */
 }
 
 /* GUI task, from _drv_item_level, after the item's own handler: the values the order is about to be drawn with.
  * 1 - they differ from what a long OK resets them to (no filter, level 2): the trampoline shows the Reset hint */
 u32 drv_look_item(u32 item);                /* pictprof.c: the film look's editor items */
 u32 drv_look_item_now(void);                /* pictprof.c: the item under the cursor (2148; the lens item's in its place) */
+u32 drv_look_cc_hint(void);                 /* pictprof.c: the favourites' hint on the look's item, its picture; 0 none */
+u32 drv_look_fav_view(u32 *v, u32 *sum);    /* pictprof.c: what the favourites row draws; its hint's picture, 0 none */
 
 u32 drv_edp_level(void)
 {
@@ -451,6 +486,28 @@ u32 drv_edp_filter(void)
     return drv_look_item(ITEM_FILTER);
 }
 
+/* GUI task, from _drv_item_fav (API 22), after item 5374's handler on the look's favourites row: the slot shown, the
+ * dial labels of the presets ("Prev", "Next": both dials step the slots as they step the presets) and the Remove hint.
+ * 1 - the hint shown (the trampoline turns the Reset text on, without its button) */
+u32 drv_edp_fav(void)
+{
+    volatile u32 *e = edp();
+    u32 v, sum[5], hint, i;
+
+    e[EDP_ITEMS]++;
+    hint = drv_look_fav_view(&v, sum);
+    e[EDP_SEQ]++;
+    e[EDP_FAV] = v;
+    for (i = 0; i < 5; i++)
+        e[EDP_FSUM + i] = sum[i];
+    e[EDP_MODE] = EDP_LOOK_FAV;
+    e[EDP_SEQ]++;
+    labels(LABELS_LOOK);
+    if (hint)
+        hint_put(hint);
+    return hint != 0;
+}
+
 /* The look's editor item without the module's editors (an older module, before its first values, enable_edits = off until
  * the next list): the chosen entry's picture, as on the look's item, rather than the Color Creator ring; the stock labels
  * (without the comma: the item is 5374 or 5375) */
@@ -491,6 +548,7 @@ void drv_edp_service(void)
         if (item != (mode == EDP_LEVEL ? ITEM_LEVEL :
                      mode == EDP_VIVID || mode == EDP_LOOK_VIVID || mode == EDP_LOOK_GRAIN ? ITEM_VIVID :
                      mode == EDP_LOOK_LEVEL ? ITEM_FILTER : mode == EDP_LOOK_LENS ? ITEM_LENS :
+                     mode == EDP_LOOK_FAV ? ITEM_FAV :
                      mode == EDP_LOOK ? ITEM_CC : ITEM_CURVE) &&
             !(mode == EDP_LOOK && (item == ITEM_VIVID || item == ITEM_CURVE || item == ITEM_LENS ||
                                    item == ITEM_FILTER)))   /* the look's editors without values */
@@ -523,11 +581,23 @@ u32 drv_edp_cc(void)
         e[EDP_MODE] = EDP_LOOK;
         e[EDP_SEQ]++;
         labels(LABELS_LOOK);
-        return 1;                           /* the trampoline runs the item's handler and drops its Reset hint */
+        now = drv_look_cc_hint();           /* the favourites' hint (Add, Already, Full) in place of the Reset text */
+        if (now)
+            hint_put(now);
+        e[EDP_HINT] = now != 0;
+        return 1;                           /* the trampoline runs the item's handler, then drv_edp_cc_hint */
     }
+    e[EDP_HINT] = 0;
     e[EDP_MODE] = EDP_OFF;
     labels(LABELS_STOCK);
     return 0;
+}
+
+/* GUI task, from _drv_item_cc after the item's handler on the look's item: 1 - its favourites' hint is shown (the Reset
+ * text on, without its button); 0 - none, as before favourites */
+u32 drv_edp_cc_hint(void)
+{
+    return edp()[EDP_HINT] != 0;
 }
 
 /* The film look's cassette drawings: an arena table of the entries' CANI sections (checked by core), or 0 */
@@ -1354,39 +1424,48 @@ static u32 text_len(const volatile u8 *t, u32 max)
     return n;
 }
 
-/* Text centred on cx with its top at y (quarter pixels, y up), s pixels a font pixel, in one colour: a fill whenever the
- * path is about full */
+/* A glyph of n columns (a byte each, bit 0 the top row of 8) from x, its top at y (quarter pixels, y up), s pixels a font
+ * pixel, into the path: a fill in rgba whenever the path is about full */
+static void glyph(pen *p, const volatile u8 *cols, u32 n, s32 x, s32 y, s32 s, u32 rgba)
+{
+    s32 x0, top, bottom;
+    u32 col, bits, row, r0;
+
+    for (col = 0; col < n; col++) {
+        bits = cols[col];
+        x0 = x + (s32)col * s * Q;
+        for (row = 0; row < 8;) {
+            if (!(bits >> row & 1)) {
+                row++;
+                continue;
+            }
+            for (r0 = row; row < 8 && bits >> row & 1; row++)
+                ;
+            if (p->np + 4 > MAX_PTS || p->ns + 5 > MAX_SEG)
+                fill(p, rgba);
+            top = y - (s32)r0 * s * Q;
+            bottom = y - (s32)row * s * Q;
+            put(p, x0, top);
+            put(p, x0 + s * Q, top);
+            put(p, x0 + s * Q, bottom);
+            put(p, x0, bottom);
+            end_sub(p);
+        }
+    }
+}
+
+/* Text centred on cx with its top at y (quarter pixels, y up), s pixels a font pixel, in one colour */
 static void text(pen *p, const volatile u8 *t, u32 n, s32 cx, s32 y, s32 s, u32 rgba)
 {
     const volatile u8 *f = (const volatile u8 *)((u32)font5 + UNCACHED);
-    s32 x = cx - ((s32)(6 * n) - 1) * s * Q / 2, x0, top, bottom;
-    u32 i, c, col, bits, row, r0;
+    s32 x = cx - ((s32)(6 * n) - 1) * s * Q / 2;
+    u32 i, c;
 
     for (i = 0; i < n; i++, x += 6 * s * Q) {
         c = t[i];
         if (c < 32 || c > 126)
             c = '?';
-        for (col = 0; col < 5; col++) {
-            bits = f[(c - 32) * 5 + col];
-            x0 = x + (s32)col * s * Q;
-            for (row = 0; row < 8;) {
-                if (!(bits >> row & 1)) {
-                    row++;
-                    continue;
-                }
-                for (r0 = row; row < 8 && bits >> row & 1; row++)
-                    ;
-                if (p->np + 4 > MAX_PTS || p->ns + 5 > MAX_SEG)
-                    fill(p, rgba);
-                top = y - (s32)r0 * s * Q;
-                bottom = y - (s32)row * s * Q;
-                put(p, x0, top);
-                put(p, x0 + s * Q, top);
-                put(p, x0 + s * Q, bottom);
-                put(p, x0, bottom);
-                end_sub(p);
-            }
-        }
+        glyph(p, f + (c - 32) * 5, 5, x, y, s, rgba);
     }
     fill(p, rgba);
 }
@@ -1456,24 +1535,22 @@ static void draw_art(pen *p, u32 art)
     }
 }
 
-static void draw_look(pen *p, u32 names, u32 index, u32 count, u32 arts)
+#define LOOK_LINE_ART (-58 * Q + ART_LIFT)  /* the line under a cassette: its top from the centre */
+#define LOOK_NONE 0x7fffffff
+
+/* The preset's card: its cassette, or the rectangle with its name ("no presets" without one). The top of the line under
+ * it (quarter pixels, y up), LOOK_NONE - no line */
+static s32 look_card(pen *p, u32 names, u32 index, u32 count, u32 arts)
 {
     const volatile u8 *t;
-    u8 num[16];
-    u32 n, k, art = 0;
+    u32 n, art = 0;
     s32 s, cy = p->cy + C_BACK - LOOK_HALF_H;  /* the rectangle's centre: its top where the curve's window begins */
 
     if (arts && names && index < count)
         art = ((const volatile u32 *)arts)[index];
-    if (art) {                              /* the preset's cassette, "n / N" under it */
+    if (art) {
         draw_art(p, art);
-        k = put_number(num, index + 1);
-        num[k++] = ' ';
-        num[k++] = '/';
-        num[k++] = ' ';
-        k += put_number(num + k, count);
-        text(p, num, k, p->cx, p->cy - 58 * Q + ART_LIFT, 1, 0xb4b4b4ffu);
-        return;
+        return p->cy + LOOK_LINE_ART;
     }
     rect(p, p->cx, cy, LOOK_HALF_W, LOOK_HALF_H);
     fill(p, 0x5a5a5ae8u);
@@ -1486,18 +1563,79 @@ static void draw_look(pen *p, u32 names, u32 index, u32 count, u32 arts)
     if (!names || !count || index >= count) {
         text(p, (const volatile u8 *)((u32)no_presets + UNCACHED), sizeof(no_presets) - 1, p->cx, cy + 8 * Q, 2,
              0xf0f0f0ffu);
-        return;
+        return LOOK_NONE;
     }
     t = (const volatile u8 *)(names + LOOK_NAME * index);
     n = text_len(t, LOOK_NAME - 1);
     s = 12 * (s32)n - 2 <= LOOK_TEXT_W ? 2 : 1;   /* two pixels a font pixel while the name fits, one for a long name */
     text(p, t, n, p->cx, cy + (s == 2 ? 14 : 10) * Q, s, 0xf8f8f8ffu);
+    return cy - 22 * Q;
+}
+
+/* The favourites row: the slot's card (nothing at "-"), under it the heart (filled - a slot shown, an outline at "-"),
+ * "n / N" ("- / N") and, two spaces on, the slot's summary - one line in font5 at one pixel a font pixel, centred, the
+ * summary cut to the surface's width (at most 27 characters and the heart: 171 px of 256) */
+#define FAV_LINE_MAX 40
+static const u8 heart_full[7] = {0x06, 0x0f, 0x1f, 0x3e, 0x1f, 0x0f, 0x06};
+static const u8 heart_line[7] = {0x06, 0x09, 0x11, 0x22, 0x11, 0x09, 0x06};
+
+static void draw_look_fav(pen *p, u32 names, u32 count, u32 arts, u32 fav, const u32 *sumw)
+{
+    const volatile u8 *h = (const volatile u8 *)((u32)(fav >> 8 & 0xff ? heart_full : heart_line) + UNCACHED);
+    u8 line[FAV_LINE_MAX];
+    u32 n = fav >> 8 & 0xff, slots = fav >> 16 & 0xff, k, i, c, max;
+    s32 y = p->cy + LOOK_LINE_ART, w, x;
+
+    if (n) {
+        y = look_card(p, names, fav & 0xff, count, arts);
+        if (y == LOOK_NONE)
+            y = p->cy + LOOK_LINE_ART;
+    }
+    if (n) {
+        k = put_number(line, n);
+    } else {
+        line[0] = '-';
+        k = 1;
+    }
+    line[k++] = ' ';
+    line[k++] = '/';
+    line[k++] = ' ';
+    k += put_number(line + k, slots);
+    max = (u32)(p->cx * 2 / Q - 12) / 6;    /* characters that fit the surface beside the heart (10 px) and a margin */
+    if (max > FAV_LINE_MAX)
+        max = FAV_LINE_MAX;
+    for (i = 0; n && i < OMK_FAV_SUM - 1 && (c = sumw[i / 4] >> (8 * (i % 4)) & 0xff) != 0; i++) {
+        if (!i) {
+            if (k + 3 > max)
+                break;
+            line[k++] = ' ';
+            line[k++] = ' ';
+        }
+        if (k + 1 > max)
+            break;
+        line[k++] = (u8)c;
+    }
+    w = 10 + 6 * (s32)k - 1;                /* the heart 7 px and 3 px apart, then the text */
+    x = p->cx - w * Q / 2;
+    glyph(p, h, 7, x, y - Q, 1, 0xe0e0e0ffu);
+    fill(p, n ? 0xe8505aff : 0xb4b4b4ffu);
+    text(p, line, k, x + 10 * Q + ((s32)(6 * k) - 1) * Q / 2, y, 1, 0xb4b4b4ffu);
+}
+
+static void draw_look(pen *p, u32 names, u32 index, u32 count, u32 arts)
+{
+    u8 num[16];
+    u32 k;
+    s32 y = look_card(p, names, index, count, arts);
+
+    if (y == LOOK_NONE)
+        return;
     k = put_number(num, index + 1);
     num[k++] = ' ';
     num[k++] = '/';
     num[k++] = ' ';
     k += put_number(num + k, count);
-    text(p, num, k, p->cx, cy - 22 * Q, 1, 0xb4b4b4ffu);
+    text(p, num, k, p->cx, y, 1, 0xb4b4b4ffu);
 }
 
 /* ------------------------------------------------------------------------------------------------------------------
@@ -1660,7 +1798,7 @@ int drv_edp_draw(void)
 {
     volatile u32 *e = edp();
     u32 s, mode = EDP_OFF, value = 0, cur = 0, names = 0, index = 0, arts = 0, w, h, paint, k, i, gnames = 0, gvalue = 0;
-    u32 zero[4], satw[3], lk[EDL_WORDS];
+    u32 zero[4], satw[3], lk[EDL_WORDS], fav = 0, fsum[5];
     volatile u32 *l = edl();
     const volatile s16 *sq = (const volatile s16 *)((u32)edp_sin_q + UNCACHED);
     u8 sat[HUES], ang[HUES];
@@ -1683,6 +1821,9 @@ int drv_edp_draw(void)
         arts = e[EDP_ARTS];
         gnames = e[EDP_GNAMES];
         gvalue = e[EDP_GVALUE];
+        fav = e[EDP_FAV];
+        for (i = 0; i < 5; i++)
+            fsum[i] = e[EDP_FSUM + i];
         for (i = 0; i < EDL_WORDS; i++)
             lk[i] = l[i];
         if (e[EDP_SEQ] == s)
@@ -1737,6 +1878,8 @@ int drv_edp_draw(void)
     }
     if (mode == EDP_LOOK)
         draw_look(&p, names, index & 0xffff, index >> 16, arts);
+    else if (mode == EDP_LOOK_FAV)
+        draw_look_fav(&p, names, index >> 16, arts, fav, fsum);
     else if (mode == EDP_LOOK_GRAIN)
         draw_look_grain(&p, gnames, gvalue & 0xff, gvalue >> 8 & 0xff, gvalue >> 16 & 0xff);
     else if (mode == EDP_LOOK_LENS)
