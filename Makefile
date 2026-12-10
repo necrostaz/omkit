@@ -345,11 +345,12 @@ test: test-kinds test-tools test-data test-apps
 # om-emu, cloned at the pinned commit with our patches into <tree>/build/emu. Not part of `make test`: they need node,
 # git and the official firmware file, which OMKit does not include - FIRMWARE=<file> gives it (needed once: setup
 # keeps a copy in build/emu/firmware), FIRMWARE=download has om-emu fetch it from the manufacturer's update server.
-# CASES=<names> runs those cases alone
+# CASES=<names> runs those cases alone, TAGS=<topics> the cases of those topics, CHANGED=<branch> the cases of the topics
+# changed since that branch; OMK_EMU_WORK=<folder> puts build/emu elsewhere (a fast local disk)
 test-emu:
 	$(PYTHON) tests/emu/emu.py setup $(if $(filter download,$(FIRMWARE)),--download,$(if $(FIRMWARE),--firmware $(FIRMWARE)))
 	TC=$(TC) $(PYTHON) tests/emu/emu.py build
-	$(PYTHON) tests/emu/emu.py run $(CASES)
+	$(PYTHON) tests/emu/emu.py run $(CASES) $(if $(TAGS),--tag $(TAGS)) $(if $(CHANGED),--changed=$(CHANGED))
 
 clean:
 	rm -rf $(OUT)
