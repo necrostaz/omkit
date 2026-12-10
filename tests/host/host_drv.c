@@ -1041,6 +1041,30 @@ __attribute__((weak)) int drv_shutter(u32 key, int down, u32 path)
     return 0;
 }
 
+/* Weak: the ui scripts of the scenario (core/uiscript.c); test_shoot.c has its own */
+__attribute__((weak)) int drv_key(u32 code, int down)
+{
+    (void)code, (void)down;
+    return 0;
+}
+
+__attribute__((weak)) int drv_dial(int rear, int detents)
+{
+    (void)rear, (void)detents;
+    return 0;
+}
+
+__attribute__((weak)) u32 drv_look_item_now(void)
+{
+    return 111;
+}
+
+__attribute__((weak)) u32 drv_setting_read(u32 id)
+{
+    (void)id;
+    return 0;
+}
+
 __attribute__((weak)) void drv_look_stats(drv_look_info *st)
 {
     memset(st, 0, sizeof(*st));

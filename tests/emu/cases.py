@@ -128,6 +128,28 @@ FX_PROGRAMS = {f"OMKIT/DSP/{n}.DSP": f"bundle:DSP/{n}.DSP"
                for n in ("FXA", "FXB", "FXC", "FXD", "FXG", "FXGM", "FXH", "FXK", "FXL", "FXM", "FXO", "FXP", "FXU", "FXW")}
 
 
+# The ui script of the case uiscript (OMKIT\UI\UIT.TXT)
+UIT_SCRIPT = (b'press ok 1500\n'
+              b'press ok 1500\n'
+              b'dial sub 1 900\n'
+              b'dial sub 1 2500       ; Natural -> Vivid -> the slot (Ektar)\n'
+              b'press down 1500\n'
+              b'expect item 5029\n'
+              b'expect entry 1\n'
+              b'dial sub -1 3000\n'
+              b'dial sub -1 3000      ; Portra 400, Tri-X\n'
+              b'expect entry 3\n'
+              b'press down 1500\n'
+              b'expect item 5356\n'
+              b'dial sub -1 2000      ; Ye 2\n'
+              b'press up 1500\n'
+              b'expect item 5029\n'
+              b'press info 2500      ; added: the row 5354 above\n'
+              b'peek 0x610c1868\n'
+              b'find item 5354 up 2\n'
+              b'log fav\n'
+              b'press ok 2000\n')
+
 CASES = {
     "good": {"file": "good", "log": True},
     "nofile": {"file": None, "log": False},
@@ -546,6 +568,26 @@ CASES = {
                    "ini": ini("[core]", "log_level = debug", "[modules]", "FILMLOOK = on", "[FILMLOOK]", "favorites = 2"),
                    "expect": [b"FILMLOOK: favourite 1: TRIX.ISP changed, removed"],
                    "absent": [b"favourites not given", b"1 of 2 restored"]},
+    # The test scenario's ui script (debug build): a step ui:UIT walks the picture mode screen by the keys' and dials' own
+    # paths (drv_key: the key API; drv_dial: the dial's counters' writer, as the PC command interpreter) - the slot, the
+    # look's item, Tri-X, its Color + Level row (Ye 2), INFO on the look's item (a favourite added, the row above it) -
+    # each move checked by the script's own expectations (the item under the cursor, the entry), the scenario done
+    "uiscript": {"kinds": ["debug"], "file": "good", "log": True, "modules": {"FILMLOOK": "good"},
+                 "dirs": ["OMKIT/FILMLOOK", "OMKIT/UI"], "timeout": 300, "wait_ms": 75000,
+                 "card_files": {f"OMKIT/FILMLOOK/{n}.ISP": f"resources/modules/filmlook/presets/{n}.ISP"
+                                for n in ("EKTAR", "PORTRA400", "TRIX")},
+                 "card_bytes": {"OMKIT/UI/UIT.TXT": UIT_SCRIPT},
+                 "ini": ini("[core]", "log_level = debug", "[shoot]", "run = boot", "steps = ui:UIT", "start_delay = 1000",
+                            "[modules]", "FILMLOOK = on", "[FILMLOOK]", "favorites = 2"),
+                 "sequence": [b"shoot: ui UIT: 20 actions, 0 pictures", b"shoot: step 1: ui script UIT",
+                              b"shoot: ui UIT:1 press ok down (0)", b"shoot: ui UIT:6 expect item 5029: ok",
+                              b"shoot: ui UIT:7 expect entry 1: ok", b"shoot: ui UIT:10 expect entry 3: ok",
+                              b"shoot: ui UIT:12 expect item 5356: ok", b"FILMLOOK: preset 3: filter Ye, level 2",
+                              b"shoot: ui UIT:15 expect item 5029: ok", b"shoot: ui UIT:16 press info down (0)",
+                              b"FILMLOOK: favourite 1 added: TRIX.ISP (", b"shoot: ui UIT:17 peek 0x610c1868 = ",
+                              b"shoot: ui UIT:18 find item 5354: after 1 presses", b"shoot: ui UIT:19 fav: item 5354",
+                              b"shoot: ui UIT: done", b"shoot: done: 0 of 0 pictures made"],
+                 "absent": [b", wanted ", b"not taken", b"not understood", b"the dial not there"]},
     # The memory the effects in RAW lease from the camera, with the spare memory left alone ([debug] spare = off)
     "fxleasecard": {
         "file": "good",
@@ -2046,8 +2088,9 @@ def film_fav_check(res: dict, log: str, reads: dict, d: Path) -> None:
     tags = ("cc", "add1", "row", "row2", "rm2", "after", "filter", "add3")
     it = dict(zip(tags, res["items"][-len(tags):])) if len(res["items"]) >= len(tags) else {}
     # 2148 as stored: the strip (111) for the rows of ours (pictprof.c's row memory gives the UI their items); after the
-    # last slot removed on the row the strip stays stored and the memory gives 5029 - the next step down is the curve
-    res["items_ok"] = (bool(it) and all(it[t] == 5029 for t in ("cc", "add1", "add3")) and it["rm2"] in (5029, 111) and
+    # last slot removed on the row the look's item 5029 is stored (the UI object's write), as the camera keeps it over a
+    # power-off (the emulator keeps no settings of this body between sessions) - the next step down is the curve
+    res["items_ok"] = (bool(it) and all(it[t] == 5029 for t in ("cc", "add1", "add3", "rm2")) and
                        it["after"] == 5375 and it["row"] == it["row2"] == it["filter"] == 111)
     counts = {}
     rec = d / "run.jsonl"
@@ -2264,6 +2307,8 @@ def scenario(ctx, case: dict) -> dict:
         steps += film_optics_again(case["_dir"])
     if case.get("stocksliders"):
         steps += stock_sliders(case["_dir"])
+    if case.get("wait_ms"):
+        steps += [{"token": f"WAIT:{case['wait_ms']}", "max": 300}, {"frame": "wait_end.png"}]
     steps += cells
     steps += [{"token": "WAIT:6000"}, read("buf", LOADER_BUF, 16), read("persist", 0xA3457FF0, 8)]
     steps += [read(n, a, size) for n, a, size in case.get("reads", [])]

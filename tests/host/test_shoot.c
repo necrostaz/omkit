@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include "omk_core.h"
 #include "omk_log.h"
 #include "omk_shoot.h"
@@ -89,11 +90,14 @@ int drv_ui_probe(u32 *app, u32 *keys)
     return 0;
 }
 
+static u32 ui_entry(void);
+
 void drv_look_stats(drv_look_info *st)
 {
     memset(st, 0, sizeof(*st));
     st->count = cam.look_count;
     st->active = cam.look_on;
+    st->index = ui_entry();
 }
 
 int drv_look_choose(int on, u32 index)
@@ -117,6 +121,60 @@ void drv_prof_choose(u32 prof)
 {
     if (cam.nprofs < 8)
         cam.profs[cam.nprofs++] = prof;
+}
+
+/* The ui scripts' screen: a column of items the up and down keys walk (on the release), the rear dial steps the entry
+ * on the look's item, INFO counted; every call in ui.trace */
+static const u32 ui_col[] = {111, 5029, 5356, 5375};
+static struct {
+    u32 at, entry, infos, held, set111;
+    char trace[1024];
+} ui;
+
+int drv_key(u32 code, int down)
+{
+    char *t = ui.trace + strlen(ui.trace);
+
+    if (code != DRV_KEY_OK && code != DRV_KEY_UP && code != DRV_KEY_DOWN && code != DRV_KEY_INFO)
+        return -1;
+    if (strlen(ui.trace) + 12 < sizeof(ui.trace))
+        sprintf(t, "K%x%c ", code, down ? 'd' : 'u');
+    ui.held += down ? 1 : -1;
+    if (!down && code == DRV_KEY_DOWN && ui.at + 1 < 4)
+        ui.at++;
+    if (!down && code == DRV_KEY_UP && ui.at)
+        ui.at--;
+    if (!down && code == DRV_KEY_INFO)
+        ui.infos++;
+    return 0;
+}
+
+int drv_dial(int rear, int detents)
+{
+    char *t = ui.trace + strlen(ui.trace);
+
+    if (strlen(ui.trace) + 12 < sizeof(ui.trace))
+        sprintf(t, "D%c%+d ", rear ? 's' : 'm', detents);
+    if (rear && ui_col[ui.at] == 5029)
+        ui.entry = (ui.entry + (detents > 0 ? 1 : 2)) % 3;
+    if (rear && ui_col[ui.at] == 111)
+        ui.set111 += detents;
+    return 0;
+}
+
+static u32 ui_entry(void)
+{
+    return ui.entry;
+}
+
+u32 drv_look_item_now(void)
+{
+    return ui_col[ui.at];
+}
+
+u32 drv_setting_read(u32 id)
+{
+    return id == 111 ? ui.set111 : 0;
 }
 
 /* The camera between two passes of the core loop: the picture made 400 ms after the full press's release */
@@ -189,6 +247,80 @@ static void test_parse(void)
                       "keep, look:Kodak Gold 200, keep") == 0);
     CHECK(shoot_parse("keep,keep,keep,keep,keep,keep,keep,keep,keep,keep,keep,keep,keep,keep,keep,keep") == 0);
     CHECK(shoot_parse("keep,keep,keep,keep,keep,keep,keep,keep,keep,keep,keep,keep,keep,keep,keep,keep,keep") == -1);
+}
+
+static void write_ui(const char *name, const char *text)
+{
+    char p[512];
+    FILE *f;
+
+    snprintf(p, sizeof(p), "%s/UI", host_dir);
+    mkdir(p, 0777);
+    snprintf(p, sizeof(p), "%s/UI/%s.TXT", host_dir, name);
+    f = fopen(p, "wb");
+    fputs(text, f);
+    fclose(f);
+}
+
+static int ui_parse(const char *name, const char *text, u32 *n)
+{
+    char t[256];
+
+    strcpy(t, text);
+    return shoot_ui_parse(name, t, (u32)strlen(t), n);
+}
+
+/* The ui scripts: the parse (its refusals), a script walked to its end with a picture inside it after a look step,
+ * an expectation not met (the scenario fails, no key left held), a stop during a hold (the key released) */
+static void test_ui(void)
+{
+    u32 n;
+    shoot_info si;
+
+    shoot_ui_clear();
+    CHECK(ui_parse("A", "press ok\r\n; a comment\r\n\r\ndial sub -2 2500 ; two back\nexpect item 5029\nshot\nshot\nlog tag\n",
+                   &n) == 0 && n == 0 && shoot_ui_shots(0) == 2);
+    CHECK(ui_parse("B", "press shutter\n", &n) == -1);
+    CHECK(ui_parse("B", "dial sub 9\n", &n) == -1);
+    CHECK(ui_parse("B", "peek 0x10000000\n", &n) == -1);
+    CHECK(ui_parse("C", "peek 0x610c1868\nshot", &n) == 0 && n == 1 && shoot_ui_shots(1) == 1);
+    CHECK(ui_parse("B", "find item 5029 down\n", &n) == -1);
+    CHECK(ui_parse("B", "; nothing\n", &n) == -1);
+    CHECK(shoot_parse("ui:NOFILE") == -1);
+    CHECK(shoot_parse("ui:TOO-LONG-NAME") == -1);
+
+    reset_cam();
+    memset(&ui, 0, sizeof(ui));
+    write_ui("WALK", "press ok 500\npress ok\nfind item 5029 down 3\nexpect entry 1\ndial sub -2 800\nexpect entry 2\n"
+                     "press down\nexpect item 5356\nhold ok 2500 1000\npress up\npress info\nshot\n"
+                     "press up\nfind set 111 2 sub 4\nlog end\n");
+    CHECK(shoot_start("look:1, ui:WALK", 0) == 0);
+    shoot_status(&si);
+    CHECK(si.total == 2);                   /* the look step's 1 (shots = 1 of SHOOT.RUN, test_once) and the script's 1 */
+    run(120000, 1);
+    shoot_status(&si);
+    CHECK(si.state == SHOOT_DONE && si.taken == 2 && si.failed == 0);
+    CHECK(!strcmp(ui.trace, "K4d K4u K4d K4u K6d K6u Ds-1 Ds-1 K6d K6u K4d K4u K5d K5u K1205d K1205u K5d K5u Ds+1 Ds+1 "));
+    CHECK(ui.infos == 1 && ui.held == 0 && ui.entry == 1 && ui.set111 == 2);
+    CHECK(!strcmp(cam.trace, "H1 F1 F0 H0 H1 F1 F0 H0 "));
+
+    reset_cam();
+    memset(&ui, 0, sizeof(ui));
+    write_ui("MISS", "press down\nexpect item 5356\npress down\n");
+    CHECK(shoot_start("ui:MISS", 0) == 0);
+    run(60000, 1);
+    shoot_status(&si);
+    CHECK(si.state == SHOOT_FAILED && ui.held == 0 && !strcmp(ui.trace, "K6d K6u "));
+
+    reset_cam();
+    memset(&ui, 0, sizeof(ui));
+    write_ui("HOLD", "hold ok 9000\n");
+    CHECK(shoot_start("ui:HOLD", 0) == 0);
+    run(6000, 0);
+    CHECK(ui.held == 1);
+    shoot_stop();
+    shoot_status(&si);
+    CHECK(si.state == SHOOT_STOPPED && ui.held == 0 && !strcmp(ui.trace, "K4d K4u "));
 }
 
 /* Two steps of two pictures: the presets in order, each picture H1 F1 F0 H0 */
@@ -612,6 +744,7 @@ int main(int argc, char **argv)
         test_bad_presets();
         test_armed();
         test_once();
+        test_ui();
     }
     if (failed)
         fprintf(stderr, "%d checks failed\n", failed);

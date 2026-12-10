@@ -24,15 +24,15 @@
                                                settles after it left the PC mode of USB */
 #define ONCE_FILE "SHOOT.RUN"
 
-enum { K_KEEP, K_STOCK, K_LOOK_NUM, K_LOOK_NAME, K_PROF };
+enum { K_KEEP, K_STOCK, K_LOOK_NUM, K_LOOK_NAME, K_PROF, K_UI };
 typedef struct {
     u8 kind, num;
     char name[STEP_NAME];
 } step_t;
 
-enum { S_IDLE, S_ARMED, S_WAIT, S_STEP, S_SETTLE, S_READY, S_HALF, S_FULL, S_FULL_UP, S_WRITE, S_INTERVAL };
+enum { S_IDLE, S_ARMED, S_WAIT, S_STEP, S_SETTLE, S_READY, S_HALF, S_FULL, S_FULL_UP, S_WRITE, S_INTERVAL, S_UI };
 static const char *const state_names[] = {"idle", "armed", "wait", "step", "settle", "ready", "half", "full", "full_up",
-                                          "write", "interval"};
+                                          "write", "interval", "ui"};
 
 static struct {
     step_t steps[SHOOT_STEPS];
@@ -88,7 +88,8 @@ static int number(const char *t, u32 *out)
     return 1;
 }
 
-/* One step: keep | stock | look:<n from 1> | look:<entry name> | prof:c<n> | prof:m<n> */
+/* One step: keep | stock | look:<n from 1> | look:<entry name> | prof:c<n> | prof:m<n> | ui:<script> (uiscript.c: its
+ * file read and parsed now) */
 static int parse_step(const char *t, step_t *st)
 {
     u32 n, i;
@@ -117,6 +118,13 @@ static int parse_step(const char *t, step_t *st)
         st->kind = K_LOOK_NAME;
         return t[0] && !t[i] ? 0 : -1;
     }
+    if (prefix(t, "ui:")) {
+        if (shoot_ui_load(t + 3, &n))
+            return -1;
+        st->kind = K_UI;
+        st->num = (u8)n;
+        return 0;
+    }
     if (prefix(t, "prof:") && (prefix(t + 5, "c") || prefix(t + 5, "m")) && number(t + 6, &n) && n >= 1 && n <= 15) {
         st->kind = K_PROF;
         st->num = (u8)(prefix(t + 5, "m") ? OMK_PROF_MONO(n) : OMK_PROF_COLOR(n));
@@ -131,6 +139,7 @@ int shoot_parse(const char *steps)
     u32 n = 0, k;
 
     s.nsteps = 0;
+    shoot_ui_clear();
     if (!steps)
         steps = "";
     while (*steps) {
@@ -147,8 +156,8 @@ int shoot_parse(const char *steps)
         if (!*trim(buf))
             continue;
         if (n == SHOOT_STEPS || parse_step(trim(buf), &s.steps[n])) {
-            log_printf(OMK_LOG_ERROR, "shoot: step %u '%s' not understood (keep, stock, look:<n or name>, prof:c<n> or m<n>; "
-                       "at most %u steps)", n + 1, trim(buf), SHOOT_STEPS);
+            log_printf(OMK_LOG_ERROR, "shoot: step %u '%s' not understood (keep, stock, look:<n or name>, prof:c<n> or m<n>, "
+                       "ui:<script>; at most %u steps)", n + 1, trim(buf), SHOOT_STEPS);
             return -1;
         }
         n++;
@@ -196,6 +205,7 @@ static void press(u32 key, int down)
  * half-press's release until the full one's) */
 static void release_all(void)
 {
+    shoot_ui_release();
     if (s.down[DRV_SHUTTER_FULL]) {
         press(DRV_SHUTTER_FULL, 0);
         if (s.down[DRV_SHUTTER_HALF])
@@ -279,6 +289,9 @@ static int apply_step(const step_t *st)
         log_printf(OMK_LOG_INFO, "shoot: step %u: profile %s%u", s.step + 1, OMK_PROF_IS_MONO(st->num) ? "m" : "c",
                    OMK_PROF_NUM(st->num));
         return 0;
+    case K_UI:
+        log_printf(OMK_LOG_INFO, "shoot: step %u: ui script %s", s.step + 1, shoot_ui_name(st->num));
+        return 0;
     }
     return -1;
 }
@@ -292,7 +305,8 @@ int shoot_start(const char *steps, u32 delay_ms)
     if (shoot_parse(steps ? steps : cfg_str(SEC, "steps", "")))
         return -1;
     read_keys();
-    s.total = s.nsteps * s.shots;
+    for (s.total = i = 0; i < s.nsteps; i++)   /* a ui script's pictures are its shots */
+        s.total += s.steps[i].kind == K_UI ? shoot_ui_shots(s.steps[i].num) : s.shots;
     if (s.total > SHOOT_TOTAL_MAX) {
         log_printf(OMK_LOG_ERROR, "shoot: %u pictures asked for, at most %u", s.total, SHOOT_TOTAL_MAX);
         return -1;
@@ -335,6 +349,11 @@ void shoot_power_lost(void)
 
     if (s.state == S_IDLE || (s.state == S_ARMED && s.paused))
         return;
+    if (s.steps[s.step].kind == K_UI && s.state > S_WAIT) {  /* a script is not taken again from where it was: the screen
+                                                                is not where it left it */
+        finish(SHOOT_FAILED, "power-off or sleep during a ui script", now);
+        return;
+    }
     release_all();
     if (s.state >= S_HALF && s.state <= S_WRITE)
         log_printf(OMK_LOG_WARN, "shoot: power-off or sleep during picture %u of step %u (state %s): taken again later",
@@ -423,6 +442,11 @@ void shoot_setup(u32 now)
 /* After a picture: the next one, the next step or the end */
 static void next(u32 now)
 {
+    if (s.steps[s.step].kind == K_UI) {    /* a script's picture: the script goes on */
+        shoot_ui_shot_done(now);
+        go(S_UI, now);
+        return;
+    }
     if (++s.shot < s.shots) {
         go(S_INTERVAL, now);
         return;
@@ -490,6 +514,11 @@ u32 shoot_service(u32 now, u32 most)
             s.failed += s.shots;            /* a step whose preset is not there: its pictures are not taken */
             s.shot = s.shots - 1;
             next(now);
+            return TICK_MIN;
+        }
+        if (s.steps[s.step].kind == K_UI) {
+            shoot_ui_begin(s.steps[s.step].num, now);
+            go(S_UI, now);
             return TICK_MIN;
         }
         go(s.shot == 0 && s.steps[s.step].kind != K_KEEP ? S_SETTLE : S_READY, now);
@@ -567,6 +596,26 @@ u32 shoot_service(u32 now, u32 most)
         if (dt >= s.write)
             picture_failed(s.counter && !made ? "no picture in time" : "the camera did not come back in time", now);
         return 50;
+    }
+    case S_UI: {                            /* a ui script's actions, one a pass; its picture by the states above */
+        u32 again;
+
+        switch (shoot_ui_service(now, &again)) {
+        case SHOOT_UI_SHOT:
+            go(S_READY, now);
+            return TICK_MIN;
+        case SHOOT_UI_DONE:
+            s.shot = 0;
+            if (++s.step < s.nsteps)
+                go(S_INTERVAL, now);
+            else
+                finish(SHOOT_DONE, "done", now);
+            return TICK_MIN;
+        case SHOOT_UI_FAILED:
+            finish(SHOOT_FAILED, "a ui script's action failed (the log says which)", now);
+            return most;
+        }
+        return again < most ? again : most;
     }
     case S_INTERVAL:
         if (dt < s.interval)

@@ -706,6 +706,42 @@ int drv_ok_key(int down)
     return drv_key_api(KEY_OK, down ? 0 : 1) & 0xffff;
 }
 
+/* The test scenario's ui scripts (core/shoot.c ui:<NAME>), core task only, never under drv_lock: as drv_ok_key.
+ * drv_key - a key of the firmware's key names table (0x60258ec8: {code, name}, E148 1.100) by its code, application event
+ * 0x02000000 | code into the API 0xD0002 as drv_key_api; only the keys of the picture mode screen and the menu, the rest
+ * refused (-1): the shutter has drv_shutter, and power, card, lens and mode keys are not ours to press.
+ * drv_dial - detents of the front (main) or rear (sub) dial, as the PC command interpreter turns them (0x60cbf76f..
+ * 0x60cbf788): the dial's slot by its id (0x60130bd0), then its counters' writer (0x60130b43), which wakes the key task
+ * itself; the writer does not check the slot (255 would write past the table), so it is called only after a slot was
+ * found. Ids: UI_IN's, the shell's "ui jog main|sub" (0x6161d3ba, 0x6161d3d7). 0; -1 bad arguments; -2 no such dial */
+u32 drv_dial_slot(u32 id);                  /* thunks.s */
+void drv_dial_step(u32 id, u32 detents);    /* thunks.s: detents as s16 */
+#define DIAL_MAIN 0x02031902                /* the front dial */
+#define DIAL_SUB 0x02031903                 /* the rear dial */
+#define DIAL_MOST 8                         /* detents in one call */
+
+int drv_key(u32 code, int down)
+{
+    switch (code) {
+    case DRV_KEY_OK: case DRV_KEY_UP: case DRV_KEY_DOWN: case DRV_KEY_LEFT: case DRV_KEY_RIGHT: case DRV_KEY_INFO:
+    case DRV_KEY_MENU:
+        return drv_key_api(0x02000000u | code, down ? 0 : 1) & 0xffff;
+    }
+    return -1;
+}
+
+int drv_dial(int rear, int detents)
+{
+    u32 id = rear ? DIAL_SUB : DIAL_MAIN;
+
+    if (!detents || detents > DIAL_MOST || detents < -DIAL_MOST)
+        return -1;
+    if ((drv_dial_slot(id) & 0xff) == 0xff)
+        return -2;
+    drv_dial_step(id, (u32)detents);
+    return 0;
+}
+
 int drv_shutter(u32 key, int down, u32 path)
 {
     if (key > DRV_SHUTTER_FULL)

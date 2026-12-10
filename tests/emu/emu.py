@@ -456,7 +456,8 @@ def run_kind(kind: str, names: list[str]) -> list[str]:
     if not (LOADER.is_file() and BLANK.is_file() and SAFE.is_file() and len(blocks) == 2 and mark.is_file()
             and mark.read_text(encoding="ascii").strip() == stamp()):
         raise SystemExit(f"om-emu is not set up (or its patches changed): run `{Path(sys.argv[0]).name} setup` first")
-    names = names or cases.names(kind)
+    # cases named on the command line keep their kinds too (a debug build's case is not run on a release build)
+    names = [n for n in names if n not in cases.CASES or n in cases.names(kind)] if names else cases.names(kind)
     failed = []
     for name in names:
         if name not in cases.CASES:

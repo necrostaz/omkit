@@ -394,7 +394,7 @@ first waits until the camera is in its shooting state (the cable out, or the USB
 | `run` | text | `off` | `off`, `boot` | `boot` - the scenario starts once after the modules have loaded (at every power-on) |
 | `start_delay` | number | `5000` | 0..600000 | milliseconds from the moment the camera shoots (2 s in its shooting state) to the first step |
 | `arm_wait` | number | `600000` | 1000..86400000 | the longest wait for the camera to shoot after the start (a cable in the MTP mode, a menu open); then the scenario ends without a picture |
-| `steps` | text | empty | up to 16 steps separated by commas | the presets in order: `look:N` - entry N (from 1) of the film look, `look:NAME` - the entry of that name (as the picture mode screen shows it), `prof:cN` / `prof:mN` - colour or monochrome profile N, `stock` - the camera's own picture mode (the look and the profiles off), `keep` - no change. Empty: one step without a change. An unknown step stops the scenario before the first picture, with an error in the log |
+| `steps` | text | empty | up to 16 steps separated by commas | the presets in order: `look:N` - entry N (from 1) of the film look, `look:NAME` - the entry of that name (as the picture mode screen shows it), `prof:cN` / `prof:mN` - colour or monochrome profile N, `stock` - the camera's own picture mode (the look and the profiles off), `keep` - no change, `ui:NAME` - the ui script `OMKIT\UI\NAME.TXT` (12.3). Empty: one step without a change. An unknown step stops the scenario before the first picture, with an error in the log |
 | `shots` | number | `1` | 1..20 | pictures per step (200 in a scenario at most) |
 | `interval` | number | `3000` | 500..3600000 | milliseconds between two pictures, from the end of the one before |
 | `settle` | number | `1500` | 0..60000 | milliseconds after a change of preset before the next picture |
@@ -458,3 +458,45 @@ power-on that ran the scenario), `build`, `result` (`done`, `failed`, `stopped`)
 `usb_hook` (how many USB choices the hook changed), `connect` (`mtp` - the next start answers the dialog with MTP; `none`).
 It is written also with `[debug] card_writes = off`: like the removal of `SHOOT.RUN`, it is the computer's request.
 `omkdebug.py session --hands-free` writes `SHOOT.RUN` with these keys and reads the result ([debug.md](debug.md#6-a-test-session)).
+
+### 12.3. Ui scripts: `ui:NAME`
+
+A step `ui:NAME` (NAME: 1..8 letters, digits or `_`) runs the script `OMKIT\UI\NAME.TXT` instead of taking `shots`
+pictures: the keys of the picture mode screen and both dials, pressed by their own paths (as a user would), checks of
+what the screen shows, and pictures where the script asks for them. The script is read and checked whole when the
+scenario starts: a line not understood stops the scenario before its first step, with the file and the line in the log.
+A check not met ends the scenario as failed (the log says what was wanted and what was there), so that the script does
+not press on into a screen it does not know; a power-off or sleep during a script ends it too. Every press is released
+on every way out.
+
+One action a line; `;` starts a comment; numbers are decimal or `0x` hex; at most 6 KB a file, 64 characters a line, 192
+actions in a scenario.
+
+| Action | Effect |
+|---|---|
+| `press KEY [ms]` | KEY pressed for 150 ms and released, then a pause of ms (1500); KEY: `ok`, `info`, `menu`, `up`, `down`, `left`, `right` |
+| `hold KEY ms [ms2]` | KEY held for ms (a long OK: 2500), released, then ms2 (2000) |
+| `dial main\|sub N [ms]` | N detents (-8..8) of the front (`main`) or rear (`sub`) dial, 400 ms apart, then ms (1500) |
+| `wait ms` | a pause |
+| `expect item ID` | the item under the cursor of the picture mode screen is ID (its setting 2148; the film look's own rows by their numbers) |
+| `expect entry N` | the film look's entry (from 1) is N |
+| `expect set ID V` | the setting ID's working value is V |
+| `find item ID KEY most` | KEY pressed (1.5 s apart) until the item under the cursor is ID, at most `most` presses |
+| `find set ID V DIAL most` | one detent of DIAL (`main`, `sub`; `most` below 0: backwards) at a time until the setting ID is V, at most \|most\| |
+| `peek ADDR` | a word of the camera's memory into the log |
+| `log TAG` | a line with TAG, the item under the cursor, the entry and the picture mode (setting 111) |
+| `shot` | a picture as the scenario takes them (the camera idle in its shooting screen), then the next action after 1.5 s |
+
+Each action has a line in the log (`shoot: ui NAME:LINE ...`, a key with the camera's answer, 0 - taken). A picture
+needs the shooting screen: close the picture mode screen (`press ok`) before `shot`.
+
+```
+; OMKIT\UI\WALK.TXT: to the look's item, the next preset, a picture
+press ok
+press ok 2000
+find item 5029 down 10
+dial sub 1 2500
+expect entry 2
+press ok 2000
+shot
+```

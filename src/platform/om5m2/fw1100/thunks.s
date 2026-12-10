@@ -7,14 +7,14 @@
 	.global	_drv_fopen_long
 	.global	_start, _drv_fopen, _drv_fread, _drv_fwrite, _drv_fclose, _drv_sleep, _drv_ticks, _drv_setting_read
 	.global	_drv_ev_create, _drv_ev_wait, _drv_ev_set, _drv_ev_clear
-	.global	_drv_key_api, _drv_app_event
+	.global	_drv_key_api, _drv_app_event, _drv_dial_slot, _drv_dial_step
 	.global	_drv_scheap_alloc, _drv_camera_common, _drv_hfw_job_off, _drv_hfw_executor, _drv_hfw_post, _drv_fw_reset
 	.global	_drv_tramp_usb
 	.global	_drv_date
 	.global	_drv_mkdir, _drv_exists, _drv_dcache_inv_fw, _drv_dcache_wbinv_fw, _drv_fflush, _drv_remove, _drv_fseek, _drv_ftell, _drv_cpu, _drv_lock, _drv_unlock, _drv_fwheap_alloc, _drv_fwheap_free
 	.global	_drv_tramp_pm, _drv_orig_pm, _drv_tramp_s1
 	.global	_drv_tramp_off, _drv_tramp_card, _drv_tramp_sleep, _drv_tramp_gate, _drv_tramp_wake
-	.global	_drv_tramp_take, _drv_ui_read, _drv_ui_write, _drv_ui_write4, _drv_ui_avail
+	.global	_drv_tramp_take, _drv_ui_read, _drv_ui_write, _drv_ui_write4, _drv_ui_avail, _drv_ui_set
 	.global	_drv_tramp_alloc, _drv_tramp_lvr, _drv_tramp_lva, _drv_fw_mode_changed
 	.global	_drv_item_level, _drv_item_vivid, _drv_item_curve, _drv_item_cc, _drv_tramp_c3d, _drv_c3d_swap
 	.global	_drv_vg_create_path, _drv_vg_clear_path, _drv_vg_append, _drv_vg_draw_path, _drv_vg_destroy_path, _drv_vg_create_paint
@@ -263,6 +263,21 @@ _drv_setting_read:
 _drv_key_api:
 	add	-4,sp
 	call	f_key_api,[d2,d3],16
+	add	4,sp
+	rets
+
+# 0x60130bd0: d0 a dial's id (UI_IN's) -> d0 its slot (u8, 255 - none); called as the PC command interpreter does
+# (0x60cbf770: call ...,[d2,d3],8). 0x60130b43: d0 the id, d1 detents (s16, + forward, - back) into the dial's counters
+# (0xa26de7d0 + 16 slot: +8 forward, +10 back), the key task woken (0x60cbf781: call ...,[d2,d3],16)
+_drv_dial_slot:
+	add	-4,sp
+	call	f_dial_slot,[d2,d3],8
+	add	4,sp
+	rets
+
+_drv_dial_step:
+	add	-4,sp
+	call	f_dial_step,[d2,d3],16
 	add	4,sp
 	rets
 
@@ -603,6 +618,27 @@ _drv_ui_write:
 	add	32,sp
 	mov	(20,sp),d0
 	ret	[d2,d3,a2,a3],40
+
+# The UI settings object's write +0 for the driver (pictprof.c item_now_store): d0 id, d1 value -> d0 the method's answer
+# (0 - written), -1 no object. The object is the word its getter 0x608eedd3 reads (0x61e44380, made once at start); its
+# method +0 is the table's first word, our _drv_ui_write: the write goes through drv_ui_write_fix as the UI's own. Called
+# as the UI calls it (calls, d1 kind 0, a1 the value, a0 the object). GUI task only
+_drv_ui_set:
+	movm	[d2,d3,a2,a3],(sp)
+	add	-8,sp				# (sp) is the return address written by calls
+	mov	d1,a1
+	mov	(0x61e44380),a0
+	cmp	0,a0
+	beq	1f
+	mov	(a0),a2
+	mov	(a2),a2
+	clr	d1
+	calls	(a2)
+	bra	2f
+1:	mov	-1,d0
+2:	add	8,sp
+	movm	(sp),[d2,d3,a2,a3]
+	rets
 
 # Method +4: d0 id, a1 value; always a value. Same as +0
 _drv_ui_write4:

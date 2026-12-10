@@ -42,6 +42,22 @@ void shoot_power_lost(void);                /* power-off or sleep began: keys re
 
 /* For the host tests: parse a steps string, 0 or -1 */
 int shoot_parse(const char *steps);
+
+/* The ui scripts (core/uiscript.c): a step ui:<NAME> runs OMKIT\UI\<NAME>.TXT - keys, dials, expectations, pictures
+ * (the actions at the top of uiscript.c). shoot_ui_clear empties the table (a new scenario), shoot_ui_load reads and parses
+ * a script (core task): 0 and its number, -1 (the log says why); shoot_ui_parse - the same from a text (changed in place);
+ * shoot_ui_service runs it: SHOOT_UI_WAIT (call again in *again ms), SHOOT_UI_SHOT (a picture now, then
+ * shoot_ui_shot_done), SHOOT_UI_DONE, SHOOT_UI_FAILED; shoot_ui_release lets go of the key it holds (every way out) */
+enum { SHOOT_UI_WAIT, SHOOT_UI_SHOT, SHOOT_UI_DONE, SHOOT_UI_FAILED };
+void shoot_ui_clear(void);
+int shoot_ui_load(const char *name, u32 *script);
+int shoot_ui_parse(const char *name, char *text, u32 len, u32 *script);
+u32 shoot_ui_shots(u32 script);
+const char *shoot_ui_name(u32 script);
+void shoot_ui_begin(u32 script, u32 now);
+int shoot_ui_service(u32 now, u32 *again);
+void shoot_ui_shot_done(u32 now);
+void shoot_ui_release(void);
 #endif
 
 #endif

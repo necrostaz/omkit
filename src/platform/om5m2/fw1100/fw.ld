@@ -32,6 +32,8 @@ f_setting_read = 0x602f4c5b;
  * 1 released; the shell's "ui key skey" -> 0x601310b8); posting an event to the application's queue (d0 event, d1 0) */
 f_key_api = 0x6032b57f;
 f_app_event = 0x60046624;
+f_dial_slot = 0x60130bd0;               /* the debug build's dials (drv.c drv_dial) */
+f_dial_step = 0x60130b43;
 /* the hands-free restart (drv.c drv_restart_hfw): a power-off job for the HFW callback executor (task HLS_CALLBACK), as
  * the factory reset posts its own (0x6089ab75); the firmware's reset on request (the watchdog) as the last resort */
 f_scheap_alloc = 0x60023796;            /* d0 size -> a0, cached heap of CPU 0 */

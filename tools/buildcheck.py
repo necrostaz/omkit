@@ -55,13 +55,13 @@ DEBUG_PREFIXES = ("dbg_", "taskdump_", "shoot_", "hf_", "dring_", "drv_usb_", "d
 DEBUG_NAMES = {
     "drv_power_probe", "drv_ui_probe", "drv_task_read", "drv_obj_read", "drv_mutex_read", "drv_keep_area", "drv_ptp_add",
     "drv_ptp_call", "drv_ptp_entry", "drv_ptp_send", "drv_ptp_recv", "drv_ptp_recv_len", "drv_ptp_history",
-    "drv_mem_readable", "drv_rename", "drv_shutter", "drv_reset", "drv_fw_reset", "drv_ok_key", "drv_key_api",
+    "drv_mem_readable", "drv_rename", "drv_shutter", "drv_key", "drv_dial", "drv_dial_slot", "drv_dial_step", "drv_reset", "drv_fw_reset", "drv_ok_key", "drv_key_api",
     "drv_app_event", "drv_rtc", "drv_crash_read", "drv_look_trace", "drv_prof_lv_read", "drv_isp_census",
     "drv_look_choose", "drv_look_find", "drv_ev_other_cpu", "drv_edp_gaps", "drv_grain_route_state", "drv_exif_count",
     "log_tee", "log_card", "log_checkpoint", "log_room", "store_card", "core_card_write", "core_card_ok", "core_run",
     "power_cancels", "power_hook_count", "cfg_once", "cfg_once_drop", "cfg_once_str", "omk_ms_add",
 }
-DEBUG_OBJECTS = ("taskdump.o", "dring.o", "debug.o", "shoot.o", "handsfree.o", "memprobe.o", "fxprobe.o")
+DEBUG_OBJECTS = ("taskdump.o", "dring.o", "debug.o", "shoot.o", "uiscript.o", "handsfree.o", "memprobe.o", "fxprobe.o")
 # The RAW phase: its debug build's functions (the probes, a lens set forced) and texts (its keys, the trace, the dump, the
 # full report)
 DEBUG_PREFIXES += ("mem_probe_", "drv_fx_")

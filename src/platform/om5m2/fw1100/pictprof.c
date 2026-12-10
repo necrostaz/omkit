@@ -56,6 +56,8 @@
 #define UI_WRITE 0x608efc53                 /* +0: d0 id, d1 kind (0 - value), a1 value */
 #define UI_WRITE4 0x608efeea                /* +4: d0 id, a1 value */
 #define UI_READ 0x608ef257                  /* +8: d0 id, a1 where to put the value; d0 result, 0 - ok */
+#define UI_OBJ 0x61e44380                   /* the UI settings object's pointer: its getter 0x608eedd3 reads it (made once at
+                                               start; 0x6218e9f8 in the emulator, its first word the table UI_VT) */
 #define AVAIL_SLOT 0x604785a8               /* {111, handler}: the handler for 111 */
 #define AVAIL_111 0x602d7964
 /* Picture mode screen lists (section 7 data): {u32 id, u32 count, u32 list} */
@@ -3083,8 +3085,22 @@ static void fav_take(volatile shared_t *sh)
 
 void drv_edp_hint(u32 pic);                 /* editor.c: the hint's word now (0 - blank) */
 u32 drv_edp_cc(void);                       /* editor.c: the look's item's drawing, labels and hint */
+u32 drv_ui_set(u32 id, u32 value);          /* thunks.s: the UI settings object's write +0 (kind 0), its answer (0 - written) */
 u32 drv_look_cc_hint(void);
 static u32 fav_row_hint(void);
+
+/* The item under the cursor stored as the UI stores it: the object's write +0, which our hook passes on as the UI's own
+ * (drv_ui_write_fix clears the row memory for a stock item). The last favourite removed with the cursor on its row: 2148 =
+ * 5029 kept by the camera's settings, so the screen opens on the look's item after a power-off too (the row memory is RAM
+ * only; it stays the way back if the object is not there). GUI task, CPU 0, not under drv_lock. 0 - written */
+static int item_now_store(u32 item)
+{
+    u32 obj = *word(UI_OBJ);
+
+    if (!obj || *word(obj) != UI_VT)
+        return -1;
+    return (int)(drv_ui_set(ID_ITEM_NOW, item) & 0xffff);
+}
 
 /* INFO on the look's item 5029 (add) or on the favourites row (remove the slot shown) - thunks.s _drv_lens_info, the
  * column's INFO, GUI task, CPU 0. The module never sees a key: an event OMK_FAV_ADD (value: the entry the UI shows, its
@@ -3115,7 +3131,8 @@ u32 drv_look_info_key(u32 item)
             if (bits & FAV_COLUMN) {
                 r |= 1;
                 if (row) {
-                    sh->row_item = ITEM_CC_ID;  /* the cursor's row memory (2148 stores the strip for the row): 5029 */
+                    sh->row_item = ITEM_CC_ID;  /* the cursor's row memory (2148 stores the strip for the row): 5029,
+                                                   until item_now_store below stores 2148 = 5029 itself */
                     r |= 2;
                 }
             }
@@ -3127,10 +3144,11 @@ u32 drv_look_info_key(u32 item)
         /* the hint as it is now: the frame INFO asks for (+84) draws the hint's word again, but redraws no item (the
            items' handlers put it otherwise). Only the word: the Reset text stays on as the item last set it, so "none"
            is the blank picture until the item's next redraw (emulator) */
-        if (r & 2)
+        if (r & 2) {
+            item_now_store(ITEM_CC_ID);     /* before F_col and F_child (the trampoline): the column made at 2148 */
             drv_edp_cc();                   /* the look's item under the cursor now: its drawing, labels and hint (the
                                                child made again draws no item; emulator) */
-        else
+        } else
             drv_edp_hint(row ? fav_row_hint() : drv_look_cc_hint());
     }
     return r;

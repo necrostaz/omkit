@@ -24,11 +24,16 @@ and OMKit uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
   - Under the cassette: the heart, "n / N" and a summary of the edits (`L3 B3 H2 G1 FR2 C`). Before the first choice
     after power-on the row shows "- / N".
   - Hints in place of "Reset OK Hold": Add, Already (the same set is a favourite), Full, Remove.
+  - The last favourite removed, the row goes and the cursor stays on the look's item, also after a power-off.
   - Up to 10 favourites by default, `favorites = 0..20` in `[FILMLOOK]`; kept across power-offs; a favourite whose
     preset file changed or is no longer among the presets is removed, and so are the last ones added beyond a lowered
     `favorites`.
   - The store file `FILMLOOK.STA`/`.STB` grows to 8704 bytes and is written anew once; FILMLOOK 1.14 still reads it while
     its edits fit its own size.
+- **Test scenario (debug build): `ui:NAME` steps.** A step runs the script `OMKIT\UI\NAME.TXT`: the picture mode
+  screen's keys (OK, INFO, MENU, the arrows) and both dials pressed by their own paths, checks of the item under the
+  cursor, the film look's entry and a setting, and pictures in between, so that a session without hands can walk the
+  screen ([docs/config.md](https://github.com/necrostaz/omkit/blob/main/docs/config.md#123-ui-scripts-uiname)).
 - **SDK, API 22:** `look_favs` gives the favourites row its slots (`omk_look_favs`), the group `OMK_EDIT_FAV` brings its
   events (chosen, add, remove), and the pictures `OMK_LOOK_PIC_FAV` and the hints 17..20 are new
   ([docs/sdk.md](https://github.com/necrostaz/omkit/blob/main/docs/sdk.md#412-film-look-one-owner)).
