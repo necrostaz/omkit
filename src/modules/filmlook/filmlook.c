@@ -534,6 +534,9 @@ static void show(void)
  * line of the release), a colour preset's filter (a record made before its file was replaced: a debug line) */
 static void filter_told(int rc)
 {
+    if (rc == EDITS_FILTER_ON)              /* a debug build: the row written, for a check against the host model */
+        OMK_LOG_D(api, self, "preset %u: filter row %d %d %d", current + 1, (s16)omk_ispb_u16(work, OMK_ISPB_MATRIX),
+                  (s16)omk_ispb_u16(work, OMK_ISPB_MATRIX + 2), (s16)omk_ispb_u16(work, OMK_ISPB_MATRIX + 4));
     if (rc != EDITS_FILTER_COLOUR && rc != EDITS_FILTER_RANGE) {
         if (rc == EDITS_FILTER_NONE && filter_said == current + 1)
             filter_said = 0;
