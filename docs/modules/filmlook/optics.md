@@ -8,8 +8,9 @@ Optical effects for the stills of the film look, set per preset in the look's co
   still camera): light that went through the film is reflected back from its base and exposes the red layer again
   around the brightest points. Lamps, flames and street lights get a red to orange ring; the lamp's own core stays
   warm white.
-- **Lens** - the look of an old or a special lens: a monocle, a soft-focus portrait lens, a pinhole, a zone plate or a
-  photon sieve, each in four variants.
+- **Lens** - the look of an old or a special lens: two monocles (a meniscus lens, and a concave meniscus of Kolosov's
+  design), a soft-focus portrait lens, a pinhole, a zone plate or a soft-focus lens with a sieve stop, each in four
+  variants.
 
 OMKit's `core` makes them on the camera's image engine from the still's RAW, before the camera develops it; FILMLOOK
 gives the user the rows and the item to set them.
@@ -96,12 +97,12 @@ whatever the preset's tone curve.
 
 | Type | The lens |
 |---|---|
-| `MONOCLE` | a single-element meniscus lens |
-| `KOLOSOV` | a soft-focus portrait lens |
-| `SOFT` | a soft-focus lens |
+| `MONOCLE` | a monocle: a single-element meniscus lens |
+| `KOLOSOV` | a monocle too: a single-element concave meniscus lens of Kolosov's design |
+| `SOFT` | a soft-focus portrait lens |
 | `PINHOLE` | a pinhole; the variants are hole sizes |
 | `ZONEPL` | a zone plate |
-| `SIEVE` | a photon sieve |
+| `SIEVE` | a soft-focus lens with a sieve stop: a central opening and a ring of holes around it |
 
 Each type is the light of that lens: how much of it stays sharp, how far the rest spreads, and its colour fringes.
 Each type has four variants, for example a lens's aperture or a pinhole's size. The log names the chosen one: `fx:
