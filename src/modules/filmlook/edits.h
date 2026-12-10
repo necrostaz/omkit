@@ -40,8 +40,6 @@ typedef struct {
 #define EDITS_FILTER_COLOUR 2               /* not applied: a colour preset */
 #define EDITS_FILTER_RANGE 3                /* not applied: a number of the preset's matrix beyond EDITS_P_MAX */
 #define EDITS_P_MAX 1024                    /* |P| of the preset's matrix the filter takes (8.0; the presets' are <= 147) */
-#define EDITS_SHORT_TOLD 3                  /* edits_filter_row: a row short of 128 by more than this - the file's rows do
-                                               not sum to 128 (worth a log line) */
 
 /* The edits into a copy of the preset's ISPB block. EDITS_FILTER_*: what became of the filter */
 int edits_apply(u8 *ispb, const edits_t *e);
