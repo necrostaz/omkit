@@ -35,6 +35,7 @@
 #include "dial2.h"
 #include "favstep.h"
 #include "lookcol.h"
+#include "profshot.h"
 
 #define NATURAL 1                           /* setting 111 value of Natural as the UI object reads and writes it */
 #define NATURAL_RAW 2                       /* the same as the raw settings read (drv_setting_read) returns it, and in S;
@@ -134,35 +135,13 @@
 #define CELL_M_SHADING 1017
 #define CELL_M_TONE 1021                    /* + 3k: H, M, L */
 
-/* S fields */
-#define S_SHARP 28694                       /* u16 */
-#define S_CONTRAST 28700                    /* u16 */
-#define S_GRADATION 28702                   /* u16 */
-#define S_EFFECT 28705                      /* u8 */
-#define S_SATURATION 28732                  /* u16 */
-#define S_MODE 28735                        /* u8: 11 colour profile, 12 mono profile */
-#define S_FILTER 28736                      /* u8 */
-#define S_TONING 28737                      /* u8 */
-#define S_SAT12 28740                       /* u16 x 12 */
-#define S_NUMBER 28765                      /* u8 */
-#define S_LEVEL 28766                       /* u8 */
-#define S_GRAIN 28767                       /* u8 */
-#define S_SHADING 28768                     /* u8; for colour profiles the firmware drops it (decision R9) */
-#define S_TONE_L 29469                      /* u8 */
-#define S_TONE_H 29470
-#define S_TONE_M 29471
-#define S_ART_BKT 29496                     /* u8: the reader marks an ART bracketing frame */
+/* S fields, the profile's block and its shot: profshot.h */
 
 /* EXIF UserComment in S: the builders of the JPEG and ORF headers (0x6033085c) copy
  * S[0..4472) into the file; UserComment is S+0xf7c, 125 bytes - an 8-byte character code, then 117 characters (the reader
  * fills them with spaces from its template every time). DateTimeOriginal follows at S+0xff9: never a byte more */
 #define S_USERCOMMENT 0xf7c
 #define EXIF_TEXT 117
-
-typedef struct {
-    u16 contrast, sharp, sat[12];
-    u8 tone_h, tone_m, tone_l, filter, toning, level, grain, shading;
-} prof_block;
 
 /* From the shared block (uncached, volatile) and back. Bytes: a character type may access any object (C aliasing rules),
  * and there is no memcpy in core; 36 accesses */
@@ -675,12 +654,6 @@ static int still_variant(volatile shared_t *sh)
     return drv_cpu() ? (int)sh->still : still_variant_now();
 }
 
-static void put16(u8 *s, u32 off, u32 v)
-{
-    s[off] = v;                             /* little endian, may be unaligned */
-    s[off + 1] = v >> 8;
-}
-
 /* The module's text into UserComment of this S: "ASCII" and the text padded with spaces; a text being written - none */
 static void exif_put(volatile shared_t *sh, u8 *s)
 {
@@ -753,7 +726,7 @@ void drv_take_filter(u8 *s)
 {
     volatile shared_t *sh = shared();
     prof_block b;
-    u32 p, i, mono, seq;
+    u32 p, mono, seq;
 
     if (!sh)
         return;
@@ -792,23 +765,7 @@ void drv_take_filter(u8 *s)
         sh->skip_alloc++;                   /* the allocator is not set up for a monochrome shot: Natural, not a hang */
         return;
     }
-    s[S_MODE] = mono ? 12 : 11;
-    s[S_NUMBER] = OMK_PROF_NUM(p);
-    put16(s, S_CONTRAST, b.contrast);
-    put16(s, S_SHARP, b.sharp);
-    put16(s, S_SATURATION, 0);
-    put16(s, S_GRADATION, 1);
-    s[S_EFFECT] = 0;
-    for (i = 0; i < 12; i++)
-        put16(s, S_SAT12 + 2 * i, b.sat[i]);
-    s[S_TONE_H] = b.tone_h;
-    s[S_TONE_M] = b.tone_m;
-    s[S_TONE_L] = b.tone_l;
-    s[S_FILTER] = b.filter;
-    s[S_TONING] = b.toning;
-    s[S_LEVEL] = b.level;
-    s[S_GRAIN] = b.grain;
-    s[S_SHADING] = b.shading;
+    shot_fields(s, &b, mono, OMK_PROF_NUM(p));
     sh->applied++;
 }
 

@@ -43,6 +43,14 @@ and OMKit uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
   key is ignored now. A preset acts exactly as its file while its edits stay at their defaults
   ([docs/modules/filmlook/README.md](https://github.com/necrostaz/omkit/blob/main/docs/modules/filmlook/README.md#5-settings)).
 
+### Fixed
+
+- **Contrast of the picture profiles.** A colour or monochrome profile's **Contrast** row had no effect, neither in the
+  picture nor in live view: OMKit gave the profile's shot the gradation High Key, whose fixed tone curve the camera takes
+  whatever the contrast is (the JPEG's MakerNote also named it High Key). The profile's shot now has the gradation
+  Normal, as Natural does, so the contrast chooses the tone curve again. Profile pictures at contrast 0 are a little darker
+  than before in the midtones and highlights: that High Key curve no longer lifts them.
+
 ## [0.3.0] - 2026-12-10
 
 ### Added
