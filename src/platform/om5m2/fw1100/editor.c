@@ -19,6 +19,7 @@
 #include "omk_core.h"
 #include "omk_log.h"
 #include "edtrig.h"
+#include "hint.h"
 
 #define UNCACHED DRV_UNCACHED
 
@@ -47,10 +48,15 @@
 #define EDP_GVALUE 21                       /* ... the tile shown (0xff none) | the number of tiles << 8 | the strength << 16;
                                                the lens item: the type | the number of types << 8 | the variant << 16 */
 #define EDP_DROPPED 22                      /* points that did not fit a path (MAX_PTS, MAX_SEG): that drawing is incomplete */
-#define EDP_HINT 23                         /* film look, GUI task: the look's item shows a favourites' hint (its trampoline) */
+#define EDP_HINT 23                         /* the hint shown last (drv_hint_show): its kind (hint.h) | its picture << 16 (0 -
+                                               none: the flag off) */
 #define EDP_FAV 24                          /* the favourites row: the slot's entry (0xff none) | the slot (0 "-") << 8 |
                                                the slots << 16 */
 #define EDP_FSUM 25                         /* ... its summary, 20 bytes (5 words) with a zero */
+#define EDP_LOOK_HINT 30                    /* film look, GUI task: the look's item's hint kind, from drv_edp_cc to its
+                                               trampoline's drv_edp_cc_hint */
+#define EDP_PANEL 31                        /* the panel of the hint shown last (INFO puts its hint there: drv_hint_again);
+                                               0 while no editor item of ours is open */
 #define EDP_WORDS 32
 #define EDP_OFF 0
 #define EDP_LEVEL 1
@@ -170,36 +176,59 @@ enum { LABELS_STOCK, LABELS_PLAIN, LABELS_LEVEL, LABELS_CURVE, LABELS_CURVE_MID,
 static const struct { u32 word, pic; } blanks[] = {
     {0x610c1808, 10834}, {0x610c1830, 10180}, {0x610c1840, 10181}, {0x610c1850, 10180}};
 
-/* The "Reset OK Hold" text (widget 0x3d7 of the Color Creator layout): its state list 0x610c185c {0xffff, 7, 7, 10167},
- * the picture word 0x610c1868 (firmware data, section 7, CPU 0 only), read at every draw as the labels' words. The look's
- * item and the favourites row show the favourites' hints there (pictprof.c IMG_LOOK_HINT 4247..4250: Add, Remove, Full,
- * Already); every other item and screen the camera's 10167. Written only while it holds one of them */
+/* The hints (hint.h): one picture 140 x 40 in the place of the camera's "Reset OK Hold" text - widget 0x3d7 of the Color
+ * Creator layout, (418, 380) 146 x 42, its picture at (3, 1) - and one path for every item of ours: drv_hint_show. The
+ * widget's state list 0x610c185c {0xffff, 7, 7, 10167}: the picture word 0x610c1868 (firmware data, section 7, CPU 0
+ * only), read at every draw; the panel's byte +4278+8 turns the widget on (the Color Creator handler 0x60e4ac1d..
+ * writes it: 1 - its values differ from the reset ones), +9 the button frame's kind (widget 0x3d6: 10180/10181; 0 none).
+ * A hint shown: its picture in the word, the flag 1, no frame. None: the flag 0 only - the GUI then reads no picture of
+ * the widget (emulator: the stock Color Creator at 0/0 reads neither 10167 nor 10180), the word stays as it was. The
+ * word holds the camera's 10167 or a favourites' hint of the film look (pictprof.c IMG_LOOK_HINT 4247..4250: Add, Del,
+ * Full, Already); it is written only while it holds one of them, and set back to 10167 with the stock labels */
 #define HINT_WORD 0x610c1868
 #define PIC_HINT_STOCK 10167
 #define PIC_HINT_FIRST 4247
 #define PIC_HINT_LAST 4250
+#define PANEL_HINT 4286                     /* the panel's +4278+8: the widget on; +4278+9: the button frame's kind */
+typedef char hint_reset_is_one[HINT_RESET == 1 && HINT_NONE == 0 ? 1 : -1];   /* the editors' "differ" answers are kinds */
+
+u32 drv_look_hint_pic(u32 kind);            /* pictprof.c: the film look's hint picture of a kind, 0 - not in place */
 
 static void hint_put(u32 to)
 {
     volatile u32 *w = (volatile u32 *)HINT_WORD;
     u32 v = *w;
 
-    if (v != to && (v == PIC_HINT_STOCK || v == PIC_BLANK || (v >= PIC_HINT_FIRST && v <= PIC_HINT_LAST)))
+    if (v != to && (v == PIC_HINT_STOCK || (v >= PIC_HINT_FIRST && v <= PIC_HINT_LAST)))
         *w = to;
 }
 
-/* pictprof.c, INFO on the look's item or the favourites row (GUI task): the hint's word now - pic, or blank (no item
- * redraw follows INFO to turn the Reset text off) */
-void drv_edp_hint(u32 pic)
+/* The hint of an item: the trampolines of the editor items after the item's handler and its values (thunks.s
+ * ITEM_HINT; panel = a3), the optics rows (pictprof.c drv_row_draw), INFO (drv_hint_again). GUI task, CPU 0. A kind whose
+ * picture is not in place (the module's picture missing) is none */
+void drv_hint_show(u32 panel, u32 kind)
 {
-    hint_put(pic ? pic : PIC_BLANK);
+    volatile u32 *e = edp();
+    u8 *p = (u8 *)panel;
+    u32 pic = kind == HINT_RESET ? PIC_HINT_STOCK : kind >= HINT_ADD && kind <= HINT_ALREADY ? drv_look_hint_pic(kind) : 0;
+
+    if (pic)
+        hint_put(pic);
+    p[PANEL_HINT] = pic != 0;
+    p[PANEL_HINT + 1] = 0;
+    e[EDP_PANEL] = panel;
+    e[EDP_HINT] = kind | pic << 16;
 }
 
-/* pictprof.c, an optics row drawn (GUI task): its hint is the camera's "Reset OK Hold" - the word back from a favourites'
- * hint the look's item left there (review 2.3.5: the rows never called labels(), so Add stayed until the core loop) */
-void drv_edp_hint_stock(void)
+/* pictprof.c, INFO on the look's item or the favourites row (GUI task): the hint of what the item shows now, on the panel
+ * of its last draw - no item redraw follows INFO (the frame it asks for draws the widgets again from the panel's flag
+ * and the word). Nothing while no item of ours was drawn since the editor opened */
+void drv_hint_again(u32 kind)
 {
-    hint_put(PIC_HINT_STOCK);
+    u32 panel = edp()[EDP_PANEL];
+
+    if (panel)
+        drv_hint_show(panel, kind);
 }
 
 /* A label word: written only while it holds one of the pictures we put there */
@@ -286,15 +315,16 @@ static void labels(u32 state)
             state == LABELS_FILTER,
             state != LABELS_STOCK,
             state == LABELS_LOOK);
-    hint_put(PIC_HINT_STOCK);               /* the favourites' items put their hint after this */
+    if (state == LABELS_STOCK)
+        hint_put(PIC_HINT_STOCK);           /* the camera's own items read the word: its Reset back */
 }
 
 /* GUI task, from _drv_item_level, after the item's own handler: the values the order is about to be drawn with.
- * 1 - they differ from what a long OK resets them to (no filter, level 2): the trampoline shows the Reset hint */
+ * The hint's kind (hint.h): HINT_RESET - they differ from what a long OK resets them to (no filter, level 2) */
 u32 drv_look_item(u32 item);                /* pictprof.c: the film look's editor items */
 u32 drv_look_item_now(void);                /* pictprof.c: the item under the cursor (2148; the lens item's in its place) */
-u32 drv_look_cc_hint(void);                 /* pictprof.c: the favourites' hint on the look's item, its picture; 0 none */
-u32 drv_look_fav_view(u32 *v, u32 *sum);    /* pictprof.c: what the favourites row draws; its hint's picture, 0 none */
+u32 drv_look_cc_hint(void);                 /* pictprof.c: the favourites' hint on the look's item, its kind */
+u32 drv_look_fav_view(u32 *v, u32 *sum);    /* pictprof.c: what the favourites row draws; its hint's kind */
 
 u32 drv_edp_level(void)
 {
@@ -318,7 +348,7 @@ u32 drv_edp_level(void)
 }
 
 /* GUI task, from _drv_item_vivid, after the item's own handler: the 12 saturations, the cursor and "all".
- * 1 - a saturation is not 0 (a long OK resets them all to 0): the trampoline shows the Reset hint */
+ * HINT_RESET - a saturation is not 0 (a long OK resets them all to 0) */
 u32 drv_edp_vivid(void)
 {
     volatile u32 *e = edp();
@@ -364,7 +394,7 @@ static s32 tone_cell(u32 id)
 }
 
 /* GUI task, from _drv_item_curve, after the item's own handler: Hi, Mid, Sh of the profile and what INFO chose.
- * 1 - one of them is not 0 (a long OK resets them to 0): the trampoline shows the Reset hint */
+ * HINT_RESET - one of them is not 0 (a long OK resets them to 0) */
 u32 drv_edp_curve(void)
 {
     volatile u32 *e = edp();
@@ -474,7 +504,7 @@ void drv_edp_look_lens(u32 names, u32 type, u32 count, u32 variant)
 }
 
 /* GUI task, from _drv_item_lens, after item 5374's handler on the lens item (the look's column only): its values for the
- * drawing. 1 - not Off: the trampoline shows the Reset hint */
+ * drawing. HINT_RESET - not Off */
 u32 drv_edp_lens(void)
 {
     volatile u32 *e = edp();
@@ -484,7 +514,7 @@ u32 drv_edp_lens(void)
 }
 
 /* GUI task, from _drv_item_filter (API 22), after item 5374's handler on the look's Color + Level row: its values for the
- * drawing. 1 - a filter chosen: the trampoline shows the Reset hint */
+ * drawing. HINT_RESET - a filter chosen */
 u32 drv_edp_filter(void)
 {
     volatile u32 *e = edp();
@@ -494,15 +524,15 @@ u32 drv_edp_filter(void)
 }
 
 /* GUI task, from _drv_item_fav (API 22), after item 5374's handler on the look's favourites row: the slot shown, the
- * dial labels of the presets ("Prev", "Next": both dials step the slots as they step the presets) and the Remove hint.
- * 1 - the hint shown (the trampoline turns the Reset text on, without its button) */
+ * dial labels of the presets ("Prev", "Next": both dials step the slots as they step the presets). The hint's kind:
+ * HINT_DEL while the row shows a slot */
 u32 drv_edp_fav(void)
 {
     volatile u32 *e = edp();
-    u32 v, sum[5], hint, i;
+    u32 v, sum[5], kind, i;
 
     e[EDP_ITEMS]++;
-    hint = drv_look_fav_view(&v, sum);
+    kind = drv_look_fav_view(&v, sum);
     e[EDP_SEQ]++;
     e[EDP_FAV] = v;
     for (i = 0; i < 5; i++)
@@ -510,9 +540,7 @@ u32 drv_edp_fav(void)
     e[EDP_MODE] = EDP_LOOK_FAV;
     e[EDP_SEQ]++;
     labels(LABELS_LOOK);
-    if (hint)
-        hint_put(hint);
-    return hint != 0;
+    return kind;
 }
 
 /* The look's editor item without the module's editors (an older module, before its first values, a module that shows
@@ -561,6 +589,8 @@ void drv_edp_service(void)
                                    item == ITEM_FILTER)))   /* the look's editors without values */
             e[EDP_MODE] = mode = EDP_OFF;
     }
+    if (mode == EDP_OFF)
+        e[EDP_PANEL] = 0;                   /* the panel may go with the screen: INFO puts no hint until an item's draw */
     if (mode == EDP_OFF || mode > EDP_LAST)   /* every mode of ours keeps its words (labels, pictograms, the blank comma) */
         labels(LABELS_STOCK);
 }
@@ -588,23 +618,20 @@ u32 drv_edp_cc(void)
         e[EDP_MODE] = EDP_LOOK;
         e[EDP_SEQ]++;
         labels(LABELS_LOOK);
-        now = drv_look_cc_hint();           /* the favourites' hint (Add, Already, Full) in place of the Reset text */
-        if (now)
-            hint_put(now);
-        e[EDP_HINT] = now != 0;
+        e[EDP_LOOK_HINT] = drv_look_cc_hint();   /* the favourites' hint (Add, Already, Full), none without them */
         return 1;                           /* the trampoline runs the item's handler, then drv_edp_cc_hint */
     }
-    e[EDP_HINT] = 0;
+    e[EDP_LOOK_HINT] = HINT_NONE;
     e[EDP_MODE] = EDP_OFF;
     labels(LABELS_STOCK);
     return 0;
 }
 
-/* GUI task, from _drv_item_cc after the item's handler on the look's item: 1 - its favourites' hint is shown (the Reset
- * text on, without its button); 0 - none, as before favourites */
+/* GUI task, from _drv_item_cc after the item's handler on the look's item (it sets the Reset text from 615/616 - the look
+ * has nothing to reset there): the hint's kind for drv_hint_show, the favourites' or none */
 u32 drv_edp_cc_hint(void)
 {
-    return edp()[EDP_HINT] != 0;
+    return edp()[EDP_LOOK_HINT];
 }
 
 /* The film look's cassette drawings: an arena table of the entries' CANI sections (checked by core), or 0 */

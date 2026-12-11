@@ -888,32 +888,39 @@ _drv_mf7:
 	retf	[],0
 
 
-# Graphic profile editors (editor.c). drv_edp_shared, through the
-# uncached alias only: +0 the item handler calls, +4 the Color Creator renderer calls, +8 the CPU of the last renderer call,
-# +16 the mode (0 - the native ring).
-# Item Color/Level 5373: jumped to by the item dispatcher's jmp (a1) at 0x60e49e03 in place of its stub 0x60e49e3a (a3 the
-# panel): the item's own handler as the stub calls it, the values for the drawing (drv_edp_level, GUI task), then the
-# "background" of the Color Creator item 0x60e4ab68..0x60e4ab7f (panel+4278+10 = 0xfff8, +12 = 1, panel+17 = 1), so the GUI
-# frame orders the Color Creator drawing for this item too, and its Reset hint (+8 as drv_edp_level returns it, +9 = 0,
-# as the Color Creator handler 0x60e4ac1d..0x60e4ac4c writes them)
-_drv_item_level:
-	mov	a3,a0
-	mov	a0,a1
-	call	item_level_fw,[d2,d3,a2,a3],44
-	add	-32,sp
-	call	_drv_edp_level,[],0		# a3 is kept by C
+# The end of an editor item's trampoline, after the item's handler and its values (C, in the 32 bytes of frame; d0 the
+# hint's kind, hint.h): the hint by its one path, drv_hint_show(a3 the panel, kind) - the panel's +4278+8 and +9, the
+# picture word (editor.c) -, then the "background" of the Color Creator item 0x60e4ab68..0x60e4ab7f (panel+4278+10 =
+# 0xfff8, +12 = 1, panel+17 = 1), so the GUI frame orders the Color Creator drawing for this item too
+	.macro	ITEM_HINT
+	mov	d0,d1				# the hint's kind
+	mov	a3,d0				# the panel (a3 is kept by C)
+	call	_drv_hint_show,[],0
 	add	32,sp
 	mov	4278,a0
 	add	a3,a0
-	movbu	d0,(8,a0)			# the "Reset OK Hold" hint: 1 - the values differ from the reset ones (0x60e4ac1d..)
-	clr	d0
-	movbu	d0,(9,a0)
 	mov	0xfff8,d0
 	movhu	d0,(10,a0)
 	mov	1,d0
 	movbu	d0,(12,a0)
 	movbu	d0,(17,a3)
 	jmp	item_back
+	.endm
+
+# Graphic profile editors (editor.c). drv_edp_shared, through the
+# uncached alias only: +0 the item handler calls, +4 the Color Creator renderer calls, +8 the CPU of the last renderer call,
+# +16 the mode (0 - the native ring).
+# Item Color/Level 5373: jumped to by the item dispatcher's jmp (a1) at 0x60e49e03 in place of its stub 0x60e49e3a (a3 the
+# panel): the item's own handler as the stub calls it, the values for the drawing (drv_edp_level, GUI task: the Reset
+# hint when they differ from the reset ones, as the Color Creator handler 0x60e4ac1d..0x60e4ac4c sets it), then
+# ITEM_HINT: the hint and the Color Creator item's "background"
+_drv_item_level:
+	mov	a3,a0
+	mov	a0,a1
+	call	item_level_fw,[d2,d3,a2,a3],44
+	add	-32,sp
+	call	_drv_edp_level,[],0		# a3 is kept by C
+	ITEM_HINT
 
 # Item Color/Vivid 5374, in place of its stub 0x60e49e31: as Color/Level, with its own handler and values
 _drv_item_vivid:
@@ -922,18 +929,7 @@ _drv_item_vivid:
 	call	item_vivid_fw,[d2,d3,a2,a3],68
 	add	-32,sp
 	call	_drv_edp_vivid,[],0
-	add	32,sp
-	mov	4278,a0
-	add	a3,a0
-	movbu	d0,(8,a0)			# the "Reset OK Hold" hint: 1 - the values differ from the reset ones (0x60e4ac1d..)
-	clr	d0
-	movbu	d0,(9,a0)
-	mov	0xfff8,d0
-	movhu	d0,(10,a0)
-	mov	1,d0
-	movbu	d0,(12,a0)
-	movbu	d0,(17,a3)
-	jmp	item_back
+	ITEM_HINT
 
 # Item tone curve 5375, in place of its stub 0x60e49e43 (call 0x60e4b018,[],4): as Color/Level
 _drv_item_curve:
@@ -942,18 +938,7 @@ _drv_item_curve:
 	call	item_curve_fw,[],4
 	add	-32,sp
 	call	_drv_edp_curve,[],0
-	add	32,sp
-	mov	4278,a0
-	add	a3,a0
-	movbu	d0,(8,a0)
-	clr	d0
-	movbu	d0,(9,a0)
-	mov	0xfff8,d0
-	movhu	d0,(10,a0)
-	mov	1,d0
-	movbu	d0,(12,a0)
-	movbu	d0,(17,a3)
-	jmp	item_back
+	ITEM_HINT
 
 # Item Color Creator 5029, in place of its stub 0x60e49e1f: our mode off and the stock dial labels (drv_edp_cc), so its own
 # ring is drawn; then the stub. The stub uses a3 (kept by C) and writes a0, a1 first
@@ -968,13 +953,14 @@ _drv_item_cc:
 	mov	a0,a1
 	call	item_cc_handler,[d2,d3,a2,a3],44
 	add	-32,sp
-	call	_drv_edp_cc_hint,[],0		# d0 = 1: the favourites' hint (Add, Already, Full) in the Reset text's word
+	call	_drv_edp_cc_hint,[],0		# d0: the favourites' hint (Add, Already, Full) or none - no "Reset OK
+	mov	d0,d1				# Hold" and no button: the look has nothing to reset (the handler sets
+	mov	a3,d0				# them from 615/616)
+	call	_drv_hint_show,[],0
 	add	32,sp
 	mov	4278,a0
 	add	a3,a0
-	movbu	d0,(8,a0)			# else no "Reset OK Hold": the look has nothing to reset (the handler sets it from 615/616)
 	clr	d0
-	movbu	d0,(9,a0)			# nor its button (the handler's kind 2/3; 0 as at 615 = 616 = 0)
 	movhu	d0,(2,a0)			# the rear dial's value text ("+-0", widget 0x3dc): empty
 	jmp	item_back
 
@@ -1914,18 +1900,7 @@ _drv_item_lens:
 	call	item_vivid_fw,[d2,d3,a2,a3],68
 	add	-32,sp
 	call	_drv_edp_lens,[],0
-	add	32,sp
-	mov	4278,a0
-	add	a3,a0
-	movbu	d0,(8,a0)			# the "Reset OK Hold" hint: 1 - not Off
-	clr	d0
-	movbu	d0,(9,a0)
-	mov	0xfff8,d0
-	movhu	d0,(10,a0)
-	mov	1,d0
-	movbu	d0,(12,a0)
-	movbu	d0,(17,a3)
-	jmp	item_back
+	ITEM_HINT
 
 # The Color + Level row's redraw case (switch 0x611b79a8, API 22): as _drv_item_lens, its values drv_edp_filter
 _drv_item_filter:
@@ -1934,39 +1909,17 @@ _drv_item_filter:
 	call	item_vivid_fw,[d2,d3,a2,a3],68
 	add	-32,sp
 	call	_drv_edp_filter,[],0
-	add	32,sp
-	mov	4278,a0
-	add	a3,a0
-	movbu	d0,(8,a0)			# the "Reset OK Hold" hint: 1 - a filter chosen
-	clr	d0
-	movbu	d0,(9,a0)
-	mov	0xfff8,d0
-	movhu	d0,(10,a0)
-	mov	1,d0
-	movbu	d0,(12,a0)
-	movbu	d0,(17,a3)
-	jmp	item_back
+	ITEM_HINT
 
-# The favourites row's redraw case (switch 0x611b79a8, API 22): as _drv_item_lens, its values drv_edp_fav; d0 = 1 - the
-# Remove hint (its picture in the Reset text's word, no button frame)
+# The favourites row's redraw case (switch 0x611b79a8, API 22): as _drv_item_lens, its values drv_edp_fav (its hint Del
+# while the row shows a slot)
 _drv_item_fav:
 	mov	a3,a0
 	mov	a0,a1
 	call	item_vivid_fw,[d2,d3,a2,a3],68
 	add	-32,sp
 	call	_drv_edp_fav,[],0
-	add	32,sp
-	mov	4278,a0
-	add	a3,a0
-	movbu	d0,(8,a0)
-	clr	d0
-	movbu	d0,(9,a0)
-	mov	0xfff8,d0
-	movhu	d0,(10,a0)
-	mov	1,d0
-	movbu	d0,(12,a0)
-	movbu	d0,(17,a3)
-	jmp	item_back
+	ITEM_HINT
 
 # The redraw's "editor" branch, 0x60e49d90 (movhu (a0),d0; cmp 5029,d0; then beq 0x60e49db0 for 5029, 662, 5374, 5373):
 # the lens item takes it too (no strip of modes, no title)

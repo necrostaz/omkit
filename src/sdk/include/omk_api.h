@@ -170,7 +170,7 @@ typedef struct omk_look_favs {
                                                56 x 24 (over the variant's dial: OMK_LOOK_PIC_STRENGTH) */
 #define OMK_LOOK_PIC_FAV 16                 /* API 22: the editor column's favourites item, 66 x 50 */
 #define OMK_LOOK_PIC_HINT_ADD 17            /* API 22: the hints in place of the camera's "Reset OK Hold", 140 x 40: INFO */
-#define OMK_LOOK_PIC_HINT_REMOVE 18         /* adds (on the look's item), INFO removes (on the favourites row), the */
+#define OMK_LOOK_PIC_HINT_DEL 18            /* adds (on the look's item), INFO removes (on the favourites row), the */
 #define OMK_LOOK_PIC_HINT_FULL 19           /* slots are full, the entry with its edits is a favourite already */
 #define OMK_LOOK_PIC_HINT_ALREADY 20
 #define OMK_LOOK_PICTURES 21

@@ -34,6 +34,7 @@
 #include "rowsw.h"
 #include "dial2.h"
 #include "favstep.h"
+#include "hint.h"
 #include "filtrow.h"
 #include "lookcol.h"
 #include "profshot.h"
@@ -2007,7 +2008,7 @@ u32 drv_ui_read_id(u32 id, u32 ret)
 #define IMG_LOOK_LENS 4244                  /* stub numbers (free next to the dial labels): the lens item's picture and */
 #define IMG_LOOK_LENS_TYPE 4245             /* its type dial's label */
 #define IMG_LOOK_FAV 4246                   /* stub numbers (free next to the dial labels): the favourites row's picture and */
-#define IMG_LOOK_HINT 4247                  /* its hints Add, Remove, Full, Already (4247..4250, OMK_LOOK_PIC_HINT_*) */
+#define IMG_LOOK_HINT 4247                  /* its hints Add, Del, Full, Already (4247..4250, OMK_LOOK_PIC_HINT_*) */
 #define MODE_CC 21                          /* Color Creator, the UI's picture mode */
 
 typedef struct {
@@ -2046,8 +2047,9 @@ static const u8 look_w[OMK_LOOK_PICTURES] = {66,  80, LABEL_W, PANEL_W, SHOOT_W,
 static const u8 look_h[OMK_LOOK_PICTURES] = {50,  60, LABEL_H, PANEL_H, SHOOT_H, 50, 24, 24, 50, 50, 24,
                                              24,  46, 46,      50,      24,      50, 40, 40, 40, 40};
 typedef char look_pictures_known[OMK_LOOK_PICTURES == 21 && OMK_LOOK_PIC_FAV == 16 && OMK_LOOK_PIC_HINT_ADD == 17 &&
-                                 OMK_LOOK_PIC_HINT_REMOVE == 18 && OMK_LOOK_PIC_HINT_FULL == 19 &&
-                                 OMK_LOOK_PIC_HINT_ALREADY == 20 ? 1 : -1];
+                                 OMK_LOOK_PIC_HINT_DEL == 18 && OMK_LOOK_PIC_HINT_FULL == 19 &&
+                                 OMK_LOOK_PIC_HINT_ALREADY == 20 &&
+                                 HINT_DEL - HINT_ADD == 1 && HINT_ALREADY - HINT_ADD == 3 ? 1 : -1];
 
 static const look_slot_t *look_at;
 static u32 look_obj[OMK_LOOK_PICTURES], look_cap[OMK_LOOK_PICTURES], look_native[OMK_LOOK_PICTURES];
@@ -3232,10 +3234,10 @@ static void fav_take(volatile shared_t *sh)
     sh->fav_hold = 0;
 }
 
-void drv_edp_hint(u32 pic);                 /* editor.c: the hint's word now (0 - blank) */
-void drv_edp_hint_stock(void);              /* ... the camera's Reset */
-u32 drv_edp_cc(void);                       /* editor.c: the look's item's drawing, labels and hint */
-u32 drv_edp_fav(void);                      /* editor.c: the favourites row's drawing, labels and hint */
+void drv_hint_again(u32 kind);              /* editor.c: the hint (hint.h) on the panel of the last item drawn */
+u32 drv_edp_cc(void);                       /* editor.c: the look's item's drawing and labels; */
+u32 drv_edp_cc_hint(void);                  /* ... its hint's kind */
+u32 drv_edp_fav(void);                      /* editor.c: the favourites row's drawing and labels; its hint's kind */
 u32 drv_ui_set(u32 id, u32 value);          /* thunks.s: the UI settings object's write +0 (kind 0), its answer (0 - written) */
 u32 drv_look_cc_hint(void);
 
@@ -3314,38 +3316,37 @@ u32 drv_look_info_key(u32 item)
     drv_unlock(st);
     if (r) {
         drv_wake();
-        /* the frame INFO asks for (+84) draws the hint's word again, but redraws no item (the items' handlers put it
-           otherwise): what the item shows now is put here. The look's item: its hint word only (the Reset text stays on
-           as the item last set it, so "none" is the blank picture until the item's next redraw, emulator); the row: its
-           drawing, labels and hint (the slot after the one removed: review B3) */
+        /* the frame INFO asks for (+84) draws the hint's widget again, but redraws no item (the items' handlers put the
+           hint otherwise): what the item shows now is put here, by the one path of the hints (editor.c drv_hint_show,
+           none - the flag off). The look's item: its hint; the row: its drawing, labels and hint (the slot after the one
+           removed: review B3) */
         if (r & 2) {
             item_now_store(ITEM_CC_ID);     /* before F_col and F_child (the trampoline): the column made at 2148 */
             drv_edp_cc();                   /* the look's item under the cursor now: its drawing, labels and hint (the
                                                child made again draws no item; emulator) */
+            drv_hint_again(drv_edp_cc_hint());
         } else if (row) {
-            drv_edp_fav();
+            drv_hint_again(drv_edp_fav());
         } else {
-            drv_edp_hint(drv_look_cc_hint());
+            drv_hint_again(drv_look_cc_hint());
         }
     }
     return r;
 }
 
-/* A hint's picture (OMK_LOOK_PIC_HINT_*; 0 - none): its stub number while the module's picture is in the table, 0
- * otherwise */
-static u32 fav_pic(u32 pic)
+/* editor.c drv_hint_show (GUI task): the picture of a favourites' hint kind (HINT_ADD..HINT_ALREADY, hint.h) - its stub
+ * number while the module's picture (OMK_LOOK_PIC_HINT_*, in the same order) is in the table, 0 otherwise */
+u32 drv_look_hint_pic(u32 kind)
 {
     volatile u32 *t = (volatile u32 *)IMG_TABLE;
+    u32 pic = OMK_LOOK_PIC_HINT_ADD + kind - HINT_ADD;
 
-    return pic >= OMK_LOOK_PIC_HINT_ADD && look_at && table_ok() && look_obj[pic] &&
+    return kind >= HINT_ADD && kind <= HINT_ALREADY && look_at && table_ok() && look_obj[pic] &&
            t[look_number(pic)] == look_obj[pic] ? look_number(pic) : 0;
 }
 
-static const u8 fav_hint_pic[5] = {0, OMK_LOOK_PIC_HINT_ADD, OMK_LOOK_PIC_HINT_REMOVE, OMK_LOOK_PIC_HINT_FULL,
-                                   OMK_LOOK_PIC_HINT_ALREADY};
-
-/* editor.c, the look's item 5029 (GUI task): the hint in place of "Reset OK Hold" - its stub number (Add, Already, Full),
- * 0 none (favourites off, or the picture not in place) */
+/* editor.c, the look's item 5029 (GUI task): the hint's kind in place of "Reset OK Hold" (Add, Already, Full), none
+ * without favourites */
 u32 drv_look_cc_hint(void)
 {
     volatile shared_t *sh = shared();
@@ -3358,17 +3359,17 @@ u32 drv_look_cc_hint(void)
         drv_edp_look(sh->look_names, sh->look_index, sh->look_count);   /* the entry a slot's load in the core task
                                                                            chose (fav_settle) draws here */
     if (!fav_on(sh))
-        return 0;
+        return HINT_NONE;
     st = drv_lock();
     fav_get(sh, &f);
     drv_unlock(st);
-    return fav_pic(fav_hint_pic[fav_hint(&f, 0)]);
+    return fav_hint(&f, 0);
 }
 
 /* editor.c, from _drv_item_fav after item 5374's handler on the favourites row (GUI task): the row's writes of this
  * action into its step (unless drv_look_col_check took them), then what it draws - *v the slot's entry (0xff none) | the
- * slot shown (0 "-") << 8 | the slots << 16, sum[5] its summary (OMK_FAV_SUM bytes and a zero); the Remove hint's stub
- * number, 0 none */
+ * slot shown (0 "-") << 8 | the slots << 16, sum[5] its summary (OMK_FAV_SUM bytes and a zero); the hint's kind (Del
+ * while it shows a slot) */
 u32 drv_look_fav_view(u32 *v, u32 *sum)
 {
     volatile shared_t *sh = shared();
@@ -3403,7 +3404,7 @@ u32 drv_look_fav_view(u32 *v, u32 *sum)
     *v = entry | (k & 0xff) << 8 | (f.count & 0xff) << 16;
     for (i = 0; i < 5; i++)
         sum[i] = b[4 * i] | b[4 * i + 1] << 8 | b[4 * i + 2] << 16 | (u32)b[4 * i + 3] << 24;
-    return f.count ? fav_pic(fav_hint_pic[fav_hint(&f, 1)]) : 0;
+    return f.count ? fav_hint(&f, 1) : HINT_NONE;
 }
 
 void drv_edp_look_grain(u32 names, u32 tile, u32 count, u32 level);   /* editor.c: the grain item, */
@@ -3966,7 +3967,6 @@ u32 drv_look_edit_take(u32 *ev, u32 max, u32 *lost)
 #define BAR_STEP 100                        /* the dot: centre - 250 + 100 v over the +-2 bar's length (stock: centre + 125 v
                                                for -2..2) */
 #define PANEL_ITEM 4456                     /* u16: the item under the cursor (0x60e4a972) */
-#define RESET_HINT 4286                     /* "Reset OK Hold" (the panel's 4278 + 8, as the editors' trampolines set it) */
 #define SIGN_LIST 0x610c3b64                /* the left column's 5 slots' sign lists, 56 bytes apart: {0xffff, 7, 7, picture}
                                                x 3 - S 11424, Contrast 11425, Saturation 11426 */
 #define SIGN_LIST_STEP 56
@@ -4360,6 +4360,8 @@ static int fav_service(int first)
 /* An optics row's bar, after the stock slider handler drew value 0 of an unknown item (GUI task, drv_row_bar): the +-2
  * bar this screen shows (panel +134 = 1, +256 = 0), the dot at 0..OMK_OPTICS_MAX over its whole length, "-" grey at 0 and
  * "+" at the top (the generic path 0x60e4aa91..0x60e4ab1e), the "Reset OK Hold" hint when not 0 */
+void drv_hint_show(u32 panel, u32 kind);    /* editor.c: the one path of the hints */
+
 void drv_row_draw(u32 panel)
 {
     volatile shared_t *sh = shared();
@@ -4371,8 +4373,7 @@ void drv_row_draw(u32 panel)
     *(u16 *)(w + 6) = (u16)(centre - 250 + BAR_STEP * v);
     w[16] = v == 0 ? 4 : 0;
     w[19] = v == OMK_OPTICS_MAX ? 4 : 0;
-    p[RESET_HINT] = v != 0;
-    drv_edp_hint_stock();                   /* the word is the camera's Reset, whatever the look's item put there */
+    drv_hint_show(panel, v ? HINT_RESET : HINT_NONE);   /* the camera's Reset; none leaves no other item's hint */
 }
 
 /* A step of row r from its slider child (drv_ui_swallow, GUI task): kind 0 the value (the child's index 0..5), 1 and 2 a

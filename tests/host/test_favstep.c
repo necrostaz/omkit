@@ -102,17 +102,22 @@ int main(void)
     /* the hints */
     memset(&f, 0, sizeof(f));
     f.max = 2;
-    CHECK(fav_hint(&f, 0) == FAV_HINT_ADD && fav_hint(&f, 1) == FAV_HINT_NONE);
+    CHECK(fav_hint(&f, 0) == HINT_ADD && fav_hint(&f, 1) == HINT_NONE);
     /* INFO on the look's item: added (the row comes) and shown at once - the look's state is the new slot, its heart
        filled, "1 / 1" (the owner: the row shows the slot equal to the state); Already; another state added; Full */
     CHECK(fav_info(&f, 0, &v, &next) == (FAV_EVENT | FAV_COLUMN) && f.count == 1 && f.match == 1 && fav_row(&f) == 1);
-    CHECK(fav_hint(&f, 0) == FAV_HINT_ALREADY && fav_hint(&f, 1) == FAV_HINT_REMOVE);
+    CHECK(fav_hint(&f, 0) == HINT_ALREADY && fav_hint(&f, 1) == HINT_DEL);
     CHECK(fav_info(&f, 0, &v, &next) == FAV_EVENT && f.count == 1);
     f.match = 0;                            /* an edit: the state is no slot, the row shows "-" */
-    CHECK(fav_row(&f) == 0 && fav_hint(&f, 1) == FAV_HINT_NONE);
+    CHECK(fav_row(&f) == 0 && fav_hint(&f, 1) == HINT_NONE);
     CHECK(fav_info(&f, 0, &v, &next) == FAV_EVENT && f.count == 2 && f.match == 2 && fav_row(&f) == 2);
+    CHECK(fav_hint(&f, 0) == HINT_ALREADY);   /* full, the state a slot: Already (the owner), not Full */
     f.match = 0;
-    CHECK(fav_hint(&f, 0) == FAV_HINT_FULL && fav_info(&f, 0, &v, &next) == FAV_EVENT && f.count == 2);
+    CHECK(fav_hint(&f, 0) == HINT_FULL && fav_info(&f, 0, &v, &next) == FAV_EVENT && f.count == 2);
+    f.match = 1;                            /* full and a step onto slot 1's state: Already again; on the row Del */
+    CHECK(fav_hint(&f, 0) == HINT_ALREADY && fav_hint(&f, 1) == HINT_DEL && fav_info(&f, 0, &v, &next) == FAV_EVENT &&
+          f.count == 2);
+    f.match = 0;
     /* INFO on the row at "-": nothing */
     CHECK(fav_info(&f, 1, &v, &next) == 0 && f.count == 2);
 
@@ -149,7 +154,7 @@ int main(void)
     CHECK(fav_step(&f, -1) == 3 && fav_step(&f, -1) == 0 && fav_row(&f) == 2 && !f.pend);
     CHECK(fav_step(&f, -1) == 1 && fav_step(&f, -1) == 5);   /* round */
     fav_chosen(&f, 5);
-    CHECK(f.match == 5 && f.last == 5 && fav_row(&f) == 5 && fav_hint(&f, 1) == FAV_HINT_REMOVE);
+    CHECK(f.match == 5 && f.last == 5 && fav_row(&f) == 5 && fav_hint(&f, 1) == HINT_DEL);
 
     /* INFO on the row (A4, review B9): slot 2 of 4 removed - the old 3 (now 2) loaded; the module's list still has the
        removed one until it answers: the row's slot 2 is its slot 3 (fav_src) */

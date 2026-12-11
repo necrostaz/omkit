@@ -15,6 +15,7 @@
 #define FAVSTEP_H
 
 #include "dial2.h"
+#include "hint.h"
 
 /* The writes since the last step as a direction: 1 forward, -1 back, 0 none (nothing written, or a long OK). A cell's
  * change (the cursor's cell; all 12 at the "all" place: the first of them) - its sign, the same value again (written at
@@ -65,12 +66,6 @@ typedef struct {
     u32 count, max, match, last, pend, gap;
 } fav_state;
 
-#define FAV_HINT_NONE 0
-#define FAV_HINT_ADD 1
-#define FAV_HINT_REMOVE 2
-#define FAV_HINT_FULL 3
-#define FAV_HINT_ALREADY 4
-
 /* The slot the row shows: the one a step put there, else the one equal to the look's state; 0 - "-" */
 static u32 fav_row(const fav_state *f)
 {
@@ -85,12 +80,14 @@ static u32 fav_src(const fav_state *f, u32 k)
     return f->gap && k >= f->gap ? k + 1 : k;
 }
 
-/* The hint in place of "Reset OK Hold": on the look's item Full, Already or Add; on the row Remove while it shows a slot */
+/* The hint in place of "Reset OK Hold" (hint.h): on the look's item Already while the state is a slot, else Full while
+ * the slots are full, else Add (the owner: a full list and the state equal to a slot - Already, as the module answers);
+ * on the row Del while it shows a slot */
 static u32 fav_hint(const fav_state *f, u32 on_row)
 {
     if (on_row)
-        return fav_row(f) ? FAV_HINT_REMOVE : FAV_HINT_NONE;
-    return f->count >= f->max ? FAV_HINT_FULL : f->match ? FAV_HINT_ALREADY : FAV_HINT_ADD;
+        return fav_row(f) ? HINT_DEL : HINT_NONE;
+    return f->match ? HINT_ALREADY : f->count >= f->max ? HINT_FULL : HINT_ADD;
 }
 
 /* Slot k loaded (the event goes to the module now): the look's state is the slot */

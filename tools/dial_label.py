@@ -239,6 +239,13 @@ def g_P(x):
             ring(x - 1.0, TOP, x + w, mid, keep=lambda px, py: px > x + 4.5)]
 
 
+def g_D(x):
+    """D: P's stem and bars, its bowl taken the whole height (the hint "Del"; the camera's labels have no D)"""
+    w = 12.0
+    return [rect(x, TOP, x + STEM + 0.1, BASE), rect(x, TOP, x + 5.0, TOP + BAR), rect(x, BASE - BAR, x + 5.0, BASE),
+            ring(x - 1.0, TOP - OVER, x + w, BASE + OVER, n=2.3, keep=lambda px, py: px > x + 4.5)]
+
+
 def g_V(x):
     w = 13.6
     m = w / 2
@@ -307,7 +314,7 @@ def g_s(x):
 GLYPHS = {
     "A": (13.6, "d", "d", g_A), "I": (STEM + 0.15, "s", "s", g_I), "O": (13.4, "r", "r", g_O),
     "R": (10.8, "s", "d", g_R),
-    "C": (11.3, "r", "r", g_C), "F": (9.0, "s", "d", g_F), "H": (12.25, "s", "s", g_H), "L": (9.0, "s", "d", g_L),
+    "C": (11.3, "r", "r", g_C), "D": (12.0, "s", "r", g_D), "F": (9.0, "s", "d", g_F), "H": (12.25, "s", "s", g_H), "L": (9.0, "s", "d", g_L),
     "M": (16.0, "s", "s", g_M), "N": (12.25, "s", "s", g_N), "P": (10.2, "s", "r", g_P), "S": (9.8, "r", "r", g_S),
     "T": (11.0, "d", "d", g_T), "V": (13.6, "d", "d", g_V),
     "d": (10.0, "r", "s", g_d), "e": (10.8, "r", "r", g_e), "h": (9.5, "s", "s", g_h), "i": (STEM, "s", "s", g_i),

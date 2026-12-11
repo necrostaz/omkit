@@ -29,9 +29,9 @@ icons of the same places (sign height and line width measured on them):
   id 14 lens item            66 x 50   "L" cut out of a disc, left: in line with G, B and H          profile icon
   id 15 lens: type dial      <= 56 x 24  "Lens", over the dial that steps the lens type        dial_label.py
   id 16 favourites item      66 x 50   a filled heart, centred                                     profile icon
-  id 17 hint: INFO adds      140 x 40  "[INFO] heart Add", the heart an outline: in place of the camera's
-  id 18 hint: INFO removes   140 x 40  "[INFO] heart Remove"                  "Reset [OK Hold]" hint
-  id 19 hint: slots full     140 x 40  "heart Full" (no button: INFO does nothing there)
+  id 17 hint: INFO adds      140 x 40  "heart Add [INFO]", the heart an outline: in place of the camera's
+  id 18 hint: INFO removes   140 x 40  "heart Del [INFO]"                      "Reset [OK Hold]" hint
+  id 19 hint: slots full     140 x 40  "heart Full" (no key: INFO does nothing there)
   id 20 hint: a favourite    140 x 40  "heart Already" (the same)
 
 The grain item, the lens item and the optics rows (ids 9, 14, 12, 13) share one sign, "a letter in a disc": a disc 28 px
@@ -46,12 +46,13 @@ The dial labels (ids 6, 7, 10, 11, 15) are drawn by dial_label.py in the face, s
 which do not fit: "Type" has descenders, "Strength" is wider than the stock 56 px widget. The lens item shows "Lens" over
 its type dial and the grain's "Level" over its variants (Off, 1..4).
 
-The hints (ids 17..20) stand in the 140 x 40 picture of the camera's "Reset [OK Hold]" hint and keep its parts: the
-button a rounded frame on the same rows (4..35: halo, outline, then a filled plate) with its word cut out of the plate,
-dark in the outline's colour, as the camera's "OK"; the words in the dial labels' face (dial_label.py, scaled to the
-16 px cap height of the camera's "Hold"; "Already" keeps its y, the 40 rows have room under the base line), with the
-labels' outline, edge and halo; the heart before the word (an outline where INFO adds, filled elsewhere). All four
-start at the left edge, as the camera's hint; the tool refuses a hint that does not fit the 140 columns.
+The hints (ids 17..20) stand in the 140 x 40 picture of the camera's "Reset [OK Hold]" hint (10167) and take its
+sizes, the rule of every OMKit hint (docs/platform/om5m2/ui.md, section 4.6.1): the word in the dial labels' face
+(dial_label.py) scaled to the capitals of "Reset" (25 px, rows 8..32), with the labels' outline, edge and halo; the key
+in a plate as the camera's "OK" (outline rows 5..34, corners cut, 2 clear columns either side of its 22 px dark letters);
+the heart before the word, as high as the capitals (an outline where INFO adds, filled elsewhere); 2 columns between the
+outlines of two parts; the whole centred, at least 1 column from the edge. A hint that does not fit loses its key's
+plate, never the word's size; a word that does not fit alone is refused (a shorter word: "Del", not "Remove").
 
 Method: shapes are boolean masks of samples, 4 x 4 per pixel (sample centres at (i + 0.5) / 4), built from rectangles
 (optionally with round corners), the letter's strokes and capsules; a pixel's coverage gives the sign (>= 0.75 -> 1) and
@@ -96,10 +97,10 @@ PICTURES = {
     14: (66, 50, "icon", ("disc", "L", 20.0), 3.0),
     15: ((None, 56), 24, "dial", "Lens", None),
     16: (66, 50, "icon", ("heart", 33.0), 3.0),
-    17: (140, 40, "hint", (True, False, "Add"), None),
-    18: (140, 40, "hint", (True, True, "Remove"), None),
-    19: (140, 40, "hint", (False, True, "Full"), None),
-    20: (140, 40, "hint", (False, True, "Already"), None),
+    17: (140, 40, "hint", ("Add", "INFO", "outline"), None),
+    18: (140, 40, "hint", ("Del", "INFO", "filled"), None),
+    19: (140, 40, "hint", ("Full", None, "filled"), None),
+    20: (140, 40, "hint", ("Already", None, "filled"), None),
 }
 # The words of the item picture id 8: letters as strokes in a box 0..w x 0..1 (y down, 1 = the cap height; lower
 # case from 0.3)
@@ -303,58 +304,83 @@ def heart(g, x0, y0, x1, y1, line=None):
     return m if line is None else m_andnot(m, erode(g, m, line))
 
 
-# The hints: the word's scale in the dial labels' face (16 px cap, as the camera's "Hold"), its rows, the button
-HINT_K = 0.84
-HINT_Y0 = 12.0 - HINT_K * dial_label.TOP            # capitals from row 12, the base line in row 28: the button's middle
-BUTTON_ROWS = (4, 35)                               # the camera's "OK" frame: halo, outline, plate, outline, halo
-BUTTON_PAD = 3                                      # plate columns either side of the word
-GAP_HEART, GAP_WORD = 4, 4                          # ink to ink: the button's frame to the heart, the heart to the word
+# The hints (ids 17..20): one look for every OMKit hint, the sizes of the camera's "Reset [OK Hold]" (10167, measured on
+# the decoded picture): the action's word as "Reset" - capitals 25 px in rows 8..32 -, the key as "OK" in its plate - the
+# plate's outline on rows 5..34, its corner pixel the halo and the one inside it a light step (a radius of about 1.5 px),
+# 2 clear plate columns either side of the letters, 22 px letters in rows 9..30, dark -, the heart before the word as high
+# as the capitals. Between the outlines of two parts always 2 columns (the camera's "Reset" to its plate); the whole
+# centred in the 140 columns, at least 1 column from the edge to an outline (the camera's: the halo in columns 0 and 139)
+HINT_W, HINT_H = 140, 40
+HINT_CAP = (8, 32)                                  # the word's capitals: rows 8..32
+HINT_PLATE = (5, 34)                                # the key plate's outline rows; its halo 4 and 35
+HINT_KEY = (9, 30)                                  # the key's letters in the plate: rows 9..30
+HINT_KEY_PAD = 2                                    # clear plate columns between the plate's outline and the letters
+HINT_GAP = 2                                        # columns between the outlines of two parts
+HINT_MARGIN = 1                                     # the least columns from the picture's edge to an outline
+HINT_HEART_W = 19.0                                 # the heart's width at the capitals' height
+HINT_WORK = 320                                     # the drawing's width before it is centred
 
 
-def hint(w, h, button, filled, text):
-    """A hint picture: (w, rows of meaning values); ValueError if it does not fit"""
-    k, y0 = HINT_K, HINT_Y0
+def _scale(top, bot):
+    """The dial labels' face scaled so that its capitals fill rows top..bot: (k, y0)"""
+    k = (bot + 1 - top) / (dial_label.BASE - dial_label.TOP)
+    return k, top - k * dial_label.TOP
+
+
+def _hint_parts(text, key, mark):
+    """The parts at work width: rows of meaning values; None if the key does not fit"""
+    w, h = HINT_WORK, HINT_H
+    k, y0 = _scale(*HINT_CAP)
     cov = [[0.0] * w for _ in range(h)]
-    x = 0
-    bv = None
-    if button:                                    # the button: frame and plate, "INFO" cut out of the plate
-        ink = dial_label.layout("INFO")[1] * k
-        bw = 2 + BUTTON_PAD + math.ceil(ink) + BUTTON_PAD + 2
-        lc = dial_label.coverage("INFO", w, 2 + BUTTON_PAD, k, h, y0)
-        r0, r1 = BUTTON_ROWS
-        bv = {}
-        for yy in range(r0, r1 + 1):
-            for xx in range(bw):
-                top, bot, left, right = yy == r0, yy == r1, xx == 0, xx == bw - 1
-                if (top or bot) and (left or right):
-                    continue                      # the frame's corners are round: clear
-                if top or bot or left or right:
-                    bv[xx, yy] = 6
-                elif yy in (r0 + 1, r1 - 1) or xx in (1, bw - 2):
-                    bv[xx, yy] = 2
-                elif yy in (r0 + 2, r1 - 2) and xx in (2, bw - 3):
-                    bv[xx, yy] = 4                # the plate's corners: a step to the outline
-                else:
-                    c = lc[yy][xx]
-                    bv[xx, yy] = 2 if c >= SIGN_T[0] else 4 if c >= SIGN_T[1] else 3 if c > SIGN_T[2] else 1
-        x = bw - 1 + GAP_HEART
-    g = Grid(w, h)
-    cap0, cap1 = y0 + k * dial_label.TOP, y0 + k * dial_label.BASE
-    hw = 15.0
-    m = heart(g, x, cap0 + 0.5, x + hw, cap1, line=None if filled else 2.0)
-    hv = [[sum(bin((r >> (xx * SS)) & ((1 << SS) - 1)).count("1") for r in m[yy * SS:(yy + 1) * SS]) / SS ** 2
-           for xx in range(w)] for yy in range(h)]
-    wc = dial_label.coverage(text, w, math.ceil(x + hw) + GAP_WORD, k, h, y0)
-    cov = [[max(hv[yy][xx], wc[yy][xx]) for xx in range(w)] for yy in range(h)]
+    x = 20.0
+    if mark:
+        m = heart(Grid(w, h), x, y0 + k * dial_label.TOP + 1, x + HINT_HEART_W, y0 + k * dial_label.BASE,
+                               line=None if mark == "filled" else 2.4)
+        cov = [[sum(bin((r >> (xx * SS)) & ((1 << SS) - 1)).count("1") for r in m[yy * SS:(yy + 1) * SS]) / SS ** 2
+                for xx in range(w)] for yy in range(h)]
+        v = dial_label.values(cov)
+        right = max(xx for yy in range(h) for xx in range(w) if v[yy][xx] == 2)
+        x = right + 1 + HINT_GAP + 2                # the word's outline 1 + HINT_GAP columns on, its ink one more
+    wc = dial_label.coverage(text, w, x, k, h, y0)
+    cov = [[max(a, b) for a, b in zip(r1, r2)] for r1, r2 in zip(cov, wc)]
     v = dial_label.values(cov)
-    if bv:
-        for (xx, yy), val in bv.items():
-            if v[yy][xx]:
-                raise ValueError(f"hint {text!r}: the heart's rings reach the button")
-            v[yy][xx] = val
-    if any(row[-1] for row in v) or any(v[0]) or any(v[-1]):
-        raise ValueError(f"hint {text!r}: wider than {w} columns or out of the rows")
+    if key:
+        kk, ky0 = _scale(*HINT_KEY)
+        x0 = max(xx for yy in range(h) for xx in range(w) if v[yy][xx] == 2) + 1 + HINT_GAP
+        x1 = x0 + 1 + HINT_KEY_PAD + math.ceil(dial_label.layout(key)[1] * kk) + HINT_KEY_PAD
+        kc = dial_label.coverage(key, w, x0 + 1 + HINT_KEY_PAD, kk, h, ky0)
+        y0p, y1p = HINT_PLATE
+        for yy in range(y0p - 1, y1p + 2):
+            for xx in range(x0 - 1, x1 + 2):
+                inx, iny = x0 < xx < x1, y0p < yy < y1p
+                if xx in (x0, x1) and yy in (y0p, y1p):
+                    v[yy][xx] = 6                   # the corner: halo
+                elif xx in (x0, x1) and iny or yy in (y0p, y1p) and inx:
+                    v[yy][xx] = 2                   # the plate's outline
+                elif inx and iny:
+                    if xx in (x0 + 1, x1 - 1) and yy in (y0p + 1, y1p - 1):
+                        v[yy][xx] = 3               # inside the corner: the light step
+                    else:
+                        c = kc[yy][xx]
+                        v[yy][xx] = 2 if c >= SIGN_T[0] else 4 if c >= SIGN_T[1] else 3 if c > SIGN_T[2] else 1
+                elif (xx in (x0 - 1, x1 + 1) and iny) or (yy in (y0p - 1, y1p + 1) and inx):
+                    v[yy][xx] = 6                   # the plate's halo, no corner pixels
     return v
+
+
+def hint(text, key=None, mark=None):
+    """A hint picture, rows of meaning values (HINT_W x HINT_H): the heart (mark "outline", "filled" or None), the word, the
+    key's plate, centred. Too wide with the key - the key's plate goes, never a smaller word; too wide without it -
+    ValueError (a shorter word)"""
+    for k in ((key, None) if key else (None,)):
+        v = _hint_parts(text, k, mark)
+        used = [xx for xx in range(HINT_WORK) if any(v[yy][xx] == 2 for yy in range(HINT_H))]
+        lo, span = used[0], used[-1] - used[0] + 1
+        if span <= HINT_W - 2 * HINT_MARGIN:
+            shift = (HINT_W - span) // 2 - lo
+            return [[v[yy][xx - shift] if 0 <= xx - shift < HINT_WORK else 0 for xx in range(HINT_W)]
+                    for yy in range(HINT_H)]
+    raise ValueError(f"hint {text!r}: {span} columns, wider than {HINT_W - 2 * HINT_MARGIN}: use a shorter word")
 
 
 def disc(g, cx, cy, r):
@@ -492,7 +518,7 @@ def render(rid):
         w, rows = dial_label.label(box)
         return w, h, bytes(k for row in rows for k in row)
     if prof == "hint":
-        rows = hint(width, h, *box)
+        rows = hint(*box)
         return width, h, bytes(k for row in rows for k in row)
     wmax = width[1] if isinstance(width, tuple) else width
     g = Grid(wmax, h)
