@@ -121,6 +121,9 @@ int main(void)
     memset(&f, 0, sizeof(f));
     f.count = 3, f.max = 10, f.match = 2;
     CHECK(fav_enter(&f) == 0);
+    f.last = 3;                             /* chosen last another one: the equal slot still wins, shown, not loaded */
+    CHECK(fav_enter(&f) == 0 && fav_row(&f) == 2);
+    f.last = 0;
     f.match = 0;
     CHECK(fav_enter(&f) == 1);
     f.last = 3;
