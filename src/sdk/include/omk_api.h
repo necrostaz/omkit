@@ -130,21 +130,25 @@ typedef struct omk_look_edits {
     signed char vivid_base[12];             /* a sector's own saturation in the entry, 0.05 a step (rounded, -127..127):
                                                the vertex is drawn at vivid_base + vivid */
 } omk_look_edits;
-/* API 22. The favourites row (look_favs): its slots in their order, what the row and the hints show */
+/* API 22. The favourites row (look_favs): its slots in their order, what the row and the hints show. Word aligned, a
+ * whole number of words: core copies it by words */
 typedef struct omk_look_favs {
     u8 count;                               /* slots 0..OMK_FAV_MAX (0: no row) */
     u8 max;                                 /* the slots the user may fill (count == max or more: the "Full" hint) */
-    u8 shown;                               /* the slot the row shows, 1..count; 0 - none ("-") */
-    u8 match;                               /* the slot equal to the chosen entry with its edits now, 1..count ("Already");
-                                               0 - none */
+    u8 last;                                /* the slot chosen last, 1..count; 0 - none. The cursor coming onto the row
+                                               loads it when the look's state is no slot (else the first) */
+    u8 match;                               /* the slot equal to the chosen entry with its edits now, 1..count: the row
+                                               shows it ("Already" on the look's item); 0 - none ("-") */
     struct {
         u8 entry;                           /* the slot's entry (its index in look_list) */
         char sum[OMK_FAV_SUM];              /* its summary under the cassette: a letter and a strength of what is on */
+        u8 optics[OMK_OPTICS_ROWS];         /* its optics rows' strengths 0..OMK_OPTICS_MAX (Bloom, Halation): the rows
+                                               show them at once when a dial's step puts the slot on the row */
     } slot[OMK_FAV_MAX];
     u8 match_of[OMK_LOOK_MAX];              /* per entry (its index in look_list): the slot equal to it with its edits
                                                now, 1..count, 0 - none (match is match_of of the chosen entry). A dial's
                                                step on the look's item shows the new entry's hint from it at once */
-} omk_look_favs;
+} __attribute__((aligned(4))) omk_look_favs;
 /* The look's pictures, in meaning values as the profiles' (OMK_ICON_*) */
 #define OMK_LOOK_PIC_MODE 0                 /* the picture mode strip, 66 x 50 */
 #define OMK_LOOK_PIC_LARGE 1                /* the large one, 80 x 60 */

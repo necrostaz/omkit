@@ -58,6 +58,9 @@ int edits_mono(const u8 *ispb);
 u32 edits_changed(const edits_t *e);
 /* A group back to the preset (OMK_EDIT_*); OMK_EDIT_GROUPS - all */
 void edits_reset(edits_t *e, u32 group);
+/* The record's canonical bytes: the names' bytes after their terminators and the padding after the last field zero. Two
+ * equal states are then equal bytes (the favourites compare and hash the bytes) - a name once longer leaves no tail */
+void edits_canon(edits_t *e);
 /* One change from an editor (OMK_EDIT_EVENT): 1 applied, 0 nothing to do (out of range, the same value) */
 int edits_event(edits_t *e, u32 arg);
 

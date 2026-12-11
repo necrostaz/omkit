@@ -195,6 +195,13 @@ void drv_edp_hint(u32 pic)
     hint_put(pic ? pic : PIC_BLANK);
 }
 
+/* pictprof.c, an optics row drawn (GUI task): its hint is the camera's "Reset OK Hold" - the word back from a favourites'
+ * hint the look's item left there (review 2.3.5: the rows never called labels(), so Add stayed until the core loop) */
+void drv_edp_hint_stock(void)
+{
+    hint_put(PIC_HINT_STOCK);
+}
+
 /* A label word: written only while it holds one of the pictures we put there */
 static void label_put(u32 a, u32 stock, u32 to)
 {

@@ -488,6 +488,7 @@ void core_main(void)
         dbg_where(DBG_W_DEBUG);
         dbg_service(now);
         tick = dbg_tick(tick);
+        tick = look_tick(tick);
         dbg_where(DBG_W_LOG);
         if (!busy)
             log_service(now);

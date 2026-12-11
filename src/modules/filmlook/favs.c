@@ -12,6 +12,7 @@ void favs_rec(edit_rec *r, const char *file, u32 crc, const edits_t *e)
     r->crc = crc;
     r->e = *e;
     r->e.format = EDITS_FORMAT;
+    edits_canon(&r->e);                     /* a name's tail after a shorter one written over it: not part of the state */
 }
 
 static int equal(const edit_rec *a, const edit_rec *b)

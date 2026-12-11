@@ -375,3 +375,22 @@ void edits_show(const u8 *base, const u8 *work, const edits_t *e, u32 groups, om
     out->filter = e->filter;
     out->level = e->level ? e->level : 2;
 }
+
+void edits_canon(edits_t *e)
+{
+    u8 *b = (u8 *)e;
+    u32 i, end;
+
+    for (i = 0, end = 0; i < sizeof(e->tile); i++) {
+        end |= !e->tile[i];
+        if (end)
+            e->tile[i] = 0;
+    }
+    for (i = 0, end = 0; i < sizeof(e->lens); i++) {
+        end |= !e->lens[i];
+        if (end)
+            e->lens[i] = 0;
+    }
+    for (i = __builtin_offsetof(edits_t, lens_v) + 1; i < sizeof(*e); i++)
+        b[i] = 0;
+}

@@ -1065,6 +1065,15 @@ __attribute__((weak)) u32 drv_setting_read(u32 id)
     return 0;
 }
 
+__attribute__((weak)) void drv_look_settle(void)
+{
+}
+
+__attribute__((weak)) u32 drv_look_due_ms(void)
+{
+    return 0;
+}
+
 __attribute__((weak)) void drv_look_stats(drv_look_info *st)
 {
     memset(st, 0, sizeof(*st));

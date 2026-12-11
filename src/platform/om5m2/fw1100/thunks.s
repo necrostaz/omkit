@@ -1903,7 +1903,7 @@ _drv_ev_iset:
 # ------------------------------------------------------------------------------------------------------------------
 # The lens item (pictprof.c, "The look's optics rows": ITEM_LENS as 5374). GUI task, CPU 0
 	.global	_drv_item_lens, _drv_lens_redraw, _drv_lens_panel, _drv_lens_info, _drv_lens_open, _drv_item_filter
-	.global	_drv_scr_act0, _drv_scr_act1, _drv_scr_act2, _drv_scr_act3, _drv_item_fav
+	.global	_drv_scr_act0, _drv_scr_act1, _drv_scr_act2, _drv_scr_act3, _drv_item_fav, _drv_scr_up, _drv_scr_down
 
 # Its redraw case (switch 0x611b79a8): as _drv_item_vivid - item 5374's own handler (its child, cells and dial labels' place),
 # then the lens's drawing (drv_edp_lens, editor.c) and the Color Creator item's "background", so the GUI frame orders
@@ -2075,6 +2075,30 @@ _drv_lens_open:
 # and d1 the event), the native action first, then drv_look_col_check; 1 - the column made again (0x60e3cc23, "make the
 # screen's column again": a0 the screen, as the constructor and the strip's step call it), before the set's tail asks
 # for the frame (+84 = 1). The native's d0 is returned. GUI task, CPU 0
+# The screen's up and down keys' actions (screen +44, +48; the template's 0x60e3c575, 0x60e3c5f8), wrapped as the default
+# ones: called by the keys' sets (0x60e3c51a and the down one: calls (44,a3) / (48,a3) - a0 the screen, d0 and d1 the
+# event), the native action first (the cursor moved, 2148 written), then drv_look_move_check; 1 - the column made again
+# (0x60e3cc23), before the set makes the child under the cursor (0x60e3cc61, F_child). The native's d0 is returned. GUI
+# task, CPU 0
+_drv_scr_up:
+	mov	0x60e3c575,a1
+	bra	scr_move
+_drv_scr_down:
+	mov	0x60e3c5f8,a1
+scr_move:
+	movm	[d2,a2],(sp)
+	add	-36,sp
+	mov	a0,a2				# the screen
+	calls	(a1)
+	mov	d0,d2
+	call	_drv_look_move_check,[],0
+	cmp	0,d0
+	beq	1f
+	mov	a2,a0
+	call	f_screen_column,[a2,a3],16
+1:	mov	d2,d0
+	ret	[d2,a2],44
+
 _drv_scr_act0:
 	mov	0x60e3c6ed,a1
 	bra	scr_act

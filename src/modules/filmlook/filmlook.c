@@ -129,7 +129,7 @@ static u32 nltypes;                         /* ... how many (0 - no lens) */
 static s32 ldef_type = -1;                  /* lens_default: its type (-1 none) and variant */
 static u32 ldef_v;
 static favs_t *favs;                        /* API 22: the favourites (favorites > 0, core took look_favs); 0 - off */
-static u32 fav_max, fav_shown;              /* the slots the user may fill; the one the row shows (0 - "-") */
+static u32 fav_max, fav_last;               /* the slots the user may fill; the one chosen last (0 - none) */
 static omk_look_favs fav_out;               /* what core was given last (look_favs again only when it changes) */
 /* Each preset's record as favs_rec makes it (file, CRC, edits): its hash, and the slot equal to it now (match_of, 0 none).
  * In memory only: made at favs_init, the table again at an add or a removal, a preset's cell at its edit (fav_cell) */
@@ -268,7 +268,8 @@ static void copy(char *d, const char *s, u32 max)
 
     for (i = 0; i + 1 < max && s[i]; i++)
         d[i] = s[i];
-    d[i] = 0;
+    for (; i < max; i++)                    /* the rest zero: a record's bytes are its state (the favourites compare them) */
+        d[i] = 0;
 }
 
 /* n bytes from s to d: by words when both are word aligned (base and work always are; a block inside the file buffer only
@@ -717,6 +718,7 @@ static void rec_clean(edits_t *e)
         e->level = 0;
     else if (e->level < 1 || e->level > 3)
         e->level = 2;
+    edits_canon(e);                         /* records stored by earlier builds: names' tails, padding */
 }
 
 /* The stored edits back: by the file name, if the file is the same (CRC); a changed file drops them. Records of files not
@@ -888,7 +890,7 @@ static void fav_table(void)
 static int favs_publish(void)
 {
     omk_look_favs o;
-    u32 i, k;
+    u32 i, k, n;
     int rc;
 
     if (!favs)
@@ -897,7 +899,7 @@ static int favs_publish(void)
         ((u8 *)&o)[i] = 0;
     o.count = favs->count;
     o.max = (u8)fav_max;
-    o.shown = fav_shown <= favs->count ? (u8)fav_shown : 0;
+    o.last = fav_last <= favs->count ? (u8)fav_last : 0;
     for (k = 0; k < count; k++)
         o.match_of[k] = fav_mo[k];
     if (current < count)
@@ -905,6 +907,8 @@ static int favs_publish(void)
     for (i = 0; i < favs->count; i++) {
         k = preset_of(favs->slot[i].file);  /* there: favs_init and favs_add keep only slots of the presets */
         o.slot[i].entry = (u8)(k < count ? k : 0);
+        for (n = 0; n < OMK_OPTICS_ROWS; n++)
+            o.slot[i].optics[n] = favs->slot[i].e.optics[n];
         fav_sum(k, &favs->slot[i].e, o.slot[i].sum);
     }
     for (i = 0; i < sizeof(o) && ((u8 *)&o)[i] == ((u8 *)&fav_out)[i]; i++)
@@ -945,10 +949,11 @@ static int fav_event(u32 arg)
             edits_reset(&presets[current].e, OMK_EDIT_GROUPS);   /* as a dial's step: an edit lasts while its preset
                                                                     stays chosen */
             fav_cell(current);
+            optics_publish(0);              /* the rows keep its strengths (now 0) for a dial's way back to it */
         }
         presets[k].e = favs->slot[v - 1].e; /* the slot's edits replace the preset's (the user's decision) */
         current = k;
-        fav_shown = (u32)v;
+        fav_last = (u32)v;
         fav_chose = 1;
         save_edits(k);
         optics_publish(0);
@@ -974,7 +979,8 @@ static int fav_event(u32 arg)
     case OMK_FAV_REMOVE:
         if (v < 1 || !favs_remove(favs, (u32)v))
             return 0;
-        fav_shown = 0;                      /* the row shows "-": the next step forward is the slot after it */
+        fav_last = fav_last == (u32)v ? 0 : fav_last > (u32)v ? fav_last - 1 : fav_last;   /* the same slot, shifted;
+                                               core loads the one after it with its own event (OMK_FAV_CHOSEN) */
         favs_store();
         fav_table();
         api->log(self, OMK_LOG_INFO, "favourite %d removed, %u left", v, favs->count);
@@ -1087,6 +1093,10 @@ static void tick(void *ctx)
 static void on_look(u32 event, u32 arg, void *ctx)
 {
     (void)ctx;
+    if (event != OMK_LOOK_ENTRY)
+        fav_chose = 0;                      /* a slot's OMK_LOOK_ENTRY follows its event before any other (core counts a
+                                               pick at every load): another event first - it never came, the flag ends
+                                               (review A11; a slot's own event sets it again) */
     switch (event) {
     case OMK_LOOK_ON:
         edit_only = 0;

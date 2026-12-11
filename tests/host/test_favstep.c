@@ -2,7 +2,9 @@
  * writes the native code makes for a front dial step (the cell under the cursor, or all 12 at the "all" place; the same
  * value again at an end), a rear dial step (the cursor's ring) and a long OK (all 12 written 0) into a step of the slot
  * shown (round, from "-" forward the first and back the last); the hint (Add, Already, Full, Remove, none) and INFO's
- * prediction (add, already, full, remove with the shift, the row coming and going). Prints "ok" or the failed checks */
+ * prediction (add, already, full, remove with the shift, the row coming and going); what the row shows (the slot equal to
+ * the state), the cursor coming onto it, one slot, a fast hand's steps, a removal loading the slot after it. Prints "ok" or
+ * the failed checks */
 #include <stdio.h>
 #include <string.h>
 
@@ -52,7 +54,7 @@ int main(void)
 {
     dial2_t d;
     fav_state f;
-    u32 i, v, shown;
+    u32 i, v, next, shown;
 
     (void)d2_commit;                        /* dial2.h's, not the row's */
     memset(&d, 0, sizeof(d));
@@ -98,25 +100,70 @@ int main(void)
         shown = fav_next(shown, 20, 1);
     CHECK(shown == 20);
     /* the hints */
-    f.count = 0, f.max = 2, f.match = 0, f.shown = 0;
+    memset(&f, 0, sizeof(f));
+    f.max = 2;
     CHECK(fav_hint(&f, 0) == FAV_HINT_ADD && fav_hint(&f, 1) == FAV_HINT_NONE);
-    /* INFO on the look's item: added (the row comes), Already; another state added; Full */
-    CHECK(fav_info(&f, 0, &v) == (FAV_EVENT | FAV_COLUMN) && f.count == 1 && f.match == 1);
-    CHECK(fav_hint(&f, 0) == FAV_HINT_ALREADY);
-    CHECK(fav_info(&f, 0, &v) == FAV_EVENT && f.count == 1);
+    /* INFO on the look's item: added (the row comes) and shown at once - the look's state is the new slot, its heart
+       filled, "1 / 1" (the owner: the row shows the slot equal to the state); Already; another state added; Full */
+    CHECK(fav_info(&f, 0, &v, &next) == (FAV_EVENT | FAV_COLUMN) && f.count == 1 && f.match == 1 && fav_row(&f) == 1);
+    CHECK(fav_hint(&f, 0) == FAV_HINT_ALREADY && fav_hint(&f, 1) == FAV_HINT_REMOVE);
+    CHECK(fav_info(&f, 0, &v, &next) == FAV_EVENT && f.count == 1);
+    f.match = 0;                            /* an edit: the state is no slot, the row shows "-" */
+    CHECK(fav_row(&f) == 0 && fav_hint(&f, 1) == FAV_HINT_NONE);
+    CHECK(fav_info(&f, 0, &v, &next) == FAV_EVENT && f.count == 2 && f.match == 2 && fav_row(&f) == 2);
     f.match = 0;
-    CHECK(fav_info(&f, 0, &v) == FAV_EVENT && f.count == 2 && f.match == 2);
+    CHECK(fav_hint(&f, 0) == FAV_HINT_FULL && fav_info(&f, 0, &v, &next) == FAV_EVENT && f.count == 2);
+    /* INFO on the row at "-": nothing */
+    CHECK(fav_info(&f, 1, &v, &next) == 0 && f.count == 2);
+
+    /* the cursor onto the row: the slot equal to the state - nothing to load; none equal - the one chosen last, else the
+       first; no slots - none */
+    memset(&f, 0, sizeof(f));
+    f.count = 3, f.max = 10, f.match = 2;
+    CHECK(fav_enter(&f) == 0);
     f.match = 0;
-    CHECK(fav_hint(&f, 0) == FAV_HINT_FULL && fav_info(&f, 0, &v) == FAV_EVENT && f.count == 2);
-    /* INFO on the row: "-" nothing; slot 1 removed, the match shifts; the last one removed (the row goes) */
-    CHECK(fav_info(&f, 1, &v) == 0 && f.count == 2);
-    f.shown = 1;
-    f.match = 2;
-    CHECK(fav_hint(&f, 1) == FAV_HINT_REMOVE);
-    CHECK(fav_info(&f, 1, &v) == FAV_EVENT && v == 1 && f.count == 1 && f.match == 1 && f.shown == 0);
-    CHECK(fav_hint(&f, 1) == FAV_HINT_NONE);
-    f.shown = 1;
-    CHECK(fav_info(&f, 1, &v) == (FAV_EVENT | FAV_COLUMN) && v == 1 && f.count == 0 && f.match == 0);
+    CHECK(fav_enter(&f) == 1);
+    f.last = 3;
+    CHECK(fav_enter(&f) == 3);
+    f.last = 4;                             /* a slot past the list (removed meanwhile): the first */
+    CHECK(fav_enter(&f) == 1);
+    f.count = 0;
+    CHECK(fav_enter(&f) == 0);
+
+    /* one slot (review B2): the state edited away from it, a step on the row loads it again; at the state - nothing */
+    memset(&f, 0, sizeof(f));
+    f.count = 1, f.max = 10, f.match = 0, f.last = 1;
+    CHECK(fav_step(&f, 1) == 1 && fav_row(&f) == 1);
+    fav_chosen(&f, 1);
+    CHECK(f.match == 1 && f.last == 1 && !f.pend && fav_step(&f, 1) == 0 && fav_step(&f, -1) == 0 && fav_row(&f) == 1);
+
+    /* a fast hand (A7): each step shows its slot at once, only the last is loaded; coming back to the state's slot loads
+       nothing */
+    memset(&f, 0, sizeof(f));
+    f.count = 5, f.max = 10, f.match = 2, f.last = 2;
+    CHECK(fav_step(&f, 1) == 3 && fav_row(&f) == 3);
+    CHECK(fav_step(&f, 1) == 4 && fav_row(&f) == 4 && f.match == 2);
+    CHECK(fav_step(&f, -1) == 3 && fav_step(&f, -1) == 0 && fav_row(&f) == 2 && !f.pend);
+    CHECK(fav_step(&f, -1) == 1 && fav_step(&f, -1) == 5);   /* round */
+    fav_chosen(&f, 5);
+    CHECK(f.match == 5 && f.last == 5 && fav_row(&f) == 5 && fav_hint(&f, 1) == FAV_HINT_REMOVE);
+
+    /* INFO on the row (A4, review B9): slot 2 of 4 removed - the old 3 (now 2) loaded; the module's list still has the
+       removed one until it answers: the row's slot 2 is its slot 3 (fav_src) */
+    memset(&f, 0, sizeof(f));
+    f.count = 4, f.max = 10, f.match = 2, f.last = 2;
+    CHECK(fav_info(&f, 1, &v, &next) == (FAV_EVENT | FAV_LOAD) && v == 2 && next == 2 && f.count == 3);
+    CHECK(f.match == 2 && f.last == 2 && fav_row(&f) == 2 && fav_src(&f, 2) == 3 && fav_src(&f, 1) == 1);
+    /* the last of the list removed: round to the first */
+    memset(&f, 0, sizeof(f));
+    f.count = 3, f.max = 10, f.pend = 3, f.match = 1;
+    CHECK(fav_info(&f, 1, &v, &next) == (FAV_EVENT | FAV_LOAD) && v == 3 && next == 1 && f.count == 2 && f.match == 1 &&
+          !f.pend && fav_src(&f, 1) == 1);
+    /* the only slot removed: the row goes, nothing shown */
+    memset(&f, 0, sizeof(f));
+    f.count = 1, f.max = 10, f.match = 1, f.last = 1;
+    CHECK(fav_info(&f, 1, &v, &next) == (FAV_EVENT | FAV_COLUMN) && v == 1 && !next && f.count == 0 && !f.match &&
+          !f.last && fav_row(&f) == 0);
     if (failed)
         return 1;
     printf("ok\n");

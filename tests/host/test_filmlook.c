@@ -879,7 +879,7 @@ static void run_favs(const char *what)
     }
     if (!strcmp(what, "favsagain")) {       /* the power-on after "favs": the two slots back, in their order, "-" */
         CHECK(module_init(&fake, (omk_mod *)&fake) == 0);
-        CHECK(favs && favs->count == 2 && favs_got.count == 2 && favs_got.shown == 0 && favs_got.max == 3);
+        CHECK(favs && favs->count == 2 && favs_got.count == 2 && favs_got.last == 0 && favs_got.max == 3);
         CHECK(favs->slot[0].e.tone[1] == 3 && favs_got.slot[0].entry == CHOSEN && !strcmp(favs_got.slot[0].sum, "C"));
         CHECK(favs_got.slot[1].entry == 0 && favs_got.slot[1].sum[0] == 0);
         CHECK(strstr(logtext, "favourites: 2 of 3 restored"));
@@ -951,18 +951,28 @@ static void run_favs(const char *what)
     /* slot 1 from the first preset: the chosen preset's own edit (the curve) replaced by the slot's (none) */
     n = count_of(T_OVERRIDE);
     on_look(OMK_LOOK_EDIT, OMK_EDIT_EVENT(OMK_EDIT_FAV, OMK_FAV_CHOSEN, 1), 0);
-    CHECK(current == CHOSEN && fav_shown == 1 && presets[CHOSEN].e.tone[1] == 0 && count_of(T_OVERRIDE) == n + 1);
-    CHECK(favs_got.shown == 1 && favs_got.match == 1 && last_edits.entry == CHOSEN && strstr(logtext, "favourite 1 chosen: "));
+    CHECK(current == CHOSEN && fav_last == 1 && presets[CHOSEN].e.tone[1] == 0 && count_of(T_OVERRIDE) == n + 1);
+    CHECK(favs_got.last == 1 && favs_got.match == 1 && last_edits.entry == CHOSEN && strstr(logtext, "favourite 1 chosen: "));
     CHECK(match_ok() && favs_got.match_of[0] == 0);
+    for (i = 0; i < favs->count; i++)       /* the slots' optics strengths: the rows show them at a dial's step (A8) */
+        CHECK(!memcmp(favs_got.slot[i].optics, favs->slot[i].e.optics, OMK_OPTICS_ROWS));
     on_look(OMK_LOOK_ENTRY, CHOSEN, 0);     /* the step's own event: applied already */
     tick_fn(0);
-    CHECK(count_of(T_OVERRIDE) == n + 1 && current == CHOSEN);
+    CHECK(count_of(T_OVERRIDE) == n + 1 && current == CHOSEN && !fav_chose);
+    /* a slot's event whose entry never comes: the next event ends the flag, the preset's later step is applied */
+    on_look(OMK_LOOK_EDIT, OMK_EDIT_EVENT(OMK_EDIT_FAV, OMK_FAV_CHOSEN, 1), 0);
+    CHECK(fav_chose && count_of(T_OVERRIDE) == n + 2);
+    on_look(OMK_LOOK_EDIT, OMK_EDIT_EVENT(OMK_EDIT_FAV, OMK_FAV_CHOSEN, 7), 0);   /* no such slot: nothing chosen */
+    CHECK(!fav_chose);
+    on_look(OMK_LOOK_ENTRY, CHOSEN, 0);
+    CHECK(count_of(T_OVERRIDE) == n + 3);
+    n += 2;
     on_look(OMK_LOOK_EDIT, OMK_EDIT_EVENT(OMK_EDIT_FAV, OMK_FAV_CHOSEN, 2), 0);
-    CHECK(presets[CHOSEN].e.tone[1] == 3 && favs_got.shown == 2 && favs_got.match == 2 && count_of(T_OVERRIDE) == n + 2);
+    CHECK(presets[CHOSEN].e.tone[1] == 3 && favs_got.last == 2 && favs_got.match == 2 && count_of(T_OVERRIDE) == n + 2);
     on_look(OMK_LOOK_EDIT, OMK_EDIT_EVENT(OMK_EDIT_FAV, OMK_FAV_CHOSEN, 4), 0);   /* no such slot */
-    CHECK(fav_shown == 2 && count_of(T_OVERRIDE) == n + 2);
+    CHECK(fav_last == 2 && count_of(T_OVERRIDE) == n + 2);
     on_look(OMK_LOOK_EDIT, OMK_EDIT_EVENT(OMK_EDIT_FAV, OMK_FAV_REMOVE, 1), 0);
-    CHECK(favs->count == 2 && fav_shown == 0 && favs_got.shown == 0 && favs_got.match == 1 &&
+    CHECK(favs->count == 2 && fav_last == 1 && favs_got.last == 1 && favs_got.match == 1 &&   /* the last chosen, shifted */
           favs_got.slot[0].entry == CHOSEN && favs_got.slot[1].entry == 0 && strstr(logtext, "favourite 1 removed, 2 left"));
     CHECK(match_ok() && favs_got.match_of[CHOSEN] == 1 && favs_got.match_of[0] == 0);   /* the table again, renumbered */
     CHECK(f_store_get(0, KEY_FAVS, &n, 4) == (int)FAVS_SIZE(2));
@@ -977,6 +987,30 @@ static void run_favs(const char *what)
     on_look(OMK_LOOK_EDIT, OMK_EDIT_EVENT(OMK_EDIT_TONE, 0, 0), 0);
     tick_fn(0);
     CHECK(match_ok() && favs_got.match_of[0] == 2 && favs_got.match == 2);
+    /* review B5: a name once longer leaves no tail - the lens or the tile long then short is the record of short at once;
+       a record with a tail stored by an earlier build comes back clean */
+    {
+        edit_rec a, b;
+        edits_t e = presets[0].e, g = presets[0].e;
+
+        copy(e.lens, "LONGLENSNAME", LENS_TYPE);
+        copy(e.tile, "LONGTILE.GRN", GRAIN_FILE);
+        copy(e.lens, "K8", LENS_TYPE);
+        copy(e.tile, "A.GRN", GRAIN_FILE);
+        memset(g.lens, 0x55, LENS_TYPE);
+        memset(g.tile, 0x55, GRAIN_FILE);
+        copy(g.lens, "K8", LENS_TYPE);
+        copy(g.tile, "A.GRN", GRAIN_FILE);
+        favs_rec(&a, presets[0].file, presets[0].crc, &e);
+        favs_rec(&b, presets[0].file, presets[0].crc, &g);
+        CHECK(!memcmp(&a, &b, sizeof(a)) && favs_hash(&a) == favs_hash(&b));
+        strcpy(g.lens, "K8");               /* a tail behind the terminator, as a record of an earlier build */
+        g.lens[4] = 'X';
+        g.tile[7] = 'Y';
+        rec_clean(&g);
+        favs_rec(&b, presets[0].file, presets[0].crc, &g);
+        CHECK(!memcmp(&a, &b, sizeof(a)) && !g.lens[4] && !g.tile[7]);
+    }
 }
 
 int main(int argc, char **argv)

@@ -260,7 +260,7 @@ int look_favs(omk_mod *m, const omk_look_favs *f)
     u32 i;
     int rc;
 
-    if (!m || m != owner || !f || f->count > OMK_FAV_MAX || f->shown > f->count || f->match > f->count)
+    if (!m || m != owner || !f || f->count > OMK_FAV_MAX || f->last > f->count || f->match > f->count)
         return -1;
     for (i = 0; i < f->count; i++)
         if (f->slot[i].entry >= OMK_LOOK_MAX || f->slot[i].sum[OMK_FAV_SUM - 1])
@@ -272,7 +272,7 @@ int look_favs(omk_mod *m, const omk_look_favs *f)
     if (rc && rc != -2)
         log_printf(OMK_LOG_WARN, "look: favourites not taken, code %d", rc);
     else if (!rc)
-        log_printf(OMK_LOG_DEBUG, "look: favourites %u of %u, shown %u, match %u", f->count, f->max, f->shown, f->match);
+        log_printf(OMK_LOG_DEBUG, "look: favourites %u of %u, last %u, match %u", f->count, f->max, f->last, f->match);
     return rc;
 }
 
@@ -413,6 +413,7 @@ void look_service(u32 now)
             }
         }
     }
+    drv_look_settle();                      /* first: the slot's event and its entry go to the module in this loop */
     drv_look_stats(&s);
 #ifdef OMK_DEBUG
     {
@@ -476,4 +477,13 @@ void look_service(u32 now)
         if (run && s.active)
             owner_fn(OMK_LOOK_ENTRY, s.index, owner_ctx);
     }
+}
+
+/* The core loop's next wait: shorter while a favourites' slot waits for the dial to stop (the owner: loaded when it
+ * stops, FAV_SETTLE_US after the last step) */
+u32 look_tick(u32 tick)
+{
+    u32 ms = owner ? drv_look_due_ms() : 0;
+
+    return ms && ms < tick ? ms : tick;
 }

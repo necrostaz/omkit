@@ -4,8 +4,13 @@
  * cells (dial2_t's shadow, what the native code reads back). Both dials step the slots as the presets' dials step the
  * presets: the next or the previous slot, round; from "-" (no slot shown) forward the first, back the last. A long OK
  * does nothing. INFO is the module's (add on the look's item, remove on the row); the driver predicts what the module will
- * answer from its last values, so the row and the hint change in the same frame. Plain C over the row's state, also run by
- * the host tests (tests/host/test_favstep.c); the caller holds the lock */
+ * answer from its last values, so the row and the hint change in the same frame.
+ *
+ * What the row shows (the owner's rules): the slot equal to the look's state now, its heart filled; none equal - "-". The
+ * cursor coming onto the row loads the slot shown, else the one chosen last, else the first. A dial's steps show each slot
+ * at once and load only the one the dial stopped on (the caller's settle time). INFO removes the slot shown and loads the
+ * one after it (the old k + 1, round); the last one gone, the row goes. Plain C over the row's state, also run by the host
+ * tests (tests/host/test_favstep.c); the caller holds the lock */
 #ifndef FAVSTEP_H
 #define FAVSTEP_H
 
@@ -53,10 +58,11 @@ static u32 fav_next(u32 shown, u32 count, s32 s)
     return s > 0 ? shown % count + 1 : (shown + count - 2) % count + 1;
 }
 
-/* The row's state as the driver shows it: the slots, how many the user may fill, the slot equal to the look's state now
- * (0 - none), the slot the row shows (0 - "-") */
+/* The row's state as the driver keeps it: the slots, how many the user may fill, the slot equal to the look's state now
+ * (0 - none), the slot chosen last (0 - none), the slot a dial's step put on the row and not loaded yet (0 - none), and
+ * while a removal waits for the module's answer the slot removed (the module's list, fav_src, still has it) */
 typedef struct {
-    u32 count, max, match, shown;
+    u32 count, max, match, last, pend, gap;
 } fav_state;
 
 #define FAV_HINT_NONE 0
@@ -65,38 +71,90 @@ typedef struct {
 #define FAV_HINT_FULL 3
 #define FAV_HINT_ALREADY 4
 
+/* The slot the row shows: the one a step put there, else the one equal to the look's state; 0 - "-" */
+static u32 fav_row(const fav_state *f)
+{
+    u32 k = f->pend ? f->pend : f->match;
+
+    return k <= f->count ? k : 0;
+}
+
+/* Slot k (1..count as the row has it now) in the module's last list: past a removal not answered yet, one further */
+static u32 fav_src(const fav_state *f, u32 k)
+{
+    return f->gap && k >= f->gap ? k + 1 : k;
+}
+
 /* The hint in place of "Reset OK Hold": on the look's item Full, Already or Add; on the row Remove while it shows a slot */
 static u32 fav_hint(const fav_state *f, u32 on_row)
 {
     if (on_row)
-        return f->shown && f->shown <= f->count ? FAV_HINT_REMOVE : FAV_HINT_NONE;
+        return fav_row(f) ? FAV_HINT_REMOVE : FAV_HINT_NONE;
     return f->count >= f->max ? FAV_HINT_FULL : f->match ? FAV_HINT_ALREADY : FAV_HINT_ADD;
+}
+
+/* Slot k loaded (the event goes to the module now): the look's state is the slot */
+static void fav_chosen(fav_state *f, u32 k)
+{
+    f->match = f->last = k;
+    f->pend = 0;
+}
+
+/* The cursor came onto the row: the slot to load now, 0 - none (the row shows a slot already: the look's state, or a step
+ * not loaded yet). The one chosen last, else the first */
+static u32 fav_enter(const fav_state *f)
+{
+    if (!f->count || fav_row(f))
+        return 0;
+    return f->last && f->last <= f->count ? f->last : 1;
+}
+
+/* A dial's step s on the row (1 forward, -1 back): the slot it shows now, to be loaded when the dial stops; 0 - nothing
+ * to load (no slots, or the step came back to the look's state: a slot is chosen again only when the state is not it) */
+static u32 fav_step(fav_state *f, s32 s)
+{
+    u32 k;
+
+    if (!s || !f->count)
+        return 0;
+    k = fav_next(fav_row(f), f->count, s);
+    f->pend = k != f->match ? k : 0;
+    return f->pend;
 }
 
 #define FAV_EVENT 1u                        /* fav_info: an event for the module (*value its value) */
 #define FAV_COLUMN 2u                       /* ... the row comes into the column or leaves it */
+#define FAV_LOAD 4u                         /* ... and slot *next is to be loaded after it (a removal with slots left) */
 
 /* INFO on the look's item (on_row 0: add the look's state; the module is told even when full or already, it logs it) or
- * on the row (remove the slot shown): f as the module will have it. FAV_* bits */
-static u32 fav_info(fav_state *f, u32 on_row, u32 *value)
+ * on the row (remove the slot shown, then load the one after it - the old k + 1, round: *next): f as the module will
+ * have it. FAV_* bits */
+static u32 fav_info(fav_state *f, u32 on_row, u32 *value, u32 *next)
 {
-    u32 s = f->shown;
+    u32 s = fav_row(f);
 
+    *next = 0;
     if (!on_row) {
         *value = 0;
         if (f->count >= f->max || f->match)
             return FAV_EVENT;
         f->count++;
         f->match = f->count;
+        f->pend = 0;
         return FAV_EVENT | (f->count == 1 ? FAV_COLUMN : 0);
     }
-    if (!s || s > f->count)
+    if (!s)
         return 0;
     *value = s;
     f->count--;
-    f->match = f->match == s ? 0 : f->match > s ? f->match - 1 : f->match;
-    f->shown = 0;
-    return FAV_EVENT | (!f->count ? FAV_COLUMN : 0);
+    f->gap = s;
+    if (!f->count) {
+        f->match = f->last = f->pend = 0;
+        return FAV_EVENT | FAV_COLUMN;
+    }
+    *next = s <= f->count ? s : 1;
+    fav_chosen(f, *next);
+    return FAV_EVENT | FAV_LOAD;
 }
 
 #endif

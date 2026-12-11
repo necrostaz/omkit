@@ -583,12 +583,13 @@ CASES = {
                    "absent": [b"filter not applied", b"filter row not available", b"editor changes lost", b"not installed"]},
     # The favourites row (API 22; favorites = 2): Ektar, Portra 400, Tri-X. INFO on the look's item adds (the row 5354
     # comes above it at once, the column made again once, the cursor staying on the look's item), again - already; a
-    # second preset - added, then full; on the row both dials step the slots (the slot's preset chosen), INFO removes the
-    # slot shown (the rest shift), the last one takes the row away with the cursor back on the look's item. The hint
-    # word of the Reset text: Add, Already, Full on the look's item (Bloom 1 on the slot's preset: Add, back to 0:
-    # Already), Remove on the row at a slot, the camera's 10167 at "-" and on the other items. INFO on the Color + Level
-    # row changes nothing (the level steps as before). Tri-X with Ye 3 added last: kept for filmfavagain. The effects'
-    # programs on the card: the Bloom row in both kinds
+    # second preset - added, then full; the cursor onto the row loads the slot it shows (the state is no slot: the first),
+    # both dials step the slots (loaded when the dial stops), INFO removes the slot shown and loads the one after it, the
+    # last one takes the row away with the cursor back on the look's item and the preset after the slot's chosen (Tri-X:
+    # its filter row next). The hint word of the Reset text: Add, Already, Full on the look's item (Bloom 1 on the slot's
+    # preset: Add, back to 0: Already), Remove on the row; what the row draws (EDP_FAV: the slot's entry, the slot, the
+    # slots). INFO on the Color + Level row changes nothing (the level steps as before). Tri-X with Ye 3 added last: kept
+    # for filmfavagain. The effects' programs on the card: the Bloom row in both kinds
     "filmfav": {"file": "good", "log": True, "modules": {"FILMLOOK": "good"}, "dirs": ["OMKIT/FILMLOOK", "OMKIT/DSP"],
                 "filmfav": True, "timeout": 400,
                 "card_files": {**FX_PROGRAMS, **{f"OMKIT/FILMLOOK/{n}.ISP": f"resources/modules/filmlook/presets/{n}.ISP"
@@ -601,15 +602,51 @@ CASES = {
                              b"FILMLOOK: favourites full (2), not added", b"FILMLOOK: favourite 1 chosen: EKTAR.ISP",
                              b"FILMLOOK: favourite 2 chosen: PORTRA400.ISP", b"FILMLOOK: favourite 1 chosen: EKTAR.ISP",
                              b"FILMLOOK: favourite 1 removed, 1 left", b"FILMLOOK: favourite 1 chosen: PORTRA400.ISP",
-                             b"FILMLOOK: favourite 1 removed, 0 left", b"FILMLOOK: preset 3: filter Ye, level 2",
+                             b"FILMLOOK: favourite 1 removed, 0 left", b"FILMLOOK: preset 3 '",
+                             b"FILMLOOK: preset 3: filter Ye, level 2",
                              b"FILMLOOK: preset 3: filter Ye, level 3", b"FILMLOOK: favourite 1 added: TRIX.ISP ("],
                 "absent": [b"favourites not given", b"favourites not stored", b"editor changes lost", b"not installed",
                            b"favourite 2 removed"]},
-    # After filmfav, the camera on again: the slot restored, the row there with "-" until a step, which chooses it
+    # After filmfav, the camera on again: the slot restored, the look's state is it - the row shows it (its heart filled,
+    # Remove) and the cursor onto it loads nothing; a step with one slot equal to the state loads nothing either
     "filmfavagain": {"file": "good", "log": True, "sessions": ["filmfav"], "timeout": 200, "filmfavagain": True,
                      "ini": ini("[core]", "log_level = debug", "[modules]", "FILMLOOK = on", "[FILMLOOK]", "favorites = 2"),
-                     "expect": [b"FILMLOOK: favourites: 1 of 2 restored", b"FILMLOOK: favourite 1 chosen: TRIX.ISP"],
+                     "expect": [b"FILMLOOK: favourites: 1 of 2 restored"],
                      "absent": [b"changed, removed", b"not among the presets", b"favourites not given"]},
+    # A live hand on the favourites (the owner's first try on the camera, 2026-12-11): three slots added; on Tri-X the
+    # curve under the Color + Level row is drawn as the curve (it was the cassette); a step then the down key at once
+    # (0.1 s): the curve, not the cassette; on the row two fast steps load only the slot the dial stopped on; the state
+    # edited off every slot, the cursor onto the row loads the slot chosen last; INFO removes a slot and loads the one
+    # after it (in the list's middle and at its end, round); one slot: the cursor onto the row loads it again, a step
+    # loads nothing; the last one removed - no row, the look's item, the preset after the slot's (Tri-X, its filter row
+    # next). On Tri-X's Color + Level row the front dial's level at a cell's end and through "none" (review B4). A slot
+    # added again and the look left on the strip: kept for filmfavstrip
+    "filmfavfast": {"file": "good", "log": True, "modules": {"FILMLOOK": "good"}, "dirs": ["OMKIT/FILMLOOK"],
+                    "filmfavfast": True, "timeout": 400,
+                    "card_files": {f"OMKIT/FILMLOOK/{n}.ISP": f"resources/modules/filmlook/presets/{n}.ISP"
+                                   for n in ("EKTAR", "PORTRA400", "TRIX")},
+                    "ini": ini("[core]", "log_level = debug", "[modules]", "FILMLOOK = on", "[FILMLOOK]", "favorites = 5"),
+                    "expect": [b"look: favourites row in place: 5354", b"modules: 1 running, 0 failed"],
+                    "sequence": [b"FILMLOOK: favourite 1 added: EKTAR.ISP", b"FILMLOOK: favourite 2 added: PORTRA400.ISP",
+                                 b"FILMLOOK: favourite 3 added: TRIX.ISP", b"FILMLOOK: favourite 1 chosen: EKTAR.ISP",
+                                 b"FILMLOOK: favourite 1 chosen: EKTAR.ISP", b"FILMLOOK: favourite 1 removed, 2 left",
+                                 b"FILMLOOK: favourite 1 chosen: PORTRA400.ISP", b"FILMLOOK: favourite 2 chosen: TRIX.ISP",
+                                 b"FILMLOOK: favourite 2 removed, 1 left", b"FILMLOOK: favourite 1 chosen: PORTRA400.ISP",
+                                 b"FILMLOOK: favourite 1 chosen: PORTRA400.ISP", b"FILMLOOK: favourite 1 removed, 0 left",
+                                 b"FILMLOOK: preset 3 '", b"FILMLOOK: preset 3: filter Ye, level 2",
+                                 b"FILMLOOK: preset 3: filter Ye, level 3", b"FILMLOOK: preset 3: filter Or, level 3",
+                                 b"FILMLOOK: preset 3: filter Or, level 1", b"FILMLOOK: preset 3: filter Ye, level 1",
+                                 b"FILMLOOK: preset 3: filter Ye, level 3", b"FILMLOOK: preset 3: filter none, level 0",
+                                 b"FILMLOOK: preset 3: filter Ye, level 2", b"FILMLOOK: favourite 1 added: TRIX.ISP",
+                                 b"look: the user turned it off"],
+                    "counts": {b"favourite 3 chosen": 0, b"favourite 2 chosen": 1},
+                    "absent": [b"favourites not given", b"favourites not stored", b"editor changes lost", b"not installed"]},
+    # After filmfavfast (a slot kept, the look left): the camera on, the strip's step onto the look - the first in this
+    # power session, before the module's first values - and down: the favourites row is there at once (review B1)
+    "filmfavstrip": {"file": "good", "log": True, "sessions": ["filmfavfast"], "timeout": 200, "filmfavstrip": True,
+                     "ini": ini("[core]", "log_level = debug", "[modules]", "FILMLOOK = on", "[FILMLOOK]", "favorites = 5"),
+                     "expect": [b"FILMLOOK: favourites: 1 of 5 restored", b"look: the user turned it on"],
+                     "absent": [b"favourites not given", b"changed, removed"]},
     # The slot's preset file replaced (another CRC): the slot removed at the start, no row
     "filmfavcrc": {"file": "good", "log": True, "sessions": ["filmfav"], "timeout": 150,
                    "card_files": {"OMKIT/FILMLOOK/TRIX.ISP": "resources/modules/filmlook/presets/HP5SC.ISP"},
@@ -2209,9 +2246,28 @@ HINT_WORD = 0x610C1868
 HINT_STOCK, HINT_ADD, HINT_REMOVE, HINT_FULL, HINT_ALREADY, HINT_BLANK = 10167, 4247, 4248, 4249, 4250, 4236
 
 
+EDP_MODE, EDP_VALUE, EDP_INDEX, EDP_FAV = 4, 5, 14, 24    # editor.c's drv_edp_shared words: the mode, the editor's
+EDP_LOOK, EDP_LOOK_LEVEL, EDP_LOOK_CURVE, EDP_LOOK_FAV = 4, 5, 7, 10   # value, the entry | count << 16, the favourites row
+
+
+def edp(ctx, tag: str) -> list[dict]:
+    """What the screen draws now: editor.c's block (the mode, the values the item handler last put there)"""
+    return [read(f"edp_{tag}", ctx.symbol("drv_edp_shared"), 128)]
+
+
+def edp_words(reads: dict, tag: str) -> list[int]:
+    b = bytes.fromhex(reads.get(f"edp_{tag}") or "")
+    return [int.from_bytes(b[4 * i:4 * i + 4], "little") for i in range(len(b) // 4)]
+
+
+def fav_word(entry: int, slot: int, count: int) -> int:
+    """EDP_FAV: the slot's entry (0xff none) | the slot shown (0 "-") << 8 | the slots << 16"""
+    return entry | slot << 8 | count << 16
+
+
 def film_fav(ctx, d: Path) -> list[dict]:
     """The favourites row (case filmfav): Ektar (1), Portra 400 (2), Tri-X (3), favorites = 2. The probe's hits after
-    every INFO; the row memory (GET:2148) and the hint word after the moves that change them"""
+    every INFO; the row memory (GET:2148), the hint word and what the row draws after the moves that change them"""
     dbg = lambda i, op, **kw: {"debug": {"id": i, "op": op, **kw}, "max": 300}
     hits = lambda tag: [dbg(f"hits_{tag}", "hits")]
     item = lambda name: [{"token": "GET:2148", "max": 2000}, {"frame": f"fav_{name}.png"}]
@@ -2231,15 +2287,12 @@ def film_fav(ctx, d: Path) -> list[dict]:
     s += turn("sub", 1, 3000) + hint("stepback") + turn("sub", -1, 3000)
     s += press("info", 2500) + hint("add2") + hits("add2")                        # added: Full
     s += turn("sub", -1, 3000) + press("info", 2500) + hint("full")               # Tri-X: full
-    s += press("up", 1500) + item("row") + hint("dash")                           # the row: "-", no hint
-    s += turn("main", 1, 3000) + hint("slot1")                                    # slot 1 (Ektar): Remove
-    s += turn("main", 1, 3000)                                                    # slot 2 (Portra 400)
+    s += press("up", 2500) + item("row") + hint("row") + edp(ctx, "row")          # onto the row: slot 1 (Ektar) loaded
+    s += turn("main", 1, 3000) + hint("slot2") + edp(ctx, "slot2")                # slot 2 (Portra 400)
     s += turn("sub", -1, 3000) + item("row2") + hits("pre_rm")                    # slot 1 again
-    s += press("info", 2500) + hint("rm1") + hits("rm1")                          # removed, "-"
-    s += turn("main", 1, 3000)                                                    # slot 1: Portra 400 now
-    s += press("info", 3000) + item("rm2") + hint("rm2") + hits("rm2")            # the last: no row, the look's item
-    s += press("down", 1500) + item("after")                                      # the curve after it (Portra 400)
-    s += press("up", 1500) + turn("sub", -1, 3000) + press("down", 1500) + item("filter")   # Tri-X: its filter row
+    s += press("info", 3000) + hint("rm1") + edp(ctx, "rm1") + hits("rm1")        # removed, the next (Portra) loaded
+    s += press("info", 3000) + item("rm2") + hint("rm2") + edp(ctx, "rm2") + hits("rm2")   # the last: the look's item,
+    s += press("down", 1500) + item("after") + edp(ctx, "after")                   # Tri-X after Portra: its filter row
     s += turn("sub", -1, 2000) + press("info", 2000) + turn("main", 1, 2000)      # Ye 2; INFO: nothing; level 3
     s += press("up", 1500) + hits("pre_add3") + press("info", 3000) + item("add3") + hits("add3")   # Tri-X, Ye 3 added
     s += press("ok", 2000) + [{"frame": "fav_end.png"}, dbg("probe_off", "probe"), {"token": "WAIT:3000"}]
@@ -2247,22 +2300,66 @@ def film_fav(ctx, d: Path) -> list[dict]:
 
 
 def film_fav_again(ctx, d: Path) -> list[dict]:
-    """filmfavagain: the strip at the restored look, down to the row ("-"), a step chooses the slot"""
+    """filmfavagain: the strip at the restored look (Tri-X Ye 3, slot 1), down to the row: slot 1 shown, nothing loaded;
+    a step with the one slot equal to the state loads nothing"""
     return (press("ok", 1500) + press("ok", 2000) + press("down", 1500) + [{"token": "GET:2148", "max": 2000}] +
-            [read("hint_dash", HINT_WORD, 4)] + turn("main", 1, 3000, "favagain_slot.png") +
+            [read("hint_dash", HINT_WORD, 4)] + edp(ctx, "again") + turn("main", 1, 3000, "favagain_slot.png") +
             [read("hint_slot", HINT_WORD, 4)] + press("ok", 2000) + [{"token": "WAIT:2000"}])
 
 
+def film_fav_fast(ctx, d: Path) -> list[dict]:
+    """filmfavfast: a live hand - steps and keys 0.1 s apart; what is drawn read after each (editor.c's block)"""
+    hint = lambda tag: [read(f"hint_{tag}", HINT_WORD, 4)]
+    get = [{"token": "GET:2148", "max": 2000}]
+    s = press("ok", 1500) + press("ok", 1500) + turn("sub", 1, 900) + turn("sub", 1, 2500)   # the slot (Ektar)
+    s += press("down", 1500) + press("info", 2000)                                 # slot 1 Ektar
+    s += turn("sub", -1, 2000) + press("info", 2000)                               # slot 2 Portra 400
+    s += turn("sub", -1, 2000) + press("info", 2000)                               # slot 3 Tri-X
+    s += press("down", 1500) + edp(ctx, "flt") + press("down", 1500) + edp(ctx, "curve_mono")   # Tri-X: the row, the curve
+    s += goto(5029, "up") + turn("sub", 1, 100) + press("down", 100) + edp(ctx, "live")   # Portra, at once down: the curve
+    s += [{"token": "WAIT:1500"}] + goto(5029, "up")
+    s += press("up", 1500) + edp(ctx, "row_in") + hint("row_in")                   # the row: slot 2 (the state), no load
+    s += turn("main", 1, 100) + turn("main", 1, 100) + edp(ctx, "fast_now")        # 3, then 1 (round): shown at once
+    s += [{"token": "WAIT:2500"}] + edp(ctx, "fast")                               # loaded: slot 1 only
+    s += press("down", 1500) + turn("sub", -1, 2500)                               # Portra (slot 2)
+    s += press("down", 1500) + turn("main", 1, 2000) + goto(5029, "up") + hint("edited")   # its curve edited: no slot
+    s += press("up", 2500) + edp(ctx, "back")                                      # onto the row: slot 1 (last chosen)
+    s += press("info", 3000) + edp(ctx, "rm1") + hint("rm1")                       # removed, Portra (now 1) loaded
+    s += turn("main", -1, 2500) + press("info", 3000) + edp(ctx, "rm2")            # slot 2 (Tri-X), removed: round to 1
+    s += press("down", 1500) + press("down", 1500) + turn("main", 1, 2000)         # the curve edited: no slot
+    s += goto(5029, "up") + press("up", 2500) + edp(ctx, "one")                    # one slot: onto the row loads it
+    s += turn("main", 1, 2500) + press("info", 3000) + get + edp(ctx, "rm3")       # a step: nothing; the last removed
+    s += press("down", 1500) + get + edp(ctx, "flt_row")                          # Tri-X's filter row
+    s += turn("sub", -1, 1500)                                                     # Ye 2
+    s += [x for _ in range(6) for x in turn("main", 1, 300)]                      # up six times: level 3, the cell at 5
+    s += turn("sub", -1, 1500) + turn("main", -1, 1200) + turn("main", -1, 1200)   # Or 3, 2, 1
+    s += turn("sub", 1, 1500) + turn("main", 1, 1200) + turn("main", 1, 1500)      # Ye 1; up twice at the cell's end: 3
+    s += edp(ctx, "lvl3") + turn("sub", 1, 1500) + turn("sub", -1, 2000) + edp(ctx, "lvl_none")   # none, Ye: level 2
+    s += goto(5029, "up") + press("info", 2500)                                    # Tri-X Ye 2 added (kept)
+    s += press("up", 1500) + press("up", 1500) + turn("sub", -1, 2500)            # the strip: the look left
+    s += press("ok", 2000) + [{"token": "WAIT:2000"}]
+    return s
+
+
+def film_fav_strip(ctx, d: Path) -> list[dict]:
+    """filmfavstrip: the strip's step onto the look, at once down: the favourites row (5354), not the look's item"""
+    # the emulator keeps no picture mode between sessions: the strip opens at Natural, two steps left is the look's slot
+    return (press("ok", 1500) + press("ok", 2000) + turn("sub", 1, 1500) + turn("sub", 1, 300) +
+            [{"frame": "strip_look.png"}] + press("down", 1500) + [{"frame": "strip_row.png"}] +
+            [{"token": "GET:2148", "max": 2000}] + edp(ctx, "strip") + press("ok", 2000) + [{"token": "WAIT:2000"}])
+
+
 def film_fav_check(res: dict, log: str, reads: dict, d: Path) -> None:
-    """filmfav: the row memory after the moves, the column made again only when the row comes or goes, the hint word"""
+    """filmfav: the row memory after the moves, the column made again only when the row comes or goes, the hint word,
+    what the row draws"""
     res["items"] = [int(m.group(1)) for m in re.finditer(r'"get":\{"id":2148,"value":(-?\d+)\}', log)]
-    tags = ("cc", "add1", "row", "row2", "rm2", "after", "filter", "add3")
+    tags = ("cc", "add1", "row", "row2", "rm2", "after", "add3")
     it = dict(zip(tags, res["items"][-len(tags):])) if len(res["items"]) >= len(tags) else {}
     # 2148 as stored: the strip (111) for the rows of ours (pictprof.c's row memory gives the UI their items); after the
     # last slot removed on the row the look's item 5029 is stored (the UI object's write), as the camera keeps it over a
-    # power-off (the emulator keeps no settings of this body between sessions) - the next step down is the curve
+    # power-off (the emulator keeps no settings of this body between sessions) - the next step down is Tri-X's filter row
     res["items_ok"] = (bool(it) and all(it[t] == 5029 for t in ("cc", "add1", "add3", "rm2")) and
-                       it["after"] == 5375 and it["row"] == it["row2"] == it["filter"] == 111)
+                       it["after"] == it["row"] == it["row2"] == 111)
     counts = {}
     rec = d / "run.jsonl"
     for line in (rec.read_text(encoding="utf-8", errors="replace").splitlines() if rec.exists() else []):
@@ -2276,10 +2373,41 @@ def film_fav_check(res: dict, log: str, reads: dict, d: Path) -> None:
     res["hits_ok"] = all(counts.get(t) == n for t, n in want.items())
     res["hints"] = {k[5:]: int.from_bytes(bytes.fromhex(v), "little") for k, v in reads.items() if k.startswith("hint_") and v}
     want = {"start": HINT_ADD, "add1": HINT_ALREADY, "again": HINT_ALREADY, "bloom": HINT_ADD, "bloom0": HINT_ALREADY,
-            "portra": HINT_ADD, "stepback": HINT_ALREADY, "add2": HINT_FULL,
-            "full": HINT_FULL, "dash": HINT_STOCK, "slot1": HINT_REMOVE, "rm1": HINT_BLANK, "rm2": HINT_ADD}
+            "portra": HINT_ADD, "stepback": HINT_ALREADY, "add2": HINT_FULL, "full": HINT_FULL, "row": HINT_REMOVE,
+            "slot2": HINT_REMOVE, "rm1": HINT_REMOVE, "rm2": HINT_ADD}
     res["hints_ok"] = all(res["hints"].get(t) == v for t, v in want.items())
-    res["ok"] = res["ok"] and res["items_ok"] and res["hits_ok"] and res["hints_ok"]
+    w = {t: edp_words(reads, t) for t in ("row", "slot2", "rm1", "rm2", "after")}
+    res["drawn"] = {t: [hex(x[EDP_MODE]), hex(x[EDP_FAV])] for t, x in w.items() if len(x) > EDP_FAV}
+    res["drawn_ok"] = (all(len(x) > EDP_FAV for x in w.values()) and
+                       w["row"][EDP_MODE] == EDP_LOOK_FAV and w["row"][EDP_FAV] == fav_word(0, 1, 2) and
+                       w["slot2"][EDP_FAV] == fav_word(1, 2, 2) and w["rm1"][EDP_FAV] == fav_word(1, 1, 1) and
+                       w["rm2"][EDP_MODE] == EDP_LOOK and w["rm2"][EDP_INDEX] & 0xffff == 2 and
+                       w["after"][EDP_MODE] == EDP_LOOK_LEVEL)
+    res["ok"] = res["ok"] and res["items_ok"] and res["hits_ok"] and res["hints_ok"] and res["drawn_ok"]
+
+
+def film_fav_fast_check(res: dict, log: str, reads: dict, d: Path) -> None:
+    """filmfavfast: what each step left drawn (editor.c's block) and the hints"""
+    w = {t: edp_words(reads, t) for t in ("flt", "curve_mono", "live", "row_in", "fast_now", "fast", "back", "rm1", "rm2",
+                                          "one", "rm3", "flt_row", "lvl3", "lvl_none")}
+    res["drawn"] = {t: [x[EDP_MODE], hex(x[EDP_VALUE]), hex(x[EDP_FAV])] for t, x in w.items() if len(x) > EDP_FAV}
+    if not all(len(x) > EDP_FAV for x in w.values()):
+        res["drawn_ok"] = False
+    else:
+        res["drawn_ok"] = (w["flt"][EDP_MODE] == EDP_LOOK_LEVEL and w["curve_mono"][EDP_MODE] == EDP_LOOK_CURVE and
+                           w["live"][EDP_MODE] == EDP_LOOK_CURVE and
+                           w["row_in"][EDP_MODE] == EDP_LOOK_FAV and w["row_in"][EDP_FAV] == fav_word(1, 2, 3) and
+                           w["fast_now"][EDP_FAV] == fav_word(0, 1, 3) and w["fast"][EDP_FAV] == fav_word(0, 1, 3) and
+                           w["back"][EDP_FAV] == fav_word(0, 1, 3) and w["rm1"][EDP_FAV] == fav_word(1, 1, 2) and
+                           w["rm2"][EDP_FAV] == fav_word(1, 1, 1) and w["one"][EDP_FAV] == fav_word(1, 1, 1) and
+                           w["rm3"][EDP_MODE] == EDP_LOOK and w["rm3"][EDP_INDEX] & 0xffff == 2 and
+                           w["flt_row"][EDP_MODE] == EDP_LOOK_LEVEL and w["lvl3"][EDP_VALUE] & 0xffff == 1 | 3 << 8 and
+                           w["lvl_none"][EDP_VALUE] & 0xffff == 1 | 2 << 8)
+    res["items"] = [int(m.group(1)) for m in re.finditer(r'"get":\{"id":2148,"value":(-?\d+)\}', log)]
+    res["items_ok"] = res["items"][-2:] == [5029, 111]
+    res["hints"] = {k[5:]: int.from_bytes(bytes.fromhex(v), "little") for k, v in reads.items() if k.startswith("hint_") and v}
+    res["hints_ok"] = res["hints"] == {"row_in": HINT_REMOVE, "edited": HINT_ADD, "rm1": HINT_REMOVE}
+    res["ok"] = res["ok"] and res["drawn_ok"] and res["items_ok"] and res["hints_ok"]
 
 
 def film_filter_check(res: dict, log: str, card: Card, d: Path) -> None:
@@ -2412,10 +2540,15 @@ def switch_report(ctx, d: Path, want: dict) -> dict:
     """filmopticsswitch: the rows' answers after the first dial step, each against the strengths of the entry shown"""
     f = d / "rows.jsonl"
     pcs = [ctx.symbol(n) for n in ROW_PCS]
-    shown, steps, reads, wrong, module = None, [], 0, [], []
+    # the look's item draws its entry before any step too (drv_look_cc_hint): that first value is no step, and the
+    # rows are checked from the first step on
+    shown, first, steps, reads, wrong, module = None, None, [], 0, [], []
     for line in (f.read_text().splitlines() if f.exists() else []):
         o = json.loads(line)
         pc, d0, d1 = int(o["pc"], 16), int(o["d0"], 16), int(o["d1"], 16)
+        if pc == pcs[1] and shown is None and (first is None or d1 == first):
+            first = d1
+            continue
         if pc == pcs[1]:
             if d1 != shown:
                 steps.append(d1)
@@ -2578,6 +2711,10 @@ def scenario(ctx, case: dict) -> dict:
         steps += film_fav(ctx, case["_dir"])
     if case.get("filmfavagain"):
         steps += film_fav_again(ctx, case["_dir"])
+    if case.get("filmfavfast"):
+        steps += film_fav_fast(ctx, case["_dir"])
+    if case.get("filmfavstrip"):
+        steps += film_fav_strip(ctx, case["_dir"])
     if case.get("filmgrain"):
         steps += film_grain(ctx, case["_dir"])
     if case.get("filmoptics"):
@@ -2721,7 +2858,18 @@ def check(ctx, case: dict, res: dict, reads: dict, log: str, card: Card, d: Path
         film_fav_check(res, log, reads, d)
     if case.get("filmfavagain"):
         res["hints"] = [int.from_bytes(bytes.fromhex(reads.get(k) or "00000000"), "little") for k in ("hint_dash", "hint_slot")]
-        res["ok"] = res["ok"] and res["hints"] == [HINT_STOCK, HINT_REMOVE]
+        w = edp_words(reads, "again")
+        # this power session (filmfav before it loads slots by itself): the row entered at the slot's state loads nothing
+        text = (card.get("OMKIT/LOG", "CORE.LOG") or b"").split(b"======== OMKit core")[-1]
+        res["loaded"] = text.count(b"favourite 1 chosen")
+        res["ok"] = (res["ok"] and not res["loaded"] and res["hints"] == [HINT_REMOVE, HINT_REMOVE] and len(w) > EDP_FAV and
+                     w[EDP_MODE] == EDP_LOOK_FAV and w[EDP_FAV] == fav_word(2, 1, 1))
+    if case.get("filmfavfast"):
+        film_fav_fast_check(res, log, reads, d)
+    if case.get("filmfavstrip"):
+        w = edp_words(reads, "strip")
+        res["drawn"] = [w[EDP_MODE], hex(w[EDP_FAV])] if len(w) > EDP_FAV else None
+        res["ok"] = res["ok"] and len(w) > EDP_FAV and w[EDP_MODE] == EDP_LOOK_FAV and w[EDP_FAV] == fav_word(2, 1, 1)
     if case.get("filmcurve"):               # the items under the cursor: never Color/Vivid or Color/Level (5374)
         res["items"] = [int(m.group(1)) for m in re.finditer(r'"get":\{"id":2148,"value":(-?\d+)\}', log)]
         res["ok"] = res["ok"] and len(res["items"]) >= 6 and 5374 not in res["items"] and res["items"][0] == 5375

@@ -84,7 +84,7 @@ $(OUT)/drv.o: src/platform/$(PLATFORM)/drv.c src/platform/$(PLATFORM)/regions.h 
 	@mkdir -p $(OUT)
 	$(TC)gcc $(CFLAGS) -c $< -o $@
 
-$(OUT)/pictprof.o: src/platform/$(PLATFORM)/pictprof.c src/platform/$(PLATFORM)/rowsw.h src/platform/$(PLATFORM)/lookcol.h src/platform/$(PLATFORM)/dial2.h src/platform/$(PLATFORM)/favstep.h src/platform/$(PLATFORM)/profshot.h src/core/include/*.h src/sdk/include/*.h
+$(OUT)/pictprof.o: src/platform/$(PLATFORM)/pictprof.c src/platform/$(PLATFORM)/rowsw.h src/platform/$(PLATFORM)/lookcol.h src/platform/$(PLATFORM)/dial2.h src/platform/$(PLATFORM)/favstep.h src/platform/$(PLATFORM)/filtrow.h src/platform/$(PLATFORM)/profshot.h src/core/include/*.h src/sdk/include/*.h
 	@mkdir -p $(OUT)
 	$(TC)gcc $(CFLAGS) -c $< -o $@
 
@@ -295,6 +295,10 @@ $(TEST)/test_favstep: src/platform/$(PLATFORM)/favstep.h src/platform/$(PLATFORM
 	@mkdir -p $(TEST)
 	$(HOST_CC) $(HOST_CFLAGS) -Isrc/sdk/include -Isrc/platform/$(PLATFORM) tests/host/test_favstep.c -o $@
 
+$(TEST)/test_filtrow: src/platform/$(PLATFORM)/filtrow.h tests/host/test_filtrow.c src/sdk/include/omk_types.h
+	@mkdir -p $(TEST)
+	$(HOST_CC) $(HOST_CFLAGS) -Isrc/sdk/include -Isrc/platform/$(PLATFORM) tests/host/test_filtrow.c -o $@
+
 $(TEST)/test_lookcol: src/platform/$(PLATFORM)/lookcol.h tests/host/test_lookcol.c src/sdk/include/omk_types.h
 	@mkdir -p $(TEST)
 	$(HOST_CC) $(HOST_CFLAGS) -Isrc/sdk/include -Isrc/platform/$(PLATFORM) tests/host/test_lookcol.c -o $@
@@ -303,9 +307,9 @@ $(TEST)/test_filter: $(FILMLOOK_SRC)/edits.c $(FILMLOOK_SRC)/ispfile.c $(FILMLOO
 	@mkdir -p $(TEST)
 	$(HOST_CC) $(HOST_CFLAGS) -Isrc/sdk/include -I$(FILMLOOK_SRC) $(FILMLOOK_SRC)/edits.c $(FILMLOOK_SRC)/ispfile.c tests/host/test_filter.c -lm -o $@
 
-$(TEST)/test_favs: $(FILMLOOK_SRC)/favs.c $(FILMLOOK_SRC)/*.h tests/host/test_favs.c src/sdk/include/*.h
+$(TEST)/test_favs: $(FILMLOOK_SRC)/favs.c $(FILMLOOK_SRC)/edits.c $(FILMLOOK_SRC)/*.h tests/host/test_favs.c src/sdk/include/*.h
 	@mkdir -p $(TEST)
-	$(HOST_CC) $(HOST_CFLAGS) -Isrc/sdk/include -I$(FILMLOOK_SRC) $(FILMLOOK_SRC)/favs.c tests/host/test_favs.c -o $@
+	$(HOST_CC) $(HOST_CFLAGS) -Isrc/sdk/include -I$(FILMLOOK_SRC) $(FILMLOOK_SRC)/favs.c $(FILMLOOK_SRC)/edits.c tests/host/test_favs.c -o $@
 
 $(TEST)/test_profshot: src/platform/$(PLATFORM)/profshot.h tests/host/test_profshot.c src/sdk/include/omk_types.h
 	@mkdir -p $(TEST)
@@ -318,7 +322,7 @@ test-hello:
 HOST_TESTS := $(TEST)/test_core $(TEST)/test_mod $(TEST)/test_ispb $(TEST)/test_ispfile $(TEST)/test_filmlook $(TEST)/test_filter $(TEST)/test_favs $(TEST)/test_lookcol \
               $(TEST)/test_texfill $(TEST)/test_edtrig $(TEST)/test_optprobe $(TEST)/test_dspwork $(TEST)/test_fxprobe $(TEST)/test_fxraw \
               $(TEST)/test_dspimg $(TEST)/test_lens $(TEST)/test_grain $(TEST)/test_fx $(TEST)/test_fxbh $(TEST)/test_fxh2 $(TEST)/test_fxlens \
-              $(TEST)/test_rowsw $(TEST)/test_dial2 $(TEST)/test_favstep $(TEST)/test_profshot $(if $(filter debug,$(BUILD)),$(TEST)/test_shoot $(TEST)/test_debug)
+              $(TEST)/test_rowsw $(TEST)/test_dial2 $(TEST)/test_favstep $(TEST)/test_filtrow $(TEST)/test_profshot $(if $(filter debug,$(BUILD)),$(TEST)/test_shoot $(TEST)/test_debug)
 
 # One kind's host tests (BUILD)
 test-host: $(HOST_TESTS) test-hello
