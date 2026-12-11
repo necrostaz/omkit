@@ -3234,7 +3234,6 @@ static void fav_take(volatile shared_t *sh)
     sh->fav_hold = 0;
 }
 
-void drv_hint_again(u32 kind);              /* editor.c: the hint (hint.h) on the panel of the last item drawn */
 u32 drv_edp_cc(void);                       /* editor.c: the look's item's drawing and labels; */
 u32 drv_edp_cc_hint(void);                  /* ... its hint's kind */
 u32 drv_edp_fav(void);                      /* editor.c: the favourites row's drawing and labels; its hint's kind */
@@ -3261,8 +3260,11 @@ static int item_now_store(u32 item)
  * agree or after ED_HOLD_US). The native path follows as before (it does nothing on these items: the screen's event table
  * has no INFO). What the trampoline then does on the screen (a2): bit 0 - make the column again (0x60e3cc23: the first
  * slot added, the last removed), bit 1 - and the child under the cursor (0x60e3cc61: the row left with the cursor on it;
- * the row memory then gives 5029, the item under it), bit 2 - ask for the frame (+84 = 1: no redraw follows INFO
- * otherwise). 0 - nothing of ours */
+ * the row memory then gives 5029, the item under it), bit 2 - +84 = 1, as the dial sets' tails put it after an item's
+ * action. Not 0: INFO answered 1, as an action the screen took - the GUI then updates its views in the same event (the
+ * column drawn again, the item under the cursor redrawn by its handler, which puts its drawing and hint by their one
+ * path), as after a dial's step; nothing else draws then, and nothing after the module's answer (it agrees with what
+ * is shown here). 0 - nothing of ours: the native path */
 u32 drv_look_info_key(u32 item)
 {
     volatile shared_t *sh = shared();
@@ -3316,20 +3318,8 @@ u32 drv_look_info_key(u32 item)
     drv_unlock(st);
     if (r) {
         drv_wake();
-        /* the frame INFO asks for (+84) draws the hint's widget again, but redraws no item (the items' handlers put the
-           hint otherwise): what the item shows now is put here, by the one path of the hints (editor.c drv_hint_show,
-           none - the flag off). The look's item: its hint; the row: its drawing, labels and hint (the slot after the one
-           removed: review B3) */
-        if (r & 2) {
+        if (r & 2)
             item_now_store(ITEM_CC_ID);     /* before F_col and F_child (the trampoline): the column made at 2148 */
-            drv_edp_cc();                   /* the look's item under the cursor now: its drawing, labels and hint (the
-                                               child made again draws no item; emulator) */
-            drv_hint_again(drv_edp_cc_hint());
-        } else if (row) {
-            drv_hint_again(drv_edp_fav());
-        } else {
-            drv_hint_again(drv_look_cc_hint());
-        }
     }
     return r;
 }

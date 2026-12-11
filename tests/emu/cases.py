@@ -660,6 +660,21 @@ CASES = {
                  "sequence": [b"FILMLOOK: favourite 1 added: EKTAR.ISP (", b"FILMLOOK: favourite 2 added: PORTRA400.ISP (",
                               b"FILMLOOK: preset 1: bloom 1"],
                  "absent": [b"favourites full", b"not installed"]},
+    # The screen after INFO with no other key or dial (the owner's camera, 2026-12-11: the row came, went and changed
+    # only with the next move): the first slot added on the look's item - the column with the favourites row redrawn at
+    # once, its heart filled (1 / 1) and Already; on the row, slot 2 of 2 removed - the row redrawn with the next slot
+    # (round: slot 1, Ektar) loaded; the last removed - the column without the row, the cursor and the redraw on the
+    # look's item, the preset after the slot's (Portra 400). What each window drew: the items' redraws and the widgets
+    "filmfavdraw": {"file": "good", "log": True, "modules": {"FILMLOOK": "good"}, "dirs": ["OMKIT/FILMLOOK"],
+                    "filmfavdraw": True, "timeout": 300,
+                    "card_files": {f"OMKIT/FILMLOOK/{n}.ISP": f"resources/modules/filmlook/presets/{n}.ISP"
+                                   for n in ("EKTAR", "PORTRA400", "TRIX")},
+                    "ini": ini("[core]", "log_level = debug", "[modules]", "FILMLOOK = on", "[FILMLOOK]", "favorites = 5"),
+                    "expect": [b"look: favourites row in place: 5354", b"modules: 1 running, 0 failed"],
+                    "sequence": [b"FILMLOOK: favourite 1 added: EKTAR.ISP", b"FILMLOOK: favourite 2 added: PORTRA400.ISP",
+                                 b"FILMLOOK: favourite 2 removed, 1 left", b"FILMLOOK: favourite 1 chosen: EKTAR.ISP",
+                                 b"FILMLOOK: favourite 1 removed, 0 left", b"FILMLOOK: preset 2 '"],
+                    "absent": [b"favourites not given", b"favourites not stored", b"editor changes lost", b"not installed"]},
     # The slot's preset file replaced (another CRC): the slot removed at the start, no row
     "filmfavcrc": {"file": "good", "log": True, "sessions": ["filmfav"], "timeout": 150,
                    "card_files": {"OMKIT/FILMLOOK/TRIX.ISP": "resources/modules/filmlook/presets/HP5SC.ISP"},
@@ -2448,6 +2463,133 @@ def film_fav_fast(ctx, d: Path) -> list[dict]:
     return s
 
 
+ITEM_CC, ITEM_FAV_ID = 5029, 5354      # the look's item (Color Creator's), the favourites row (pictprof.c ITEM_FAV)
+
+
+def draw_window(ctx, d: Path, tag: str, moves: list[dict]) -> list[dict]:
+    """The moves with the items' redraws (ITEM_REDRAW: d1 the item - 6) and the widgets' picture draws traced
+    (draw_win_<tag>.jsonl), then the frame, the cell of the item under the cursor and editor.c's block"""
+    wsl = d.resolve().as_posix()
+    on = [{"debug": {"id": f"tw_{tag}", "op": "trace", "exec": f"{wsl}/draw_win_{tag}.jsonl", "format": "jsonl",
+                     "filter": {"exec": {"pcs": WIDGET_DRAW + [hex(ITEM_REDRAW)]}}}, "max": 200}]
+    off = [{"debug": {"id": f"twoff_{tag}", "op": "trace", "off": True}, "max": 200}]
+    return (on + moves + off + [{"frame": f"win_{tag}.png"}, {"token": "GET:2148", "max": 2000}] +
+            [read(f"hint_{tag}", HINT_WORD, 4)] + edp(ctx, f"w_{tag}"))
+
+
+def drawn_window(d: Path, tag: str) -> tuple[list[int], int]:
+    """A window's trace: the items redrawn (in order, no repeats in a row) and the number of widget picture draws"""
+    f, items, pics = d / f"draw_win_{tag}.jsonl", [], 0
+    for line in (f.read_text().splitlines() if f.exists() else []):
+        o = json.loads(line)
+        pc = int(o["pc"], 16)
+        if pc == ITEM_REDRAW:
+            item = (int(o["d1"], 16) & 0xffff) + 6
+            if not items or items[-1] != item:
+                items.append(item)
+        elif pc == int(WIDGET_DRAW[1], 16):
+            pics += 1
+    return items, pics
+
+
+def png_rgb(path: Path) -> tuple[int, int, bytes] | None:
+    """An 8-bit RGB PNG (the emulator's frames): width, height, the rows' pixels without the filter bytes"""
+    if not path.exists():
+        return None
+    b, at, idat, w = path.read_bytes(), 8, b"", 0
+    while at < len(b):
+        n, kind = struct.unpack(">I4s", b[at:at + 8])
+        if kind == b"IHDR":
+            w, h, depth, colour = struct.unpack(">IIBB", b[at + 8:at + 18])
+            if depth != 8 or colour != 2:
+                return None
+        elif kind == b"IDAT":
+            idat += b[at + 8:at + 8 + n]
+        at += 12 + n
+    raw, stride, out, prev = zlib.decompress(idat), 3 * w, bytearray(), bytearray(3 * w)
+    for y in range(h):
+        f, row = raw[y * (stride + 1)], bytearray(raw[y * (stride + 1) + 1:(y + 1) * (stride + 1)])
+        for i in range(stride):
+            a = row[i - 3] if i >= 3 else 0
+            c = prev[i - 3] if i >= 3 else 0
+            if f == 1:
+                row[i] = (row[i] + a) & 255
+            elif f == 2:
+                row[i] = (row[i] + prev[i]) & 255
+            elif f == 3:
+                row[i] = (row[i] + (a + prev[i]) // 2) & 255
+            elif f == 4:
+                p = a + prev[i] - c
+                pa, pb, pc = abs(p - a), abs(p - prev[i]), abs(p - c)
+                row[i] = (row[i] + (a if pa <= pb and pa <= pc else prev[i] if pb <= pc else c)) & 255
+        out += row
+        prev = row
+    return w, h, bytes(out)
+
+
+COL_X, COL_TOP, COL_ROW = 4, 60, 60     # the frame's column of items: a pixel left of the icons, the first row, its pitch
+
+
+def cursor_row(path: Path) -> int | None:
+    """The row of the column the cursor's band (green) covers in a frame: 0 the strip, 1 the next and on"""
+    img = png_rgb(path)
+    if not img:
+        return None
+    w, h, px = img
+    for k in range(6):
+        y = COL_TOP + COL_ROW * k + COL_ROW // 2
+        r, g, b = px[3 * (y * w + COL_X):3 * (y * w + COL_X) + 3]
+        if g > 80 and g > r and b < 40:             # the band (110, 133, 1); the column grey, the icons white
+            return k
+    return None
+
+
+def film_fav_draw(ctx, d: Path) -> list[dict]:
+    """filmfavdraw: INFO and nothing after it - what the screen draws within 0.8 s of the key (the module answers in
+    10-15 ms on the camera)"""
+    w = lambda tag, moves: draw_window(ctx, d, tag, moves)
+    s = press("ok", 1500) + press("ok", 1500) + turn("sub", 1, 900) + turn("sub", 1, 2500)   # the slot (Ektar)
+    s += press("down", 1500)                                                       # the look's item
+    s += w("ctl", turn("sub", -1, 800)) + turn("sub", 1, 2000)                     # the trace's control: a step draws
+    s += w("add", press("info", 600))                                              # the first slot: the row comes
+    s += [{"token": "WAIT:1500"}] + turn("sub", -1, 2500) + press("info", 2500)    # Portra 400: slot 2
+    s += press("up", 2500)                                                         # the row: slot 2 (the state)
+    s += w("rm1", press("info", 600))                                              # slot 2 removed: slot 1 loaded
+    s += [{"token": "WAIT:1500"}]
+    s += w("rm0", press("info", 600))                                              # the last: the row goes
+    s += [{"token": "WAIT:1500"}] + press("ok", 2000) + [{"token": "WAIT:2000"}]
+    return s
+
+
+def film_fav_draw_check(res: dict, log: str, reads: dict, d: Path) -> None:
+    """filmfavdraw: each window after INFO redrew the item under the cursor and drew widgets (the control: a step on the
+    look's item does), the frame shows the cursor's row - the look's item under the new favourites row (row 2), the row
+    (1), the look's item with the row gone (1) - and editor.c's block what the module answered"""
+    cells = [int(m.group(1)) for m in re.finditer(r'"get":\{"id":2148,"value":(-?\d+)\}', log)][-4:]
+    win, tags = {}, ("ctl", "add", "rm1", "rm0")
+    for t, cell in zip(tags, cells + [0] * (4 - len(cells))):
+        items, pics = drawn_window(d, t)
+        x = edp_words(reads, f"w_{t}")
+        hint = int.from_bytes(bytes.fromhex(reads.get(f"hint_{t}") or "00000000"), "little")
+        win[t] = {"items": items, "pics": pics, "cell": cell, "hint": hint, "row": cursor_row(d / f"win_{t}.png"),
+                  "edp": [x[EDP_MODE], hex(x[EDP_INDEX]), hex(x[EDP_FAV]), x[EDP_HINT] & 0xffff]
+                  if len(x) > EDP_FAV else None}
+    res["windows"] = win
+    ok = len(cells) == 4 and all(win[t]["edp"] and win[t]["pics"] for t in tags)
+    if ok:
+        a, r1, r0 = (win[t]["edp"] for t in ("add", "rm1", "rm0"))
+        ok = (win["ctl"]["items"] == [ITEM_CC] and
+              win["add"]["items"] == [ITEM_CC] and win["add"]["row"] == 2 and win["add"]["cell"] == ITEM_CC and
+              win["add"]["hint"] == HINT_ALREADY and a[3] == KIND_ALREADY and
+              win["rm1"]["items"] == [ITEM_FAV_ID] and win["rm1"]["row"] == 1 and r1[0] == EDP_LOOK_FAV and
+              r1[2] == hex(fav_word(0, 1, 1)) and win["rm1"]["hint"] == HINT_DEL and r1[3] == KIND_DEL and
+              win["rm0"]["items"] == [ITEM_CC] and win["rm0"]["row"] == 1 and win["rm0"]["cell"] == ITEM_CC and
+              r0[0] == EDP_LOOK and int(r0[1], 16) & 0xffff == 1 and win["rm0"]["hint"] == HINT_ADD and
+              r0[3] == KIND_ADD)
+    res["windows_ok"] = ok
+    res["ok"] = res["ok"] and ok
+
+
 def film_fav_strip(ctx, d: Path) -> list[dict]:
     """filmfavstrip: the strip's step onto the look, at once down: the favourites row (5354), not the look's item"""
     # the emulator keeps no picture mode between sessions: the strip opens at Natural, two steps left is the look's slot
@@ -2825,6 +2967,8 @@ def scenario(ctx, case: dict) -> dict:
         steps += film_fav_strip(ctx, case["_dir"])
     if case.get("filmhint"):
         steps += film_hint(ctx, case["_dir"])
+    if case.get("filmfavdraw"):
+        steps += film_fav_draw(ctx, case["_dir"])
     if case.get("profhint"):
         steps += prof_hint(ctx, case["_dir"])
     if case.get("filmgrain"):
@@ -2978,12 +3122,14 @@ def check(ctx, case: dict, res: dict, reads: dict, log: str, card: Card, d: Path
                      w[EDP_MODE] == EDP_LOOK_FAV and w[EDP_FAV] == fav_word(2, 1, 1))
     if case.get("filmfavfast"):
         film_fav_fast_check(res, log, reads, d)
+    if case.get("filmfavdraw"):
+        film_fav_draw_check(res, log, reads, d)
     if case.get("filmhint"):
-        # the emulator draws nothing in the frame INFO asks for (+84): the row and the hint come with the next move -
-        # after INFO only the hint shown is checked. The optics rows' frame draws no widget of the Color Creator layout
-        # (the slider rows order no Color Creator background): Bloom 1's Reset is put, not drawn
-        hints_check(res, reads, d, {"add": (KIND_ADD, HINT_ADD, None), "already": (KIND_ALREADY, HINT_ALREADY, []),
-                                    "add2": (KIND_ADD, HINT_ADD, None), "already2": (KIND_ALREADY, HINT_ALREADY, []),
+        # INFO answered as handled: the views' update redraws the item and its hint at once (filmfavdraw). The optics
+        # rows' frame draws no widget of the Color Creator layout (the slider rows order no Color Creator background):
+        # Bloom 1's Reset is put, not drawn
+        hints_check(res, reads, d, {"add": (KIND_ADD, HINT_ADD, None), "already": (KIND_ALREADY, HINT_ALREADY, None),
+                                    "add2": (KIND_ADD, HINT_ADD, None), "already2": (KIND_ALREADY, HINT_ALREADY, None),
                                     "full": (KIND_FULL, HINT_FULL, None), "del": (KIND_DEL, HINT_DEL, None),
                                     "bloom0": (KIND_NONE, 0, None), "bloom1": (KIND_RESET, HINT_STOCK, []),
                                     "curve1": (KIND_RESET, HINT_STOCK, None), "curve0": (KIND_NONE, 0, None)})

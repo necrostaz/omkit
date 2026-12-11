@@ -55,8 +55,6 @@
 #define EDP_FSUM 25                         /* ... its summary, 20 bytes (5 words) with a zero */
 #define EDP_LOOK_HINT 30                    /* film look, GUI task: the look's item's hint kind, from drv_edp_cc to its
                                                trampoline's drv_edp_cc_hint */
-#define EDP_PANEL 31                        /* the panel of the hint shown last (INFO puts its hint there: drv_hint_again);
-                                               0 while no editor item of ours is open */
 #define EDP_WORDS 32
 #define EDP_OFF 0
 #define EDP_LEVEL 1
@@ -204,7 +202,7 @@ static void hint_put(u32 to)
 }
 
 /* The hint of an item: the trampolines of the editor items after the item's handler and its values (thunks.s
- * ITEM_HINT; panel = a3), the optics rows (pictprof.c drv_row_draw), INFO (drv_hint_again). GUI task, CPU 0. A kind whose
+ * ITEM_HINT; panel = a3), the optics rows (pictprof.c drv_row_draw). GUI task, CPU 0. A kind whose
  * picture is not in place (the module's picture missing) is none */
 void drv_hint_show(u32 panel, u32 kind)
 {
@@ -216,19 +214,7 @@ void drv_hint_show(u32 panel, u32 kind)
         hint_put(pic);
     p[PANEL_HINT] = pic != 0;
     p[PANEL_HINT + 1] = 0;
-    e[EDP_PANEL] = panel;
     e[EDP_HINT] = kind | pic << 16;
-}
-
-/* pictprof.c, INFO on the look's item or the favourites row (GUI task): the hint of what the item shows now, on the panel
- * of its last draw - no item redraw follows INFO (the frame it asks for draws the widgets again from the panel's flag
- * and the word). Nothing while no item of ours was drawn since the editor opened */
-void drv_hint_again(u32 kind)
-{
-    u32 panel = edp()[EDP_PANEL];
-
-    if (panel)
-        drv_hint_show(panel, kind);
 }
 
 /* A label word: written only while it holds one of the pictures we put there */
@@ -589,8 +575,6 @@ void drv_edp_service(void)
                                    item == ITEM_FILTER)))   /* the look's editors without values */
             e[EDP_MODE] = mode = EDP_OFF;
     }
-    if (mode == EDP_OFF)
-        e[EDP_PANEL] = 0;                   /* the panel may go with the screen: INFO puts no hint until an item's draw */
     if (mode == EDP_OFF || mode > EDP_LAST)   /* every mode of ours keeps its words (labels, pictograms, the blank comma) */
         labels(LABELS_STOCK);
 }

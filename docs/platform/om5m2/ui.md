@@ -325,8 +325,8 @@ look's item 5029 there is nothing to reset; with favourites (core API 22) the sa
 instead - Add, Already or Full on the look's item, Del on the favourites row - through the word of Reset's picture list
 (`0x610c1868`), which the driver points at the module's picture and back to 10167 elsewhere. The Bloom and Halation rows
 put the camera's Reset when their strength is not 0, but a slider row's frame draws no widget of the Color Creator layout,
-so nothing shows there (OMKit code; emulator). In the emulator the frame INFO asks for draws no widget either: a hint
-changed by INFO shows with the next move; on the camera this is still to be seen.
+so nothing shows there (OMKit code; emulator). INFO on the look's item or on the favourites row is answered as an
+action the screen took (§4.7), so the item and its hint are drawn again at once, as after a dial's step.
 
 #### 4.6.1. Rule: one look and one path for every hint
 
@@ -350,8 +350,8 @@ decoded picture; the owner's rule, 2026-12-11):
   by the outlines: Add INFO 135, Del INFO 123, Full 68, Already 125.
 - **One path.** The driver shows a hint by one function, `drv_hint_show(panel, kind)` (`editor.c`; kinds in
   `hint.h`): the picture into the word of Reset's picture list, the panel's flag (+4278+8) on, no button frame (+9 = 0).
-  Every editor item's trampoline (`thunks.s` `ITEM_HINT`), the optics rows and INFO call it; nothing else writes the
-  flag or the word.
+  Every editor item's trampoline (`thunks.s` `ITEM_HINT`) and the optics rows call it (INFO's hint comes from the
+  item's redraw that follows it); nothing else writes the flag or the word.
 - **No hint is the flag off** - no blank picture: the GUI then draws nothing of the widget, and no other item's hint is
   left on the screen (emulator: no picture of the widget read).
 - The camera's own "Reset OK Hold" stays the camera's picture. The pictures of the film look's hints are drawn by
@@ -365,6 +365,24 @@ next favourite; the load follows when no click has come for 0.3 s, from the core
 Not shown: "Color All / Color Select INFO" and "Mid / Hi/Sh INFO" (pictures 16253..16256) and the "edited" mark 16251. Their
 widgets are in layouts the firmware carries over with 900 x 600 coordinates and fall outside this camera's 720 x 480
 screen (firmware data); they are left as they are.
+
+### 4.7. Redraw after INFO
+
+The GUI draws the picture mode screen again only after an event the screen says it took: the screen's event method
+(`0x60e3ca0a`) answers 1, and the GUI's event path (`0x60ec8d94`) then calls the update of the view that follows the
+handler - the picture mode panel's (`0x60e49c2b`), which rebuilds the layout, runs the handler of the item under the
+cursor and so orders its drawing and the frame. A dial's step on an item answers 1 by the item's own action. INFO on the
+look's item 5029 is not in the screen's event table and answers 0, so nothing is drawn: a row that came or went, the
+next favourite loaded or the hint changed by INFO stayed as they were until the next key or dial (firmware code;
+emulator; the camera, 2026-12-11). Setting the screen's word +84 to 1, or sending event 36876 to the column and the
+child, as the cursor keys' and dials' handlers do, draws nothing in its place (emulator).
+
+So OMKit's INFO trampoline (`thunks.s` `_drv_lens_info`), when the driver took the key (a favourite added or removed),
+rebuilds the column and the child as needed, then answers 1 at the method's own exit (`0x60e3cac8`), and the GUI updates
+the screen in the same event: the new favourites row with its heart, the row gone with the cursor on the look's item,
+the next favourite on the row, and the hint, all at once (emulator: the case `filmfavdraw`, INFO and nothing after it).
+What is drawn is what the driver expects the module to answer (the module's answer comes 10 to 15 ms later on the
+camera and agrees with it); a module that refuses (the store not written) is shown as it is at the next move.
 
 ## 5. Pictures
 

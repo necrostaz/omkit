@@ -1951,9 +1951,13 @@ _drv_lens_panel:
 # The column's INFO (36884), 0x60e3caa4 (exthu d0; cmp 5374,d0; then beq 0x60e3cab1 for 5374, 5375: to the child; the
 # others - a2 the screen, d3 the event, (4,sp) its argument - to the screen's event table (68,a2), which has no INFO).
 # The lens item and the Color + Level row to the child, as 5374. The look's item 5029 and the favourites row: first
-# drv_look_info_key(item) (the module's event; 0 - nothing of ours), then by its bits F_col (0x60e3cc23, a0 the screen), F_child
-# (0x60e3cc61, a0 = a1 the screen) and the frame (+84 = 1), then the native path of 5029 (nothing): the row's INFO never
-# goes to its child (its writes would be dial steps). d0, d1, a0, a1 kept around the calls; a2, d3, a3 are callee-saved
+# drv_look_info_key(item) (the module's event; 0 - nothing of ours: the native path of 5029, nothing), then by its bits F_col
+# (0x60e3cc23, a0 the screen), F_child (0x60e3cc61, a0 = a1 the screen) and +84 = 1 (as the dial sets' tails), then the
+# method answers 1 (0x60e3cac8: mov d0,d2; ret) - an event the screen took: the GUI updates its views after it (the event
+# path 0x60ec8d94 calls the view after the handler, its update, when the answer is 1; the picture mode panel's, 0x60e49c2b,
+# redraws the item under the cursor by its handler), as after a dial's step; with 0 nothing is drawn until the next key
+# or dial. The row's INFO never goes to its child (its writes would be dial steps). d0, d1, a0, a1 kept around the calls
+# for the native path; a2, d3, a3 are callee-saved
 _drv_lens_info:
 	exthu	d0
 	cmp	LENS_I,d0
@@ -1988,8 +1992,14 @@ _drv_lens_info:
 	btst	4,d0
 	beq	6f
 	mov	1,d0
-	movhu	d0,(84,a2)			# ask for the frame: no redraw follows INFO otherwise
-6:	mov	(36,sp),d0
+	movhu	d0,(84,a2)			# as the dial sets' tails put it after an item's action
+6:	mov	(32,sp),d0
+	cmp	0,d0
+	beq	7f
+	add	52,sp
+	mov	1,d0				# answered: the views' update follows (the column, the panel's items)
+	jmp	lens_info_done
+7:	mov	(36,sp),d0
 	mov	(40,sp),d1
 	mov	(44,sp),a0
 	mov	(48,sp),a1

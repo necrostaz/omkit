@@ -31,7 +31,9 @@ and OMKit uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
     of OMKit is drawn by one rule and one path; no hint shows nothing in its place
     ([docs/platform/om5m2/ui.md](https://github.com/necrostaz/omkit/blob/main/docs/platform/om5m2/ui.md#461-rule-one-look-and-one-path-for-every-hint)).
   - Removing a favourite loads the next one; the last one removed, the row goes, the cursor is on the look's item and
-    the preset after the removed favourite's is chosen.
+    the preset after the removed favourite's is chosen. The screen shows each of these, and the row of a first
+    favourite, at once after INFO, with no other key or dial
+    ([docs/platform/om5m2/ui.md](https://github.com/necrostaz/omkit/blob/main/docs/platform/om5m2/ui.md#47-redraw-after-info)).
   - Up to 10 favourites by default, `favorites = 0..20` in `[FILMLOOK]`; kept across power-offs; a favourite whose
     preset file changed or is no longer among the presets is removed, and so are the last ones added beyond a lowered
     `favorites`.
