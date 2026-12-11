@@ -55,7 +55,9 @@
  * row chooses a slot: its preset with the slot's edits, which replace that preset's own (stored as ever); later edits go
  * to the preset, the slot stays. Not added when every slot is taken or the same snapshot is there. The slots are kept in
  * the order they were added, in one store record; at the start a slot whose file is not among the presets or changed
- * (another CRC) is removed.
+ * (another CRC) is removed. Core gets, besides the slots, the slot equal to each preset with its edits now (match_of),
+ * so a dial's step on the look's item shows the new preset's hint (Add or Already) at once; the module keeps a 32-bit
+ * hash of each preset's record and of each slot in memory and compares the bytes only on a hash hit.
  */
 #include "omk_api.h"
 #include "edits.h"
@@ -129,7 +131,12 @@ static u32 ldef_v;
 static favs_t *favs;                        /* API 22: the favourites (favorites > 0, core took look_favs); 0 - off */
 static u32 fav_max, fav_shown;              /* the slots the user may fill; the one the row shows (0 - "-") */
 static omk_look_favs fav_out;               /* what core was given last (look_favs again only when it changes) */
+/* Each preset's record as favs_rec makes it (file, CRC, edits): its hash, and the slot equal to it now (match_of, 0 none).
+ * In memory only: made at favs_init, the table again at an add or a removal, a preset's cell at its edit (fav_cell) */
+static u32 fav_ph[OMK_LOOK_MAX];
+static u8 fav_mo[OMK_LOOK_MAX];
 static int favs_publish(void);
+static void fav_cell(u32 k);
 
 /* The grain tile of a preset: the number of its container, -1 - its file is gone */
 static s32 tile_of(const preset *p)
@@ -622,6 +629,7 @@ static void save_edits(u32 i)
     edit_rec r;
     u32 k, j;
 
+    fav_cell(i);                            /* every edit of a preset comes here: its hash and match_of anew */
     if (!store || !edits_save)
         return;
     if (!edits_changed(&p->e)) {
@@ -844,13 +852,42 @@ static void fav_sum(u32 i, const edits_t *e, char *out)
     favs_sum(out, &in);
 }
 
-/* The slots to core: the row, its summaries and the hints (match: the chosen preset as it is now). Only when it changed:
- * apply() and the edits that go without one (grain, optics, lens) call it at every edit, so the hints follow the edits.
- * 0, or core's code */
+/* Preset k's cell after its edits changed: its record's hash anew, the slot equal to it (hash first, the bytes on a hit) */
+static void fav_cell(u32 k)
+{
+    edit_rec r;
+
+    if (!favs || k >= count)
+        return;
+    favs_rec(&r, presets[k].file, presets[k].crc, &presets[k].e);
+    fav_ph[k] = favs_hash(&r);
+    fav_mo[k] = (u8)favs_find_h(favs, &r, fav_ph[k]);
+}
+
+/* The whole match_of after the slots changed (an add, a removal), from the presets' hashes kept: a preset's record is
+ * made and compared only when a slot has its hash */
+static void fav_table(void)
+{
+    edit_rec r;
+    u32 k, i;
+
+    for (k = 0; k < count; k++) {
+        for (i = 0; i < favs->count && favs->hash[i] != fav_ph[k]; i++)
+            ;
+        fav_mo[k] = 0;
+        if (i < favs->count) {
+            favs_rec(&r, presets[k].file, presets[k].crc, &presets[k].e);
+            fav_mo[k] = (u8)favs_find_h(favs, &r, fav_ph[k]);
+        }
+    }
+}
+
+/* The slots to core: the row, its summaries and the hints (match: the chosen preset as it is now; match_of: every
+ * preset's, for a dial's step). Only when it changed: apply() and the edits that go without one (grain, optics, lens)
+ * call it at every edit, so the hints follow the edits. 0, or core's code */
 static int favs_publish(void)
 {
     omk_look_favs o;
-    edit_rec r;
     u32 i, k;
     int rc;
 
@@ -861,10 +898,10 @@ static int favs_publish(void)
     o.count = favs->count;
     o.max = (u8)fav_max;
     o.shown = fav_shown <= favs->count ? (u8)fav_shown : 0;
-    if (current < count) {
-        favs_rec(&r, presets[current].file, presets[current].crc, &presets[current].e);
-        o.match = (u8)favs_find(favs, &r);
-    }
+    for (k = 0; k < count; k++)
+        o.match_of[k] = fav_mo[k];
+    if (current < count)
+        o.match = fav_mo[current];
     for (i = 0; i < favs->count; i++) {
         k = preset_of(favs->slot[i].file);  /* there: favs_init and favs_add keep only slots of the presets */
         o.slot[i].entry = (u8)(k < count ? k : 0);
@@ -904,9 +941,11 @@ static int fav_event(u32 arg)
     case OMK_FAV_CHOSEN:
         if (v < 1 || v > favs->count || (k = preset_of(favs->slot[v - 1].file)) >= count)
             return 0;
-        if (!edits_save && current < count && k != current)
+        if (!edits_save && current < count && k != current) {
             edits_reset(&presets[current].e, OMK_EDIT_GROUPS);   /* as a dial's step: an edit lasts while its preset
                                                                     stays chosen */
+            fav_cell(current);
+        }
         presets[k].e = favs->slot[v - 1].e; /* the slot's edits replace the preset's (the user's decision) */
         current = k;
         fav_shown = (u32)v;
@@ -927,6 +966,7 @@ static int fav_event(u32 arg)
             api->log(self, OMK_LOG_INFO, "already favourite %d", -n);
         } else {
             favs_store();
+            fav_table();
             fav_sum(k, &presets[k].e, sum);
             api->log(self, OMK_LOG_INFO, "favourite %d added: %s (%s)", n, presets[k].file, sum[0] ? sum : "no edits");
         }
@@ -936,6 +976,7 @@ static int fav_event(u32 arg)
             return 0;
         fav_shown = 0;                      /* the row shows "-": the next step forward is the slot after it */
         favs_store();
+        fav_table();
         api->log(self, OMK_LOG_INFO, "favourite %d removed, %u left", v, favs->count);
         break;
     default:
@@ -970,7 +1011,7 @@ static void favs_init(int list_rc)
     for (i = 0; i < sizeof(*favs); i++)
         ((u8 *)favs)[i] = 0;
     fav_max = (u32)want;
-    n = api->store_get(store, KEY_FAVS, favs, sizeof(*favs));
+    n = api->store_get(store, KEY_FAVS, favs, FAVS_SIZE(OMK_FAV_MAX));   /* the record: not the hashes after it */
     if (n > 0 && !favs_take(favs, n, &dropped) && !dropped && n != FAVS_HEAD) {
         api->log(self, OMK_LOG_WARN, "favourites: the stored list is damaged, dropped");
         changed = 1;
@@ -1000,6 +1041,9 @@ static void favs_init(int list_rc)
             favs_remove(favs, favs->count);
         changed = 1;
     }
+    favs_rehash(favs);                      /* the slots as checked (rec_clean changed them in place) */
+    for (k = 0; k < count; k++)
+        fav_cell(k);
     rc = favs_publish();
     if (rc) {
         api->log(self, OMK_LOG_WARN, "favourites not available, code %d", rc);
@@ -1065,6 +1109,7 @@ static void on_look(u32 event, u32 arg, void *ctx)
         if (arg < count) {
             if (!edits_save && current < count && arg != current) {
                 edits_reset(&presets[current].e, OMK_EDIT_GROUPS);    /* an edit lasts while its preset stays chosen */
+                fav_cell(current);
                 optics_publish(0);          /* the rows keep its strengths (now 0) for a dial's way back to it */
             }
             current = arg;

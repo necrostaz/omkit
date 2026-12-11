@@ -2063,8 +2063,8 @@ def film_fav(d: Path) -> list[dict]:
     s += down2 + turn("main", 1, 2000) + up2 + hint("bloom")                      # Ektar, Bloom 1: no slot, Add
     s += down2 + turn("main", -1, 2000) + up2 + hint("bloom0")                    # Bloom 0: slot 1 again, Already
     s += turn("sub", -1, 3000) + hint("portra")                                   # Portra 400: Add
-    # a step to Ektar (slot 1) and back: read, not checked - the step's own redraw shows Add (the module's match for
-    # the new entry comes after it, and nothing draws the item again)
+    # a step to Ektar (slot 1) and back: Already at once - the step's own redraw takes the new entry's slot from the
+    # module's match_of (its answer to the step comes after the redraw, and nothing draws the item again)
     s += turn("sub", 1, 3000) + hint("stepback") + turn("sub", -1, 3000)
     s += press("info", 2500) + hint("add2") + hits("add2")                        # added: Full
     s += turn("sub", -1, 3000) + press("info", 2500) + hint("full")               # Tri-X: full
@@ -2113,7 +2113,7 @@ def film_fav_check(res: dict, log: str, reads: dict, d: Path) -> None:
     res["hits_ok"] = all(counts.get(t) == n for t, n in want.items())
     res["hints"] = {k[5:]: int.from_bytes(bytes.fromhex(v), "little") for k, v in reads.items() if k.startswith("hint_") and v}
     want = {"start": HINT_ADD, "add1": HINT_ALREADY, "again": HINT_ALREADY, "bloom": HINT_ADD, "bloom0": HINT_ALREADY,
-            "portra": HINT_ADD, "add2": HINT_FULL,
+            "portra": HINT_ADD, "stepback": HINT_ALREADY, "add2": HINT_FULL,
             "full": HINT_FULL, "dash": HINT_STOCK, "slot1": HINT_REMOVE, "rm1": HINT_BLANK, "rm2": HINT_ADD}
     res["hints_ok"] = all(res["hints"].get(t) == v for t, v in want.items())
     res["ok"] = res["ok"] and res["items_ok"] and res["hits_ok"] and res["hints_ok"]

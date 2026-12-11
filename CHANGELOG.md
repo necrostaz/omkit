@@ -34,7 +34,8 @@ and OMKit uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
   screen's keys (OK, INFO, MENU, the arrows) and both dials pressed by their own paths, checks of the item under the
   cursor, the film look's entry and a setting, and pictures in between, so that a session without hands can walk the
   screen ([docs/config.md](https://github.com/necrostaz/omkit/blob/main/docs/config.md#123-ui-scripts-uiname)).
-- **SDK, API 22:** `look_favs` gives the favourites row its slots (`omk_look_favs`), the group `OMK_EDIT_FAV` brings its
+- **SDK, API 22:** `look_favs` gives the favourites row its slots (`omk_look_favs`, with `match_of` - the slot equal to
+  each entry with its edits, so a dial's step shows the new entry's hint at once), the group `OMK_EDIT_FAV` brings its
   events (chosen, add, remove), and the pictures `OMK_LOOK_PIC_FAV` and the hints 17..20 are new
   ([docs/sdk.md](https://github.com/necrostaz/omkit/blob/main/docs/sdk.md#412-film-look-one-owner)).
 - **SDK, API 22:** `look_flags` tells the UI which entries of the look are black and white before the module answers a

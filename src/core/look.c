@@ -265,6 +265,9 @@ int look_favs(omk_mod *m, const omk_look_favs *f)
     for (i = 0; i < f->count; i++)
         if (f->slot[i].entry >= OMK_LOOK_MAX || f->slot[i].sum[OMK_FAV_SUM - 1])
             return -1;
+    for (i = 0; i < OMK_LOOK_MAX; i++)
+        if (f->match_of[i] > f->count)
+            return -1;
     rc = drv_look_favs(f);
     if (rc && rc != -2)
         log_printf(OMK_LOG_WARN, "look: favourites not taken, code %d", rc);

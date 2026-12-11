@@ -831,6 +831,29 @@ static void run_again(const char *what)
  * chosen preset as it is, slot 2 with a curve edit, slot 3 the first preset; the same snapshot and a fourth refused;
  * a slot chosen from another preset (its edits replace that preset's, the step's OMK_LOOK_ENTRY does nothing more);
  * slot 1 removed (the others a place up, the row shows "-") */
+/* match_of as core got it last: for every preset the slot equal byte for byte to its record now (compared here without
+ * the hashes), 0 past the presets; match that of the chosen preset */
+static int match_ok(void)
+{
+    edit_rec r;
+    u32 k, i, want;
+
+    for (k = 0; k < OMK_LOOK_MAX; k++) {
+        want = 0;
+        if (favs && k < count) {
+            favs_rec(&r, presets[k].file, presets[k].crc, &presets[k].e);
+            for (i = 0; i < favs->count && !want; i++)
+                if (!memcmp(&favs->slot[i], &r, sizeof(r)))
+                    want = i + 1;
+        }
+        if (favs_got.match_of[k] != want) {
+            fprintf(stderr, "    match_of[%u] %u, want %u\n", k, favs_got.match_of[k], want);
+            return 0;
+        }
+    }
+    return favs_got.match == (current < count ? favs_got.match_of[current] : 0);
+}
+
 static void run_favs(const char *what)
 {
     u32 n, i;
@@ -860,6 +883,8 @@ static void run_favs(const char *what)
         CHECK(favs->slot[0].e.tone[1] == 3 && favs_got.slot[0].entry == CHOSEN && !strcmp(favs_got.slot[0].sum, "C"));
         CHECK(favs_got.slot[1].entry == 0 && favs_got.slot[1].sum[0] == 0);
         CHECK(strstr(logtext, "favourites: 2 of 3 restored"));
+        /* match_of from the load: the chosen preset (its curve stored) slot 1, the first preset (its curve -2 stored) none */
+        CHECK(match_ok() && favs_got.match_of[CHOSEN] == 1 && favs_got.match_of[0] == 0);
         return;
     }
     if (!strcmp(what, "favscut")) {         /* a copy of the "favsagain" card, favorites = 1: slot 2 removed, stored */
@@ -897,14 +922,15 @@ static void run_favs(const char *what)
     on_look(OMK_LOOK_EDIT, OMK_EDIT_EVENT(OMK_EDIT_FAV, OMK_FAV_ADD, CHOSEN), 0);
     CHECK(favs->count == 1 && favs_got.count == 1 && favs_got.match == 1 && favs_got.slot[0].entry == CHOSEN);
     CHECK(strstr(logtext, "favourite 1 added: ") && strstr(logtext, " (no edits)"));
+    CHECK(match_ok() && favs_got.match_of[CHOSEN] == 1 && favs_got.match_of[0] == 0);
     n = favs_calls;
     on_look(OMK_LOOK_EDIT, OMK_EDIT_EVENT(OMK_EDIT_FAV, OMK_FAV_ADD, CHOSEN), 0);
     CHECK(favs->count == 1 && strstr(logtext, "already favourite 1") && favs_calls == n);   /* nothing new for core */
     /* an edit without apply() (optics) tells core the match at once: Bloom 3 is no slot (Add), back to 0 slot 1 again */
     on_look(OMK_LOOK_EDIT, OMK_EDIT_EVENT(OMK_EDIT_OPTICS, OMK_OPTICS_BLOOM, 3), 0);
-    CHECK(favs_got.match == 0 && favs_calls == n + 1);
+    CHECK(favs_got.match == 0 && favs_calls == n + 1 && match_ok() && favs_got.match_of[CHOSEN] == 0);
     on_look(OMK_LOOK_EDIT, OMK_EDIT_EVENT(OMK_EDIT_OPTICS, OMK_OPTICS_BLOOM, 0), 0);
-    CHECK(favs_got.match == 1 && favs_calls == n + 2);
+    CHECK(favs_got.match == 1 && favs_calls == n + 2 && match_ok());
     on_look(OMK_LOOK_EDIT, OMK_EDIT_EVENT(OMK_EDIT_TONE, 1, 3), 0);
     tick_fn(0);
     CHECK(favs_got.match == 0);
@@ -915,8 +941,10 @@ static void run_favs(const char *what)
     tick_fn(0);
     on_look(OMK_LOOK_EDIT, OMK_EDIT_EVENT(OMK_EDIT_FAV, OMK_FAV_ADD, 0), 0);
     CHECK(favs->count == 3 && favs_got.slot[2].entry == 0 && favs_got.match == 3);
+    CHECK(match_ok() && favs_got.match_of[0] == 3 && favs_got.match_of[CHOSEN] == 2);  /* the other preset's kept */
     on_look(OMK_LOOK_EDIT, OMK_EDIT_EVENT(OMK_EDIT_TONE, 0, -2), 0);
     tick_fn(0);
+    CHECK(match_ok() && favs_got.match_of[0] == 0 && favs_got.match_of[CHOSEN] == 2);  /* an edit: its own cell */
     on_look(OMK_LOOK_EDIT, OMK_EDIT_EVENT(OMK_EDIT_FAV, OMK_FAV_ADD, 0), 0);
     CHECK(favs->count == 3 && strstr(logtext, "favourites full (3), not added"));
     CHECK(f_store_get(0, KEY_FAVS, &n, 4) == (int)FAVS_SIZE(3));
@@ -925,6 +953,7 @@ static void run_favs(const char *what)
     on_look(OMK_LOOK_EDIT, OMK_EDIT_EVENT(OMK_EDIT_FAV, OMK_FAV_CHOSEN, 1), 0);
     CHECK(current == CHOSEN && fav_shown == 1 && presets[CHOSEN].e.tone[1] == 0 && count_of(T_OVERRIDE) == n + 1);
     CHECK(favs_got.shown == 1 && favs_got.match == 1 && last_edits.entry == CHOSEN && strstr(logtext, "favourite 1 chosen: "));
+    CHECK(match_ok() && favs_got.match_of[0] == 0);
     on_look(OMK_LOOK_ENTRY, CHOSEN, 0);     /* the step's own event: applied already */
     tick_fn(0);
     CHECK(count_of(T_OVERRIDE) == n + 1 && current == CHOSEN);
@@ -935,9 +964,19 @@ static void run_favs(const char *what)
     on_look(OMK_LOOK_EDIT, OMK_EDIT_EVENT(OMK_EDIT_FAV, OMK_FAV_REMOVE, 1), 0);
     CHECK(favs->count == 2 && fav_shown == 0 && favs_got.shown == 0 && favs_got.match == 1 &&
           favs_got.slot[0].entry == CHOSEN && favs_got.slot[1].entry == 0 && strstr(logtext, "favourite 1 removed, 2 left"));
+    CHECK(match_ok() && favs_got.match_of[CHOSEN] == 1 && favs_got.match_of[0] == 0);   /* the table again, renumbered */
     CHECK(f_store_get(0, KEY_FAVS, &n, 4) == (int)FAVS_SIZE(2));
     CHECK(presets[CHOSEN].key && presets[CHOSEN].e.tone[1] == 3);   /* the preset's edits: the slot's, stored */
     store_write();                          /* the "card" of the next power-on */
+    /* edits not kept (save_preset_edits = off): a step resets the preset left - its cell follows (no slot now); the first
+     * preset's curve back to 0 makes it slot 2's snapshot */
+    edits_save = 0;
+    on_look(OMK_LOOK_ENTRY, 0, 0);
+    tick_fn(0);
+    CHECK(presets[CHOSEN].e.tone[1] == 0 && match_ok() && favs_got.match_of[CHOSEN] == 0 && favs_got.match == 0);
+    on_look(OMK_LOOK_EDIT, OMK_EDIT_EVENT(OMK_EDIT_TONE, 0, 0), 0);
+    tick_fn(0);
+    CHECK(match_ok() && favs_got.match_of[0] == 2 && favs_got.match == 2);
 }
 
 int main(int argc, char **argv)

@@ -1,5 +1,6 @@
 /* FILMLOOK's favourites list (src/modules/filmlook/favs.c): adding in order, the same snapshot refused, a full list,
- * removal with the shift, the store record read back (its layout and slots of another format), the summary line */
+ * removal with the shift, the store record read back (its layout and slots of another format), the slots' hashes (a
+ * forced collision too), the summary line */
 #include <stdio.h>
 #include <string.h>
 
@@ -28,6 +29,53 @@ static void sum(const char *want, u32 l, u32 b, u32 h, u32 g, u32 f, u32 lv, u32
     CHECK(!strcmp(out, want) && n == strlen(want) && n < OMK_FAV_SUM);
     if (strcmp(out, want))
         fprintf(stderr, "    got '%s', want '%s'\n", out, want);
+}
+
+/* Every slot's hash is its record's, the ones past count 0 */
+static int hashes_kept(const favs_t *f)
+{
+    u32 i;
+
+    for (i = 0; i < OMK_FAV_MAX; i++)
+        if (f->hash[i] != (i < f->count ? favs_hash(&f->slot[i]) : 0))
+            return 0;
+    return 1;
+}
+
+/* The hashes: equal records equal hashes, different ones (here) different; kept through add, remove and take; a slot
+ * found by its hash only when its bytes agree too (a forced collision is no match); favs_rehash after a change in place */
+static void hashes(void)
+{
+    favs_t f, g;
+    edit_rec a, b, c;
+    u32 dropped;
+
+    memset(&f, 0, sizeof(f));
+    f.format = FAVS_FORMAT;
+    rec(&a, "TRIX.ISP", 1, 0);
+    rec(&b, "TRIX.ISP", 1, 0);
+    CHECK(favs_hash(&a) == favs_hash(&b));
+    rec(&b, "TRIX.ISP", 1, 1);
+    rec(&c, "TRIX.ISP", 2, 0);
+    CHECK(favs_hash(&a) != favs_hash(&b) && favs_hash(&a) != favs_hash(&c) && favs_hash(&b) != favs_hash(&c));
+    CHECK(favs_add(&f, &a, OMK_FAV_MAX) == 1 && favs_add(&f, &b, OMK_FAV_MAX) == 2 && favs_add(&f, &c, OMK_FAV_MAX) == 3);
+    CHECK(hashes_kept(&f) && favs_find_h(&f, &b, favs_hash(&b)) == 2 && favs_find_h(&f, &b, favs_hash(&a)) == 0);
+    CHECK(favs_remove(&f, 1) == 1 && hashes_kept(&f) && favs_find(&f, &b) == 1 && favs_find(&f, &c) == 2);
+    memcpy(&g, &f, sizeof(g));
+    memset(g.hash, 0xa5, sizeof(g.hash));   /* the record from the store: its hashes are made, not read */
+    CHECK(favs_take(&g, (int)FAVS_SIZE(2), &dropped) == 2 && hashes_kept(&g) && favs_find(&g, &c) == 2);
+    /* a collision forced: slot 1 (b) carries c's hash - c is not taken for slot 1, still found in slot 2; b is not found
+     * by its own hash any more, the bytes are never compared without a hash hit */
+    f.hash[0] = favs_hash(&c);
+    CHECK(favs_find(&f, &c) == 2 && favs_find(&f, &b) == 0);
+    f.hash[1] = favs_hash(&a);
+    CHECK(favs_find(&f, &a) == 0 && favs_find(&f, &c) == 0);
+    favs_rehash(&f);
+    CHECK(hashes_kept(&f) && favs_find(&f, &b) == 1 && favs_find(&f, &c) == 2);
+    f.slot[0].e.tone[1] = 0;                /* a slot changed in place: b's bytes no longer, a's after favs_rehash */
+    CHECK(favs_find(&f, &a) == 0);
+    favs_rehash(&f);
+    CHECK(favs_find(&f, &a) == 1 && favs_find(&f, &b) == 0 && favs_add(&f, &a, OMK_FAV_MAX) == -1);
 }
 
 int main(void)
@@ -76,6 +124,7 @@ int main(void)
     CHECK(g.slot[0].crc == a.crc && strlen(g.slot[0].file) == OMK_NAME_MAX - 1);
     n = favs_take(&g, 2, &dropped);
     CHECK(n == 0 && g.count == 0);
+    hashes();
     /* the summary: L B H G F C, a letter and a strength; the filter its colour and level */
     sum("", 0, 0, 0, 0, 0, 0, 0);
     sum("L3 B3 H2 G1 FR2", 3, 3, 2, 1, 3, 2, 0);

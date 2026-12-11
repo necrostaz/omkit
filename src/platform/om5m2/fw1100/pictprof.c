@@ -2320,9 +2320,13 @@ static void look_step(volatile shared_t *sh, s32 d)
         sh->ed.l.stale = 1;
         row_entry(sh);
         drv_edp_look(sh->look_names, sh->look_index, n);
-        if (sh->fav_ok) {                   /* the slot equal to the look's state: not known for another entry until the
-                                               module says (Add rather than a stale Already) */
-            sh->fs.match = 0;
+        if (sh->fav_ok) {                   /* the slot equal to the new entry with its edits, from the module's table
+                                               (match_of) at once: the hint drawn in this step is right. Its answer to
+                                               the step (OMK_LOOK_ENTRY) gives the same match; a slot number past the
+                                               row predicted now (an INFO not answered yet) is none until then */
+            u32 m = sh->fv.match_of[sh->look_index];
+
+            sh->fs.match = m <= sh->fs.count ? m : 0;
             sh->fav_hold = drv_ticks() | 1;
         }
     }
@@ -3651,6 +3655,9 @@ int drv_look_favs(const struct omk_look_favs *f)
     if (!look_installed || !sh || !f || f->count > OMK_FAV_MAX || f->max > OMK_FAV_MAX || f->shown > f->count ||
         f->match > f->count)
         return -1;
+    for (i = 0; i < OMK_LOOK_MAX; i++)
+        if (f->match_of[i] > f->count)
+            return -1;
     if (!fav_service(1) && !sh->fav_ok)
         return -2;
     st = drv_lock();

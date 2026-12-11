@@ -24,19 +24,48 @@ static int equal(const edit_rec *a, const edit_rec *b)
     return i == sizeof(*a);
 }
 
-u32 favs_find(const favs_t *f, const edit_rec *r)
+/* The record read as words: it may alias the record (the type says so to the compiler) */
+typedef u32 __attribute__((may_alias)) rec_word;
+
+/* FNV-1a's offset basis and prime, a word at a time rather than a byte (24 steps for 96 bytes): a collision only costs
+ * the byte compare that follows a hash hit, so the hash is the cheapest one that spreads the edits. Word reads: the
+ * record is 4-byte aligned (its u32 crc) and a whole number of words (favs.h) - the CPU faults on an unaligned word */
+u32 favs_hash(const edit_rec *r)
+{
+    const rec_word *p = (const rec_word *)r;
+    u32 h = 2166136261u, i;
+
+    for (i = 0; i < sizeof(*r) / 4; i++)
+        h = (h ^ p[i]) * 16777619u;
+    return h;
+}
+
+u32 favs_find_h(const favs_t *f, const edit_rec *r, u32 h)
 {
     u32 i;
 
     for (i = 0; i < f->count; i++)
-        if (equal(&f->slot[i], r))
+        if (f->hash[i] == h && equal(&f->slot[i], r))
             return i + 1;
     return 0;
 }
 
+u32 favs_find(const favs_t *f, const edit_rec *r)
+{
+    return favs_find_h(f, r, favs_hash(r));
+}
+
+void favs_rehash(favs_t *f)
+{
+    u32 i;
+
+    for (i = 0; i < OMK_FAV_MAX; i++)
+        f->hash[i] = i < f->count ? favs_hash(&f->slot[i]) : 0;
+}
+
 int favs_add(favs_t *f, const edit_rec *r, u32 max)
 {
-    u32 n = favs_find(f, r);
+    u32 h = favs_hash(r), n = favs_find_h(f, r, h);
 
     if (n)
         return -(int)n;
@@ -45,6 +74,7 @@ int favs_add(favs_t *f, const edit_rec *r, u32 max)
     if (f->count >= max)
         return 0;
     f->slot[f->count] = *r;
+    f->hash[f->count] = h;
     return ++f->count;
 }
 
@@ -54,9 +84,12 @@ int favs_remove(favs_t *f, u32 n)
 
     if (n < 1 || n > f->count)
         return 0;
-    for (i = n; i < f->count; i++)
+    for (i = n; i < f->count; i++) {
         f->slot[i - 1] = f->slot[i];
+        f->hash[i - 1] = f->hash[i];
+    }
     f->count--;
+    f->hash[f->count] = 0;
     for (i = 0; i < sizeof(edit_rec); i++)  /* the freed slot zeroed: what goes to the card is the list and nothing else */
         ((u8 *)&f->slot[f->count])[i] = 0;
     return 1;
@@ -69,6 +102,7 @@ u32 favs_take(favs_t *f, int len, u32 *dropped)
     *dropped = 0;
     if (len < FAVS_HEAD || f->format != FAVS_FORMAT || f->count > OMK_FAV_MAX || (u32)len != FAVS_SIZE(f->count)) {
         f->count = 0;
+        favs_rehash(f);
         return 0;
     }
     for (i = k = 0; i < f->count; i++) {
@@ -82,6 +116,7 @@ u32 favs_take(favs_t *f, int len, u32 *dropped)
         k++;
     }
     f->count = (u8)k;
+    favs_rehash(f);
     return k;
 }
 

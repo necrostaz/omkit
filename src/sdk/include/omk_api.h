@@ -141,6 +141,9 @@ typedef struct omk_look_favs {
         u8 entry;                           /* the slot's entry (its index in look_list) */
         char sum[OMK_FAV_SUM];              /* its summary under the cassette: a letter and a strength of what is on */
     } slot[OMK_FAV_MAX];
+    u8 match_of[OMK_LOOK_MAX];              /* per entry (its index in look_list): the slot equal to it with its edits
+                                               now, 1..count, 0 - none (match is match_of of the chosen entry). A dial's
+                                               step on the look's item shows the new entry's hint from it at once */
 } omk_look_favs;
 /* The look's pictures, in meaning values as the profiles' (OMK_ICON_*) */
 #define OMK_LOOK_PIC_MODE 0                 /* the picture mode strip, 66 x 50 */

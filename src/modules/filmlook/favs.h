@@ -15,6 +15,8 @@ typedef struct {
     edits_t e;
 } edit_rec;
 typedef char edit_rec_size_kept[sizeof(edit_rec) == 96 ? 1 : -1];
+/* favs_hash reads a record as u32 words: a whole number of them, the record aligned to 4 (its u32 crc) */
+typedef char edit_rec_words[sizeof(edit_rec) % 4 == 0 && __alignof__(edit_rec) >= 4 ? 1 : -1];
 
 #define FAVS_FORMAT 1                       /* favs_t's layout; its slots are records of EDITS_FORMAT */
 #define FAVS_HEAD 4
@@ -24,7 +26,11 @@ typedef struct {
     u8 format;                              /* FAVS_FORMAT */
     u16 zero;
     edit_rec slot[OMK_FAV_MAX];             /* in the order they were added; slot n of the UI is slot[n - 1] */
+    /* In memory only (FAVS_SIZE covers the head and the slots): favs_hash of each slot, kept by favs_add, favs_remove
+     * and favs_take; favs_rehash after a slot is changed in place */
+    u32 hash[OMK_FAV_MAX];
 } favs_t;
+typedef char favs_slots_aligned[__builtin_offsetof(favs_t, slot) == FAVS_HEAD ? 1 : -1];
 #define FAVS_SIZE(n) (FAVS_HEAD + (u32)(n) * (u32)sizeof(edit_rec))
 
 /* What a summary shows of a slot: the values in effect (the module resolves the defaults), 0 - off */
@@ -39,8 +45,15 @@ typedef struct {
 /* r: the canonical record of a preset's state - zeroed (no stack bytes after the name's end or in the padding), then
  * the name, the CRC and the edits with format EDITS_FORMAT: two equal states give equal bytes */
 void favs_rec(edit_rec *r, const char *file, u32 crc, const edits_t *e);
+/* r's 32-bit hash (FNV-1a over its bytes): equal records give equal hashes, the quick test before the bytes */
+u32 favs_hash(const edit_rec *r);
+/* The slot equal byte for byte to r, h its hash: a slot's hash first, its bytes only when the hashes agree (a collision
+ * is no match). 1..count, 0 none */
+u32 favs_find_h(const favs_t *f, const edit_rec *r, u32 h);
 /* The slot equal byte for byte to r: 1..count, 0 none */
 u32 favs_find(const favs_t *f, const edit_rec *r);
+/* The slots' hashes anew (the slots changed in place, as at the load's checks) */
+void favs_rehash(favs_t *f);
 /* r as the last slot: its number; 0 - full (count >= max); -n - equal to slot n already (nothing added) */
 int favs_add(favs_t *f, const edit_rec *r, u32 max);
 /* Slot n out, the ones after it a place up: 1, 0 - no such slot */
