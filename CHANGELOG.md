@@ -26,7 +26,10 @@ and OMKit uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
     the last click, so a fast turn passes the others by.
   - Under the cassette: the heart, "n / N" and a summary of the edits (`L3 B3 H2 G1 FR2 C`). The row always shows the
     favourite equal to the look's state, "- / N" when there is none.
-  - Hints in place of "Reset OK Hold": Add, Already (the same set is a favourite), Full, Remove.
+  - Hints in place of "Reset OK Hold", in the camera's own look (its word size, key plate, margins): Add, Already
+    (the same set is a favourite; also with the list full), Full (the list full, the set none of them), Del. Every hint
+    of OMKit is drawn by one rule and one path; no hint shows nothing in its place
+    ([docs/platform/om5m2/ui.md](https://github.com/necrostaz/omkit/blob/main/docs/platform/om5m2/ui.md#461-rule-one-look-and-one-path-for-every-hint)).
   - Removing a favourite loads the next one; the last one removed, the row goes, the cursor is on the look's item and
     the preset after the removed favourite's is chosen.
   - Up to 10 favourites by default, `favorites = 0..20` in `[FILMLOOK]`; kept across power-offs; a favourite whose

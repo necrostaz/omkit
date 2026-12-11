@@ -322,9 +322,40 @@ flag byte of the panel's background block shows it; the Color Creator handler se
 trampolines set it when the values differ from what a long OK resets them to: Color/Level - a filter or a level other than
 2; Color/Vivid - any saturation not 0; curve - any of Hi, Mid, Sh not 0; grain item - a strength other than Off. On the
 look's item 5029 there is nothing to reset; with favourites (core API 22) the same widget shows the module's hint
-instead - Add, Already or Full on the look's item, Remove on the favourites row - through the word of Reset's picture list
+instead - Add, Already or Full on the look's item, Del on the favourites row - through the word of Reset's picture list
 (`0x610c1868`), which the driver points at the module's picture and back to 10167 elsewhere. The Bloom and Halation rows
-show the camera's Reset when their strength is not 0 (OMKit code; emulator).
+put the camera's Reset when their strength is not 0, but a slider row's frame draws no widget of the Color Creator layout,
+so nothing shows there (OMKit code; emulator). In the emulator the frame INFO asks for draws no widget either: a hint
+changed by INFO shows with the next move; on the camera this is still to be seen.
+
+#### 4.6.1. Rule: one look and one path for every hint
+
+Every hint of OMKit - core's and every module's - follows the camera's own "Reset [OK Hold]" (10167, measured on the
+decoded picture; the owner's rule, 2026-12-11):
+
+- **Place and size.** One picture 140 x 40 in the native Reset widget (0x3d7, (418, 380), 146 x 42, the picture at
+  (3, 1)); never a widget or a layout of its own.
+- **The word** (the action: Reset, Add, Del, Full, Already) in the dial labels' face (`tools/dial_label.py`) scaled to
+  the capitals of "Reset": 25 px, rows 8..32, white with the labels' 1 px outline, edge and halo.
+- **The key** (INFO; the camera's OK Hold) on the right, in a plate drawn as the camera's "OK": the plate's outline on
+  rows 5..34 (halo 4 and 35), its corner pixel the halo and the pixel inside it a light step (a radius of about
+  1.5 px), a 1 px halo around it, 2 clear plate columns either side of the letters; the letters dark, 22 px, rows 9..30.
+- **A sign** (the favourites' heart) on the left, as high as the capitals (19 px wide): an outline where the action
+  adds, filled elsewhere.
+- **Gaps and margins.** Between the outlines of two parts always 2 columns (the camera's "Reset" to its plate); the
+  whole centred in the 140 columns, at least 1 column from the edge to an outline (the camera's: the halo in columns 0
+  and 139).
+- **Fit.** A hint that does not fit drops the key's plate, never shrinks the word; a word that does not fit alone gets a
+  shorter word ("Del", not "Remove"; the face draws "D" with "P"'s stem and bars and a bowl the whole height). Widths
+  by the outlines: Add INFO 135, Del INFO 123, Full 68, Already 125.
+- **One path.** The driver shows a hint by one function, `drv_hint_show(panel, kind)` (`editor.c`; kinds in
+  `hint.h`): the picture into the word of Reset's picture list, the panel's flag (+4278+8) on, no button frame (+9 = 0).
+  Every editor item's trampoline (`thunks.s` `ITEM_HINT`), the optics rows and INFO call it; nothing else writes the
+  flag or the word.
+- **No hint is the flag off** - no blank picture: the GUI then draws nothing of the widget, and no other item's hint is
+  left on the screen (emulator: no picture of the widget read).
+- The camera's own "Reset OK Hold" stays the camera's picture. The pictures of the film look's hints are drawn by
+  `tools/mkicons_film.py` (`hint()`) and kept with the module's resources.
 
 The favourites row is an item of OMKit's own (5354) above the look's item. The cursor keys are wrapped: the screen object's
 up and down handlers (the native ones, then the driver) let the driver load the favourite the row shows when the cursor

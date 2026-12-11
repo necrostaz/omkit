@@ -161,8 +161,8 @@ grain - as one set to come back to. It is never edited: it is added or removed. 
 to the preset's own edits as before.
 
 - **Add.** INFO on the look's item adds the preset shown with its edits now. The hint in place of "Reset OK Hold" says
-  what INFO does: **Add**, **Already** (this preset with these very edits is a favourite: INFO adds nothing) or **Full**
-  (all `favorites` slots taken: INFO adds nothing).
+  what INFO does: **Add**, **Already** (this preset with these very edits is a favourite: INFO adds nothing; also when
+  all slots are taken) or **Full** (all `favorites` slots taken and this set is none of them: INFO adds nothing).
 - **The row.** Once there is a favourite, a row with a heart comes in above the look's item (at once, the cursor stays on
   the look's item). The cursor moved onto the row loads the favourite it shows: the one equal to the look's state now
   (nothing to load), else the one chosen last, else the first. Both dials step the favourites as the look's item steps
@@ -172,7 +172,7 @@ to the preset's own edits as before.
   Under the preset's cassette: a heart (filled - a favourite shown), "n / N" and a summary - a letter and a strength of each edit that is on, in the order lens (`L3`),
   Bloom (`B3`), Halation (`H2`), grain (`G1`), filter (`FR2`: the filter's colour and level - `FYE`, `FOR`, `FR`, `FG`,
   `FGY`, `FM`, `FB`, `FC`), `C` when the tone curve is edited.
-- **Remove.** INFO on the row removes the favourite shown (hint **Remove**); the others move up a number and the next one
+- **Remove.** INFO on the row removes the favourite shown (hint **Del**); the others move up a number and the next one
   is loaded (after the last in the list - the first). With the last one removed the row goes away, the cursor is on the
   look's item and the preset after the removed favourite's preset is chosen.
 - **Order** - as added; up to `favorites` (section 5; 10 by default, at most 20, 0 - no favourites). With `favorites`

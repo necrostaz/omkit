@@ -282,8 +282,9 @@ Look pictures (`OMK_LOOK_PIC_*`, same pixel format as 4.11): `MODE` 0 (strip, 66
 (Color/Level item of a black-and-white entry, 66 x 50); level 17: `GRAIN` 9 (grain item, 66 x 50), `TYPE` 10 (its tile
 dial label, up to 56 x 24), `STRENGTH` 11 (its strength dial label, up to 56 x 24; core 1.29 - 116 and 104 before); level
 20: `BLOOM` 12 and `HALATION` 13 (the signs of the optics rows, 46 x 46, left of the camera's number); level 22: `FAV` 16
-(the favourites item, 66 x 50) and the hints `HINT_ADD` 17, `HINT_REMOVE` 18, `HINT_FULL` 19, `HINT_ALREADY` 20 (up to 140 x
-40, in place of the camera's "Reset OK Hold"; `OMK_LOOK_PICTURES` 21). The
+(the favourites item, 66 x 50) and the hints `HINT_ADD` 17, `HINT_DEL` 18, `HINT_FULL` 19, `HINT_ALREADY` 20 (up to 140 x
+40, in place of the camera's "Reset OK Hold", drawn by the rule of the hints - `docs/platform/om5m2/ui.md` section
+4.6.1; `OMK_LOOK_PICTURES` 21). The
 sizes are those of the first platform; ask `look_picture_size`. Dial labels follow one rule - the camera's face, size and
 place, drawn with `tools/dial_label.py`, a shorter word where one does not fit:
 [platform/om5m2/ui.md](platform/om5m2/ui.md#451-rule-dial-labels-and-the-editing-area).
