@@ -321,7 +321,15 @@ control is designed to it; the camera's own Color/Vivid labels "Color" and "Vivi
 flag byte of the panel's background block shows it; the Color Creator handler sets it when 615 or 616 is not 0. OMKit's
 trampolines set it when the values differ from what a long OK resets them to: Color/Level - a filter or a level other than
 2; Color/Vivid - any saturation not 0; curve - any of Hi, Mid, Sh not 0; grain item - a strength other than Off. On the
-look's item 5029 the hint and the button frame are off: nothing there is reset (OMKit code; measured on the camera).
+look's item 5029 there is nothing to reset; with favourites (core API 22) the same widget shows the module's hint
+instead - Add, Already or Full on the look's item, Remove on the favourites row - through the word of Reset's picture list
+(`0x610c1868`), which the driver points at the module's picture and back to 10167 elsewhere. The Bloom and Halation rows
+show the camera's Reset when their strength is not 0 (OMKit code; emulator).
+
+The favourites row is an item of OMKit's own (5354) above the look's item. The cursor keys are wrapped: the screen object's
+up and down handlers (the native ones, then the driver) let the driver load the favourite the row shows when the cursor
+comes onto it, and rebuild the column when the row has come or gone meanwhile. A dial's click on the row only shows the
+next favourite; the load follows when no click has come for 0.3 s, from the core's loop (OMKit code; emulator).
 
 Not shown: "Color All / Color Select INFO" and "Mid / Hi/Sh INFO" (pictures 16253..16256) and the "edited" mark 16251. Their
 widgets are in layouts the firmware carries over with 900 x 600 coordinates and fall outside this camera's 720 x 480

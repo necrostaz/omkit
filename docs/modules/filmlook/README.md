@@ -164,14 +164,17 @@ to the preset's own edits as before.
   what INFO does: **Add**, **Already** (this preset with these very edits is a favourite: INFO adds nothing) or **Full**
   (all `favorites` slots taken: INFO adds nothing).
 - **The row.** Once there is a favourite, a row with a heart comes in above the look's item (at once, the cursor stays on
-  the look's item). Both dials step the favourites as the look's item steps the presets: the next or the previous one,
-  round. A step chooses the favourite at once: its preset and its edits. Under the preset's cassette: a heart (filled - a
-  favourite shown), "n / N" and a summary - a letter and a strength of each edit that is on, in the order lens (`L3`),
+  the look's item). The cursor moved onto the row loads the favourite it shows: the one equal to the look's state now
+  (nothing to load), else the one chosen last, else the first. Both dials step the favourites as the look's item steps
+  the presets: the next or the previous one, round. Each click shows the favourite at once; the one the dial stops on
+  (0.3 s after the last click) is loaded - its preset and its edits - so a fast turn passes the others by. The row always
+  shows the favourite equal to the look's state; when the state was edited away from every favourite it shows "- / N".
+  Under the preset's cassette: a heart (filled - a favourite shown), "n / N" and a summary - a letter and a strength of each edit that is on, in the order lens (`L3`),
   Bloom (`B3`), Halation (`H2`), grain (`G1`), filter (`FR2`: the filter's colour and level - `FYE`, `FOR`, `FR`, `FG`,
-  `FGY`, `FM`, `FB`, `FC`), `C` when the tone curve is edited. After power-on, and after a removal, the row shows "- / N"
-  until a step.
-- **Remove.** INFO on the row removes the favourite shown (hint **Remove**); the others move up a number. With the last
-  one removed the row goes away and the cursor is on the look's item.
+  `FGY`, `FM`, `FB`, `FC`), `C` when the tone curve is edited.
+- **Remove.** INFO on the row removes the favourite shown (hint **Remove**); the others move up a number and the next one
+  is loaded (after the last in the list - the first). With the last one removed the row goes away, the cursor is on the
+  look's item and the preset after the removed favourite's preset is chosen.
 - **Order** - as added; up to `favorites` (section 5; 10 by default, at most 20, 0 - no favourites). With `favorites`
   lowered below the favourites kept, the last ones added are removed at power-on (a log line); 0 keeps them on the card
   unused.
@@ -355,7 +358,7 @@ FILMLOOK writes its lines to `OMKIT\LOG\CORE.LOG` with the prefix `FILMLOOK:`. T
 | `favourites: N of M restored` | the favourites found at power-on and the slots (`favorites`); `off (favorites = 0)`, `core before API 22` - none, and why; `favourites not available, code N` (a warning) - the firmware cannot show the row; `favourites not given to core, code N` (a warning) - a later change of the row was refused |
 | `favourite N added: FILE (SUMMARY)` | INFO on the look's item added a favourite (`no edits` for a preset as its file) |
 | `already favourite N`, `favourites full (M), not added` | INFO on the look's item added nothing |
-| `favourite N chosen: FILE` | a dial's step on the row chose a favourite |
+| `favourite N chosen: FILE` | a favourite was loaded: the dial stopped on it, the cursor came onto the row, or the one before was removed |
 | `favourite N removed, K left` | INFO on the row removed a favourite |
 | `favourite N: FILE changed, removed`, `... not among the presets, removed` | a favourite dropped at power-on |
 | `favourites: N beyond favorites = M, removed` | `favorites` was lowered: the last N added were dropped at power-on |

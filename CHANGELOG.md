@@ -21,10 +21,14 @@ and OMKit uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
   lens, Bloom, Halation, the grain) as a favourite; a heart row above the look's item, shown once there is one, steps
   the favourites with both dials as the look's item steps the presets, and INFO on it removes the one shown
   ([docs/modules/filmlook/README.md](https://github.com/necrostaz/omkit/blob/main/docs/modules/filmlook/README.md#26-favourites)).
-  - Under the cassette: the heart, "n / N" and a summary of the edits (`L3 B3 H2 G1 FR2 C`). Before the first choice
-    after power-on the row shows "- / N".
+  - The cursor onto the row loads the favourite shown: the one equal to the look's state, else the one chosen last,
+    else the first. A dial's click shows the next favourite at once; the one the dial stops on is loaded 0.3 s after
+    the last click, so a fast turn passes the others by.
+  - Under the cassette: the heart, "n / N" and a summary of the edits (`L3 B3 H2 G1 FR2 C`). The row always shows the
+    favourite equal to the look's state, "- / N" when there is none.
   - Hints in place of "Reset OK Hold": Add, Already (the same set is a favourite), Full, Remove.
-  - The last favourite removed, the row goes and the cursor stays on the look's item, also after a power-off.
+  - Removing a favourite loads the next one; the last one removed, the row goes, the cursor is on the look's item and
+    the preset after the removed favourite's is chosen.
   - Up to 10 favourites by default, `favorites = 0..20` in `[FILMLOOK]`; kept across power-offs; a favourite whose
     preset file changed or is no longer among the presets is removed, and so are the last ones added beyond a lowered
     `favorites`.
