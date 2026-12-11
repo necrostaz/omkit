@@ -113,18 +113,19 @@ as it ships, with one change made by the tests (`emu.py`, `emu_flash_read`): the
 the NAND, which the emulator does not model, returns the bytes the case put into memory instead (`CORE.SHIP` next to it
 is the image as built). A case runs for each kind it applies to, the debug kind first; a release run also checks that
 the log names a release build and has no line of the debug level and none of the debug service. An expected line that
-the case's debug run first wrote at the debug level (`D`), or that `cases.debug_line()` names, is not expected of the
-release run.
+`cases.debug_line()` names (the list `DEBUG_LINES`: lines of the debug level and lines a release build does not write)
+is not expected of the release run. The two kinds do not depend on each other: a release run reads nothing of the
+debug run, and either runs alone.
 
-A case takes 12 to 30 seconds (7 to 25 on a Linux disk, section 4.2); `make test-emu` with both kinds (144 runs of 88
-cases) takes about 30 minutes, the builds included.
+A case takes 12 to 30 seconds (7 to 25 on a Linux disk, section 4.2); `make test-emu` with both kinds (about 170 runs
+of 101 cases) takes 30 to 40 minutes, the builds included.
 
 ### 4.1. Choosing the cases
 
 | Option of `run` | The cases |
 |---|---|
-| `CASE ...` | these (a case that starts with another's card, `reuse`, brings that case along) |
-| `--tag T[,T...]` | of these topics: a case's main topic (its `feature`: `loader`, `core`, `ini`, `modules`, `power`, `debugsvc`, `creatprf`, `filmlook`, `fx` ...) or another of its tags (`grain`, `lens`, `optics`, `smoke`, `slow`, `private` ...), from `tests/emu/tags.py` |
+| `CASE ...` | these (a case of several power-ons, `sessions`, runs them all itself) |
+| `--tag T[,T...]` | of these topics: a case's main topic (its `feature`: `loader`, `core`, `ini`, `modules`, `power`, `debugsvc`, `creatprf`, `filmlook`, `fx` ...) or another of its tags (`grain`, `lens`, `optics`, `shoot`, `sessions`, `smoke`, `slow`, `private` ...), from `tests/emu/tags.py` |
 | `--changed[=BASE]` | of the topics the changes since the branch `BASE` (`develop` by default) touch - its commits, the work tree and new files, by the areas in `tests/areas.py` - and the smoke set; a change to the runner itself (`tests/emu/`) chooses every case |
 | `--smoke` | the smoke set: a few cases that touch every part once |
 | `--failed` | the cases that failed in the last run |
@@ -178,8 +179,8 @@ OMKit's tree.
 
 ## 6. The cases
 
-`python3 tests/emu/emu.py list` names them by kind. They come in groups (a case named `...again` starts with the card
-an earlier case left, as a second power-on of the camera):
+`python3 tests/emu/emu.py list` names them by kind. They come in groups (a case named `...again` runs the earlier
+case's session first and then its own on the same card, as a second power-on of the camera):
 
 | Group | Cases | What they check |
 |---|---|---|
@@ -187,10 +188,12 @@ an earlier case left, as a second power-on of the camera):
 | settings and the store | `again`, `ini`, `relkeys` (release) | the second power-on, `OMKIT.INI` with bad and unknown lines, the debug build's settings in a release build |
 | modules | `mod`, `modev`, `modev2`, `modev3`, `modagain`, `modfail`, `modcrc`, `modoff` | `HELLO` loads, gets its settings, resources and events; a failing, damaged or disabled module is refused alone |
 | power | `pending`, `leverhold` (debug) | the power lever already off when `core` starts: the modules and the card writes wait until it is on again |
-| the debug service | `debugon`, `debugnocard` (debug) | the debug build's RAM log and USB operations, its start without a card |
-| profiles | `prof`, `profedit`, `profmono`, `profalt`, `profaltcase`, `profaltbad`, `profagain` | `CREATPRF`'s colour and monochrome profiles in the picture mode menu, their editors and alternative sets, kept across a power-on |
-| the film look | `film`, `filmprof`, `filmagain`, `filmlong`, `filmlongagain`, `presets`, `film65`, `filmscope`, `filmbadslot`, `filmfast`, `filmcurve`, `filmfilter`, `filmfav`, `filmfavagain`, `filmfavcrc` | `FILMLOOK` with the bundled presets: its slot, choosing and restoring a preset, long file names, all 32 presets, too many files, the scope setting, a bad slot, fast dials, the tone curve editor, the Color + Level row of black-and-white presets, the favourites row (add, already, full, steps, remove, the last removed, INFO on the Color + Level row, after a restart, a slot's file changed) |
-| grain and optics rows | `filmgrain`, `filmgrainagain`, `filmmask`, `filmmaskagain`, `maskcard`, `filmoptics`, `filmopticsagain`, `stocksliders` | the grain item and tiles, the tone mask, the release card's settings, the Bloom and Halation rows, the camera's own sliders unchanged by the hooks |
+| the debug service | `debugon`, `debugnocard`, `mtprestart` (debug) | the debug build's RAM log and USB operations, its start without a card, a restart request no USB host takes |
+| the test scenario | `shoot`, `shootwifi`, `shootsensors` (debug) | `[shoot]`: the steps change the look by the user's path, the keys or the Wi-Fi events go down and up; the half-press state against the emulator's own S1 and S2 (one JPEG) |
+| the DSP service | `dsp`, `dspoff`, `dsppost`, `dspnew`, `dspgone` | the debug build's bench of the image engine's service: the start, a program loaded and posted (a copy of a release program: the emulator runs no CPU 1), a power-off meanwhile, the post into the firmware's ring, the old `[debug]` keys unknown; a release build has none of it |
+| profiles | `prof`, `profedit`, `profmono`, `profalt`, `profaltcase`, `profaltbad`, `profagain`, `profsliders` | `CREATPRF`'s colour and monochrome profiles in the picture mode menu, their editors and alternative sets, kept across a power-on; a profile's Sharpness and Contrast in the live view and the shot |
+| the film look | `film`, `filmprof`, `filmagain`, `filmlong`, `filmlongagain`, `presets`, `film65`, `filmscope`, `filmbadslot`, `filmfast`, `filmcurve`, `filmfilter`, `filmfav`, `filmfavagain`, `filmfavcrc`, `filmart` | `FILMLOOK` with the bundled presets: its slot, choosing and restoring a preset, long file names, all 32 presets, too many files, the scope setting, a bad slot, fast dials, the tone curve editor, the Color + Level row of black-and-white presets, the favourites row (add, already, full, steps, remove, the last removed, INFO on the Color + Level row, after a restart, a slot's file changed), presets without a cassette picture or with one `core` refuses |
+| grain and optics rows | `filmgrain`, `filmgrainagain`, `filmmask`, `filmmaskagain`, `maskcard`, `filmoptics`, `filmopticsagain`, `filmopticsswitch`, `stocksliders` | the grain item and tiles, the tone mask, the release card's settings, the Bloom and Halation rows (and their strengths across a preset change), the camera's own sliders unchanged by the hooks |
 | the effects in RAW (debug) | `fxleasecard`, `fxrawlease`, `fxrawmark`, `fxrawcells`, `fxrawoff`, `fxraweffects`, `fxrawhalation`, `fxrawnohalation`, `fxoldhalationkeys`, `fxrawlens`, `fxrawlensnone`, `lensnofxb`, `lensfxb`, `lenspinhole1`, `lenspinhole2`, `lenspinhole4`, `lenszoneplate3`, `lensabsent` | the RAW phase's setup by the settings of `[debug]`: the memory lease, the image engine's programs from the card, Bloom, Halation and the lenses, a missing program or table |
 | the effects in RAW (release) | `fx`, `fxnolens`, `fxnoprog`, `fxoff`, `fxlensoff`, `fxoldkeys`, `fxfullcard`, `fxnograin`, `fxemptygrain`, `fxnofxw` | the phase as a release ships it, with the bundle's programs and lens tables: missing ones, `[optics]` off, old keys, a full card, no grain |
 
@@ -217,17 +220,27 @@ session and what to expect. A case for your module, for example:
 | `log` | whether `core` must write its log (`False` for the loader's refusals) |
 | `ini` | `OMKIT.INI` (the `ini()` helper writes lines with CR LF); none: `core` writes its sample |
 | `modules` | modules to put into `OMKIT\MODULES`: name and `good` (or `crc`, a damaged copy); a module of `MODULES` in `emu.py` is built by `build`, another one is taken from `build/emu/<kind>/modules/` - build yours there, or give its file with `card_files` |
-| `dirs`, `card_files`, `card_bytes` | folders to make; files from the tree (`card_files`: card path to a path in the tree, `bundle:` for the bundle's files); bytes (`card_bytes`) |
+| `dirs`, `card_files`, `card_bytes`, `isp_edits` | folders to make; files from the tree (`card_files`: card path to a path in the tree, `bundle:` for the bundle's files); bytes (`card_bytes`); a preset with its cassette picture taken out or broken (`isp_edits`) |
 | `expect`, `absent`, `sequence`, `counts` | log lines (bytes) that must be there, must not be there, must come in this order, must come this many times |
-| `reuse` | start with the card another case left (a second power-on) |
+| `sessions` | the cases whose sessions run first on this case's card, in its own folder (`session1-<case>` ...), as earlier power-ons: a case takes no other case's card, and runs alone |
 | `safe` | put the image engine's safe program into memory for a debug run too (the effects in RAW need the engine) |
 | `debug`, `release` | what the case expects of that kind instead (a dictionary of the keys above); `kinds` limits a case to some kinds |
-| the session | `prof`, `film`, `screen` and the other keys of `scenario()` drive the camera's menus; `steps` adds steps of your own (see `drive.mjs`: keys, dials, memory reads and writes, screenshots) |
+| the session | `prof`, `film`, `screen` and the other keys of `scenario()` drive the camera's menus (see `drive.mjs`: keys, dials, memory reads and writes, screenshots, and the steps `goto` and `pick` below) |
 
-Lines of the debug level are not expected of a release build: the release run leaves out the expected lines that the
-case's debug run first wrote at the debug level, and those `cases.debug_line()` names (lines a release build does not
-write at all, whatever their level in a debug build). A case of
+Lines of the debug level are not expected of a release build: the release run leaves out the expected lines that
+`cases.debug_line()` names (`DEBUG_LINES`: the lines of the debug level and those a release build does not write at
+all, whatever their level in a debug build); a release run that misses an expected line says so in its `hint`. A case of
 a feature that only a debug build has (the debug service, the settings of `[debug]`) names `"kinds": ["debug"]`.
+
+**Moving in the menus.** A scenario says where it goes, not how many presses it takes: `cases.goto(item, key)` is the
+step `{"goto": {"item": 5375, "cell": 2148, "key": "down", "wait": 1500, "max": 12}}` of `drive.mjs`, which reads the
+item under the cursor (the UI's cell 2148) and presses the key until it is the item asked for; `cases.pick(cell,
+value, dial)` turns a dial until a cell reads the value. Each logs the values it passed, and a target not reached in
+`max` steps is an error of the session (the case fails and says where it went). So a new row in a column breaks only
+the cases of its own topic. The look's optics rows are not the UI's items (2148 reads 111 on them, as on the strip):
+`cases.optics_row("bloom")` goes to the curve, the stock item before them, and on from there. Moves that are the
+subject of a case (the column's wrap, "nothing after the curve") stay single presses. The picture mode strip has no
+cell that follows its cursor (111 stays the stored mode while the strip turns), so the cases turn it by detents.
 
 A new case needs a topic: a rule of `tests/emu/tags.py` by its name gives it (`film*` is `filmlook`), or the case
 names it (`"feature": "mymod"`); the runner refuses a case without one.

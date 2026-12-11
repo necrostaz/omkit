@@ -21,6 +21,7 @@ AREAS = {
     "grain": ["src/core/grain.c", "tools/grainset.py", "resources/modules/filmlook/grain/*"],
     "fx": ["src/core/fx*.c", "src/core/lens.c", "src/core/dsp.c", "src/core/include/omk_fx*.h", "resources/dsp/*",
            "resources/lens/*", "tools/fx/*", "tools/dspset.py"],
+    "dsp": ["src/core/dsp.c", "src/core/include/omk_dsp*.h", "tools/dspset.py"],
 }
 
 # A topic that a change of another one may break: the grain and the effects are drawn and chosen in the looks' column

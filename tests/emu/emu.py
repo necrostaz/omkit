@@ -763,6 +763,8 @@ def case_tags(cases, ext: Registry, name: str, kind: str, times: dict) -> tuple[
     if not feat:
         raise SystemExit(f"{name}: no feature (give the case a \"feature\" or a rule in tests/emu/tags.py)")
     t = {feat} | tags.tags(name) | set(case.get("tags", ()))
+    if case.get("sessions"):
+        t.add("sessions")
     if name in ext.private:
         t |= {"private"} | set(ext.private[name])
     if times.get((name, kind), 0) > tags.SLOW_S:

@@ -47,6 +47,10 @@ and OMKit uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
   last; each run leaves `build/emu/summary.json`. Topics and areas are in `tests/emu/tags.py` and `tests/areas.py`.
 - **Cases of your own module.** An extension file (`OMK_EMU_EXT` or `--ext`) adds cases, card sources, modules, checks
   and tools to the emulator tests without a change to `cases.py` (docs/emulator.md 7.1).
+- **More emulator cases.** 101 cases now (88 before): the image engine's service bench (`dsp`, `dspoff`, `dsppost`,
+  `dspnew`, `dspgone`, on a copy of a release program), the test scenario (`shoot`, `shootwifi`,
+  `shootsensors`), a restart request without USB (`mtprestart`), a profile's Sharpness and Contrast (`profsliders`),
+  cassette pictures missing or refused (`filmart`) and the optics rows across a preset change (`filmopticsswitch`).
 
 ### Changed
 
@@ -54,6 +58,10 @@ and OMKit uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
   tests' folder to a fast disk (under WSL: the Linux disk). A short case takes about half the time it did.
 - **One emulator at a time.** The emulator tests hold a lock for each session and stop, or wait with `--wait`, while
   another session runs on the machine.
+- **Emulator cases stand alone.** A scenario moves in the menus by item (`drive.mjs` steps `goto` and `pick`), not by a
+  count of presses, so a new row breaks only the cases of its topic; a case of several power-ons runs them all on its
+  own card (`sessions`, instead of `reuse` of another case's card); a release run no longer reads the debug run's log
+  (the debug lines are the static list `DEBUG_LINES`); `cases.py` keeps no globals.
 
 ### Removed
 

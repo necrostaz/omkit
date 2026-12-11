@@ -8,6 +8,7 @@ under the cursor, 111 the picture mode, 5029, 5374, 5375 ... the editors' items)
 import json
 import re
 import struct
+import zlib
 from pathlib import Path
 
 from card import Card
@@ -96,6 +97,9 @@ def fill_card(ctx, case: dict, card: Card) -> None:
     for where, src in case.get("card_files", {}).items():
         folder, _, fname = where.rpartition("/")
         card.put(folder, fname, source(ctx, src))
+    for where, (src, what) in case.get("isp_edits", {}).items():
+        folder, _, fname = where.rpartition("/")
+        card.put(folder, fname, isp_edit(source(ctx, src), what))
     for where, data in case.get("card_bytes", {}).items():
         folder, _, fname = where.rpartition("/")
         card.put(folder, fname, data)
@@ -124,6 +128,50 @@ SECTIONS = 0xA26E2698
 # them the look's Bloom and Halation rows) off without them; a debug build for the emulator does not need them
 FX_PROGRAMS = {f"OMKIT/DSP/{n}.DSP": f"bundle:DSP/{n}.DSP"
                for n in ("FXA", "FXB", "FXC", "FXD", "FXG", "FXGM", "FXH", "FXK", "FXL", "FXM", "FXO", "FXP", "FXU", "FXW")}
+
+
+# The DSP cases' release run: the service is a debug build's alone - no line, no symbol, no string of it
+DSP_RELEASE = {"expect": [], "sequence": [], "absent": [b" dsp: "], "map_absent": r"dsp_bench|dsp_probe|drv_dsp_emu"}
+# The test scenario's cases ([shoot]): three presets of FILMLOOK on the card
+SHOOT_PRESETS = {f"OMKIT/FILMLOOK/{n}.ISP": f"resources/modules/filmlook/presets/{n}.ISP"
+                 for n in ("PORTRA400", "TRIX", "ULTRAMAX")}
+
+
+def shoot_ini(trigger: str, steps: str = "look:1, look:Kodak Tri-X 400", delay: int = 3000) -> bytes:
+    return ini("[core]", "log_level = debug", "[modules]", "FILMLOOK = on", "[FILMLOOK]", "exif = on",
+               "[shoot]", "run = boot", f"start_delay = {delay}", f"steps = {steps}", "shots = 1", "interval = 1000",
+               "settle = 1500", f"trigger = {trigger}", "write = 5000")
+
+
+SHOOT_EXPECT = [b"shoot: 2 steps, 1 pictures each", b"shoot: step 1: look entry 1 (0)", b"shoot: step 2: look entry 2 (0)",
+                b"look: the user turned it on", b"FILMLOOK: look on, preset 1 of 3", b"FILMLOOK: preset 2 'Kodak Tri-X",
+                b"shoot: half-press down (0)", b"shoot: full press down (0)", b"shoot: full press up (0)",
+                b"shoot: half-press up (0)", b"shoot: done: 0 of 2 pictures made"]
+
+
+def isp_edit(data: bytes, cani: str) -> bytes:
+    """A preset (.isp, format 1: tools/presetset.py) with its cassette picture taken out ("none") or with the picture's
+    first record's operation 9, which core refuses ("bad"); the section and header CRCs made again"""
+    count, diroff = struct.unpack_from("<H", data, 16)[0], struct.unpack_from("<I", data, 24)[0]
+    secs = []
+    for k in range(count):
+        tag, off, n, _ = struct.unpack_from("<4sIII", data, diroff + 16 * k)
+        body = data[off:off + n]
+        if tag == b"CANI" and cani == "none":
+            continue
+        if tag == b"CANI" and cani == "bad":
+            body = body[:64] + bytes([9]) + body[65:]
+        secs.append((tag, body))
+    at, dir_, out = diroff + 16 * len(secs), b"", b""
+    for tag, body in secs:
+        out += bytes(-(at + len(out)) % 16)
+        dir_ += struct.pack("<4sIII", tag, at + len(out), len(body), zlib.crc32(body))
+        out += body
+    head = bytearray(data[:diroff])
+    struct.pack_into("<HHII", head, 16, len(secs), 0, diroff + len(dir_) + len(out), diroff)
+    struct.pack_into("<I", head, 28, 0)
+    struct.pack_into("<I", head, 28, zlib.crc32(bytes(head[:28]) + bytes(4) + bytes(head[32:]) + dir_))
+    return bytes(head) + dir_ + out
 
 
 # The ui script of the case uiscript (OMKIT\UI\UIT.TXT)
@@ -1807,6 +1855,125 @@ CASES = {
         "safe": True,
         "kinds": ["release"],
     },
+
+    # ---- the DSP service (a debug build's bench; core's OMK_EMU probe) ----
+    # The emulator runs CPU 0 alone, has no image engine and no NAND of E148 but the file system's area: the case puts the
+    # safe program in place ("safe"), its CRC is core's. dsp: the start (the mailbox, the event, the safe program's CRC),
+    # the card's EMU.DSP loaded and posted by core's probe - the table word's change on CPU 1 never runs, the service is
+    # off after its 50 ms, core goes on to its loop; the emulator ends the session at the doorbell of CPU 1 the call rang
+    # (DOORBELL1) - expected. The program is not run (no CPU 1): a copy of a release program under the probe's name does.
+    # dspoff: the service ready, nothing posted; a power-off by the lever (polled) - no call to CPU 1, the power-off goes
+    # on. dsppost: the word set from CPU 0 (EMUPOST.DSP), the post into the firmware's ring, given up after 20 ms, a second
+    # post refused (-7). A release build: no line, no symbol and no string of the service at all
+    "dsp": {"file": "good", "log": True, "dirs": ["OMKIT/DSP"], "safe": True,
+            "card_files": {"OMKIT/DSP/EMU.DSP": "bundle:DSP/FXC.DSP"}, "ini": ini("[core]", "log_level = debug"),
+            "errors_ok": DOORBELL1,
+            "expect": [b"dsp: ready: mailbox a375f700, safe program a375f900, event ", b"EMU.DSP: 'FXC', 157 words",
+                       b"W dsp: the call on CPU 1 did not run in 50 ms; the service off",
+                       b"dsp: emu: post: code -3, outcome 0", b"boot: entering the service loop"],
+            "sequence": [b"dsp: ready: mailbox", b"EMU.DSP: 'FXC'", b"the service off", b"dsp: emu: post: code -3",
+                         b"ready, api ", b"boot: entering the service loop"],
+            "absent": [b"dsp: the safe program", b"did not start", b"a request pending", b"not posted"],
+            "release": DSP_RELEASE},
+    "dspoff": {"file": "good", "log": True, "safe": True, "ini": ini("[core]", "log_level = debug"),
+               "post_write": [(6000, 0x61E41990, 1), (12000, 0x61E41990, 0)],
+               "expect": [b"dsp: ready: mailbox a375f700", b"power-off: power lever flag (polled)",
+                          b"power-off did not happen, running again"],
+               "sequence": [b"dsp: ready: mailbox", b"ready, api ", b"power-off: power lever flag (polled)",
+                            b"power-off did not happen, running again"],
+               "absent": [b"dsp: the safe program", b"did not start", b"the call on CPU 1", b"a request pending", b"dsp: emu"],
+               "release": dict(DSP_RELEASE, expect=[b"power-off: power lever flag (polled)",
+                                                    b"power-off did not happen, running again"],
+                               sequence=[b"ready, api ", b"power-off: power lever flag (polled)"])},
+    "dsppost": {"file": "good", "log": True, "dirs": ["OMKIT/DSP"], "safe": True,
+                "card_files": {"OMKIT/DSP/EMUPOST.DSP": "bundle:DSP/FXC.DSP"}, "ini": ini("[core]", "log_level = debug"),
+                "errors_ok": DOORBELL1,
+                "expect": [b"dsp: ready: mailbox a375f700", b"dsp: emu: the table word from CPU 0: 0",
+                           b"W dsp: request 1 on slot 0: no answer in 20 ms, pending", b"dsp: emu: post: code 0, outcome 4,",
+                           b"dsp: emu: a second post: code -7"],
+                "sequence": [b"dsp: emu: the table word from CPU 0: 0", b"no answer in 20 ms, pending",
+                             b"dsp: emu: a second post: code -7", b"ready, api "],
+                "absent": [b"dsp: the safe program", b"did not start", b"the call on CPU 1", b"not posted"],
+                "release": DSP_RELEASE},
+    # the debug service's start with the DSP service: the line of the table line's drop, no key unknown; the old keys
+    # [debug] dsp_cpu1_inv, dsp_cycles, dsp_cycle_post are gone from core (unknown now)
+    "dspnew": {"kinds": ["debug"], "file": "good", "log": True, "timeout": 200, "safe": True,
+               "ini": ini("[core]", "log_level = debug", "[debug]", "enabled = on", "write = on"),
+               "expect": [b"OMKit core ", b"dsp: ready: mailbox"],
+               "absent": [b"unknown", b"dsp: the run before:", b"dsp_cpu1_inv", b"table line on CPU 1"],
+               "shoot_wait": 20000, "jpegs": None},
+    "dspgone": {"kinds": ["debug"], "file": "good", "log": True, "timeout": 200, "safe": True,
+                "ini": ini("[core]", "log_level = debug", "[debug]", "enabled = on", "write = on",
+                           "dsp_cpu1_inv = old", "dsp_cycles = 3", "dsp_cycle_post = on"),
+                "expect": [b"OMKit core ", b"dsp: ready: mailbox", b"config: [debug] dsp_cpu1_inv unknown",
+                           b"config: [debug] dsp_cycles unknown", b"config: [debug] dsp_cycle_post unknown"],
+                "absent": [b"debug: dsp cycle", b"table line on CPU 1", b"dsp: the run before:"],
+                "shoot_wait": 20000, "jpegs": None},
+    # RESTART without USB (the debug service, emu_restart): the request sets the MTP flag and the session's mark; not
+    # taken - the flag cleared
+    "mtprestart": {"kinds": ["debug"], "file": "good", "log": True, "timeout": 200,
+                   "ini": ini("[core]", "log_level = debug", "[debug]", "enabled = on", "write = on", "emu_restart = 8000"),
+                   "expect": [b"OMKit core ", b"debug: restart over USB: the firmware's reboot request in 500 ms",
+                              b"debug: the reboot request posted, waiting for the power-off; the next start answers the "
+                              b"USB dialog with MTP",
+                              b"debug: the reboot request was not taken in 5000 ms"],
+                   "absent": [b"power-off:", b"restart refused", b"debug: the start after a re",
+                              b"debug: the USB hook not installed", b"unknown"],
+                   "shoot_wait": 20000, "jpegs": None},
+    # ---- the test scenario ([shoot], a debug build) ----
+    # Two steps of FILMLOOK, one picture each: the presets change by the user's path (FILMLOOK gets "look on" and the
+    # entry), the keys go down and up. The emulator makes the E148 picture from its own S1/S2 inputs, not from the
+    # firmware's key events, so no picture comes: "0 of 2"
+    "shoot": {"kinds": ["debug"], "file": "good", "log": True, "modules": {"FILMLOOK": "good"}, "dirs": ["OMKIT/FILMLOOK"],
+              "timeout": 240, "card_files": SHOOT_PRESETS, "ini": shoot_ini("keys"), "expect": SHOOT_EXPECT + [b"by keys"],
+              "counts": {b"shoot: half-press up (0)": 2}, "shoot_wait": 25000, "jpegs": None},
+    "shootwifi": {"kinds": ["debug"], "file": "good", "log": True, "modules": {"FILMLOOK": "good"},
+                  "dirs": ["OMKIT/FILMLOOK"], "timeout": 240, "card_files": SHOOT_PRESETS, "ini": shoot_ini("wifi"),
+                  "expect": SHOOT_EXPECT + [b"by wifi events"], "shoot_wait": 25000, "jpegs": None},
+    # the scenario's sensors against the emulator's real S1/S2 while our half-press waits (10 s): the half-press state
+    # seen, one JPEG on the card
+    "shootsensors": {"kinds": ["debug"], "file": "good", "log": True, "modules": {"FILMLOOK": "good"},
+                     "dirs": ["OMKIT/FILMLOOK"], "timeout": 220, "card_files": SHOOT_PRESETS,
+                     "ini": ini("[core]", "log_level = debug", "[modules]", "FILMLOOK = on", "[shoot]", "run = boot",
+                                "start_delay = 1000", "steps = look:1", "settle = 500", "half = 10000", "write = 20000"),
+                     "expect": [b"shoot: half-press state after"], "shoot_wait": 15000, "shoot_real": True, "jpegs": 1},
+    # ---- the looks and profiles, more ----
+    # colour profile 1: its Sharpness and Contrast rows +2 each reach the cells 904/908 and the live view block; the
+    # shooting hook (drv_take_filter, called on a Natural S) writes them with gradation Normal 0; the firmware's tone
+    # choice 0x603e7f72 on code 11 gives three curves for contrast -2/0/+2 at gradation 0 and one (High Key) at 1
+    "profsliders": {"file": "good", "log": True, "modules": {"CREATPRF": "good"}, "prof": True, "profsliders": True,
+                    "timeout": 240, "ini": ini("[core]", "log_level = debug", "[modules]", "CREATPRF = on"),
+                    "expect": [b"profiles: the user chose colour 1", b"CREATPRF: colour profile 1 chosen"]},
+    # cassette pictures (CANI, API look_art): two presets with one, one without (its picture taken out), one whose
+    # picture core refuses (its first record's operation 9)
+    "filmart": {"file": "good", "log": True, "modules": {"FILMLOOK": "good"}, "dirs": ["OMKIT/FILMLOOK"], "film": True,
+                "card_files": {"OMKIT/FILMLOOK/PORTRA40.ISP": "resources/modules/filmlook/presets/PORTRA400.ISP",
+                               "OMKIT/FILMLOOK/TRIX.ISP": "resources/modules/filmlook/presets/TRIX.ISP"},
+                "isp_edits": {"OMKIT/FILMLOOK/NOPIC.ISP": ("resources/modules/filmlook/presets/ULTRAMAX.ISP", "none"),
+                              "OMKIT/FILMLOOK/XBAD.ISP": ("resources/modules/filmlook/presets/GOLD.ISP", "bad")},
+                "ini": ini("[core]", "log_level = debug", "[modules]", "FILMLOOK = on"),
+                "expect": [b"FILMLOOK: 4 presets in OMKIT", b"look: entry 4: cassette picture refused: a record's operation or caps",
+                           b"FILMLOOK: 2 cassette pictures, 2 presets without one", b"look: the user turned it on",
+                           b"modules: 1 running, 0 failed"]},
+    # The optics rows across a preset change: Portra 400 - Bloom 2, Halation 1; on the look's item Tri-X (its 0, 0), the
+    # rows; back to Portra, the rows; Tri-X again and at once down to the rows. Every answer of a row to the UI after the
+    # first dial step (drv_emu_row_read, traced: a debug build) must be the strength of the entry the UI is at
+    # (drv_edp_look, traced): the GUI draws the column in the dial's step, before the module's values of the new preset
+    # come - and nothing draws it again then (on the camera: the old preset's strengths in the rows after a change)
+    "filmopticsswitch": {"kinds": ["debug"], "file": "good", "log": True, "modules": {"FILMLOOK": "good"},
+                         "dirs": ["OMKIT/FILMLOOK", "OMKIT/GRAIN", "OMKIT/DSP"], "filmopticsswitch": True, "timeout": 400,
+                         "card_files": {**FX_PROGRAMS,
+                                        "OMKIT/FILMLOOK/PORTRA400.ISP": "resources/modules/filmlook/presets/PORTRA400.ISP",
+                                        "OMKIT/FILMLOOK/TRIX.ISP": "resources/modules/filmlook/presets/TRIX.ISP",
+                                        "OMKIT/GRAIN/CLASS400.GRN": "resources/modules/filmlook/grain/CLASS400.GRN"},
+                         "ini": ini("[core]", "log_level = debug", "[modules]", "FILMLOOK = on", "[FILMLOOK]",
+                                    "grain_tile = CLASS400"),
+                         "expect": [b"look: optics rows in place: Bloom 5372, Halation 5370", b"FILMLOOK: optics rows: on"],
+                         "sequence": [b"FILMLOOK: preset 1: bloom 2", b"FILMLOOK: preset 1: halation 1",
+                                      b"look: entry 1 of 2 chosen", b"look: entry 0 of 2 chosen", b"look: entry 1 of 2 chosen"],
+                         "counts": {b"FILMLOOK: preset 2: bloom": 0, b"FILMLOOK: preset 2: halation": 0},
+                         "absent": [b"optics rows not", b"optics strengths not given"],
+                         "switch_strengths": {0: (2, 1), 1: (0, 0)}},
 }
 
 
@@ -2157,6 +2324,115 @@ def film_filter_check(res: dict, log: str, card: Card, d: Path) -> None:
     res["ok"] = res["ok"] and res["items_ok"] and res["hits_ok"] and res["rows_ok"]
 
 
+# The colour profile's rows (profsliders): the firmware's shooting buffer's fields (drv_take_filter's scratch) and its tone
+# choice (a0 B: code B+8..11, contrast B+1796, gradation B+1797; a1 a flag byte -> a0 the curve)
+S_SIZE, S_MODE, S_SHARP, S_CONTRAST, S_NUMBER = 29600, 28735, 28694, 28700, 28765
+TONE_CHOICE = "0x603e7f72"
+SLIDER_TONE = [(g, c) for g in (0, 1) for c in (-2, 0, 2)]
+
+
+def prof_sliders(ctx, d: Path) -> list[dict]:
+    """profsliders: the colour profile's Sharpness (item 7) and Contrast (item 8) rows, two steps up each; then, halted, the
+    shooting hook on a Natural S and the firmware's tone choice"""
+    get = lambda *ids: [{"token": f"GET:{i}", "max": 2000} for i in ids]
+    s = press("ok", 1500) + press("ok", 2000) + get(2148)
+    s += goto(7) + get(2148)                # past the profile's items (the colour profile's Shading row is hidden)
+    s += turn("main", 1) + turn("main", 1) + get(904, 7)
+    s += goto(8) + get(2148) + turn("main", 1) + turn("main", 1) + get(908, 8)
+    s += press("ok", 2000) + [{"token": "WAIT:2500"}, read("lvblk", ctx.symbol("drv_lv_shared"), 16)]
+    s += [{"debug": {"id": "h", "op": "halt"}, "max": 80}]
+    s += [{"debug": {"id": "take", "op": "call", "fn": hex(ctx.symbol("drv_take_filter")), "space": "runtime",
+                     "frame": [0, 0], "scratch": S_SIZE, "regs": {"d0": "scratch"}, "mem": [[f"scratch+{S_MODE}", "02"]],
+                     "read": [[f"scratch+{S_SHARP}", 2], [f"scratch+{S_CONTRAST}", 4], [f"scratch+{S_MODE}", 1],
+                              [f"scratch+{S_NUMBER}", 1]]}, "max": 400}]
+    for g, c in SLIDER_TONE:
+        s += [{"debug": {"id": f"tone_g{g}_c{c}", "op": "call", "fn": TONE_CHOICE, "scratch": 2048,
+                         "regs": {"a0": "scratch", "a1": "scratch+2000"},
+                         "mem": [["scratch+10", "0b00"], ["scratch+1796", f"{c & 0xff:02x}{g & 0xff:02x}"]]}, "max": 400}]
+    s += [{"debug": {"id": "r", "op": "resume"}, "max": 60}]
+    return s
+
+
+def prof_sliders_check(res: dict, log: str, reads: dict, d: Path) -> None:
+    """profsliders: the rows' cells, the live view block, the shot's S and the tone choice"""
+    gets = [(int(a), int(b)) for a, b in re.findall(r'"get":\{"id":(\d+),"value":(-?\d+)\}', log)]
+    res["items"] = [v for i, v in gets if i == 2148]
+    res["cells"] = {i: v for i, v in gets if i in (904, 908)}
+    calls = {}                              # the record has the whole answers (run.log cuts long lines)
+    for line in (d / "run.jsonl").read_text(encoding="utf-8", errors="replace").splitlines():
+        try:
+            x = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(x, dict) and (x.get("debug") or {}).get("op") == "call":
+            calls[x["debug"]["id"]] = x.get("r") or {}
+    lvb = bytes.fromhex(reads.get("lvblk") or "00" * 16)
+    res["lv"] = {"mode": lvb[4], "sharp": lvb[6], "contrast": lvb[7]}
+    take = calls.get("take", {})
+    r = [bytes.fromhex(x.get("hex", "")) for x in take.get("reads", [])]
+    res["take"] = ({"sharp": r[0][0], "contrast": r[1][0], "gradation": r[1][2], "mode": r[2][0], "number": r[3][0]}
+                   if len(r) == 4 and len(r[1]) == 4 else take.get("error") or take)
+    res["tone"] = {k[5:]: (calls.get(k, {}).get("regs") or {}).get("a0") or calls.get(k, {}).get("error")
+                   for k in (f"tone_g{g}_c{c}" for g, c in SLIDER_TONE)}
+    t = res["tone"]
+    res["ok"] = (res["ok"] and res["items"][-2:] == [7, 8] and res["cells"] == {904: 2, 908: 2} and
+                 res["lv"] == {"mode": 11, "sharp": 2, "contrast": 2} and
+                 res["take"] == {"sharp": 2, "contrast": 2, "gradation": 0, "mode": 11, "number": 1} and
+                 len({t["g0_c-2"], t["g0_c0"], t["g0_c2"]}) == 3 and len({t["g1_c-2"], t["g1_c0"], t["g1_c2"]}) == 1)
+
+
+# filmopticsswitch: the rows' ids (the ids core gives them in the firmware's list, and their items) -> 0 Bloom, 1 Halation
+ROW_IDS = {0x7E00: 0, 5372: 0, 0x7E01: 1, 5370: 1}
+ROW_PCS = ("drv_emu_row_read", "drv_edp_look", "drv_look_optics")
+
+
+def film_optics_switch(ctx, d: Path) -> list[dict]:
+    """filmopticsswitch: see the case. Traced: drv_emu_row_read (a row's answer: d0 the id, d1 the value), drv_edp_look
+    (the entry the UI shows: d1), drv_look_optics (the module's strengths of entry d0)"""
+    pcs = [hex(ctx.symbol(n)) for n in ROW_PCS]
+    item = lambda: [{"token": "GET:2148", "max": 2000}]
+    s = press("ok", 1500) + press("ok", 1500)
+    s += turn("sub", 1, 900) + turn("sub", 1, 2500)                                # Natural -> Vivid -> the slot (Portra)
+    s += [{"debug": {"id": "trows", "op": "trace", "exec": f"{d.resolve().as_posix()}/rows.jsonl", "format": "jsonl",
+                     "filter": {"exec": {"pcs": pcs}}}, "max": 200}]
+    s += optics_row("bloom") + item()                                              # Bloom
+    s += turn("main", 1) + turn("main", 1) + press("down", 1500) + turn("main", 1)  # Bloom 2, Halation 1
+    s += goto(5029, "up") + item() + turn("main", 1, 3000)                         # Tri-X
+    s += optics_row("bloom") + item() + press("down", 1500)                        # its Bloom, Halation
+    s += goto(5029, "up") + turn("main", -1, 3000)                                 # Portra
+    s += optics_row("bloom") + item() + press("down", 1500)
+    s += goto(5029, "up") + turn("main", 1, 300) + goto(5375, wait=400)            # Tri-X, at once down
+    s += press("down", 400) + item()
+    s += [{"token": "WAIT:3000"}, {"debug": {"id": "trowsoff", "op": "trace", "off": True}, "max": 200}]
+    s += press("ok", 2000) + [{"token": "WAIT:6000"}]   # the store written
+    return s
+
+
+def switch_report(ctx, d: Path, want: dict) -> dict:
+    """filmopticsswitch: the rows' answers after the first dial step, each against the strengths of the entry shown"""
+    f = d / "rows.jsonl"
+    pcs = [ctx.symbol(n) for n in ROW_PCS]
+    shown, steps, reads, wrong, module = None, [], 0, [], []
+    for line in (f.read_text().splitlines() if f.exists() else []):
+        o = json.loads(line)
+        pc, d0, d1 = int(o["pc"], 16), int(o["d0"], 16), int(o["d1"], 16)
+        if pc == pcs[1]:
+            if d1 != shown:
+                steps.append(d1)
+            shown = d1
+        elif pc == pcs[2]:
+            module.append(d0)
+        elif pc == pcs[0] and shown is not None and (d0 & 0xFFFF) in ROW_IDS:
+            reads += 1
+            k = ROW_IDS[d0 & 0xFFFF]
+            if d1 != want[shown][k] and len(wrong) < 12:
+                wrong.append({"entry": shown, "id": d0 & 0xFFFF, "value": d1, "want": want[shown][k],
+                              "module_since_step": len(module)})
+        if pc == pcs[1]:
+            module = []
+    return {"steps": steps, "reads": reads, "wrong": wrong, "ok": steps == [1, 0, 1] and reads >= 12 and not wrong}
+
+
 def film_curve(ctx, d: Path) -> list[dict]:
     """FILMLOOK 1.4, column [111, 5029, 5375]: Portra 400 - the curve (Hi, Sh, two dials at once, Mid by
     INFO, a long OK, a step after it), a step down past the curve (2148 read: not 5374); Tri-X - past its Color + Level row to the
@@ -2310,6 +2586,10 @@ def scenario(ctx, case: dict) -> dict:
         steps += film_optics_again(ctx, case["_dir"])
     if case.get("stocksliders"):
         steps += stock_sliders(ctx, case["_dir"])
+    if case.get("filmopticsswitch"):
+        steps += film_optics_switch(ctx, case["_dir"])
+    if case.get("profsliders"):
+        steps += prof_sliders(ctx, case["_dir"])
     if case.get("wait_ms"):
         steps += [{"token": f"WAIT:{case['wait_ms']}", "max": 300}, {"frame": "wait_end.png"}]
     steps += cells
@@ -2319,6 +2599,15 @@ def scenario(ctx, case: dict) -> dict:
         steps += press("ok", 1200) + press("ok", 2500) + [{"frame": "screen.png"}] + press("menu", 1500) + press("menu", 1500) + [{"token": "WAIT:4000"}]
     if case.get("hold_ok"):
         steps += [{"input": {"type": "key", "id": "ok", "action": "up"}}]
+    if case.get("shoot_real"):              # the emulator's own S1, S2 (its picture), while our half-press waits
+        steps += [read("evbyte", 0xA2638E48, 8), {"token": "WAIT:500"},
+                  {"input": {"type": "key", "id": "s1", "action": "down"}}, {"token": "WAIT:1500"},
+                  {"input": {"type": "key", "id": "s2", "action": "down"}}, {"token": "WAIT:300", "max": 1500},
+                  {"input": {"type": "key", "id": "s2", "action": "up"}, "max": 1500}, {"token": "WAIT:1500", "max": 1500},
+                  {"input": {"type": "key", "id": "s1", "action": "up"}, "max": 1500}]
+    if case.get("shoot_wait"):              # the scenario runs to its end; then the shooting screen and K2
+        steps += [{"token": f"WAIT:{case['shoot_wait']}", "max": 4000}, {"frame": "after.png"},
+                  read("gui_after", GUI_STATE, 4), read("k2p_after", K2_CHAIN, 4)]
     steps += press("menu", 1500) + [{"frame": "end.png"}, read("done3", LOADER_DONE, 4)]
     # main: the .BIN itself, for the emulator's --main; patch: its manifest, for the old copy (drive.mjs takes the one
     # the emulator in use understands)
@@ -2421,6 +2710,11 @@ def check(ctx, case: dict, res: dict, reads: dict, log: str, card: Card, d: Path
         res["ok"] = (res["ok"] and len(res["items"]) >= 10 and not {5370, 5372} & set(res["items"]) and
                      all(c == 5 and size == 80 and p == res["signs"][0][1] for c, p, size in res["signs"]) and
                      len(set(res["pics"].values())) == 3)
+    if case.get("profsliders"):
+        prof_sliders_check(res, log, reads, d)
+    if case.get("switch_strengths"):        # filmopticsswitch: every row answer after a dial step the entry's strength
+        res["switch"] = switch_report(ctx, d, case["switch_strengths"])
+        res["ok"] = res["ok"] and res["switch"]["ok"]
     if case.get("filmfilter"):
         film_filter_check(res, log, card, d)
     if case.get("filmfav"):

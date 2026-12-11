@@ -4,8 +4,9 @@ feature  - the one main topic of a case and the owner of its expectations: a cha
            its steps in the camera's menus is made together with the cases of that topic. A case's own "feature" key
            wins; otherwise the first rule of FEATURES whose pattern matches the whole name gives it. The runner refuses
            a case without a feature.
-tags     - further topics: the rules of TAGS (by name) and the explicit list EXPLICIT. The runner adds "smoke" (SMOKE),
-           "private" (a case of an extension), "slow" (its last measured run took longer than SLOW_S seconds).
+tags     - further topics: the rules of TAGS (by name), the explicit list EXPLICIT and a case's own "tags". The runner
+           adds "smoke" (SMOKE), "private" (a case of an extension), "sessions" (a case of several power-ons), "slow" (its
+           last measured run took longer than SLOW_S seconds).
 
 Choosing by topic: emu.py run --tag T[,T...] takes the cases whose feature or tags are among them.
 """
@@ -31,9 +32,11 @@ TAGS = [
     (r".*optics.*", "optics"),
     (r"fxraw.*", "fxraw"),
     (r"prof.*|film.*|uiscript", "ui"),
+    (r"shoot.*", "shoot"),
+    (r"dsp(new|gone)|mtprestart", "debugsvc"),
 ]
 
-EXPLICIT: dict[str, tuple[str, ...]] = {}
+EXPLICIT: dict[str, tuple[str, ...]] = {"filmart": ("art",)}
 
 # A short set that touches every part once: the loader, a refusal, a module, the settings, a colour profile, the looks,
 # the effects in RAW, the grain
