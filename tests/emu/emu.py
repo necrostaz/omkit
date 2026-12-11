@@ -197,7 +197,7 @@ def emulator_lock(wait: float | None = None):
 API = 1
 # The keys of a case the runner itself reads (cases.py's are taken from its cases): an extension's steps and checks
 # must use other keys
-RUNNER_KEYS = {"file", "log", "kinds", "reuse", "timeout", "errors_ok", "expect", "sequence", "counts", "absent",
+RUNNER_KEYS = {"file", "log", "kinds", "sessions", "timeout", "errors_ok", "expect", "sequence", "counts", "absent",
                "files_absent", "map_absent", "bin_absent", "debug", "release", "feature", "tags"}
 
 
@@ -573,20 +573,24 @@ def strict_report(log: str) -> dict | None:
     return out
 
 
-def session(ctx: Ctx, name: str, case: dict, steps: list | tuple = (), folder: Path | None = None):
-    """One emulator session of a case as the cases make it - the card (cases.fill_card), the scenario (cases.scenario)
-    with `steps` before its end - under the lock, without the case's report. For a case's run and for an extension's
-    tools (emu.py tool). Returns (the driver's exit code or "timeout", the session's folder: card.omsd, scen.json,
-    run.log)"""
-    import cases
-    d = folder or ctx.cases / name
+def earlier(cases, case: dict) -> list[str]:
+    """The cases whose sessions run first on a case's card (its "sessions", and theirs before them), in order: a case of
+    several power-ons on one card runs them all itself, it takes no other case's card"""
+    out = []
+    for n in case.get("sessions", ()):
+        for m in earlier(cases, cases.CASES[n]) + [n]:
+            if m not in out:
+                out.append(m)
+    return out
+
+
+def drive(ctx: Ctx, cases, case: dict, d: Path, steps: list | tuple = ()):
+    """One power-on: the case's files put on the card d/card.omsd, its scenario (with `steps` before its end) run by
+    drive.mjs under the lock. Returns the driver's exit code or "timeout" """
     if ctx.ext:
         case = ctx.ext.resolve(ctx, case)
     case = dict(case, _dir=d)
-    shutil.rmtree(d, ignore_errors=True)
-    d.mkdir(parents=True)
     card_path = d / "card.omsd"
-    shutil.copyfile(ctx.cases / case["reuse"] / "card.omsd" if case.get("reuse") else BLANK, card_path)
     card = Card(card_path)
     cases.fill_card(ctx, case, card)
     card.save()
@@ -599,36 +603,40 @@ def session(ctx: Ctx, name: str, case: dict, steps: list | tuple = (), folder: P
     env = {"OM_EMU_MODEL": MODEL, "OM_EMU_CARD": str(card_path),
            "OM_EMU_EXTRA_TASKS": (ctx.out / "tasks.txt").read_text(encoding="ascii").strip(),
            "OM_EMU_TRIP": os.environ.get("OM_EMU_TRIP", TRIPS), "OM_STRICT": "1" if STRICT else ""}
-    timeout = case.get("timeout", 150)
     with emulator_lock(), open(d / "run.log", "wb") as f:
         try:
-            p = subprocess.run([NODE, str(HERE / "drive.mjs"), str(EMU), str(d / "scen.json")], cwd=EMU,
-                               env={**os.environ, **env}, stdout=f, stderr=subprocess.STDOUT, timeout=timeout)
-            rc = p.returncode
+            return subprocess.run([NODE, str(HERE / "drive.mjs"), str(EMU), str(d / "scen.json")], cwd=EMU,
+                                  env={**os.environ, **env}, stdout=f, stderr=subprocess.STDOUT,
+                                  timeout=case.get("timeout", 150)).returncode
         except subprocess.TimeoutExpired:
-            rc = "timeout"
-    return rc, d
+            return "timeout"
+
+
+def session(ctx: Ctx, name: str, case: dict, steps: list | tuple = (), folder: Path | None = None):
+    """A case's sessions as the cases make them - the card (cases.fill_card), the scenario (cases.scenario) with `steps`
+    before its end; first the sessions of the cases it names in "sessions" on the same card, each in a folder of its own
+    (session<N>-<case>) - under the lock, without the case's report. For a case's run and for an extension's tools
+    (emu.py tool). Returns (the driver's exit code, "timeout" or the earlier session that failed, the session's folder:
+    card.omsd, scen.json, run.log)"""
+    import cases
+    d = folder or ctx.cases / name
+    shutil.rmtree(d, ignore_errors=True)
+    d.mkdir(parents=True)
+    shutil.copyfile(BLANK, d / "card.omsd")
+    for k, n in enumerate(earlier(cases, case)):
+        sub = d / f"session{k + 1}-{n}"
+        sub.mkdir()
+        shutil.copyfile(d / "card.omsd", sub / "card.omsd")
+        rc = drive(ctx, cases, cases.CASES[n], sub)
+        if rc != 0:
+            return f"the earlier session {n}: {rc}", d
+        shutil.copyfile(sub / "card.omsd", d / "card.omsd")
+    return drive(ctx, cases, case, d, steps), d
 
 
 def run(cases, ctx: Ctx, name: str) -> dict:
     rc, _ = session(ctx, name, cases.CASES[name])
     return report(cases, ctx, name, rc)
-
-
-def debug_level(ctx: Ctx, name: str, fallback):
-    """Whether an expected line is of the debug level: the case file's own list says so (fallback: lines a release build
-    does not write, whatever their level), or in the debug run of the same case (run before the release one) the first
-    line that has it is of the level D"""
-    try:
-        text = Card(WORK / "cases" / "debug" / name / "card.omsd").get("OMKIT/LOG", "CORE.LOG") or b""
-    except (OSError, SystemExit):
-        return fallback
-    levels = [(m.group(1), m.group(2)) for m in re.finditer(rb"^\s*\d+ ([A-Z]) (.*)$", text, re.M)]
-
-    def debug_only(e: bytes) -> bool:
-        first = next((lv for lv, line in levels if e in line), None)
-        return fallback(e) or first == b"D"
-    return debug_only
 
 
 def report(cases, ctx: Ctx, name: str, rc) -> dict:
@@ -653,8 +661,10 @@ def report(cases, ctx: Ctx, name: str, rc) -> dict:
                                 r"(?:NavError|PlayError): (?:[^\"\\]|\\.)*", log)}
     if case.get("errors_ok"):           # the emulator's end of the session the case expects (a regular expression)
         res["errors"] = [e for e in res["errors"] if not re.search(case["errors_ok"], e)]
-    if ctx.kind == "release":           # the lines of the debug level are not a release build's
-        debug_only = debug_level(ctx, name, cases.debug_line)
+    if isinstance(rc, str) and rc.startswith("the earlier session"):
+        res["errors"].append(rc)
+    if ctx.kind == "release":           # the lines of the debug level are not a release build's: the static list
+        debug_only = cases.debug_line   # cases.DEBUG_LINES (a release run does not read the debug run's log)
         case = dict(case)
         for key in ("expect", "sequence"):
             if case.get(key):
@@ -663,6 +673,8 @@ def report(cases, ctx: Ctx, name: str, rc) -> dict:
             case["counts"] = {e: n for e, n in case["counts"].items() if not debug_only(e)}
     ok_log = bool(text and HEAD.encode() in text and b" ready, api " in text)
     res["missing"] = [e.decode() for e in case.get("expect", []) if not text or e not in text]
+    if ctx.kind == "release" and res["missing"] and text:
+        res["hint"] = "a line a release build does not write (the debug level): add it to cases.DEBUG_LINES"
     # The firmware's own error log in the session (the emulator's record): its codes with counts. Told, not judged
     codes: dict[str, int] = {}
     for m in re.finditer(r'"errlog":\{([^}]*)\}', log):
@@ -771,7 +783,7 @@ def changed_paths(base: str) -> list[str]:
 
 
 def choose(a, cases, ext: Registry, kind: str, times: dict) -> list[str]:
-    """The cases of a kind the options choose, in the cases' order, with the cases whose card they reuse"""
+    """The cases of a kind the options choose, in the cases' order"""
     every = cases.names(kind)
     for n in a.cases:
         if n not in cases.CASES:
@@ -801,12 +813,7 @@ def choose(a, cases, ext: Registry, kind: str, times: dict) -> list[str]:
         names = [n for n in names if n not in ext.private]
     elif a.private is True and not chosen:
         names = [n for n in names if n in ext.private]
-    # a case that reuses another's card needs that case's run of the same kind before it
-    need, k = set(names), 0
-    while k != len(need):
-        k = len(need)
-        need |= {cases.CASES[n]["reuse"] for n in list(need) if cases.CASES[n].get("reuse")}
-    return [n for n in every if n in need]
+    return names
 
 
 def run_kind(kind: str, names: list[str], ext: Registry, results: list) -> list[str]:
@@ -861,8 +868,7 @@ def main() -> int:
     global WAIT
     if a.wait and not WAIT:
         WAIT = 3600.0
-    kinds = ["debug", "release"] if a.kind == "both" else [a.kind]     # debug first: its logs tell a release run
-                                                                         # which expected lines are of the debug level
+    kinds = ["debug", "release"] if a.kind == "both" else [a.kind]
     files = [f for f in os.environ.get("OMK_EMU_EXT", "").split(os.pathsep) if f] + a.ext
     import cases
     ext = load_extensions(cases, files)

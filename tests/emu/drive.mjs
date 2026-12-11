@@ -2,7 +2,12 @@
 // turns dials, reads and writes memory through the player's debug API and prints every answer, one line each.
 //   node drive.mjs <om-emu folder> <scenario.json>
 // scenario: {model, main?, record?, playArgs?, breaks: [addr...], watches: [{addr, len, kind, action}],
-//            steps: [{input: {...}} | {debug: {...}} | {token: '...'} | {frame: 'file.png'} | {sleep: ms}]}
+//            steps: [{input: {...}} | {debug: {...}} | {token: '...'} | {frame: 'file.png'} | {sleep: ms} |
+//                    {goto: {item, cell, key, wait, max}} | {pick: {cell, value, dial, detents, wait, max}}]}
+// goto: press the key (down by default) until the UI cell (2148: the item under the cursor) reads the item; pick: turn
+// the dial a few detents at a time until the cell reads the value. Each reads the cell first and after every step; the
+// values are logged, and a value not reached in max steps is an ERROR line (the case fails), so a scenario says where
+// it goes in the menus and not how many presses it takes.
 // main: the patched firmware file (the update file a camera would take), given to the player as --main; a path relative
 // to the scenario's folder, or OMK_EMU_MAIN. The player runs with --nvram off: no camera state is kept between sessions,
 // and with --cpu-faults strict: a divide by zero, an undefined flag read or a store into the flash view stops the
@@ -33,6 +38,9 @@ const post = async (path, body, query = '') => {
   return r.json();
 };
 const get = async (path) => (await fetch(`${base}${path}`, { headers: { 'X-Token': token } })).json();
+const lab = (tok) => post('/api/token', { token: tok }, '?sync=1&timeout=120');
+const cell = async (id) => (await lab(`GET:${id}`))?.result?.record?.get?.value;
+const input = (i) => post('/api/input', i, '?sync=1&timeout=60');
 try {
   await ready;
   log('play at', base);
@@ -49,6 +57,22 @@ try {
       const file = rel(s.frame);
       if (r.status === 200) { fs.writeFileSync(file, Buffer.from(await r.arrayBuffer())); log('frame', file, r.headers.get('x-device')); }
       else log('frame', r.status);
+    }
+    else if (s.goto || s.pick) {
+      const g = s.goto ?? s.pick, want = s.goto ? g.item : g.value, max = g.max ?? 12;
+      const what = s.goto ? `goto ${want} by ${g.key ?? 'down'}` : `pick ${g.cell}=${want} by ${g.dial} ${g.detents ?? 1}`;
+      const seen = [await cell(g.cell)];
+      while (seen.at(-1) !== want && seen.length <= max) {
+        if (s.goto) {
+          const key = g.key ?? 'down';
+          await input({ type: 'key', id: key, action: 'down' }); await lab('WAIT:200');
+          await input({ type: 'key', id: key, action: 'up' });
+        } else await input({ type: 'dial', id: g.dial, detents: g.detents ?? 1 });
+        await lab(`WAIT:${g.wait ?? 1500}`);
+        seen.push(await cell(g.cell));
+      }
+      if (seen.at(-1) === want) log(what, 'after', seen.length - 1, 'steps:', seen.join(' '));
+      else log('ERROR', what, 'not reached in', max, 'steps:', seen.join(' '));
     }
     else if (s.token) log('token', s.token, JSON.stringify(await post('/api/token', { token: s.token }, '?sync=1&timeout=120')).slice(0, s.max ?? 300));
     else if (s.input) {

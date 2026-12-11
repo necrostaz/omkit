@@ -14,7 +14,6 @@ from card import Card
 
 CRLF = bytes([13, 10])
 TREE = Path(__file__).resolve().parents[2]  # the OMKit tree (its resources: presets, grain tiles)
-_ctx = None                                 # the run's Ctx (emu.py), set by fill_card, scenario and check
 
 
 def ini(*lines: str) -> bytes:
@@ -31,7 +30,8 @@ GUI_STATE = 0xA234F838                      # 0x0108 - the shooting screen
 # asked for; and whole expectations of a debug build alone (the list of presets by file)
 DEBUG_LINES = [b" pictures set, ", b"look: entry ", b"look: edit group ", b"look: dial ", b"profiles: shot ", b"look: shot ",
                b"event pictmode_check: 3 calls", b"power: 5 of 5 hooks installed", b"boot: ",
-               b"group 4 index ", b" pictures set", b"grain: allocator mode "]
+               b"group 4 index ", b" pictures set", b"grain: allocator mode ", b"group 0 ", b" fast, on",
+               b"look: 3 entries, entry", b"mode 1; calls on other CPUs", b"CREATPRF: monochrome filter "]
 DEBUG_EXACT = {b"FILMLOOK: preset 1: "}
 # What a release build's log must not have: a line of the debug level, the debug service, the probe line, the task dump,
 # the test scenario
@@ -43,21 +43,21 @@ def debug_line(e: bytes) -> bool:
 
 
 def names(kind: str) -> list[str]:
-    """The cases of a kind, in order (a case's "kinds" limits it; a case that reuses another's card comes after it)"""
+    """The cases of a kind, in order (a case's "kinds" limits it)"""
     return [n for n, c in CASES.items() if kind in c.get("kinds", ("debug", "release"))]
 
 
-def module(name: str, what: str = "good") -> bytes:
+def module(ctx, name: str, what: str = "good") -> bytes:
     """A module of the build of the run's kind (build/emu/<kind>/modules); "crc": one byte of it changed"""
-    b = bytearray((_ctx.modules / f"{name}.OMM").read_bytes())
+    b = bytearray((ctx.modules / f"{name}.OMM").read_bytes())
     if what == "crc":
         b[100] ^= 1
     return bytes(b)
 
 
-def corrupt(what: str) -> bytes:
+def corrupt(ctx, what: str) -> bytes:
     """CORE.BIN of the build, good or damaged as the loader's refusal cases want it"""
-    good = bytearray(_ctx.core.read_bytes())
+    good = bytearray(ctx.core.read_bytes())
     if what == "magic":
         good[0] ^= 1
     elif what == "sum":
@@ -77,34 +77,32 @@ def corrupt(what: str) -> bytes:
     return bytes(good)
 
 
-def source(path: str) -> bytes:
+def source(ctx, path: str) -> bytes:
     """A file for the card: "bundle:<path>" - of the card's data as a release ships it (build/emu/bundle/OMKIT), else a
     path in the tree"""
     if path.startswith("bundle:"):
-        return (_ctx.bundle / path[7:]).read_bytes()
-    return (_ctx.root / path).read_bytes()
+        return (ctx.bundle / path[7:]).read_bytes()
+    return (ctx.root / path).read_bytes()
 
 
 def fill_card(ctx, case: dict, card: Card) -> None:
-    global _ctx
-    _ctx = ctx
     card.rm("", "MKITCOR.BIN")
     if case.get("ini_file"):                # a card's own OMKIT.INI
-        card.put("OMKIT", "OMKIT.INI", source(case["ini_file"]))
+        card.put("OMKIT", "OMKIT.INI", source(ctx, case["ini_file"]))
     elif case.get("ini"):
         card.put("OMKIT", "OMKIT.INI", case["ini"])
     for folder in case.get("dirs", []):
         card.dir_cluster(folder, True)
     for where, src in case.get("card_files", {}).items():
         folder, _, fname = where.rpartition("/")
-        card.put(folder, fname, source(src))
+        card.put(folder, fname, source(ctx, src))
     for where, data in case.get("card_bytes", {}).items():
         folder, _, fname = where.rpartition("/")
         card.put(folder, fname, data)
     for mod_name, what in case.get("modules", {}).items():
-        card.put("OMKIT/MODULES", mod_name + ".OMM", module("HELLO" if mod_name == "BAD" else mod_name, what))
+        card.put("OMKIT/MODULES", mod_name + ".OMM", module(ctx, "HELLO" if mod_name == "BAD" else mod_name, what))
     if case["file"] is not None:
-        card.put("OMKIT", "CORE.BIN", corrupt(case["file"]))
+        card.put("OMKIT", "CORE.BIN", corrupt(ctx, case["file"]))
         card.put("OMKIT", "RUNS.BIN", struct.pack("<I", 41))     # the log will show 0x2a: core reads the counter from the card
     else:
         card.dir_cluster("OMKIT", True)
@@ -243,9 +241,9 @@ CASES = {
                    "expect": [b"CREATPRF: mono_filters = softer: not original or alternative - original", b"modules: 1 running, 0 failed"],
                    "absent": [b"monochrome filters: alternative"]},
     # the same card again: the profile chosen last time (colour 1) is restored at power-on, the stored mode is Natural
-    "profagain": {"file": "good", "log": True, "reuse": "prof",
+    "profagain": {"file": "good", "log": True, "sessions": ["prof"],
                   "expect": [b"stored picture mode 2", b"profiles: colour profile 1 set by CREATPRF", b"CREATPRF: colour profile 1 restored"]},
-    "modagain": {"file": "good", "log": True, "reuse": "mod", "expect": [b"HELLO: privet, boot 2", b"season summer"]},
+    "modagain": {"file": "good", "log": True, "sessions": ["mod"], "expect": [b"HELLO: privet, boot 2", b"season summer"]},
     "modfail": {"file": "good", "log": True, "modules": {"HELLO": "good", "BAD": "crc"},
                 "ini": ini("[modules]", "NOPE = on", "BAD = on", "HELLO = on", "later = maybe", "[HELLO]", "fail = on"),
                 "expect": [b"module NOPE: no file MODULES" + bytes([92]) + b"NOPE.OMM", b"module BAD: name in the file differs",
@@ -269,14 +267,14 @@ CASES = {
                     "reads": [("bank0", 0xA375FF00, 64), ("data0", 0xA375FF80, 64)]},
     # One CORE.LOG for all power-ons: the run before stays in the same file - its lines (boot 1, the sample
     # written) and this run's (boot 2, the file read) are both there; the line "keeps the previous run's log" is gone
-    "again": {"file": "good", "log": True, "reuse": "good", "expect": [b"boot 2 since the store was created",
+    "again": {"file": "good", "log": True, "sessions": ["good"], "expect": [b"boot 2 since the store was created",
                                                                        b"did not end with a power-off",
                                                                        b"config: no OMKIT.INI, template written",
                                                                        b"config OMKIT.INI",
                                                                        b"boot 1 since the store was created"],
               "sequence": [b"boot 1 since the store was created", b"boot 2 since the store was created"],
               "counts": {b"======== OMKit core ": 2}},
-    "ini": {"file": "good", "log": True, "reuse": "again",
+    "ini": {"file": "good", "log": True, "sessions": ["again"],
             "ini": b"[core]\r\nlog_level = debug\r\nrun_logs = on\r\ncolour = red\r\nnot a setting\r\n"},
     "latefile": {"file": "good", "log": True, "path_ms": 3000},
     "exhaust": {"file": "good", "log": False, "path_ms": 14000},
@@ -308,7 +306,7 @@ CASES = {
     # the same card again: the look and the preset chosen last time (UltraMax) are back at power-on, the tables on at once:
     # the stored preset's tables go to the ISP service before the presets are read (one "override on": the first tick
     # gives the same tables), the look is turned on once, the preset's "on" line comes last
-    "filmagain": {"file": "good", "log": True, "reuse": "film",
+    "filmagain": {"file": "good", "log": True, "sessions": ["film"],
                   "expect": [b"FILMLOOK: look restored, preset 3 'Kodak UltraMax 400'", b"look: on by FILMLOOK",
                              b"FILMLOOK: preset 3 'Kodak UltraMax 400' (ULTRAMAX.ISP"],
                   "sequence": [b"look: owned by FILMLOOK", b"look: on by FILMLOOK", b"isp: override on",
@@ -332,7 +330,7 @@ CASES = {
                             b"look: entry 2 of 3 chosen", b"FILMLOOK: preset 2 'Kodak Portra 400' (PORTRA400.ISP",
                             b"isp: override on", b"modules: 1 running, 0 failed"]},
     # the same card again: the preset chosen last (a long name) is back from the store at power-on
-    "filmlongagain": {"file": "good", "log": True, "reuse": "filmlong",
+    "filmlongagain": {"file": "good", "log": True, "sessions": ["filmlong"],
                       "expect": [b"FILMLOOK: look restored, preset 3 'Kodak UltraMax 400'",
                                  b"FILMLOOK: preset 3 'Kodak UltraMax 400' (wong_kar_wai.isp",
                                  b"FILMLOOK: wong_kar_wai.isp (CRC "],     # a long name read first, by the store's name
@@ -406,7 +404,7 @@ CASES = {
                   "absent": [b"editor changes lost", b"not installed", b"grain not given"]},
     # the same card again: the preset's grain (CLASS400, strength 1) restored with its edits; the tile loaded, the allocator in
     # mode 1 without any key pressed (the picture mode rebuilt at the GUI's first read)
-    "filmgrainagain": {"file": "good", "log": True, "reuse": "filmgrain", "timeout": 120,
+    "filmgrainagain": {"file": "good", "log": True, "sessions": ["filmgrain"], "timeout": 120,
                        "expect": [b"FILMLOOK: edits of 1 presets restored", b"FILMLOOK: look restored",
                                   b"grain: tile CLASS400.GRN 'CLASSIC 400' loaded in", b"grain: allocator large layout (mode 1)",
                                   b"grain: allocator mode 1"],
@@ -457,7 +455,7 @@ CASES = {
                      # sub +1 x2, -1, right, left x2, right
                      "values": [(2148, 111)] + [x for i in (7, 8, 59) for x in [(2148, i)] + [
                          (i, v % (1 << 32)) for v in (0, 1, 2, 2, 1, 0, -1, -2, -2, -2, -2, -1, 0, -1, -2, -1)]]},
-    "filmopticsagain": {"file": "good", "log": True, "reuse": "filmoptics", "timeout": 200, "filmopticsagain": True,
+    "filmopticsagain": {"file": "good", "log": True, "sessions": ["filmoptics"], "timeout": 200, "filmopticsagain": True,
                         "expect": [b"FILMLOOK: edits of 2 presets restored", b"FILMLOOK: look restored",
                                    b"look: entry 1: bloom 2, halation 3", b"look: optics rows in place"],
                         "sequence": [b"look: entry 1: bloom 2, halation 3", b"group 4 index 0 value 3",
@@ -483,7 +481,7 @@ CASES = {
                             b"grain: the look's stills: route GF, level off, chroma 0 (mask test)",
                             b"modules: 1 running, 0 failed"],
                  "absent": [b"not installed", b"grain not given", b"mask test: no store"]},
-    "filmmaskagain": {"kinds": ["debug"], "file": "good", "log": True, "reuse": "filmmask", "timeout": 120,
+    "filmmaskagain": {"kinds": ["debug"], "file": "good", "log": True, "sessions": ["filmmask"], "timeout": 120,
                       "expect": [b"grain: mask test: the run before did not end with a power-off at step 1 (off) after 0 jobs: "
                                  b"marked as a reset", b"grain: mask test step 1, off: RESET the camera",
                                  b"grain: mask test: this run tests step 2 of 2 (flat)",
@@ -560,12 +558,12 @@ CASES = {
                 "absent": [b"favourites not given", b"favourites not stored", b"editor changes lost", b"not installed",
                            b"favourite 2 removed"]},
     # After filmfav, the camera on again: the slot restored, the row there with "-" until a step, which chooses it
-    "filmfavagain": {"file": "good", "log": True, "reuse": "filmfav", "timeout": 200, "filmfavagain": True,
+    "filmfavagain": {"file": "good", "log": True, "sessions": ["filmfav"], "timeout": 200, "filmfavagain": True,
                      "ini": ini("[core]", "log_level = debug", "[modules]", "FILMLOOK = on", "[FILMLOOK]", "favorites = 2"),
                      "expect": [b"FILMLOOK: favourites: 1 of 2 restored", b"FILMLOOK: favourite 1 chosen: TRIX.ISP"],
                      "absent": [b"changed, removed", b"not among the presets", b"favourites not given"]},
     # The slot's preset file replaced (another CRC): the slot removed at the start, no row
-    "filmfavcrc": {"file": "good", "log": True, "reuse": "filmfav", "timeout": 150,
+    "filmfavcrc": {"file": "good", "log": True, "sessions": ["filmfav"], "timeout": 150,
                    "card_files": {"OMKIT/FILMLOOK/TRIX.ISP": "resources/modules/filmlook/presets/HP5SC.ISP"},
                    "ini": ini("[core]", "log_level = debug", "[modules]", "FILMLOOK = on", "[FILMLOOK]", "favorites = 2"),
                    "expect": [b"FILMLOOK: favourite 1: TRIX.ISP changed, removed"],
@@ -1830,50 +1828,52 @@ def turn(d: str, n: int, wait: int = 1200, frame: str | None = None) -> list[dic
 UI_WRITES = ["0x608efc53", "0x608efeea"]
 
 
-def core_symbol(name: str) -> int:
-    """An address of core's build for the emulator (its map)"""
-    return _ctx.symbol(name)
-
-
 PIC_TABLE = 0xA3435CCC                      # the UI's picture table: 17006 object pointers
 WIDGET_DRAW = ["0x60d4e1b8", "0x60d4e1ca"]  # a layout widget's picture draw: d0 x, d1 y at the entry; d0 the object after      # 5374's stub, the look's Color/Level, Filter N, Color Vivid, the profiles' Level
 
 
-# The look's column (pictprof.c look_cols): the grain item (5374) is the column's last item, after the lens item and the
-# optics rows; the grain and lens items take the choice (the tile, the lens type) on the front dial (main) and the strength
-# or the variant on the rear dial (sub). The film cases move and turn by the column
-GRAIN_LAST = True       # the grain item is the column's last (after the lens item and the optics rows)
+# The look's column (pictprof.c, its columns): the strip (111), the look's item 5029, the Color + Level row of a
+# black-and-white preset (5356), the curve (5375), the lens item (5358), the optics rows Bloom and Halation, the grain
+# item (5374) last. The cases move by item, not by a count of presses: drive.mjs's step "goto" presses a key until the
+# item under the cursor (cell 2148) is the one asked for, so a row more in the column breaks no case of another topic.
+# The optics rows are not the UI's items (2148 reads 111 on them, as on the strip): a case reaches them from the curve,
+# the stock item before them. The grain and lens items take the choice (the tile, the lens type) on the front dial
+# (main) and the strength or the variant on the rear dial (sub)
+ITEM = 2148                                 # the cell of the item under the cursor
+OPTICS_ROWS = ("bloom", "halation")         # the optics rows after the curve, in their order
 
 
-def look_col(lens: bool = False, rows: bool = True, mono: bool = False) -> list[int]:
-    """The look's column after the strip (111): 5029, the Color + Level row (5356, a black-and-white preset: mono), the
-    curve, the grain item, the lens item, the rows - in the tree's order"""
-    mid = ([5358] if lens else []) + ([5372, 5370] if rows else [])
-    return [5029] + ([5356] if mono else []) + [5375] + (mid + [5374] if GRAIN_LAST else [5374] + mid)
+def goto(item: int, key: str = "down", wait: int = 1500, max_steps: int = 12) -> list[dict]:
+    """Press key until item is under the cursor (no press if it is there already); not there after max_steps presses -
+    the session's error, with the items passed (drive.mjs)"""
+    return [{"goto": {"item": item, "cell": ITEM, "key": key, "wait": wait, "max": max_steps}}]
 
 
-def walk(col: list[int], frm: int, to: int, wait: int = 1500) -> list[dict]:
-    """up or down from item frm (111: the strip) to item to, without wrapping"""
-    i, j = (col.index(x) + 1 if x != 111 else 0 for x in (frm, to))
-    return [x for _ in range(abs(j - i)) for x in press("down" if j > i else "up", wait)]
+def pick(cell: int, value: int, dial: str = "sub", detents: int = 1, wait: int = 1200, max_steps: int = 30) -> list[dict]:
+    """Turn a dial a detent at a time until the cell reads value (no step if it does already); else the session's error"""
+    return [{"pick": {"cell": cell, "value": value, "dial": dial, "detents": detents, "wait": wait, "max": max_steps}}]
+
+
+def optics_row(row: str, key: str = "down") -> list[dict]:
+    """To an optics row: to the curve (from above: key down; from below: up), then down to the row"""
+    return goto(5375, key) + [x for _ in range(OPTICS_ROWS.index(row) + 1) for x in press("down", 1500)]
 
 
 def choice(n: int, wait: int = 1200, frame: str | None = None) -> list[dict]:
-    """The grain or lens item: the choice n steps on (+1 the next tile or type) - the dial the tree gives it"""
-    return turn("main", n, wait, frame) if GRAIN_LAST else turn("sub", -n, wait, frame)
+    """The grain or lens item: the choice n steps on (+1 the next tile or type), the front dial"""
+    return turn("main", n, wait, frame)
 
 
 def level(n: int, wait: int = 1200, frame: str | None = None) -> list[dict]:
-    """The grain or lens item: the strength or the variant n steps up"""
-    return turn("sub", -n, wait, frame) if GRAIN_LAST else turn("main", n, wait, frame)
+    """The grain or lens item: the strength or the variant n steps up, the rear dial"""
+    return turn("sub", -n, wait, frame)
 
 
-def film_grain(d: Path) -> list[dict]:
+def film_grain(ctx, d: Path) -> list[dict]:
     """The look's grain item (5374, the column's last): Portra 400 - the choice's dial to the next tile, the strength's
     +1 four times (Low, Med, High, High at the end), -1, a long OK (Off), +1; the tile back; the item under the cursor read
     (2148); the drawing's words (editor.c drv_edp_shared) after the steps; the screen closed. The dials and the way down
-    to the item: the tree's (look_col, choice, level)"""
-    col = look_col()
+    to the item: by item (goto, optics_row), the dials: choice, level"""
     item = lambda name: [{"token": "GET:2148", "max": 2000}, {"frame": f"grain_{name}.png"}]
     s = [read("rect_front", 0x610C189E, 16), read("rect_rear", 0x610C18CE, 16), read("rect_sample", 0x610C18AE, 32)]
     s += [read("cm_start", COMMA_WORD, 4)]                                         # the comma's word: stock before the screen
@@ -1886,12 +1886,12 @@ def film_grain(d: Path) -> list[dict]:
     s += tr("cc") + press("down", 1500) + turn("main", 1, 1500) + turn("main", -1, 1500) + off   # 5029: Prev/Next
     s += [read("cm_cc", COMMA_WORD, 4)]
     s += press("down", 1500) + [read("cm_curve", COMMA_WORD, 4)]                                # 5375
-    s += walk(col, 5375, col[col.index(5374) - 1])                                 # (the rows, the lens item before it)
+    s += optics_row("halation")                                                   # the row before the grain item
     s += tr("grain") + press("down", 1500) + item("item") + off + [read("cm_grain", COMMA_WORD, 4)]   # 5374: Tile/Level
     s += [read(f"pic{n}", PIC_TABLE + 4 * n, 4) for n in (4221, 4222, 4234, 4235, 4240, 4241)]
     s += choice(1, 2500)                                                           # the next tile (COLOR400), loaded
     s += [x for _ in range(4) for x in level(1, 1500)]                             # Low, Med, High, High
-    s += level(-1, 1500) + [read("edp_grain", core_symbol("drv_edp_shared"), 128)]
+    s += level(-1, 1500) + [read("edp_grain", ctx.symbol("drv_edp_shared"), 128)]
     s += hold("ok", 2500, 2000) + [{"frame": "grain_reset.png"}]                  # Off
     s += level(1, 1500) + choice(-1, 2500) + item("back")                          # Low; CLASS400 again
     s += choice(1, 100) + choice(-1, 3000)                                         # COLOR400 and back within the load
@@ -1904,13 +1904,12 @@ def film_grain(d: Path) -> list[dict]:
 SIGN_RECS = [0x610C4AB0 + 88 * k for k in range(5)]
 
 
-def film_optics(d: Path) -> list[dict]:
+def film_optics(ctx, d: Path) -> list[dict]:
     """The optics rows (case filmoptics): see the case. The row memory read after every move (GET:2148), frames on the rows"""
     item = lambda name: [{"token": "GET:2148", "max": 2000}, {"frame": f"opt_{name}.png"}]
-    col = look_col()
     s = press("ok", 1500) + press("ok", 1500)
     s += turn("sub", 1, 900) + turn("sub", 1, 2500, "opt_slot.png")               # Natural -> Vivid -> the slot
-    s += walk(col, 111, 5372) + item("bloom")                                      # 5029, 5375, (5374,) Bloom
+    s += optics_row("bloom") + item("bloom")                                       # 5029, 5375, Bloom
     s += [read(f"sign{k}", a - 4, 12) for k, a in enumerate(SIGN_RECS)]
     s += [read(f"pic{n}", PIC_TABLE + 4 * n, 4) for n in (11424, 4242, 4243)]
     s += [x for _ in range(6) for x in turn("main", 1)] + item("max")             # 1..5, the stop at 5
@@ -1919,25 +1918,22 @@ def film_optics(d: Path) -> list[dict]:
     s += hold("ok", 2500, 2000) + item("reset")                                    # 0
     s += turn("main", 1) + item("one")                                             # 1
     s += press("down", 1500) + item("halation") + turn("main", 1) + turn("main", 1, 1200, "opt_h2.png")   # 1, 2
-    if GRAIN_LAST:                          # the grain item after Halation: down to it, on to the strip, back up
-        s += press("down", 1500) + item("grain") + press("down", 1500) + item("wrap") + press("up", 1500) + item("wrap_up")
-        s += press("up", 1500) + item("wrap_halation")
-    else:
-        s += press("down", 1500) + item("wrap") + press("up", 1500) + item("wrap_up")   # the strip, Halation again
+    # the grain item after Halation: down to it, on to the strip (the column wraps), back up to Halation
+    s += press("down", 1500) + item("grain") + press("down", 1500) + item("wrap") + press("up", 1500) + item("wrap_up")
+    s += press("up", 1500) + item("wrap_halation")
     s += press("ok", 2000) + item("closed") + press("ok", 1500) + press("ok", 2000) + item("reopen")
     s += turn("main", 1, 1200, "opt_h3.png")                                       # Halation 3: the cursor came back there
-    s += walk(col, 5370, 5029) + item("cc")                                        # Bloom, (5374,) 5375, 5029
+    s += goto(5029, "up") + item("cc")                                             # Bloom, 5375, 5029
     s += turn("main", 1, 3000, "opt_trix.png")                                     # preset 2, Tri-X
-    mono = look_col(mono=True)              # Tri-X is black and white: its Color + Level row after the look's item
-    s += walk(mono, 5029, 5372) + item("trix_bloom") + turn("main", 1)             # Bloom 1
+    s += optics_row("bloom") + item("trix_bloom") + turn("main", 1)                # past Color + Level (black and white): Bloom 1
     s += press("down", 1500) + turn("main", 1) + turn("main", 1, 1200, "opt_trix_h.png")              # Halation 1, 2
-    s += walk(mono, 5370, 5029) + turn("main", -1, 3000, "opt_portra.png")         # Portra 400
-    s += walk(col, 5029, 5372) + item("portra_bloom") + turn("main", 1)            # Bloom 2
+    s += goto(5029, "up") + turn("main", -1, 3000, "opt_portra.png")              # Portra 400
+    s += optics_row("bloom") + item("portra_bloom") + turn("main", 1)             # Bloom 2
     s += press("ok", 2000) + [{"frame": "opt_end.png"}, {"token": "WAIT:6000"}]   # the store written
     return s
 
 
-def stock_sliders(d: Path) -> list[dict]:
+def stock_sliders(ctx, d: Path) -> list[dict]:
     """Natural's sliders (case stocksliders): sharpness, contrast, saturation; every value read after its step"""
     get = lambda i: [{"token": f"GET:{i}", "max": 2000}]
     s = press("ok", 1500) + press("ok", 2000) + [{"frame": "sl_open.png"}] + get(2148)
@@ -1953,10 +1949,10 @@ def stock_sliders(d: Path) -> list[dict]:
     return s
 
 
-def film_optics_again(d: Path) -> list[dict]:
+def film_optics_again(ctx, d: Path) -> list[dict]:
     """filmopticsagain: the restored Bloom of Portra 400 on its row, +1"""
     s = press("ok", 1500) + press("ok", 2000) + [{"frame": "opt_again_open.png"}]
-    s += walk(look_col(), 111, 5372) + [{"token": "GET:2148", "max": 2000}, {"frame": "opt_again.png"}]
+    s += optics_row("bloom") + [{"token": "GET:2148", "max": 2000}, {"frame": "opt_again.png"}]
     s += turn("main", 1) + press("ok", 2000) + [{"token": "WAIT:6000"}]
     return s
 
@@ -1991,7 +1987,7 @@ F_COLUMN, ITEM_REDRAW = 0x60E3CC23, 0x60E49DD9
 FW_DISASM = 0x10021020
 
 
-def film_filter(d: Path) -> list[dict]:
+def film_filter(ctx, d: Path) -> list[dict]:
     """The Color + Level row (case filmfilter): Ektar (1), Portra 400 (2), Tri-X (3). The probe's hits are taken after
     every step of the preset on the look's item; the row memory read after every move (GET:2148)"""
     dbg = lambda i, op, **kw: {"debug": {"id": i, "op": op, **kw}, "max": 300}
@@ -2046,7 +2042,7 @@ HINT_WORD = 0x610C1868
 HINT_STOCK, HINT_ADD, HINT_REMOVE, HINT_FULL, HINT_ALREADY, HINT_BLANK = 10167, 4247, 4248, 4249, 4250, 4236
 
 
-def film_fav(d: Path) -> list[dict]:
+def film_fav(ctx, d: Path) -> list[dict]:
     """The favourites row (case filmfav): Ektar (1), Portra 400 (2), Tri-X (3), favorites = 2. The probe's hits after
     every INFO; the row memory (GET:2148) and the hint word after the moves that change them"""
     dbg = lambda i, op, **kw: {"debug": {"id": i, "op": op, **kw}, "max": 300}
@@ -2059,7 +2055,7 @@ def film_fav(d: Path) -> list[dict]:
     s += press("down", 1500) + item("cc") + hint("start") + hits("start")
     s += press("info", 2500) + item("add1") + hint("add1") + hits("add1")         # added: the row comes, Already
     s += press("info", 2500) + hint("again") + hits("again")                      # already
-    down2, up2 = press("down", 1500) * 2, press("up", 1500) * 2                    # 5029 <-> Bloom (the curve between)
+    down2, up2 = optics_row("bloom"), goto(5029, "up")                             # 5029 <-> Bloom (the curve between)
     s += down2 + turn("main", 1, 2000) + up2 + hint("bloom")                      # Ektar, Bloom 1: no slot, Add
     s += down2 + turn("main", -1, 2000) + up2 + hint("bloom0")                    # Bloom 0: slot 1 again, Already
     s += turn("sub", -1, 3000) + hint("portra")                                   # Portra 400: Add
@@ -2083,7 +2079,7 @@ def film_fav(d: Path) -> list[dict]:
     return s
 
 
-def film_fav_again(d: Path) -> list[dict]:
+def film_fav_again(ctx, d: Path) -> list[dict]:
     """filmfavagain: the strip at the restored look, down to the row ("-"), a step chooses the slot"""
     return (press("ok", 1500) + press("ok", 2000) + press("down", 1500) + [{"token": "GET:2148", "max": 2000}] +
             [read("hint_dash", HINT_WORD, 4)] + turn("main", 1, 3000, "favagain_slot.png") +
@@ -2161,7 +2157,7 @@ def film_filter_check(res: dict, log: str, card: Card, d: Path) -> None:
     res["ok"] = res["ok"] and res["items_ok"] and res["hits_ok"] and res["rows_ok"]
 
 
-def film_curve(d: Path) -> list[dict]:
+def film_curve(ctx, d: Path) -> list[dict]:
     """FILMLOOK 1.4, column [111, 5029, 5375]: Portra 400 - the curve (Hi, Sh, two dials at once, Mid by
     INFO, a long OK, a step after it), a step down past the curve (2148 read: not 5374); Tri-X - past its Color + Level row to the
     curve, Sh +1, a step down past it. The item under the cursor is read (2148) after every move. The dial labels and pictograms (core 1.28): their
@@ -2187,7 +2183,7 @@ def film_curve(d: Path) -> list[dict]:
     s += press("up", 1500) + item("back")
     s += press("up", 1500) + item("cc") + dial_words("back")                       # 5029: the stock pictograms again
     s += turn("sub", -1, 3000, "curve_trix.png")                                   # preset 2, Tri-X
-    s += press("down", 1500) + press("down", 1500) + item("trix") + turn("main", 1, 1500)   # past Color + Level: Sh +1
+    s += goto(5375) + item("trix") + turn("main", 1, 1500)                         # past Color + Level: Sh +1
     s += press("down", 1500) + item("trix_past")
     s += press("ok", 2000) + [{"frame": "curve_closed.png"}, {"token": "WAIT:1500"}] + dial_words("closed")
     return s
@@ -2214,20 +2210,18 @@ def read(name: str, addr: int, size: int) -> dict:
     return {"debug": {"id": name, "op": "read", "addr": hex(addr), "size": size}, "max": 2000}
 
 
-def path_addr() -> int:
+def path_addr(ctx) -> int:
     """The address of the loader's path of CORE.BIN in its body (the emulator's loader patch)"""
-    return _ctx.loader_addr(b"C:\\OMKIT")
+    return ctx.loader_addr(b"C:\\OMKIT")
 
 
 def scenario(ctx, case: dict) -> dict:
-    global _ctx
-    _ctx = ctx
     steps = [{"token": "WAIT:3000"}, {"debug": {"id": "h", "op": "halt"}, "max": 80}]
     bits = {"id": "w", "op": "write", "addr": hex(SECTIONS), "hex": struct.pack("<I", 0x3FF).hex()}
     if case.get("sections", True) is True:
         steps.append({"debug": bits, "max": 80})
     if case.get("path_ms"):
-        steps.append({"debug": {"id": "p", "op": "write", "addr": hex(path_addr() + 3), "hex": b"X".hex()}, "max": 80})
+        steps.append({"debug": {"id": "p", "op": "write", "addr": hex(path_addr(ctx) + 3), "hex": b"X".hex()}, "max": 80})
     for addr, value in case.get("pre_write", []):
         steps.append({"debug": {"id": "pw", "op": "write", "addr": hex(addr), "hex": struct.pack("<I", value).hex()}, "max": 80})
     pre = list(case.get("pre_bytes", []))
@@ -2254,7 +2248,7 @@ def scenario(ctx, case: dict) -> dict:
     steps += cells
     if case.get("path_ms"):
         steps += [{"token": f"WAIT:{case['path_ms']}"}, {"debug": {"id": "h", "op": "halt"}, "max": 80},
-                  {"debug": {"id": "p", "op": "write", "addr": hex(path_addr() + 3), "hex": b"O".hex()}, "max": 80},
+                  {"debug": {"id": "p", "op": "write", "addr": hex(path_addr(ctx) + 3), "hex": b"O".hex()}, "max": 80},
                   {"debug": {"id": "r", "op": "resume"}, "max": 60}]
     if case.get("prof"):
         dial = {"input": {"type": "dial", "id": "sub", "detents": 1}}
@@ -2301,21 +2295,21 @@ def scenario(ctx, case: dict) -> dict:
         steps += press("ok", 2000) + [{"frame": "film_closed.png"}, {"token": "GET:111", "max": 2000}, {"token": "WAIT:1500"},
                                       read("comma_end", 0x610C1808, 4), read("frame_end", 0x610C1830, 4)]
     if case.get("filmcurve"):
-        steps += film_curve(case["_dir"])
+        steps += film_curve(ctx, case["_dir"])
     if case.get("filmfilter"):
-        steps += film_filter(case["_dir"])
+        steps += film_filter(ctx, case["_dir"])
     if case.get("filmfav"):
-        steps += film_fav(case["_dir"])
+        steps += film_fav(ctx, case["_dir"])
     if case.get("filmfavagain"):
-        steps += film_fav_again(case["_dir"])
+        steps += film_fav_again(ctx, case["_dir"])
     if case.get("filmgrain"):
-        steps += film_grain(case["_dir"])
+        steps += film_grain(ctx, case["_dir"])
     if case.get("filmoptics"):
-        steps += film_optics(case["_dir"])
+        steps += film_optics(ctx, case["_dir"])
     if case.get("filmopticsagain"):
-        steps += film_optics_again(case["_dir"])
+        steps += film_optics_again(ctx, case["_dir"])
     if case.get("stocksliders"):
-        steps += stock_sliders(case["_dir"])
+        steps += stock_sliders(ctx, case["_dir"])
     if case.get("wait_ms"):
         steps += [{"token": f"WAIT:{case['wait_ms']}", "max": 300}, {"frame": "wait_end.png"}]
     steps += cells
@@ -2334,8 +2328,6 @@ def scenario(ctx, case: dict) -> dict:
 
 def check(ctx, case: dict, res: dict, reads: dict, log: str, card: Card, d: Path) -> None:
     """The case's own checks after the common ones (emu.py report): they add to res and may clear res["ok"]"""
-    global _ctx
-    _ctx = ctx
     if case.get("cells"):                   # every cell read twice, before and after: none may change
         got = [(int(m.group(1)), int(m.group(2))) for m in re.finditer(r'"get":\{"id":(\d+),"value":(-?\d+)\}', log)]
         n = len(case["cells"])
@@ -2407,8 +2399,7 @@ def check(ctx, case: dict, res: dict, reads: dict, log: str, card: Card, d: Path
         # FILMLOOK 1.10: Prev 48, Next 51, Tile 40, Level 55 wide) - centred, every label on the same row
         # ("Level" on the left, over the rear dial, "Tile" on the right)
         res["labels_ok"] = (res["labels_cc"] == [((4, 0), 4234), ((2, 0), 4235)] and
-                            res["labels_grain"] == ([((0, 0), 4241), ((8, 0), 4240)] if GRAIN_LAST else
-                                                    [((8, 0), 4240), ((0, 0), 4241)]))
+                            res["labels_grain"] == [((0, 0), 4241), ((8, 0), 4240)])
         res["ok"] = res["ok"] and res["labels_ok"]
         # the comma's word: the stub on the look's item, the curve and the grain item, stock before and after the screen
         res["comma"] = comma_words(reads, ("start", "cc", "curve", "grain", "closed"))
