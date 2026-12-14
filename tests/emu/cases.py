@@ -32,7 +32,8 @@ GUI_STATE = 0xA234F838                      # 0x0108 - the shooting screen
 DEBUG_LINES = [b" pictures set, ", b"look: entry ", b"look: edit group ", b"look: dial ", b"profiles: shot ", b"look: shot ",
                b"event pictmode_check: 3 calls", b"power: 5 of 5 hooks installed", b"boot: ",
                b"group 4 index ", b" pictures set", b"grain: allocator mode ", b"group 0 ", b" fast, on",
-               b"look: 3 entries, entry", b"mode 1; calls on other CPUs", b"CREATPRF: monochrome filter "]
+               b"look: 3 entries, entry", b"mode 1; calls on other CPUs", b"CREATPRF: monochrome filter ",
+               b", in force 1"]
 DEBUG_EXACT = {b"FILMLOOK: preset 1: "}
 # What a release build's log must not have: a line of the debug level, the debug service, the probe line, the task dump,
 # the test scenario
@@ -583,10 +584,10 @@ CASES = {
                    "absent": [b"filter not applied", b"filter row not available", b"editor changes lost", b"not installed"]},
     # The favourites row (API 22; favorites = 2): Ektar, Portra 400, Tri-X. INFO on the look's item adds (the row 5354
     # comes above it at once, the column made again once, the cursor staying on the look's item), again - already; a
-    # second preset - added, then full; the cursor onto the row loads the slot it shows (the state is no slot: the first),
-    # both dials step the slots (loaded when the dial stops), INFO removes the slot shown and loads the one after it, the
-    # last one takes the row away with the cursor back on the look's item and the preset after the slot's chosen (Tri-X:
-    # its filter row next). The hint word of the Reset text: Add, Already, Full on the look's item (Bloom 1 on the slot's
+    # second preset - added, then full; the cursor onto the row puts the slot it shows in force (the working set Tri-X is
+    # no slot: the first), both dials step the slots (in force when the dial stops), INFO removes the slot shown and puts
+    # the one after it in force, the last one takes the row away with the cursor back on the look's item and the working
+    # set back (Tri-X: its filter row next). The hint word of the Reset text: Add, Already, Full on the look's item (Bloom 1 on the slot's
     # preset: Add, back to 0: Already; the second slot fills the list: Already), Del on the row; what the row draws (EDP_FAV: the slot's entry, the slot, the
     # slots). INFO on the Color + Level row changes nothing (the level steps as before). Tri-X with Ye 3 added last: kept
     # for filmfavagain. The effects' programs on the card: the Bloom row in both kinds
@@ -599,27 +600,29 @@ CASES = {
                 "sequence": [b"FILMLOOK: favourite 1 added: EKTAR.ISP (", b"FILMLOOK: already favourite 1",
                              b"FILMLOOK: preset 1: bloom 1", b"FILMLOOK: preset 1: bloom 0",
                              b"FILMLOOK: favourite 2 added: PORTRA400.ISP (",
-                             b"FILMLOOK: favourites full (2), not added", b"FILMLOOK: favourite 1 chosen: EKTAR.ISP",
-                             b"FILMLOOK: favourite 2 chosen: PORTRA400.ISP", b"FILMLOOK: favourite 1 chosen: EKTAR.ISP",
-                             b"FILMLOOK: favourite 1 removed, 1 left", b"FILMLOOK: favourite 1 chosen: PORTRA400.ISP",
-                             b"FILMLOOK: favourite 1 removed, 0 left", b"FILMLOOK: preset 3 '",
+                             b"FILMLOOK: favourites full (2), not added", b"FILMLOOK: favourite 1 in force: EKTAR.ISP",
+                             b"FILMLOOK: favourite 2 in force: PORTRA400.ISP", b"FILMLOOK: favourite 1 in force: EKTAR.ISP",
+                             b"FILMLOOK: favourite 1 removed, 1 left", b"FILMLOOK: favourite 1 in force: PORTRA400.ISP",
+                             b"FILMLOOK: favourite 1 removed, 0 left", b"FILMLOOK: working set back: preset 3 TRIX.ISP",
+                             b"FILMLOOK: preset 3 '",
                              b"FILMLOOK: preset 3: filter Ye, level 2",
                              b"FILMLOOK: preset 3: filter Ye, level 3", b"FILMLOOK: favourite 1 added: TRIX.ISP ("],
                 "absent": [b"favourites not given", b"favourites not stored", b"editor changes lost", b"not installed",
                            b"favourite 2 removed"]},
-    # After filmfav, the camera on again: the slot restored, the look's state is it - the row shows it (its heart filled,
-    # Del) and the cursor onto it loads nothing; a step with one slot equal to the state loads nothing either
+    # After filmfav, the camera on again: the slot restored, the working set is it - the row shows it (its heart filled,
+    # Del) and the cursor onto it puts it in force (once: the module knows the slot in force); a step with one slot equal
+    # to the state loads nothing
     "filmfavagain": {"file": "good", "log": True, "sessions": ["filmfav"], "timeout": 200, "filmfavagain": True,
                      "ini": ini("[core]", "log_level = debug", "[modules]", "FILMLOOK = on", "[FILMLOOK]", "favorites = 2"),
                      "expect": [b"FILMLOOK: favourites: 1 of 2 restored"],
                      "absent": [b"changed, removed", b"not among the presets", b"favourites not given"]},
     # A live hand on the favourites (the owner's first try on the camera, 2026-12-11): three slots added; on Tri-X the
     # curve under the Color + Level row is drawn as the curve (it was the cassette); a step then the down key at once
-    # (0.1 s): the curve, not the cassette; on the row two fast steps load only the slot the dial stopped on; the state
-    # edited off every slot, the cursor onto the row loads the slot chosen last; INFO removes a slot and loads the one
-    # after it (in the list's middle and at its end, round); one slot: the cursor onto the row loads it again, a step
-    # loads nothing; the last one removed - no row, the look's item, the preset after the slot's (Tri-X, its filter row
-    # next). On Tri-X's Color + Level row the front dial's level at a cell's end and through "none" (review B4). A slot
+    # (0.1 s): the curve, not the cassette; on the row two fast steps put in force only the slot the dial stopped on; the
+    # working set (Portra 400, back when the cursor left the row) edited off every slot, the cursor onto the row puts the
+    # slot chosen last in force; INFO removes a slot and puts the one after it in force (in the list's middle and at its
+    # end, round); one slot: the cursor onto the row puts it in force again, a step loads nothing; the last one removed -
+    # no row, the look's item, the working set (Tri-X, chosen before: its filter row next). On Tri-X's Color + Level row the front dial's level at a cell's end and through "none" (review B4). A slot
     # added again and the look left on the strip: kept for filmfavstrip
     "filmfavfast": {"file": "good", "log": True, "modules": {"FILMLOOK": "good"}, "dirs": ["OMKIT/FILMLOOK"],
                     "filmfavfast": True, "timeout": 400,
@@ -628,18 +631,22 @@ CASES = {
                     "ini": ini("[core]", "log_level = debug", "[modules]", "FILMLOOK = on", "[FILMLOOK]", "favorites = 5"),
                     "expect": [b"look: favourites row in place: 5354", b"modules: 1 running, 0 failed"],
                     "sequence": [b"FILMLOOK: favourite 1 added: EKTAR.ISP", b"FILMLOOK: favourite 2 added: PORTRA400.ISP",
-                                 b"FILMLOOK: favourite 3 added: TRIX.ISP", b"FILMLOOK: favourite 1 chosen: EKTAR.ISP",
-                                 b"FILMLOOK: favourite 1 chosen: EKTAR.ISP", b"FILMLOOK: favourite 1 removed, 2 left",
-                                 b"FILMLOOK: favourite 1 chosen: PORTRA400.ISP", b"FILMLOOK: favourite 2 chosen: TRIX.ISP",
-                                 b"FILMLOOK: favourite 2 removed, 1 left", b"FILMLOOK: favourite 1 chosen: PORTRA400.ISP",
-                                 b"FILMLOOK: favourite 1 chosen: PORTRA400.ISP", b"FILMLOOK: favourite 1 removed, 0 left",
+                                 b"FILMLOOK: favourite 3 added: TRIX.ISP", b"FILMLOOK: favourite 2 in force: PORTRA400.ISP",
+                                 b"FILMLOOK: favourite 1 in force: EKTAR.ISP",
+                                 b"FILMLOOK: working set back: preset 2 PORTRA400.ISP",
+                                 b"FILMLOOK: favourite 1 in force: EKTAR.ISP", b"FILMLOOK: favourite 1 removed, 2 left",
+                                 b"FILMLOOK: favourite 1 in force: PORTRA400.ISP", b"FILMLOOK: favourite 2 in force: TRIX.ISP",
+                                 b"FILMLOOK: favourite 2 removed, 1 left", b"FILMLOOK: favourite 1 in force: PORTRA400.ISP",
+                                 b"FILMLOOK: working set back: preset 2 PORTRA400.ISP",
+                                 b"FILMLOOK: favourite 1 in force: PORTRA400.ISP", b"FILMLOOK: favourite 1 removed, 0 left",
+                                 b"FILMLOOK: working set back: preset 3 TRIX.ISP",
                                  b"FILMLOOK: preset 3 '", b"FILMLOOK: preset 3: filter Ye, level 2",
                                  b"FILMLOOK: preset 3: filter Ye, level 3", b"FILMLOOK: preset 3: filter Or, level 3",
                                  b"FILMLOOK: preset 3: filter Or, level 1", b"FILMLOOK: preset 3: filter Ye, level 1",
                                  b"FILMLOOK: preset 3: filter Ye, level 3", b"FILMLOOK: preset 3: filter none, level 0",
                                  b"FILMLOOK: preset 3: filter Ye, level 2", b"FILMLOOK: favourite 1 added: TRIX.ISP",
                                  b"look: the user turned it off"],
-                    "counts": {b"favourite 3 chosen": 0, b"favourite 2 chosen": 1},
+                    "counts": {b"favourite 3 in force": 0, b"favourite 2 in force": 2},
                     "absent": [b"favourites not given", b"favourites not stored", b"editor changes lost", b"not installed"]},
     # After filmfavfast (a slot kept, the look left): the camera on, the strip's step onto the look - the first in this
     # power session, before the module's first values - and down: the favourites row is there at once (review B1)
@@ -663,8 +670,8 @@ CASES = {
     # The screen after INFO with no other key or dial (the owner's camera, 2026-12-11: the row came, went and changed
     # only with the next move): the first slot added on the look's item - the column with the favourites row redrawn at
     # once, its heart filled (1 / 1) and Already; on the row, slot 2 of 2 removed - the row redrawn with the next slot
-    # (round: slot 1, Ektar) loaded; the last removed - the column without the row, the cursor and the redraw on the
-    # look's item, the preset after the slot's (Portra 400). What each window drew: the items' redraws and the widgets
+    # (round: slot 1, Ektar) in force; the last removed - the column without the row, the cursor and the redraw on the
+    # look's item, the working set (Portra 400). What each window drew: the items' redraws and the widgets
     "filmfavdraw": {"file": "good", "log": True, "modules": {"FILMLOOK": "good"}, "dirs": ["OMKIT/FILMLOOK"],
                     "filmfavdraw": True, "timeout": 300,
                     "card_files": {f"OMKIT/FILMLOOK/{n}.ISP": f"resources/modules/filmlook/presets/{n}.ISP"
@@ -672,9 +679,52 @@ CASES = {
                     "ini": ini("[core]", "log_level = debug", "[modules]", "FILMLOOK = on", "[FILMLOOK]", "favorites = 5"),
                     "expect": [b"look: favourites row in place: 5354", b"modules: 1 running, 0 failed"],
                     "sequence": [b"FILMLOOK: favourite 1 added: EKTAR.ISP", b"FILMLOOK: favourite 2 added: PORTRA400.ISP",
-                                 b"FILMLOOK: favourite 2 removed, 1 left", b"FILMLOOK: favourite 1 chosen: EKTAR.ISP",
-                                 b"FILMLOOK: favourite 1 removed, 0 left", b"FILMLOOK: preset 2 '"],
+                                 b"FILMLOOK: favourite 2 in force: PORTRA400.ISP",
+                                 b"FILMLOOK: favourite 2 removed, 1 left", b"FILMLOOK: favourite 1 in force: EKTAR.ISP",
+                                 b"FILMLOOK: favourite 1 removed, 0 left",
+                                 b"FILMLOOK: working set back: preset 2 PORTRA400.ISP", b"FILMLOOK: preset 2 '"],
                     "absent": [b"favourites not given", b"favourites not stored", b"editor changes lost", b"not installed"]},
+    # A slot is an overlay (the owner's case, 2026-12-14): Portra 400 with Bloom 1 added (slot 1), then Portra's own
+    # Bloom 2; the working set Tri-X with Ye 2 and Hi +1. The cursor onto the row: slot 1 in force - the look's item shows
+    # Portra, its Bloom 1, no Color + Level row (Portra is colour); down to the look's item: Tri-X with its own values
+    # back (Add; its Color + Level row next: Ye 2); a step to Portra: its own Bloom 2 kept through the visit (Add, not
+    # Already). Tri-X again, onto the row and the screen closed there: the slot stays in force - the last EXIF text given
+    # (a debug build logs it) is the slot's, the pictures get it; kept for filmfavboot
+    "filmfavover": {"file": "good", "log": True, "modules": {"FILMLOOK": "good"}, "dirs": ["OMKIT/FILMLOOK", "OMKIT/DSP"],
+                    "filmfavover": True, "timeout": 400,
+                    "card_files": {**FX_PROGRAMS, **{f"OMKIT/FILMLOOK/{n}.ISP": f"resources/modules/filmlook/presets/{n}.ISP"
+                                                     for n in ("EKTAR", "PORTRA400", "TRIX")}},
+                    "ini": ini("[core]", "log_level = debug", "[modules]", "FILMLOOK = on", "[FILMLOOK]", "favorites = 5",
+                               "exif = on"),
+                    "expect": [b"look: favourites row in place: 5354", b"modules: 1 running, 0 failed"],
+                    "sequence": [b"FILMLOOK: preset 2: bloom 1", b"FILMLOOK: favourite 1 added: PORTRA400.ISP (B1)",
+                                 b"FILMLOOK: preset 2: bloom 2", b"FILMLOOK: preset 3: filter Ye, level 2",
+                                 b"FILMLOOK: favourite 1 in force: PORTRA400.ISP",
+                                 b"FILMLOOK: preset 2 'Kodak Portra 400' (PORTRA400.ISP",
+                                 b"FILMLOOK: working set back: preset 3 TRIX.ISP", b"FILMLOOK: preset 3 '",
+                                 b"FILMLOOK: preset 2 'Kodak Portra 400' (PORTRA400.ISP", b"FILMLOOK: preset 3 '",
+                                 b"FILMLOOK: favourite 1 in force: PORTRA400.ISP"],
+                    "counts": {b"FILMLOOK: preset 2: bloom": 2, b"FILMLOOK: preset 3: filter Ye": 1,
+                               b"FILMLOOK: working set back": 1, b"a favourite's edits": 2},
+                    "absent": [b"favourites not given", b"favourites not stored", b"editor changes lost", b"not installed",
+                               b"in force not stored"]},
+    # After filmfavover (the camera off with the cursor on the row): the slot in force from the start - its preset's tables
+    # before the presets are read, the module's first slots to core with it in force; the working set Tri-X kept. The
+    # emulator opens the screen on the strip (it keeps no settings of this body): the screen opened off the row - Tri-X
+    # back; down onto the row - the slot in force again; down to the look's item - Tri-X back
+    "filmfavboot": {"file": "good", "log": True, "sessions": ["filmfavover"], "timeout": 200, "filmfavboot": True,
+                    "ini": ini("[core]", "log_level = debug", "[modules]", "FILMLOOK = on", "[FILMLOOK]", "favorites = 5",
+                               "exif = on"),
+                    "expect": [b"FILMLOOK: favourites: 1 of 5 restored",
+                               b"FILMLOOK: favourite 1 in force: PORTRA400.ISP (the cursor on its row at power-off)",
+                               b"look: favourites 1 of 5, last 1, match 1, in force 1"],
+                    "sequence": [b"FILMLOOK: PORTRA400.ISP (CRC ", b"its tables are on, before the presets are read",
+                                 b"FILMLOOK: look restored, preset 3 'Kodak Tri-X",
+                                 b"FILMLOOK: preset 2 'Kodak Portra 400' (PORTRA400.ISP",
+                                 b"FILMLOOK: working set back: preset 3 TRIX.ISP",
+                                 b"FILMLOOK: favourite 1 in force: PORTRA400.ISP",
+                                 b"FILMLOOK: working set back: preset 3 TRIX.ISP"],
+                    "absent": [b"favourites not given", b"not among the slots"]},
     # The slot's preset file replaced (another CRC): the slot removed at the start, no row
     "filmfavcrc": {"file": "good", "log": True, "sessions": ["filmfav"], "timeout": 150,
                    "card_files": {"OMKIT/FILMLOOK/TRIX.ISP": "resources/modules/filmlook/presets/HP5SC.ISP"},
@@ -2409,12 +2459,12 @@ def film_fav(ctx, d: Path) -> list[dict]:
     s += turn("sub", 1, 3000) + hint("stepback") + turn("sub", -1, 3000)
     s += press("info", 2500) + hint("add2") + hits("add2")                        # added, full: Already
     s += turn("sub", -1, 3000) + press("info", 2500) + hint("full")               # Tri-X: full
-    s += press("up", 2500) + item("row") + hint("row") + edp(ctx, "row")          # onto the row: slot 1 (Ektar) loaded
+    s += press("up", 2500) + item("row") + hint("row") + edp(ctx, "row")          # onto the row: slot 1 (Ektar) in force
     s += turn("main", 1, 3000) + hint("slot2") + edp(ctx, "slot2")                # slot 2 (Portra 400)
     s += turn("sub", -1, 3000) + item("row2") + hits("pre_rm")                    # slot 1 again
     s += press("info", 3000) + hint("rm1") + edp(ctx, "rm1") + hits("rm1")        # removed, the next (Portra) loaded
     s += press("info", 3000) + item("rm2") + hint("rm2") + edp(ctx, "rm2") + hits("rm2")   # the last: the look's item,
-    s += press("down", 1500) + item("after") + edp(ctx, "after")                   # Tri-X after Portra: its filter row
+    s += press("down", 1500) + item("after") + edp(ctx, "after")                   # the working set Tri-X: its filter row
     s += turn("sub", -1, 2000) + press("info", 2000) + turn("main", 1, 2000)      # Ye 2; INFO: nothing; level 3
     s += press("up", 1500) + hits("pre_add3") + press("info", 3000) + item("add3") + hits("add3")   # Tri-X, Ye 3 added
     s += press("ok", 2000) + [{"frame": "fav_end.png"}, dbg("probe_off", "probe"), {"token": "WAIT:3000"}]
@@ -2422,8 +2472,8 @@ def film_fav(ctx, d: Path) -> list[dict]:
 
 
 def film_fav_again(ctx, d: Path) -> list[dict]:
-    """filmfavagain: the strip at the restored look (Tri-X Ye 3, slot 1), down to the row: slot 1 shown, nothing loaded;
-    a step with the one slot equal to the state loads nothing"""
+    """filmfavagain: the strip at the restored look (Tri-X Ye 3, slot 1), down to the row: slot 1 shown and put in force
+    (the working set's equal); a step with the one slot equal to the state loads nothing"""
     return (press("ok", 1500) + press("ok", 2000) + press("down", 1500) + [{"token": "GET:2148", "max": 2000}] +
             [read("hint_dash", HINT_WORD, 4)] + edp(ctx, "again") + turn("main", 1, 3000, "favagain_slot.png") +
             [read("hint_slot", HINT_WORD, 4)] + press("ok", 2000) + [{"token": "WAIT:2000"}])
@@ -2440,16 +2490,17 @@ def film_fav_fast(ctx, d: Path) -> list[dict]:
     s += press("down", 1500) + edp(ctx, "flt") + press("down", 1500) + edp(ctx, "curve_mono")   # Tri-X: the row, the curve
     s += goto(5029, "up") + turn("sub", 1, 100) + press("down", 100) + edp(ctx, "live")   # Portra, at once down: the curve
     s += [{"token": "WAIT:1500"}] + goto(5029, "up")
-    s += press("up", 1500) + edp(ctx, "row_in") + hint("row_in")                   # the row: slot 2 (the state), no load
+    s += press("up", 1500) + edp(ctx, "row_in") + hint("row_in")                   # the row: slot 2 (the working set)
     s += turn("main", 1, 100) + turn("main", 1, 100) + edp(ctx, "fast_now")        # 3, then 1 (round): shown at once
-    s += [{"token": "WAIT:2500"}] + edp(ctx, "fast")                               # loaded: slot 1 only
-    s += press("down", 1500) + turn("sub", -1, 2500)                               # Portra (slot 2)
+    s += [{"token": "WAIT:2500"}] + edp(ctx, "fast")                               # in force: slot 1 only
+    s += press("down", 1500)                                                       # the working set back: Portra
     s += press("down", 1500) + turn("main", 1, 2000) + goto(5029, "up") + hint("edited")   # its curve edited: no slot
     s += press("up", 2500) + edp(ctx, "back")                                      # onto the row: slot 1 (last chosen)
     s += press("info", 3000) + edp(ctx, "rm1") + hint("rm1")                       # removed, Portra (now 1) loaded
     s += turn("main", -1, 2500) + press("info", 3000) + edp(ctx, "rm2")            # slot 2 (Tri-X), removed: round to 1
-    s += press("down", 1500) + press("down", 1500) + turn("main", 1, 2000)         # the curve edited: no slot
-    s += goto(5029, "up") + press("up", 2500) + edp(ctx, "one")                    # one slot: onto the row loads it
+    s += press("down", 1500) + press("down", 1500) + turn("main", 1, 2000)         # Portra back, its curve: no slot
+    s += goto(5029, "up") + turn("sub", -1, 2000)                                  # the working set Tri-X (no slot)
+    s += press("up", 2500) + edp(ctx, "one")                                       # one slot: onto the row, in force
     s += turn("main", 1, 2500) + press("info", 3000) + get + edp(ctx, "rm3")       # a step: nothing; the last removed
     s += press("down", 1500) + get + edp(ctx, "flt_row")                          # Tri-X's filter row
     s += turn("sub", -1, 1500)                                                     # Ye 2
@@ -2596,6 +2647,67 @@ def film_fav_strip(ctx, d: Path) -> list[dict]:
     return (press("ok", 1500) + press("ok", 2000) + turn("sub", 1, 1500) + turn("sub", 1, 300) +
             [{"frame": "strip_look.png"}] + press("down", 1500) + [{"frame": "strip_row.png"}] +
             [{"token": "GET:2148", "max": 2000}] + edp(ctx, "strip") + press("ok", 2000) + [{"token": "WAIT:2000"}])
+
+
+def film_fav_over(ctx, d: Path) -> list[dict]:
+    """filmfavover: a slot is an overlay - the working set and every preset's own edits untouched by a visit to the row"""
+    hint = lambda tag: [read(f"hint_{tag}", HINT_WORD, 4)]
+    get = [{"token": "GET:2148", "max": 2000}]
+    s = press("ok", 1500) + press("ok", 1500) + turn("sub", 1, 900) + turn("sub", 1, 2500)   # the slot (Ektar)
+    s += press("down", 1500) + turn("sub", -1, 2500)                               # Portra 400
+    s += optics_row("bloom") + turn("main", 1, 2000) + goto(5029, "up")            # Bloom 1
+    s += press("info", 2500) + hint("added")                                       # slot 1: Portra, Bloom 1 (Already)
+    s += optics_row("bloom") + turn("main", 1, 2000) + goto(5029, "up") + hint("own2")    # its own Bloom 2: Add
+    s += turn("sub", -1, 2500)                                                     # Tri-X
+    s += press("down", 1500) + turn("sub", -1, 1500)                               # its Color + Level row: Ye 2
+    s += goto(5375, "down") + turn("sub", 1, 2000)                                 # its curve: Hi +1
+    s += goto(5029, "up") + hint("work") + edp(ctx, "work")                        # the working set: no slot, Add
+    s += press("up", 2500) + get + hint("on") + edp(ctx, "on")                     # the row: slot 1 in force
+    s += press("down", 2500) + get + hint("back") + edp(ctx, "back")               # the look's item: Tri-X back
+    s += press("down", 1500) + get + edp(ctx, "flt")                               # its Color + Level row: Ye 2
+    s += goto(5029, "up") + turn("sub", 1, 2500) + hint("portra") + edp(ctx, "portra")   # Portra: its own Bloom 2
+    s += turn("sub", -1, 2500) + press("up", 2500) + get + edp(ctx, "on2")         # Tri-X; the row: slot 1 in force
+    s += press("ok", 2000) + [{"token": "WAIT:2000"}]                              # the screen closed on the row
+    return s
+
+
+def film_fav_over_check(res: dict, log: str, reads: dict, card: Card, d: Path) -> None:
+    """filmfavover: what was drawn at each move, the row memory, the hints; a debug build: the EXIF text given last
+    (the screen closed on the row) is the slot's - its file and its Bloom 1"""
+    w = {t: edp_words(reads, t) for t in ("work", "on", "back", "flt", "portra", "on2")}
+    res["drawn"] = {t: [x[EDP_MODE], hex(x[EDP_VALUE]), hex(x[EDP_INDEX]), hex(x[EDP_FAV])] for t, x in w.items()
+                    if len(x) > EDP_FAV}
+    res["drawn_ok"] = (all(len(x) > EDP_FAV for x in w.values()) and
+                       w["work"][EDP_MODE] == EDP_LOOK and w["work"][EDP_INDEX] & 0xffff == 2 and
+                       # on the row: the slot (Portra, 1 of 1) and the look's item behind it shows the slot's entry
+                       w["on"][EDP_MODE] == EDP_LOOK_FAV and w["on"][EDP_FAV] == fav_word(1, 1, 1) and
+                       w["on"][EDP_INDEX] & 0xffff == 1 and
+                       w["back"][EDP_MODE] == EDP_LOOK and w["back"][EDP_INDEX] & 0xffff == 2 and
+                       w["flt"][EDP_MODE] == EDP_LOOK_LEVEL and w["flt"][EDP_VALUE] & 0xffff == 1 | 2 << 8 and
+                       w["portra"][EDP_MODE] == EDP_LOOK and w["portra"][EDP_INDEX] & 0xffff == 1 and
+                       w["on2"][EDP_MODE] == EDP_LOOK_FAV and w["on2"][EDP_FAV] == fav_word(1, 1, 1))
+    res["items"] = [int(m.group(1)) for m in re.finditer(r'"get":\{"id":2148,"value":(-?\d+)\}', log)]
+    res["items_ok"] = res["items"][-4:] == [111, 5029, 111, 111]
+    res["hints"] = {k[5:]: int.from_bytes(bytes.fromhex(v), "little") for k, v in reads.items() if k.startswith("hint_") and v}
+    res["hints_ok"] = res["hints"] == {"added": HINT_ALREADY, "own2": HINT_ADD, "work": HINT_ADD, "on": HINT_DEL,
+                                       "back": HINT_ADD, "portra": HINT_ADD}
+    try:
+        text = (card.get("OMKIT/LOG", "CORE.LOG") or b"").decode("ascii", "replace")
+    except SystemExit:
+        text = ""
+    exif = re.findall(r"EXIF UserComment: (FILMLOOK \S+ CRC \S+(?: E[^']*)?)", text)
+    res["exif"] = exif[-1] if exif else None
+    if re.search(r"OMKit core \S+ release \(", text):
+        res["exif_ok"] = not exif            # a release build: no lines of the debug level
+    else:
+        res["exif_ok"] = bool(exif) and exif[-1].startswith("FILMLOOK PORTRA400.ISP CRC ") and " o=1,0" in exif[-1]
+    res["ok"] = res["ok"] and res["drawn_ok"] and res["items_ok"] and res["hints_ok"] and res["exif_ok"]
+
+
+def film_fav_boot(ctx, d: Path) -> list[dict]:
+    """filmfavboot: the picture mode screen opened (the strip), down onto the row, down to the look's item"""
+    return (press("ok", 1500) + press("ok", 2000) + press("down", 2000) + edp(ctx, "down1") + press("down", 2000) +
+            edp(ctx, "down2") + press("ok", 2000) + [{"token": "WAIT:2000"}])
 
 
 def film_fav_check(res: dict, log: str, reads: dict, d: Path) -> None:
@@ -2969,6 +3081,10 @@ def scenario(ctx, case: dict) -> dict:
         steps += film_hint(ctx, case["_dir"])
     if case.get("filmfavdraw"):
         steps += film_fav_draw(ctx, case["_dir"])
+    if case.get("filmfavover"):
+        steps += film_fav_over(ctx, case["_dir"])
+    if case.get("filmfavboot"):
+        steps += film_fav_boot(ctx, case["_dir"])
     if case.get("profhint"):
         steps += prof_hint(ctx, case["_dir"])
     if case.get("filmgrain"):
@@ -3115,15 +3231,24 @@ def check(ctx, case: dict, res: dict, reads: dict, log: str, card: Card, d: Path
     if case.get("filmfavagain"):
         res["hints"] = [int.from_bytes(bytes.fromhex(reads.get(k) or "00000000"), "little") for k in ("hint_dash", "hint_slot")]
         w = edp_words(reads, "again")
-        # this power session (filmfav before it loads slots by itself): the row entered at the slot's state loads nothing
+        # this power session (filmfav before it puts slots in force by itself): the row entered at the slot's state puts
+        # it in force once, the step with the one slot nothing
         text = (card.get("OMKIT/LOG", "CORE.LOG") or b"").split(b"======== OMKit core")[-1]
-        res["loaded"] = text.count(b"favourite 1 chosen")
-        res["ok"] = (res["ok"] and not res["loaded"] and res["hints"] == [HINT_DEL, HINT_DEL] and len(w) > EDP_FAV and
+        res["loaded"] = text.count(b"favourite 1 in force")
+        res["ok"] = (res["ok"] and res["loaded"] == 1 and res["hints"] == [HINT_DEL, HINT_DEL] and len(w) > EDP_FAV and
                      w[EDP_MODE] == EDP_LOOK_FAV and w[EDP_FAV] == fav_word(2, 1, 1))
     if case.get("filmfavfast"):
         film_fav_fast_check(res, log, reads, d)
     if case.get("filmfavdraw"):
         film_fav_draw_check(res, log, reads, d)
+    if case.get("filmfavover"):
+        film_fav_over_check(res, log, reads, card, d)
+    if case.get("filmfavboot"):
+        w = {t: edp_words(reads, t) for t in ("down1", "down2")}
+        res["drawn"] = {t: [x[EDP_MODE], hex(x[EDP_INDEX]), hex(x[EDP_FAV])] for t, x in w.items() if len(x) > EDP_FAV}
+        res["ok"] = (res["ok"] and all(len(x) > EDP_FAV for x in w.values()) and w["down1"][EDP_MODE] == EDP_LOOK_FAV and
+                     w["down1"][EDP_FAV] == fav_word(1, 1, 1) and w["down1"][EDP_INDEX] & 0xffff == 1 and
+                     w["down2"][EDP_MODE] == EDP_LOOK and w["down2"][EDP_INDEX] & 0xffff == 2)
     if case.get("filmhint"):
         # INFO answered as handled: the views' update redraws the item and its hint at once (filmfavdraw). The optics
         # rows' frame draws no widget of the Color Creator layout (the slider rows order no Color Creator background):
