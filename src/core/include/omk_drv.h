@@ -46,7 +46,9 @@ int drv_remove(const char *path);           /* 0 - removed; a missing file is no
 int drv_mkdir(const char *path);            /* 0 - made */
 int drv_exists(const char *path);           /* not 0 - a file or folder of that name is there */
 /* Invalidates this CPU's data cache lines (both levels) of a range in the protected firmware range only; 0 - done.
- * For words written through the uncached alias: the next cached read fetches them from memory */
+ * Debug build's [core] fw_cache_inv only: the firmware function also discards the CPU's bus buffer, with writes
+ * still on their way to memory. After a write through the uncached alias push the line out by reading or with
+ * 0x60844232 (docs/platform/om5m2/memory.md, section 6) */
 int drv_dcache_inv(u32 addr, u32 len);      /* drop data cache lines of this CPU (firmware code and data range only): 0, -1 out of range */
 int drv_fseek(void *fp, u32 offset);        /* from the start of the file; 0 - done. Check with drv_ftell */
 u32 drv_ftell(void *fp);

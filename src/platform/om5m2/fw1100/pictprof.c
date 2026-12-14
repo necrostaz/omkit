@@ -956,9 +956,10 @@ static int put_pointers(void)
     if (put_word(AVAIL_SLOT, (u32)drv_ui_avail))
         return 24;
     /* CPU 0 may still hold the old words in its data cache. By default the lines are pushed out by reading (proven on the
-     * camera since core 0.64). The firmware's own invalidation is on request only (fw_cache_inv): it spins on the cache control
-     * register with interrupts off, the emulator hangs in it, and on the camera it has not been tried - a hang there would
-     * freeze the camera at every power-on. Either way the cached view is checked */
+     * camera since core 0.64). The firmware's own invalidation is on request only (fw_cache_inv, debug build): it spins
+     * on the cache control register with interrupts off, the emulator hangs in it, and it discards CPU 0's whole bus
+     * buffer with writes still on their way to memory (memory.md, section 6; on CPU 1 it reset the camera). Either way
+     * the cached view is checked */
     if (!fw_cache_inv || drv_dcache_inv(UI_VT, 12) || drv_dcache_inv(AVAIL_SLOT, 4) || !cached_new()) {
         if (fw_cache_inv)
             log_printf(OMK_LOG_WARN, "profiles: cache invalidation did not take, cache pushed out by reading");

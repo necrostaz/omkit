@@ -98,7 +98,7 @@ void *drv_exec_addr(void *p)
 
 /* There is no instruction cache invalidation in the firmware at run time, and it is
  * not needed as long as nothing was read or executed at the cached address of the image: core never hands out again the
- * memory of an image that has already run. Data cache: drv_dcache_inv */
+ * memory of an image that has already run. Data cache: memory.md, section 6 (reading, or 0x60844232) */
 void drv_code_sync(void *exec, u32 size)
 {
     (void)exec;
@@ -246,8 +246,11 @@ int drv_code_jump(u32 site, const u8 *before, void *target)
 
 int drv_dcache_inv_fw(u32 addr, u32 len);    /* thunks.s */
 
-/* Only lines that cannot be dirty: the protected range is never written through the cache (that would be an NMI), so
- * dropping its lines loses nothing; elsewhere a dirty line of firmware data would be lost */
+/* Debug build's [core] fw_cache_inv only: not the way to drop a line after a write past the cache. The range check
+ * keeps it to lines that cannot be dirty (the protected range is never written through the cache, that would be an
+ * NMI), but 0x608442e6 also discards this CPU's whole bus buffer (bit 0 of 0x98100000 + 0x400 * CPU, whatever the range), and
+ * with it writes still on their way to memory: on CPU 1 it reset the camera. Use reading (pictprof.c, evict_cache) or
+ * 0x60844232 (drv_dcache_wbinv_fw, dspdrv.c); docs/platform/om5m2/memory.md, section 6 */
 int drv_dcache_inv(u32 addr, u32 len)
 {
     if (addr < GUARD_LO || addr + len > GUARD_HI || addr + len < addr)
