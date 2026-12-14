@@ -2067,7 +2067,7 @@ nd_frame_get:
 # Live ND merge (nddrv.c, [LIVEND] merge): the capture's composition seen from the ISEQ task (CPU 0) and the image
 # engine's end callbacks (interrupts of the CPU that posted). Every hook calls C with all registers and the flags kept,
 # then runs the bytes it displaced.
-	.global	_drv_tramp_ndp_frame, _drv_tramp_ndp_req, _drv_tramp_ndp_ldone, _drv_tramp_ndp_ddone, _drv_tramp_ndp_done
+	.global	_drv_tramp_ndp_frame, _drv_tramp_ndp_req, _drv_tramp_ndp_done
 	.global	_drv_fw_buf_addr, _drv_fw_nd_merge
 
 	.macro	NDP_CALL fn
@@ -2129,6 +2129,8 @@ _drv_tramp_ndp_req:
 	.byte	0x93,0x0c,0x00,0x42,0x04	# displaced: mov a0,a3; clr d3; clr d0; mov d0,(4,sp)
 	jmp	ndp_req_back
 
+	.ifdef	OMK_DEBUG				# [LIVEND] log: hooks that only record (nddrv.c)
+	.global	_drv_tramp_ndp_ldone, _drv_tramp_ndp_ddone
 # 0x6067cda6 / 0x6067ce45, the firmware's end callbacks of job 11 (light, dark): d0 the result -> drv_ndp_fwdone(result, 0/1)
 _drv_tramp_ndp_ldone:
 	movm	[d2,d3,a2,a3,other],(sp)
@@ -2161,6 +2163,7 @@ _drv_tramp_ndp_ddone:
 	movm	(sp),[d2,d3,a2,a3,other]
 	.byte	0xcf,0xe0,0xf8,0xfe,0xb0	# displaced: movm [d2,d3,a2],(sp); add -80,sp
 	jmp	ndp_ddone_back
+	.endif
 
 # The end callback of the merge's own job 11 (as _drv_tramp_dsp_done): a0 the context, d0 the result -> drv_ndp_done
 _drv_tramp_ndp_done:
@@ -2187,8 +2190,10 @@ _drv_fw_nd_merge:
 	exthu	d0
 	rets
 
+	.global	_drv_fw_buf_free
+	.ifdef	OMK_DEBUG				# [LIVEND] log: a hook that only records (nddrv.c)
 # 0x604125b2, the buffer manager's allocation (call: d0 the pool, a0 where the id goes): -> drv_ndp_alloc(pool, caller)
-	.global	_drv_tramp_ndp_alloc, _drv_fw_buf_free
+	.global	_drv_tramp_ndp_alloc
 _drv_tramp_ndp_alloc:
 	movm	[d2,d3,a2,a3,other],(sp)
 	mov	psw,d2
@@ -2205,6 +2210,7 @@ _drv_tramp_ndp_alloc:
 	.byte	0x43,0x18			# displaced: mov a0,(24,sp)
 	.byte	0xfc,0xcf,0x02,0x9b,0x00,0x00	# mov 39682,d3 (its first 3 bytes in the jump's place)
 	jmp	ndp_alloc_back
+	.endif
 
 # 0x604125b2: d0 a pool, d1 where its id goes (u16) -> d0 (u16) 0, or the manager's refusal
 	.global	_drv_fw_buf_alloc, _drv_fw_buf_release

@@ -9,7 +9,7 @@
  *    size in bytes, u16 a value's size}) allow 1..4 for 1710 (0x6051485c -> bytes 0x6050d499) and 1..6, 14..17 for 2228
  *    (0x60515694 -> u16 0x6050da8e): the popup shows as many rows as the record has values (0x602d1cee, 0x602e1889), the
  *    CP mode cycle takes only allowed values. Here the records point at our lists: 1710 1..max, 2228 with 7 (ND32) and
- *    8 (ND64). Main data, the protected range: written past the cache, the cache lines then dropped;
+ *    8 (ND64). Main data, the protected range: written past the cache, CPU 0's cache then pushed out by reading;
  *  - the CP Button Settings screen (0x16f) lists the show cells of ND2..ND16 only: its entry in the GUI's screen table
  *    (0x611943a4 {u32 screen, u32 the list, u32 its count}; the list u16 2211..2216, 2224..2227 at 0x61193dc0) points at
  *    ours, with 2217 (ND32) and 2218 (ND64) after 2216. GUI overlay data (section 6/7): the firmware unpacks it again
@@ -76,7 +76,9 @@ static const u16 cp_stock[CP_STOCK_N] = {2211, 2212, 2213, 2214, 2215, 2216, 222
 static const u16 cp_stock_values[CP_STOCK_VALUES] = {1, 2, 3, 4, 5, 6, 14, 15, 16, 17};
 
 static u32 max;                             /* 5 or 6 once installed; 0 */
-static u32 puts;                            /* the CP entry put back */
+#ifdef OMK_DEBUG
+static u32 puts;                            /* the CP entry put back (the debug line of core/nd.c) */
+#endif
 
 static volatile u8 *mem8(u32 a)
 {
@@ -100,11 +102,19 @@ static int rec_stock(u32 rec, u32 id, u32 values, u32 n, u32 elem)
            *mem16(rec + REC_ELEM) == elem;
 }
 
+/* The pointer first, the size second: a reader never sees more values than the list it points at holds (ours is the
+ * longer one). Past the cache; the record's line is pushed out of CPU 0's cache afterwards (rec_cached) */
 static void rec_put(u32 rec, const void *values, u32 n, u32 elem)
 {
-    *mem16(rec + REC_SIZE) = n * elem;
     *mem32(rec + REC_VALUES) = (u32)values;
-    drv_dcache_inv(rec, 16);                /* the lines of the record (it never is dirty: the protected range) */
+    *mem16(rec + REC_SIZE) = n * elem;
+}
+
+/* The record as a cached read (the firmware's) sees it */
+static int rec_cached(u32 rec, const void *values, u32 n, u32 elem)
+{
+    return *(volatile const u32 *)(rec + REC_VALUES) == (u32)values &&
+           *(volatile const u16 *)(rec + REC_SIZE) == n * elem;
 }
 
 static int cp_entry_stock(void)
@@ -126,8 +136,7 @@ static void cp_entry_put(void)
 {
     volatile u32 *e = (volatile u32 *)CP_ENTRY;
 
-    e[2] = 0;                               /* the count last: never a long count over the stock list */
-    e[1] = (u32)cp_list[max - 5];
+    e[1] = (u32)cp_list[max - 5];           /* the list first, the count last: never a long count over the stock list */
     e[2] = CP_STOCK_N + max - ND_STOCK_MAX;
 }
 
@@ -136,8 +145,25 @@ int drv_nd_supported(void)
     return ND_MAX;
 }
 
-/* Everything checked first, nothing changed unless all of it is stock. 0, or 1 - unexpected values (the firmware or
- * another patch), 2 - the jump could not go in, -1 bad max */
+/* A jump at site, as drv_code_jump; the log says which site failed and why */
+static int nd_jump(u32 site, const u8 *before, void (*to)(void))
+{
+    int rc = drv_code_jump(site, before, (void *)to);
+
+    if (rc)
+        log_printf(OMK_LOG_WARN, "live nd: no jump at %08x: %s", site,
+                   rc == 1 ? "its bytes are not the stock ones" : "the jump would cross a cache line");
+    return rc;
+}
+
+static int nd_unexpected(const char *what)
+{
+    log_printf(OMK_LOG_WARN, "live nd: %s not as the stock firmware has it: nothing changed", what);
+    return 1;
+}
+
+/* Everything checked first, nothing changed unless all of it is stock (the log says which check failed). 0, or 1 -
+ * unexpected values (the firmware or another patch), 2 - the jump could not go in, -1 bad max */
 int drv_nd_install(u32 m)
 {
     static const u8 before[5] = {0xa0, 0x03, 0xc8, 0x0f, 0xa0};
@@ -152,28 +178,33 @@ int drv_nd_install(u32 m)
         return 0;
     if (m <= ND_STOCK_MAX || m > ND_MAX)
         return -1;
-    if (!rec_stock(REC_ND, ID_ND, STOCK_ND_VALUES, ND_STOCK_MAX, 1) ||
-        !rec_stock(REC_CP, ID_CP, STOCK_CP_VALUES, CP_STOCK_VALUES, 2))
-        return 1;
+    if (!rec_stock(REC_ND, ID_ND, STOCK_ND_VALUES, ND_STOCK_MAX, 1))
+        return nd_unexpected("the range record of 1710 (0x6051485c)");
+    if (!rec_stock(REC_CP, ID_CP, STOCK_CP_VALUES, CP_STOCK_VALUES, 2))
+        return nd_unexpected("the range record of 2228 (0x60515694)");
     for (i = 0; i < ND_STOCK_MAX; i++)
         if (v[i] != i + 1)
-            return 1;
+            return nd_unexpected("the values of 1710 (0x6050d499)");
     for (i = 0; i < CP_STOCK_VALUES; i++)
         if (c[i] != cp_stock_values[i])
-            return 1;
+            return nd_unexpected("the values of 2228 (0x6050da8e)");
     /* the frame limit first: alone it changes nothing (it acts on more than 4 EV of steps, which only the selector gives) */
-    rc = drv_code_jump(SLOW_SITE, slow, (void *)drv_tramp_nd_slow);
+    rc = nd_jump(SLOW_SITE, slow, drv_tramp_nd_slow);
     if (!rc)
-        rc = drv_code_jump(TOTAL_SITE, lookup, (void *)drv_tramp_nd_total);
+        rc = nd_jump(TOTAL_SITE, lookup, drv_tramp_nd_total);
     if (!rc)
-        rc = drv_code_jump(FRAME_SITE, lookup, (void *)drv_tramp_nd_frame);
+        rc = nd_jump(FRAME_SITE, lookup, drv_tramp_nd_frame);
     if (!rc)
-        rc = drv_code_jump(SEL_SITE, before, (void *)drv_tramp_nd);
+        rc = nd_jump(SEL_SITE, before, drv_tramp_nd);
     if (rc)
         return rc == 1 ? 1 : 2;
     max = m;
     rec_put(REC_ND, nd_values, m, 1);
     rec_put(REC_CP, cp_values[m - 5], CP_STOCK_VALUES + m - ND_STOCK_MAX, 2);
+    drv_dcache_evict();                     /* CPU 0's cached view of both records (never dirty: the protected range) */
+    if (!rec_cached(REC_ND, nd_values, m, 1) ||
+        !rec_cached(REC_CP, cp_values[m - 5], CP_STOCK_VALUES + m - ND_STOCK_MAX, 2))
+        log_printf(OMK_LOG_WARN, "live nd: the cached view of the range records is still old");
     if (cp_entry_stock())
         cp_entry_put();
     log_printf(OMK_LOG_INFO, "live nd: up to ND%u", 1u << m);
@@ -453,17 +484,21 @@ int drv_nd_service(void)
         cp_entry_put();
         r = 1;
     }
+#ifdef OMK_DEBUG
     puts += r;
+#endif
     return r;
 }
 
-/* For the log and INFO: the highest step (0 - not installed), the ND number now, the times the entry was put back */
+#ifdef OMK_DEBUG
+/* For the debug log: the highest step (0 - not installed), the ND number now, the times the entry was put back */
 void drv_nd_state(u32 *m, u32 *number, u32 *put)
 {
     *m = max;
     *number = drv_setting_read(ID_ND);
     *put = puts;
 }
+#endif
 
 /* Every frame of ND32 and ND64 merged ([LIVEND] merge, core/nd.c). The capture's composition (ISEQ task, CPU 0): the
  * shot's start 0x6067c0e4 sets the light list, entries {u16 id, x, y, w, h} at 0xa273f7f0, their count at 0xa273f7ee;
@@ -528,6 +563,7 @@ void drv_nd_state(u32 *m, u32 *number, u32 *put)
 #define NDP_IEV 48
 #define NDP_AEV 200
 #define NDP_SUMS 8
+#define NDP_NONE 0xffffffffu                /* no buffer (ids are u16) */
 
 enum { EV_LIGHT = 1, EV_DARK, EV_REQ, EV_SUBMIT, EV_WAIT, EV_FWDONE, EV_DONE, EV_ALLOC, EV_TAKE, EV_RETIRE, EV_NOALLOC,
        EV_DROP, EV_LEFT, EV_TAKEN, EV_LIMITS, EV_FAIL };
@@ -556,7 +592,10 @@ typedef struct {
 typedef struct {
     u32 param[NDP_PARAM_WORDS];             /* ours, first: 16-aligned */
     u32 rec[19];
-    u32 ntev, niev, naev, last, shots;
+    u32 last;                               /* drv_ticks of the last event (the summary waits for a quiet camera) */
+#ifdef OMK_DEBUG
+    u32 ntev, niev, naev, shots;
+#endif
     u32 posted, ended, failed;              /* our jobs in this composition: posted, ended (callbacks), not 0 among them */
     u32 k[3];                               /* +400..408 */
     u16 rect[4];                            /* +412 */
@@ -567,23 +606,23 @@ typedef struct {
     u32 nd;                                 /* its ND number */
     u32 take, bad, busy, stuck;             /* ours; something failed; a job of ours running; one never ended */
     u32 npend, nres, jn, freed, dropped;
+    u32 fin[2];                             /* a job of ndp_finish: its inputs' buffers (in res, not jin), else NDP_NONE */
     ndp_item f0, jout;                      /* frame 0; the running job's output */
     ndp_item pend[NDP_PEND], res[NDP_RES], jin[NDP_FULL];
     u32 shead, stail;                       /* the summaries: written by the task, read by the core loop */
+    u32 slost, sseen;                       /* summaries dropped (the task counts) / of those, logged (the core loop) */
     ndp_sum sums[NDP_SUMS];
+#ifdef OMK_DEBUG                            /* [LIVEND] log: the events of a shot */
     ndp_ev tev[NDP_TEV];                    /* the task's (ISEQ, CPU 0) */
     ndp_ev iev[NDP_IEV];                    /* the interrupts' (end callbacks) */
     ndp_ev aev[NDP_AEV];                    /* the frames' pool's allocations (any CPU) */
+#endif
 } ndp_t;
 
 extern void drv_tramp_ndp_frame(void);
 extern void drv_tramp_ndp_req(void);
-extern void drv_tramp_ndp_ldone(void);
-extern void drv_tramp_ndp_ddone(void);
 extern void drv_tramp_ndp_done(void);
-extern void drv_tramp_ndp_alloc(void);
 u32 drv_fw_buf_free(u32 pool);
-void drv_ndp_alloc(u32 pool, u32 caller);
 u32 drv_fw_buf_addr(u32 id);
 u32 drv_fw_nd_merge(volatile u32 *rec);
 u32 drv_fw_nd_limit(volatile u16 *blk);
@@ -591,12 +630,12 @@ u32 drv_ndp_frame(u32 type, u32 id, u32 ctx);
 u32 drv_fw_buf_alloc(u32 pool, u16 *id);
 u32 drv_fw_buf_release(u32 id);
 void drv_ndp_req(u32 req);
-void drv_ndp_fwdone(u32 result, u32 dark);
 void drv_ndp_done(u32 result);
 
 /* thunks.s: ND32's and ND64's slowest frame and the shutter speed's lookups (the exposure module, any CPU). Word 0: 0 -
  * 1/8 s (4 s and 8 s in all), 1 - 2 s and 1 s (60 s in all, as ND16): only while our merge is in. 64 bytes, own cache
- * lines, used only through the uncached alias (nd_long_set; the trampolines read it by address) */
+ * lines, used only through the uncached alias (nd_long_set; the trampolines read it by address). Debug build: word 1 the
+ * merge's state (ndp) for drv_ndp_alloc, which any CPU runs */
 u32 drv_nd_long[16] __attribute__((aligned(64), section(".data.cpu_shared")));
 
 static void nd_long_set(u32 on)
@@ -604,8 +643,17 @@ static void nd_long_set(u32 on)
     *(volatile u32 *)((u32)drv_nd_long + UNCACHED) = on;
 }
 
-static volatile ndp_t *ndp;                 /* set once, before the hooks */
-static u32 ndp_log;
+static volatile ndp_t *ndp;                 /* set once, before the hooks; read on CPU 0 alone */
+
+#ifdef OMK_DEBUG
+#define NDP_SHARED 1                        /* drv_nd_long's word of ndp */
+extern void drv_tramp_ndp_ldone(void);
+extern void drv_tramp_ndp_ddone(void);
+extern void drv_tramp_ndp_alloc(void);
+void drv_ndp_fwdone(u32 result, u32 dark);
+void drv_ndp_alloc(u32 pool, u32 caller);
+
+static u32 ndp_log;                         /* [LIVEND] log = on */
 
 static void ndp_put(volatile ndp_ev *list, volatile u32 *n, u32 max, u32 kind, u32 a, u32 b, u32 c)
 {
@@ -626,19 +674,27 @@ static void ndp_task(volatile ndp_t *p, u32 kind, u32 a, u32 b, u32 c)
 {
     ndp_put(p->tev, &p->ntev, NDP_TEV, kind, a, b, c);
 }
+#else
+#define ndp_log 0                           /* the events are the debug build's alone */
+#define ndp_task(p, kind, a, b, c) ((void)sizeof((p)->last + (kind) + (a) + (b) + (c))) /* never evaluated */
+#endif
 
 static void ndp_summary(volatile ndp_t *p, u32 outcome, u32 merged)
 {
     volatile ndp_sum *s;
 
-    if (p->shead - p->stail >= NDP_SUMS)
+    if (p->shead - p->stail >= NDP_SUMS) {  /* the core loop has not logged the last NDP_SUMS yet */
+        p->slost++;
+        p->last = drv_ticks();
         return;
+    }
     s = &p->sums[p->shead % NDP_SUMS];
     s->nd = p->nd;
     s->outcome = outcome;
     s->frames = p->frames < 255 ? p->frames : 255;
     s->merged = merged < 255 ? merged : 255;
     p->shead++;
+    p->last = drv_ticks();
 }
 
 static void item_set(volatile ndp_item *d, u32 id, const volatile u16 *w, u32 own, u32 n)
@@ -728,7 +784,9 @@ static int ndp_start(volatile ndp_t *p, u32 n, u32 frames)
     return 1;
 }
 
-/* Our jobs ended (callbacks counted) within NDP_WAIT_MS; 1 all ended */
+/* Our jobs ended (callbacks counted) within NDP_WAIT_MS; 1 all ended. It polls: the end callback runs in an interrupt
+ * and nothing of the driver's can wake the ISEQ task from there, so the task sleeps 1 ms at a time. Bounded by
+ * NDP_WAIT_MS (1 s); the longest wait in the logs of the camera tests: about 140 ms */
 static int ndp_wait(volatile ndp_t *p)
 {
     u32 t = drv_ticks();
@@ -785,18 +843,18 @@ static void ndp_pump(volatile ndp_t *p, u32 lag)
     }
 }
 
-/* Every buffer of ours given back (not while a job of ours may still write); count. A posted job owns its inputs jin[0..jn)
- * (out of the lists) and its output jout */
+/* Every buffer of ours given back but those a job of ours may still use; count. A posted job owns its inputs jin[0..jn)
+ * (out of the lists) and its output jout; one of ndp_finish's has its two inputs in res (fin). A job that never ended
+ * keeps those (they cannot be freed: the image engine may still read and write them) until the camera restarts: the
+ * frames and results waiting go back to the pool, so the camera's own steps still have their buffers */
 static u32 ndp_give_back(volatile ndp_t *p)
 {
-    u32 i, n = p->freed;
+    u32 i, n = p->freed, running = p->busy && p->ended != p->posted;
 
-    if (p->busy && p->ended != p->posted) {
+    if (running) {
         p->stuck = 1;
         nd_long_set(0);                     /* the camera's own merge from now on: frames of 1/8 s at most */
-        return 0;
-    }
-    if (p->busy) {
+    } else if (p->busy) {
         for (i = 0; i < p->jn; i++)
             item_release(p, &p->jin[i]);
         item_release(p, &p->jout);
@@ -805,7 +863,8 @@ static u32 ndp_give_back(volatile ndp_t *p)
     for (i = 0; i < p->npend; i++)
         item_release(p, &p->pend[i]);
     for (i = 0; i < p->nres; i++)
-        item_release(p, &p->res[i]);
+        if (!running || (p->res[i].id != p->fin[0] && p->res[i].id != p->fin[1]))
+            item_release(p, &p->res[i]);
     p->npend = p->nres = 0;
     return p->freed - n;
 }
@@ -874,8 +933,10 @@ static u32 ndp_take_frame(volatile ndp_t *p, u32 idx, u32 id, u32 ctx)
                 ndp_task(p, EV_TAKE, 0, id, p->nd | 0x40);
             return 0;
         }
-        if (!p->stuck)
+        if (!p->stuck) {
             p->posted = p->ended = p->failed = 0;
+            p->fin[0] = p->fin[1] = NDP_NONE;
+        }
         p->take = !p->stuck;
         p->bad = p->busy = 0;
         p->npend = p->nres = p->freed = p->dropped = 0;
@@ -955,11 +1016,14 @@ static int ndp_finish(volatile ndp_t *p)
             item_copy(&p->jin[k], &p->res[i]);
         for (k = 0; k < wb; k++)
             item_copy(&p->jin[wa + k], &p->res[j]);
+        p->fin[0] = p->res[i].id;
+        p->fin[1] = p->res[j].id;
         if (!ndp_start(p, wa + wb, a + b))
             return 0;
         p->jn = 0;                          /* its inputs stay in res until it ended: each given back once */
         if (!ndp_wait(p) || p->failed)
-            return 0;
+            return 0;                       /* never ended: fin kept for good (ndp_give_back) */
+        p->fin[0] = p->fin[1] = NDP_NONE;
         p->busy = 0;
         item_release(p, &p->res[i]);
         item_release(p, &p->res[j]);
@@ -1060,30 +1124,35 @@ void drv_ndp_req(u32 req)
         p->lvl = i << 2 | 2;
     if (!p->take)
         return;
+#ifdef OMK_DEBUG
     if (ndp_log) {                          /* ours against the firmware's */
         ndp_task(p, EV_LIMITS, 4, p->rect[0], p->rect[1] | (u32)p->rect[2] << 16);
         ndp_task(p, EV_LIMITS, 5, p->rect[3], p->k[0] | p->k[2] << 16);
         ndp_task(p, EV_LIMITS, 6, q16[NDP_P_RECT16], q16[NDP_P_RECT16 + 1] | (u32)q16[NDP_P_RECT16 + 2] << 16);
         ndp_task(p, EV_LIMITS, 7, q16[NDP_P_RECT16 + 3], q[NDP_P_K] | q[NDP_P_K + 2] << 16);
     }
+#endif
     ndp_take_end(p, q);
 }
 
+#ifdef OMK_DEBUG
+/* The hooks that only record, the debug build's [LIVEND] log */
 void drv_ndp_fwdone(u32 result, u32 dark)
 {
     if (ndp && !drv_cpu())
         ndp_put(ndp->iev, &ndp->niev, NDP_IEV, EV_FWDONE, dark, 0, result);
 }
 
-/* Any CPU, any task: the pointer is set once before the hooks, so a CPU that does not see it yet only misses the record;
- * two CPUs at once may write the same entry */
+/* Any CPU, any task: the pointer is in the shared uncached block (memory.md, section 6, rule 4), set once before the hook,
+ * so a CPU that does not see it yet only misses the record; two CPUs at once may write the same entry */
 void drv_ndp_alloc(u32 pool, u32 caller)
 {
-    volatile ndp_t *p = ndp;
+    volatile ndp_t *p = (volatile ndp_t *)((volatile u32 *)((u32)drv_nd_long + UNCACHED))[NDP_SHARED];
 
     if (p && (pool & 0xff00) == NDP_POOL)
         ndp_put(p->aev, &p->naev, NDP_AEV, EV_ALLOC, drv_cpu(), pool, caller);
 }
+#endif
 
 void drv_ndp_done(u32 result)
 {
@@ -1094,18 +1163,24 @@ void drv_ndp_done(u32 result)
     if (result)
         p->failed++;
     p->ended++;
+#ifdef OMK_DEBUG
     if (ndp_log)
         ndp_put(p->iev, &p->niev, NDP_IEV, EV_DONE, 0, 0, result);
+#endif
 }
 
-/* The merge's hooks in, once; log: every event of an ND32 or ND64 shot to the log, the end callbacks and the pool's
- * allocations too (0, or as drv_nd_install: 1 unexpected bytes, 2; -1 no memory) */
+/* The merge's hooks in, once; log (debug build, else ignored): every event of an ND32 or ND64 shot to the log, the end
+ * callbacks and the pool's allocations too (0, or as drv_nd_install: 1 unexpected bytes, 2; -1 no memory) */
 int drv_nd_merge(u32 log)
 {
     static const u8 frame[5] = {0x93, 0x86, 0x83, 0x9a, 0x00};
     static const u8 req[5] = {0x93, 0x0c, 0x00, 0x42, 0x04};
+#ifdef OMK_DEBUG
     static const u8 done[5] = {0xcf, 0xe0, 0xf8, 0xfe, 0xb0};
     static const u8 alloc[5] = {0x43, 0x18, 0xfc, 0xcf, 0x02};
+#else
+    (void)log;
+#endif
     volatile ndp_t *p;
     u32 i;
     int rc = 0;
@@ -1119,25 +1194,29 @@ int drv_nd_merge(u32 log)
         return -1;
     for (i = 0; i < sizeof(ndp_t) / 4; i++)
         ((volatile u32 *)p)[i] = 0;
-    ndp_log = log;
+    p->fin[0] = p->fin[1] = NDP_NONE;
     ndp = p;                                /* before the hooks: they look at it */
+#ifdef OMK_DEBUG
+    ndp_log = log;
+    ((volatile u32 *)((u32)drv_nd_long + UNCACHED))[NDP_SHARED] = (u32)p;
     if (log) {                              /* these only record */
-        rc = drv_code_jump(NDP_LDONE_SITE, done, (void *)drv_tramp_ndp_ldone);
+        rc = nd_jump(NDP_LDONE_SITE, done, drv_tramp_ndp_ldone);
         if (!rc)
-            rc = drv_code_jump(NDP_DDONE_SITE, done, (void *)drv_tramp_ndp_ddone);
+            rc = nd_jump(NDP_DDONE_SITE, done, drv_tramp_ndp_ddone);
         if (!rc)
-            rc = drv_code_jump(NDP_ALLOC_SITE, alloc, (void *)drv_tramp_ndp_alloc);
+            rc = nd_jump(NDP_ALLOC_SITE, alloc, drv_tramp_ndp_alloc);
     }
+#endif
     if (!rc)
-        rc = drv_code_jump(NDP_REQ_SITE, req, (void *)drv_tramp_ndp_req);
+        rc = nd_jump(NDP_REQ_SITE, req, drv_tramp_ndp_req);
     if (!rc)                                /* the frame's last: until it is in, the request's hook sees no shot of ours */
-        rc = drv_code_jump(NDP_FRAME_SITE, frame, (void *)drv_tramp_ndp_frame);
+        rc = nd_jump(NDP_FRAME_SITE, frame, drv_tramp_ndp_frame);
     if (rc)
         return rc == 1 ? 1 : 2;             /* those in stay: without the frame's they do nothing */
     nd_long_set(1);
     log_printf(OMK_LOG_INFO, "live nd: every frame of %s merged by OMKit, frames up to %s (60 s in all)%s",
                max > 5 ? "ND32 and ND64" : "ND32", max > 5 ? "2 s at ND32, 1 s at ND64" : "2 s",
-               log ? "; every shot's events to the log" : "");
+               ndp_log ? "; every shot's events to the log" : "");
     return 0;
 }
 
@@ -1147,6 +1226,7 @@ static const char *const ndp_outcomes[] = {"?", "merged", "the camera's own merg
                                            "our merge failed: the picture holds the first frame alone",
                                            "the shot ended before its merge"};
 
+#ifdef OMK_DEBUG
 static void ndp_line(const volatile ndp_ev *e, u32 t0)
 {
     u32 us = (e->t - t0) & DRV_TICKS_MASK, ms = us / 1000, f = us % 1000;
@@ -1228,20 +1308,12 @@ static void ndp_line(const volatile ndp_ev *e, u32 t0)
     }
 }
 
-/* Core loop: once the camera has been quiet a while after a shot, its summary (ND32 and ND64) and, with log, its events,
- * in time order */
-void drv_nd_merge_service(void)
+/* Debug build: a shot's events, in time order, once the camera has been quiet a while */
+static void ndp_events(volatile ndp_t *p)
 {
-    volatile ndp_t *p = ndp;
     const volatile ndp_ev *list[3], *e, *best;
-    volatile ndp_sum *s;
-    u32 n[3], at[3] = {0, 0, 0}, t0 = 0, quiet, k, b, first = 1;
+    u32 n[3], at[3] = {0, 0, 0}, t0 = 0, k, b, first = 1;
 
-    if (!p || (!p->ntev && !p->niev && !p->naev && p->shead == p->stail))
-        return;
-    quiet = drv_ticks_since(p->last);
-    if (quiet < NDP_QUIET_US || (ndp_log && !p->niev && quiet < NDP_WAIT_US))
-        return;
     if (ndp_log && (p->ntev || p->niev || p->naev)) {
         list[0] = p->tev;
         list[1] = p->iev;
@@ -1277,14 +1349,45 @@ void drv_nd_merge_service(void)
         }
     }
     p->ntev = p->niev = p->naev = 0;
+}
+#endif
+
+/* Core loop: once the camera has been quiet a while after a shot, its summary (ND32 and ND64) and, with log (debug
+ * build), its events */
+void drv_nd_merge_service(void)
+{
+    volatile ndp_t *p = ndp;
+    volatile ndp_sum *s;
+    u32 want;
+#ifdef OMK_DEBUG
+    u32 quiet;
+
+    if (!p || (!p->ntev && !p->niev && !p->naev && p->shead == p->stail && p->slost == p->sseen))
+        return;
+    quiet = drv_ticks_since(p->last);
+    if (quiet < NDP_QUIET_US || (ndp_log && !p->niev && quiet < NDP_WAIT_US))
+        return;
+    ndp_events(p);
+#else
+    if (!p || (p->shead == p->stail && p->slost == p->sseen) || drv_ticks_since(p->last) < NDP_QUIET_US)
+        return;
+#endif
     while (p->stail != p->shead) {
         s = &p->sums[p->stail % NDP_SUMS];
-        if (s->outcome == OUT_MERGED)
-            log_printf(OMK_LOG_INFO, "live nd: ND%u shot, %u of %u frames merged%s", 1u << s->nd, s->merged, s->frames,
-                       s->merged == s->frames ? "" : " (some lost)");
+        want = 1u << s->nd;                 /* the composition's frames (0x6023ca80) */
+        if (s->outcome == OUT_MERGED && s->merged == want)
+            log_printf(OMK_LOG_INFO, "live nd: ND%u shot, %u of %u frames merged", want, s->merged, want);
+        else if (s->outcome == OUT_MERGED)  /* frames the capture never got (no buffer), or lost on our side */
+            log_printf(OMK_LOG_WARN, "live nd: ND%u shot, %u of %u frames merged (%u came in)", want, s->merged, want,
+                       s->frames);
         else
-            log_printf(OMK_LOG_WARN, "live nd: ND%u shot, %u frames: %s", 1u << s->nd, s->frames,
+            log_printf(OMK_LOG_WARN, "live nd: ND%u shot, %u of %u frames came in: %s", want, s->frames, want,
                        ndp_outcomes[s->outcome < sizeof(ndp_outcomes) / sizeof(ndp_outcomes[0]) ? s->outcome : 0]);
         p->stail++;
+    }
+    if (p->slost != p->sseen) {
+        log_printf(OMK_LOG_WARN, "live nd: %u shot summaries lost (more than %u shots before the log)",
+                   p->slost - p->sseen, NDP_SUMS);
+        p->sseen = p->slost;
     }
 }

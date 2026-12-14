@@ -363,10 +363,6 @@ void drv_ui_avail(void);
 
 #define GUARD_LO 0x60000200u                /* memory protection: writes through the cached alias are fatal here */
 #define GUARD_HI 0x60cbe800u
-#define EVICT_FROM 0x61100000u              /* section 7 data (outside the protected range), read through the cache */
-#define EVICT_SIZE 0x40000u                 /* the data cache is 8 KB per CPU, 2 ways x 256 lines x 16 bytes
-: 256 KB is far more */
-#define CACHE_LINE 16
 
 static volatile u32 *word(u32 a)
 {
@@ -389,18 +385,6 @@ static int put_word(u32 a, u32 v)
     }
     *word(a) = v;
     return 0;
-}
-
-/* Push lines of CPU 0's data cache out by reading more than its size through the cache: clean lines are simply dropped,
- * so the next cached read of the protected words fetches what put_word wrote */
-static void evict_cache(void)
-{
-    volatile const u32 *p = (volatile const u32 *)EVICT_FROM;
-    u32 i, sum = 0;
-
-    for (i = 0; i < EVICT_SIZE / 4; i += CACHE_LINE / 4)
-        sum += p[i];
-    (void)sum;
 }
 
 static u32 ui_mode(u32 prof)
@@ -967,7 +951,7 @@ static int put_pointers(void)
     if (!fw_cache_inv || drv_dcache_inv(UI_VT, 12) || drv_dcache_inv(AVAIL_SLOT, 4) || !cached_new()) {
         if (fw_cache_inv)
             log_printf(OMK_LOG_WARN, "profiles: cache invalidation did not take, cache pushed out by reading");
-        evict_cache();
+        drv_dcache_evict();
     }
     if (!cached_new())
         log_printf(OMK_LOG_WARN, "profiles: the cached view of the redirected words is still old");
@@ -1759,7 +1743,7 @@ int drv_prof_mono_matrix(u32 filter, u32 level, const s16 *matrix)
         put_word(mf_entry[slot], mf_stock[slot]);
         mf_code[slot] = 0;
         mf_dirty = 0;                       /* this push covers the ones owed */
-        evict_cache();
+        drv_dcache_evict();
         return 0;
     }
     for (k = 0; k < 9; k++)
@@ -1767,8 +1751,8 @@ int drv_prof_mono_matrix(u32 filter, u32 level, const s16 *matrix)
     mf_code[slot] = code;
     if (put_word(mf_entry[slot], (u32)mf_handler[slot]))
         return -3;
-    /* CPU 0's cache may still hold the entry's old word. Pushing it out reads 256 KB (evict_cache), and a module sets
-     * its matrices in a row (eight of them): the push is owed and made once, by drv_prof_flush - core calls it at
+    /* CPU 0's cache may still hold the entry's old word. Pushing it out reads 256 KB (drv_dcache_evict), and a module
+     * sets its matrices in a row (eight of them): the push is owed and made once, by drv_prof_flush - core calls it at
      * every loop, so the first loop after the modules' start makes it. Until then a shot on CPU 0 may get the camera's
      * own matrix for the entry, as one on CPUs 1 and 2 may at any time (above). Giving an entry back (matrix 0) pushes
      * at once: its slot of drv_mf_shared may be taken by another filter right after */
@@ -1782,7 +1766,7 @@ void drv_prof_flush(void)
     if (!mf_dirty)
         return;
     mf_dirty = 0;
-    evict_cache();
+    drv_dcache_evict();
 }
 
 /* drv_prof_service: the column and the filter entries back if the firmware unpacked its data again */
@@ -1806,7 +1790,7 @@ static u32 tables_service(void)
             n++;
         }
     if (n)
-        evict_cache();
+        drv_dcache_evict();
     return n;
 }
 
@@ -3663,7 +3647,7 @@ static u32 row_install(u32 who)
             sw_put((volatile u32 *)row_tabs[i][0], row_tabs[i][1], ITEM_LENS - 6u, t) < 0)
             bad |= 0x10000u << i;
     drv_unlock(st);
-    evict_cache();                          /* the method words: CPU 0's cached view */
+    drv_dcache_evict();                     /* the method words: CPU 0's cached view */
     return bad;
 }
 

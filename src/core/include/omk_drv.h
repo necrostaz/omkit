@@ -50,6 +50,7 @@ int drv_exists(const char *path);           /* not 0 - a file or folder of that 
  * still on their way to memory. After a write through the uncached alias push the line out by reading or with
  * 0x60844232 (docs/platform/om5m2/memory.md, section 6) */
 int drv_dcache_inv(u32 addr, u32 len);      /* drop data cache lines of this CPU (firmware code and data range only): 0, -1 out of range */
+void drv_dcache_evict(void);                /* push this CPU's data cache out by reading 256 KB through it: after a write past the cache */
 int drv_fseek(void *fp, u32 offset);        /* from the start of the file; 0 - done. Check with drv_ftell */
 u32 drv_ftell(void *fp);
 u32 drv_fflush(void *fp);
@@ -212,15 +213,15 @@ int drv_look_lens_labels(void);
 /* Live ND beyond the camera's own steps (API 22, core/nd.c; platform nddrv.c). drv_nd_supported: the highest step the
  * platform can give (6 - ND64), 0 - none. drv_nd_install: steps up to max in the menus, the CP button and the exposure, once
  * (0; 1 - unexpected values in place, nothing changed; 2 - the jump could not go in; -1 bad max). drv_nd_service: core
- * loop, puts back what the firmware's unpacking of its GUI data took (1 - put back). drv_nd_state: the highest step
- * installed (0 - none), the ND number now, the times put back. Core task */
+ * loop, puts back what the firmware's unpacking of its GUI data took (1 - put back). drv_nd_state (debug build): the
+ * highest step installed (0 - none), the ND number now, the times put back. Core task */
 int drv_nd_supported(void);
 int drv_nd_install(u32 max);
 int drv_nd_service(void);
 void drv_nd_state(u32 *max, u32 *number, u32 *put);
-/* Every frame of the steps beyond the camera's own merged by OMKit ([LIVEND] merge), after drv_nd_install: log 1 writes
- * every event of those shots to the log (0, or as drv_nd_install; -1 no memory or not installed). drv_nd_merge_service:
- * core loop, each shot's summary (and events) to the log once the camera is quiet */
+/* Every frame of the steps beyond the camera's own merged by OMKit ([LIVEND] merge), after drv_nd_install: log 1 (debug
+ * build, else ignored) writes every event of those shots to the log (0, or as drv_nd_install; -1 no memory or not
+ * installed). drv_nd_merge_service: core loop, each shot's summary (and events) to the log once the camera is quiet */
 int drv_nd_merge(u32 log);
 void drv_nd_merge_service(void);
 /* The look's optics rows (API 20, platform pictprof.c): drv_look_optics - entry's strengths (OMK_OPTICS_ROWS of

@@ -52,7 +52,10 @@ as it always has.
 **When OMKit cannot merge.** Should OMKit's merge fail during a shot, it gives the camera's memory back and the camera
 finishes the shot; that picture comes out wrong (it holds the first frame alone), the camera keeps working. Should one
 of OMKit's merges never end, OMKit leaves every later shot to the camera until you turn it off and on: then ND32 and
-ND64 stop at 4 s and 8 s again (see `merge = off` below). The log (`CORE.LOG`) has a line for every ND32 and ND64 shot.
+ND64 stop at 4 s and 8 s again (see `merge = off` below). The merge that never ended keeps the memory it works on (up
+to 5 of the camera's 19 frame buffers) until then; everything else goes back to the camera. ND2 to ND8 are not
+affected, but ND16 may lose its last frames, as ND32 and ND64 do with `merge = off` (this was worked out from the code,
+not seen on a camera). The log (`CORE.LOG`) has a line for every ND32 and ND64 shot.
 
 The names in the menus are the camera's own, in every language. The camera has no picture for the signs ND32 and ND64:
 LIVEND puts them together when the camera starts, from the camera's own pictures of ND2 to ND16, in the same font.
@@ -65,7 +68,7 @@ Section `[LIVEND]` in `OMKIT.INI`:
 |---|---|---|
 | `max` | `64` | the highest step: `64` adds ND32 and ND64, `32` adds ND32 only |
 | `merge` | `on` | `on`: OMKit merges every frame of ND32 and ND64, and their shutter speed goes to 60 s. `off`: the camera merges them itself, which keeps only the first 16 frames, and ND32 and ND64 stop at 4 s and 8 s (with longer frames the camera fails to write the shot). |
-| `log` | `off` | `on` writes every step of each Live ND shot (its frames, OMKit's merges, with their times) to `CORE.LOG`, for a bug report. |
+| `log` | `off` | **Debug build only** (a release build ignores it and says so in `CORE.LOG`). `on` writes every step of each Live ND shot (its frames, OMKit's merges, with their times) to `CORE.LOG`, for a bug report. |
 
 ## 4. Before you remove the card
 

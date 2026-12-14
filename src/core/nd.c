@@ -17,14 +17,18 @@ static struct {
 } nd;
 
 /* [module] merge = on | off: every frame of the steps beyond the camera's own merged by OMKit (off: the camera's own
- * merge, its first 16 frames, the frames held at 1/8 s); log = off | on: every event of those shots to the log. Platform
- * nddrv.c, docs/modules/livend/README.md */
+ * merge, its first 16 frames, the frames held at 1/8 s); log = off | on (debug build only): every event of those shots to
+ * the log. Platform nddrv.c, docs/modules/livend/README.md */
 static void merge_setup(omk_mod *m)
 {
-    int on = cfg_bool(m->name, "merge", 1), log = cfg_bool(m->name, "log", 0), rc;
+    int on = cfg_bool(m->name, "merge", 1), log = 0, rc;
 
-    if (cfg_str(m->name, "probe", 0))
-        log_printf(OMK_LOG_WARN, "live nd: probe is gone: merge = on (the default) and log = on take its place");
+#ifdef OMK_DEBUG
+    log = cfg_bool(m->name, "log", 0);
+#else
+    if (cfg_bool(m->name, "log", 0))
+        log_printf(OMK_LOG_WARN, "live nd: log = on is in the debug build only");
+#endif
     if (!on) {
         log_printf(OMK_LOG_INFO, "live nd: merge = off: the camera's own merge (16 frames), frames of 1/8 s at most");
         return;
@@ -70,15 +74,21 @@ const char *nd_owner(void)
 
 void nd_service(u32 now)
 {
+#ifdef OMK_DEBUG
     u32 max, number, put;
+#endif
 
     if (nd.max)
         drv_nd_merge_service();
     if (!nd.max || now - nd.last < CHECK_MS)
         return;
     nd.last = now;
+#ifdef OMK_DEBUG
     if (drv_nd_service()) {
         drv_nd_state(&max, &number, &put);
         log_printf(OMK_LOG_DEBUG, "live nd: GUI data put back (%u), ND number %u", put, number);
     }
+#else
+    drv_nd_service();
+#endif
 }

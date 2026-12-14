@@ -1,9 +1,9 @@
 # Firmware 1.1: the imaging catalogue
 
 Functions, data and structures of the OM-5 Mark II firmware 1.1 on the imaging side: picture modes and settings, the
-picture mode screen and its editors, the ISP colour path, still development jobs and the grain. For each entry: the
-address, what it is, how sure we are and where OMKit uses it. The mechanisms are described in the platform documents:
-[picture modes](../picture-modes.md), [UI](../ui.md), [colour pipeline](../color-pipeline.md),
+picture mode screen and its editors, the ISP colour path, still development jobs, the grain and Live ND. For each
+entry: the address, what it is, how sure we are and where OMKit uses it. The mechanisms are described in the
+platform documents: [picture modes](../picture-modes.md), [UI](../ui.md), [colour pipeline](../color-pipeline.md),
 [still pipeline](../still-pipeline.md), [grain](../grain.md). The system side (memory, tasks, the memory guard, the
 loader) is in [system.md](system.md) and [patch.md](patch.md).
 
@@ -385,7 +385,52 @@ loader) is in [system.md](system.md) and [patch.md](patch.md).
 | `+164`, `+168` | shifts | code |
 | `+172` | generator seed; bit 31 restarts it | camera |
 
-## 10. Open points
+## 10. Live ND (LIVEND)
+
+ND32 and ND64 above the camera's ND2..ND16 ([modules/livend](../../../modules/livend/README.md)); the reasoning is in the
+header of `nddrv.c`. Every site is checked against its stock bytes before the jump goes in; nothing is changed unless all
+of them and all the data below are stock.
+
+### Hook sites
+
+| Site (back) | Stock bytes | What | Basis | Used by |
+|---|---|---|---|---|
+| `0x6023c858` (`0x6023c869` case 3, `0x6023c873` case 4, `0x6023c87b` error, `0x6023c896` end) | `a0 03 c8 0f a0` | the step selector `0x6023c84d`: ND number 1..4 -> steps of the EV step at `(84,sp)`, any other: 0 steps, log 2319 | camera | `nddrv.c` (`drv_tramp_nd`: 5 and 6 too) |
+| `0x6023bcc4` (`0x6023bcc9`; store `0x6023bce7`) | `f8 40 1d a0 01` | Live ND's slowest frame by number (rule 26 of the Tv limit table `0x6058aa88`): ND2 32 s, ND4 16 s, ND8 8 s, else 4 s | camera | `nddrv.c` (`drv_tramp_nd_slow`) |
+| `0x6023c8c4` (`0x6023c8ca`) | `5c 10 15 e5 f4` | the frame -> total lookup of `0x6023c899` | camera | `nddrv.c` (`drv_tramp_nd_total`) |
+| `0x6023c944` (`0x6023c94a`) | `5c 10 15 e5 f4` | the total -> frame lookup of `0x6023c902` (the shutter speed shown) | camera | `nddrv.c` (`drv_tramp_nd_frame`) |
+| `0x6067c8c9` (`0x6067c8ce`; its `ret` `0x6067c9ef`) | `93 86 83 9a 00` | a frame added to the composition (d0 0 light / 1 dark, d1 its buffer, a0 the ISEQ context) | camera | `nddrv.c` (`drv_tramp_ndp_frame`) |
+| `0x6067ceea` (`0x6067ceef`) | `93 0c 00 42 04` | the request of job 11 (a0 `{callback, context, parameters}`) | camera | `nddrv.c` (`drv_tramp_ndp_req`) |
+| `0x6067cda6` (`0x6067cdab`) | `cf e0 f8 fe b0` | job 11's light end callback | camera | `nddrv.c`, debug build only (`[LIVEND] log`) |
+| `0x6067ce45` (`0x6067ce4a`) | `cf e0 f8 fe b0` | job 11's dark end callback | camera | `nddrv.c`, debug build only |
+| `0x604125b2` (`0x604125ba`) | `43 18 fc cf 02` | the buffer manager's allocation (any CPU) | camera | `nddrv.c`, debug build only |
+
+### Firmware data changed
+
+| Address | Stock | OMKit | Basis | Used by |
+|---|---|---|---|---|
+| `0x6051485c` | range record of 1710 (ND number): values `0x6050d499` (bytes 1..4), size 4 | ours: 1..5 or 1..6 (pointer first, size second; protected range: uncached alias, then CPU 0's cache pushed out by reading) | camera | `nddrv.c` (`rec_put`) |
+| `0x60515694` | range record of 2228 (the CP button's mode): values `0x6050da8e` (u16 1..6, 14..17), size 20 | ours: with 7 (ND32) and 8 (ND64) | camera | `nddrv.c` |
+| `0x611943a4` | the CP Button Settings screen's entry `{0x16f, 0x61193dc0, 10}` (cells 2211..2216, 2224..2227) | ours, with 2217 (ND32) and 2218 (ND64): list first, count last; put back after the firmware unpacks its GUI data | camera | `nddrv.c` (`cp_entry_put`) |
+| `0xa3435ccc` (table), `0xa3435cb8` (stub) | picture numbers 9048 and 11396 (CP strip, 80x60), 8290 and 11005 (shooting screen's sign, 56x28) at the stub | ours, built at start from the camera's pictures of ND2..ND16 | emu | `nddrv.c` (`pics_put`) |
+| `0x610eaacc` | the sign list's choices for ND32 and ND64 `{0xffff, 7, 7, 1}` (picture 1, the stub) | 8290 and 11005 | emu | `nddrv.c` |
+
+### The composition (ISEQ task, CPU 0)
+
+| Address | What | Basis | Used by |
+|---|---|---|---|
+| `0x6067c0e4` | the shot's start: sets the light list | code | - |
+| `0xa273f7ee` / `0xa273f7f0` | the light list's count (u16) / its entries `{u16 id, x, y, w, h}` | camera | `nddrv.c` |
+| `0x6067c33a`; `0x6067c9f2` | the merge handler after the last frame; the builder of job 11's parameters (`0xa273f898` for light: per input `{u32 address, u16 x, y, w, h}`, `+384` the output, `+396` the count, `+400..408` three words, `+412` four clip levels) | camera | `nddrv.c` (the same parameters for its own jobs) |
+| `0x6032cb7e` | job 11 to the image engine (a0 its record of 19 words) | camera | `nddrv.c` (`drv_fw_nd_merge`) |
+| `0x605a4671` | the composition's clip level (a block of 10 u16) | camera | `nddrv.c` (`drv_fw_nd_limit`) |
+| `0xa273f598` | the merge handler's context pointer; its `+6708` word (the clip level's block), and the frame's four words at ISEQ context `+28620` | camera | `nddrv.c` |
+| `0xa27403cc` | `0x6068574c`'s block: `+50..56` the white balance words | camera | `nddrv.c` |
+| `0x6b00` | the frames' pool (PRIM_DIGITAL_ND_BAYER, 19 buffers of about 32.8 MB) | camera | `nddrv.c` |
+| `0x604125b2` / `0x6041271e` / `0x60412932` / `0x60412c0d` | the buffer manager: allocate / free / address / free count | camera | `nddrv.c` |
+| `0x6023ca80` | the composition's frame count: `1 << number`, no check | code | - |
+
+## 11. Open points
 
 - The meaning of several `S` fields the colour builders fill but OMKit does not touch (`S+332..492`, the six axes, the
   `0x2800` group) is not established.

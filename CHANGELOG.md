@@ -6,27 +6,6 @@ and OMKit uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-## [0.3.1] - 2026-12-11
-
-### Added
-
-- **Live ND32 and Live ND64 (new module LIVEND, experimental).** The module adds ND32 (5 EV) and ND64 (6 EV) to the
-  camera's Live ND, in three places: the ND Number popup, the CP Button Settings, and the exposure. The CP button's
-  strip and the shooting screen show the signs ND32 and ND64, made on the camera from its own ND pictures. Core gives
-  modules these steps through API 22 (`nd_steps`). At ND32 and ND64 OMKit merges the frames itself while they come in:
-  the camera on its own keeps only the first 16, so the picture would show only part of the exposure. With OMKit's
-  merge every frame is in the picture, and the slowest shutter speed is 60 s, as at ND16; ND2 to ND16 stay the camera's
-  own. `[LIVEND] merge = off` leaves the merge to the camera, with 4 s at ND32 and 8 s at ND64 at the longest. The
-  module is in the card bundle and on. Choose ND16 or less before you start the camera without the OMKit card
-  ([docs/modules/livend/README.md](https://github.com/necrostaz/omkit/blob/main/docs/modules/livend/README.md)).
-
-### Fixed
-
-- **Contrast of the colour and monochrome profiles.** The contrast slider (-2..+2) of a profile had no effect: OMKit
-  gave the camera the profile's gradation as High Key, whose tone curve the camera takes whatever the contrast. The
-  profiles now have the gradation Normal, so their contrast acts, in the shots and in live view. Shots with a profile
-  also lose the lighter mid tones the High Key curve gave them.
-
 ## [0.3.0] - 2026-12-10
 
 ### Added
