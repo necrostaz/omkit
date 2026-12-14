@@ -110,7 +110,8 @@ _drv_findclose:
 	rets
 
 # Data cache of this CPU, range: d0 address, d1 length -> d0 0. The firmware function disables interrupts itself, drops the
-# lines of the first and the second level without writing them back (0x608442e6)
+# lines of the first and the second level without writing them back (0x608442e6), and for a cached address also discards
+# this CPU's whole bus buffer (bit 0 of 0x98100000 + 0x400 * CPU): debug build's fw_cache_inv only, see drv_dcache_inv
 _drv_dcache_inv_fw:
 	add	-4,sp
 	call	f_dcache_inv,[d2,d3,a2,a3],28

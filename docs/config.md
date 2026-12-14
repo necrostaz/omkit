@@ -79,7 +79,7 @@ The `[core]` keys below are **diagnostics, debug build only**, not in the sample
 | `taskdump_every` | number, seconds | `0` (off) | 0..3600 | also a dump every N seconds (at least every 10 s) |
 | `taskdump_base` | number, seconds | `0` (off) | 0..3600 | also one dump N seconds after power-on, for comparison |
 | `taskdump_stuck` | number, seconds | `6` | 0..600 (0 off) | how long the camera may stay in a passing state before it counts as stuck |
-| `fw_cache_inv` | switch | `off` | | for the camera's hooks of the picture mode screen: use the firmware's own cache invalidation instead of the default way. Not tried on the camera; leave it off |
+| `fw_cache_inv` | switch | `off` | | for the camera's hooks of the picture mode screen: use the firmware's own cache invalidation `0x608442e6` instead of the default way (reading). Unsafe: it also discards the CPU's bus buffer ([memory.md, section 6](platform/om5m2/memory.md#6-rules-for-core-and-modules)); leave it off |
 
 A number out of range is replaced by the default, with the warning `config: [core] KEY = N out of 0..MAX, using DEF`. A
 key in `[core]` that `core` does not know gets the warning `config: [core] KEY unknown` (a typo shows up this way).

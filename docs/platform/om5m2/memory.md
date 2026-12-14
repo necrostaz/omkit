@@ -101,8 +101,23 @@ before it changes a still. Details belong to the imaging side ([still-pipeline.m
    through the cached address they cause an NMI and a restart ([hardware.md](hardware.md#5-memory-protection-dbgsup)).
    Every new place `core` writes is checked against the range.
 3. **After such a write, the writing CPU may still hold the old line.** Either the code never reads that word through the
-   cache again, or it invalidates the line (`drv_dcache_inv`, which only drops lines of the protected range: they can never
-   be dirty there, so nothing is lost).
+   cache again, or it pushes the line out of its cache:
+   - **by reading** more than the data cache holds through the cached addresses (`evict_cache` in
+     `platform/om5m2/fw1100/pictprof.c`, 256 KiB): the lines of the protected range are never dirty, so they are simply
+     dropped, and the next cached read fetches the new word. This is the default way for words of the protected range,
+     used at every power-on since core 0.64 (measured on the camera);
+   - **or with the firmware's clean and invalidate** `0x60844232` (`drv_dcache_wbinv_fw`, thunks.s): it writes the lines of
+     the range back, drains the CPU's bus buffer and drops the lines. The image engine service uses it on CPU 1 for a word
+     outside the protected range (`platform/om5m2/fw1100/dspdrv.c`; no reset in 41,100 calls, measured on the camera). On
+     a line of the protected range it has not been tried on the camera yet.
+
+   **Not the bare invalidate `0x608442e6`** (`drv_dcache_inv`). For a cached address it does more than drop the lines of
+   the range: it sets bit 0 of the CPU's bus buffer register (`0x98100000 + 0x400 * CPU`, whatever the range), which
+   discards every write of that CPU still on its way to memory - a dirty line of another task just evicted, an uncached
+   write (from the firmware code). No task of the firmware calls it; only a command of the ARM helper does. Called on
+   CPU 1, it reset the camera 3 times in 668 calls in live view, and `0x60844232` in its place none in 41,100 (measured on
+   the camera). In OMKit it is left only behind the debug key `[core] fw_cache_inv` ([config.md](../../config.md)).
+   Up to OMKit 0.3.0 this page named `drv_dcache_inv` as the way: that was written before the bus buffer was known.
 4. **What hooks read or write lives in the arena or is reached through the uncached alias.** Ordinary (cached) variables of
    `core` are not touched from hooks that can run on CPUs 1 and 2. The OMKit driver keeps per-CPU counters for such hooks
    in their own 64-byte block used only through the uncached alias.

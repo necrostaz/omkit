@@ -202,8 +202,8 @@ All in the application task on CPU 0; each replaces 5 bytes after checking them 
 |---|---|---|---|---|
 | Setting reader | `0x602f4c5b` | `[],4`; `d0` setting id -> `d0` working value. Read only | code, camera | `drv_setting_read` |
 | Key state | `0x60130fb8` | `[d2,d3,a2,a3],24`; `d0` key code -> 0 if held. Key codes: OK `4`, MENU `0x89`, UP 5, DOWN 6, LEFT 7, RIGHT 8, PLAY `0x87`, INFO `0x1205`, DEL `0x84`, S1 `0x100`, S2 `0x101`, lever `0x000c` | code, emulator | `stub.s` |
-| Data cache invalidate range | `0x608442e6` | `[d2,d3,a2,a3],28`; `d0` address, `d1` length; L1 and second level of this CPU, **without** writing back | code, camera | `drv_dcache_inv` |
-| Data cache clean and invalidate range | `0x60844232` | `[d2,d3,a2,a3],32`; over 8 KiB the whole L1 | code, camera | not used now |
+| Data cache invalidate range | `0x608442e6` | `[d2,d3,a2,a3],28`; `d0` address, `d1` length; L1 and second level of this CPU, **without** writing back. For a cached address it also sets bit 0 of the CPU's bus buffer register `0x98100000 + 0x400 * CPU`, whatever the range: every write of that CPU still on its way to memory is lost. No firmware task calls it (only a command of the ARM helper); on CPU 1 it reset the camera. Do not use: [memory.md, section 6](../memory.md#6-rules-for-core-and-modules) | code, camera | `drv_dcache_inv`, debug build only (`[core] fw_cache_inv`) |
+| Data cache clean and invalidate range | `0x60844232` | `[d2,d3,a2,a3],32`; `d0` address, `d1` length; writes the lines back, drains the CPU's bus buffer (bit 4, as every CPU's start does), drops the lines; over 8 KiB the whole L1. The firmware's way to drop lines | code, camera | `drv_dcache_wbinv_fw`: the image engine service on CPU 1 (`dspdrv.c`) |
 | Whole data cache flush | `0x60069fbf` | With interrupts off | code | not used |
 | S1 notification hook | `0x60323a64`, API `0x80001` entry | Stock `fc cc 01 00 08` (`00`), displaced `mov 0x80001,d0` (6 bytes), back `0x60323a6a`; module event | code, camera | `drv.c` (`OMK_EV_S1_API`) |
 | Picture mode availability hook | `0x602d7964` | Module event; see [imaging.md](imaging.md) | code, camera | `drv.c` |
