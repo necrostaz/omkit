@@ -224,6 +224,7 @@ int drv_look_filter_labels(void);
  * (copied; checked by core). 0; -1 bad or no look; -2 the row not available (not installed). Core task */
 struct omk_look_favs;
 int drv_look_favs(const struct omk_look_favs *f);
+#define DRV_FAV_SUM_WORDS ((OMK_FAV_SUM + 3) / 4)   /* a slot's summary with its zero in words: the row's drawing */
 /* The look's optics rows (API 20, platform pictprof.c): drv_look_optics - entry's strengths (OMK_OPTICS_ROWS of
  * 0..OMK_OPTICS_MAX) to show; another entry than the UI shows: dropped (0). 0, -1 bad, -2 the rows are not available
  * (not installed on this firmware). Core task */

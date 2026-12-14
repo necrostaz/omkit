@@ -3406,17 +3406,17 @@ u32 drv_look_cc_hint(void)
 
 /* editor.c, from _drv_item_fav after item 5374's handler on the favourites row (GUI task): the row's writes of this
  * action into its step (unless drv_look_col_check took them), then what it draws - *v the slot's entry (0xff none) | the
- * slot shown (0 "-") << 8 | the slots << 16, sum[5] its summary (OMK_FAV_SUM bytes and a zero); the hint's kind (Del
- * while it shows a slot) */
+ * slot shown (0 "-") << 8 | the slots << 16, sum[DRV_FAV_SUM_WORDS] its summary (at most OMK_FAV_SUM - 1 bytes, zeros
+ * after); the hint's kind (Del while it shows a slot) */
 u32 drv_look_fav_view(u32 *v, u32 *sum)
 {
     volatile shared_t *sh = shared();
     fav_state f;
-    u8 b[20];
+    u8 b[4 * DRV_FAV_SUM_WORDS];
     u32 st, i, entry = 0xff, c, k, src;
     int ev = 0;
 
-    for (i = 0; i < 20; i++)
+    for (i = 0; i < sizeof(b); i++)
         b[i] = 0;
     f.count = f.max = f.match = f.last = f.pend = f.gap = 0;
     k = 0;
@@ -3440,7 +3440,7 @@ u32 drv_look_fav_view(u32 *v, u32 *sum)
             drv_wake();
     }
     *v = entry | (k & 0xff) << 8 | (f.count & 0xff) << 16;
-    for (i = 0; i < 5; i++)
+    for (i = 0; i < DRV_FAV_SUM_WORDS; i++)
         sum[i] = b[4 * i] | b[4 * i + 1] << 8 | b[4 * i + 2] << 16 | (u32)b[4 * i + 3] << 24;
     return f.count ? fav_hint(&f, 1) : HINT_NONE;
 }

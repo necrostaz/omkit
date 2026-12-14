@@ -213,6 +213,82 @@ u32 lens_list(omk_mod *m, char (*names)[OMK_LENS_NAME], u32 max)
     return ls.n;
 }
 
+/* ---- the types' short codes (plain C) ---- */
+
+/* The letters of s (a..z, A..Z; the rest skipped), lower case, at most n of them, into l: how many */
+static u32 letters(const char *s, char *l, u32 n)
+{
+    u32 k = 0;
+    char c;
+
+    for (; *s && k < n; s++) {
+        c = *s;
+        if (c >= 'A' && c <= 'Z')
+            c = (char)(c - 'A' + 'a');
+        if (c >= 'a' && c <= 'z')
+            l[k++] = c;
+    }
+    return k;
+}
+
+/* Whether another name of names[0..n) than i starts with the k letters a */
+static int shared_start(const char *const *names, u32 n, u32 i, const char *a, u32 k)
+{
+    char b[OMK_LENS_CODE - 1];
+    u32 j, m;
+
+    for (j = 0; j < n; j++) {
+        if (j == i || letters(names[j], b, k) != k)
+            continue;
+        for (m = 0; m < k && a[m] == b[m]; m++)
+            ;
+        if (m == k)
+            return 1;
+    }
+    return 0;
+}
+
+u32 lens_code_of(const char *const *names, u32 n, u32 i, char *code)
+{
+    char a[OMK_LENS_CODE - 1];
+    u32 len = i < n ? letters(names[i], a, sizeof(a)) : 0, k;
+
+    for (k = 1; k < len && shared_start(names, n, i, a, k); k++)
+        ;
+    if (!len)
+        k = 0;
+    for (len = 0; len < k; len++)
+        code[len] = len ? a[len] : (char)(a[len] - 'a' + 'A');
+    code[k] = 0;
+    return k;
+}
+
+u32 lens_codes_all(char (*codes)[OMK_LENS_CODE], u32 max)
+{
+    const char *names[TYPES];
+    u32 i;
+
+    for (i = 0; i < TYPES; i++)
+        names[i] = types[i].name;
+    for (i = 0; i < TYPES && i < max; i++)
+        lens_code_of(names, TYPES, i, codes[i]);
+    return i;
+}
+
+u32 lens_codes(omk_mod *m, char (*codes)[OMK_LENS_CODE], u32 max)
+{
+    char all[TYPES][OMK_LENS_CODE];
+    u32 i, k;
+
+    if (!m || !ls.on || ls.owner != m || !codes)
+        return 0;
+    lens_codes_all(all, TYPES);              /* over the whole table: a type's code does not depend on the card */
+    for (i = 0; i < ls.n && i < max; i++)
+        for (k = 0; k < OMK_LENS_CODE; k++)
+            codes[i][k] = all[ls.type[i]][k];
+    return i;
+}
+
 /* The set of the owner's choice, 0 none (no variant, or no record of mode raw of it), DRV_LENS_ABSENT - a type not
  * listed */
 static u32 lens_set_chosen(void)

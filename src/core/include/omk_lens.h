@@ -64,6 +64,12 @@ void lens_raw_force(u32 set);
 
 struct omk_mod;
 u32 lens_list(struct omk_mod *m, char (*names)[OMK_LENS_NAME], u32 max);   /* API 21 */
+u32 lens_codes(struct omk_mod *m, char (*codes)[OMK_LENS_CODE], u32 max);  /* API 22 */
+/* The code of type i of names[0..n) (lens_codes' rule: the shortest start of its letters no other name starts with, at
+ * most OMK_LENS_CODE - 1 letters, the first upper case) into code; its length. Plain C: the host test checks the rule */
+u32 lens_code_of(const char *const *names, u32 n, u32 i, char *code);
+/* The codes of all core's types, in core's order (the host test: unique, 1..OMK_LENS_CODE - 1 letters); how many */
+u32 lens_codes_all(char (*codes)[OMK_LENS_CODE], u32 max);
 int lens_look(u32 entry, u32 type, u32 variant);   /* look.c checks the owner: 0, -1 bad, -2 no service */
 
 #endif

@@ -52,8 +52,8 @@
                                                none: the flag off) */
 #define EDP_FAV 24                          /* the favourites row: the slot's entry (0xff none) | the slot (0 "-") << 8 |
                                                the slots << 16 */
-#define EDP_FSUM 25                         /* ... its summary, 20 bytes (5 words) with a zero */
-#define EDP_LOOK_HINT 30                    /* film look, GUI task: the look's item's hint kind, from drv_edp_cc to its
+#define EDP_FSUM 25                         /* ... its summary with a zero, DRV_FAV_SUM_WORDS words (6: 21 bytes) */
+#define EDP_LOOK_HINT 31                    /* film look, GUI task: the look's item's hint kind, from drv_edp_cc to its
                                                trampoline's drv_edp_cc_hint */
 #define EDP_WORDS 32
 #define EDP_OFF 0
@@ -78,6 +78,7 @@
 #define EDP_SEG_SIZE MAX_SEG                /* work buffer: the segments, then MAX_PTS points of 2 x s16 */
 #define EDP_WORK_SIZE (EDP_SEG_SIZE + 4 * MAX_PTS)
 
+typedef char edp_fsum_fits[EDP_FSUM + DRV_FAV_SUM_WORDS <= EDP_LOOK_HINT ? 1 : -1];
 u32 drv_edp_shared[EDP_WORDS] __attribute__((aligned(64), section(".data.cpu_shared")));
 
 /* The film look's editors, written with the block above under its EDP_SEQ (GUI task), read by the renderer: through the
@@ -310,7 +311,8 @@ static void labels(u32 state)
 u32 drv_look_item(u32 item);                /* pictprof.c: the film look's editor items */
 u32 drv_look_item_now(void);                /* pictprof.c: the item under the cursor (2148; the lens item's in its place) */
 u32 drv_look_cc_hint(void);                 /* pictprof.c: the favourites' hint on the look's item, its kind */
-u32 drv_look_fav_view(u32 *v, u32 *sum);    /* pictprof.c: what the favourites row draws; its hint's kind */
+u32 drv_look_fav_view(u32 *v, u32 *sum);    /* pictprof.c: what the favourites row draws (sum: DRV_FAV_SUM_WORDS words);
+                                               its hint's kind */
 
 u32 drv_edp_level(void)
 {
@@ -515,13 +517,13 @@ u32 drv_edp_filter(void)
 u32 drv_edp_fav(void)
 {
     volatile u32 *e = edp();
-    u32 v, sum[5], kind, i;
+    u32 v, sum[DRV_FAV_SUM_WORDS], kind, i;
 
     e[EDP_ITEMS]++;
     kind = drv_look_fav_view(&v, sum);
     e[EDP_SEQ]++;
     e[EDP_FAV] = v;
-    for (i = 0; i < 5; i++)
+    for (i = 0; i < DRV_FAV_SUM_WORDS; i++)
         e[EDP_FSUM + i] = sum[i];
     e[EDP_MODE] = EDP_LOOK_FAV;
     e[EDP_SEQ]++;
@@ -1586,13 +1588,22 @@ static s32 look_card(pen *p, u32 names, u32 index, u32 count, u32 arts)
     t = (const volatile u8 *)(names + LOOK_NAME * index);
     n = text_len(t, LOOK_NAME - 1);
     s = 12 * (s32)n - 2 <= LOOK_TEXT_W ? 2 : 1;   /* two pixels a font pixel while the name fits, one for a long name */
-    text(p, t, n, p->cx, cy + (s == 2 ? 14 : 10) * Q, s, 0xf8f8f8ffu);
-    return cy - 22 * Q;
+    text(p, t, n, p->cx, cy + (s == 2 ? 7 : 4) * Q, s, 0xf8f8f8ffu);    /* in the middle of the rectangle */
+    return p->cy + LOOK_LINE_ART;          /* the line under it as under a cassette (10 px under the rectangle) */
 }
 
-/* The favourites row: the slot's card (nothing at "-"), under it the heart (filled - a slot shown, an outline at "-"),
- * "n / N" ("- / N") and, two spaces on, the slot's summary - one line in font5 at one pixel a font pixel, centred, the
- * summary cut to the surface's width (at most 27 characters and the heart: 171 px of 256) */
+/* The captions under a cassette (the look's item, the favourites row) - the design rule of the look's captions: font5 at
+ * two pixels a font pixel (capitals 14 px, 12 px a character), in one grey, centred, and placed on whole pixels: a
+ * centred line's left edge is cx - (6n - 1) font pixels / 2, a whole pixel only at an even scale (at one pixel a font
+ * pixel every 1 px stroke fell on half pixels and was drawn as two pixels at half strength). A second line 18 px under
+ * the first (14 px of capitals and 4 between). At most 21 characters fit the 256 px of the surface */
+#define LOOK_CAP_S 2
+#define LOOK_CAP_PITCH (18 * Q)
+#define LOOK_CAP_RGBA 0xb4b4b4ffu
+
+/* The favourites row: the slot's card (nothing at "-"), under it two caption lines: the heart (filled - a slot shown, an
+ * outline at "-") with "n / N" ("- / N"), and under it the slot's summary (up to OMK_FAV_SUM - 1 = 20 characters, 238 px
+ * of the 256; cut to the surface's width) */
 #define FAV_LINE_MAX 40
 static const u8 heart_full[7] = {0x06, 0x0f, 0x1f, 0x3e, 0x1f, 0x0f, 0x06};
 static const u8 heart_line[7] = {0x06, 0x09, 0x11, 0x22, 0x11, 0x09, 0x06};
@@ -1619,25 +1630,18 @@ static void draw_look_fav(pen *p, u32 names, u32 count, u32 arts, u32 fav, const
     line[k++] = '/';
     line[k++] = ' ';
     k += put_number(line + k, slots);
-    max = (u32)(p->cx * 2 / Q - 12) / 6;    /* characters that fit the surface beside the heart (10 px) and a margin */
+    w = 10 + 6 * (s32)k - 1;                /* font pixels: the heart 7 and 3 apart, then the text */
+    x = p->cx - w * LOOK_CAP_S * Q / 2;     /* w * Q: a whole pixel */
+    glyph(p, h, 7, x, y - LOOK_CAP_S * Q, LOOK_CAP_S, 0xe0e0e0ffu);
+    fill(p, n ? 0xe8505aff : LOOK_CAP_RGBA);
+    text(p, line, k, x + 10 * LOOK_CAP_S * Q + ((s32)(6 * k) - 1) * LOOK_CAP_S * Q / 2, y, LOOK_CAP_S, LOOK_CAP_RGBA);
+    max = (u32)(p->cx * 2 / Q / LOOK_CAP_S + 1) / 6;   /* characters that fit the surface's width */
     if (max > FAV_LINE_MAX)
         max = FAV_LINE_MAX;
-    for (i = 0; n && i < OMK_FAV_SUM - 1 && (c = sumw[i / 4] >> (8 * (i % 4)) & 0xff) != 0; i++) {
-        if (!i) {
-            if (k + 3 > max)
-                break;
-            line[k++] = ' ';
-            line[k++] = ' ';
-        }
-        if (k + 1 > max)
-            break;
-        line[k++] = (u8)c;
-    }
-    w = 10 + 6 * (s32)k - 1;                /* the heart 7 px and 3 px apart, then the text */
-    x = p->cx - w * Q / 2;
-    glyph(p, h, 7, x, y - Q, 1, 0xe0e0e0ffu);
-    fill(p, n ? 0xe8505aff : 0xb4b4b4ffu);
-    text(p, line, k, x + 10 * Q + ((s32)(6 * k) - 1) * Q / 2, y, 1, 0xb4b4b4ffu);
+    for (i = 0; n && i < OMK_FAV_SUM - 1 && i < max && (c = sumw[i / 4] >> (8 * (i % 4)) & 0xff) != 0; i++)
+        line[i] = (u8)c;
+    if (i)
+        text(p, line, i, p->cx, y - LOOK_CAP_PITCH, LOOK_CAP_S, LOOK_CAP_RGBA);
 }
 
 static void draw_look(pen *p, u32 names, u32 index, u32 count, u32 arts)
@@ -1653,7 +1657,7 @@ static void draw_look(pen *p, u32 names, u32 index, u32 count, u32 arts)
     num[k++] = '/';
     num[k++] = ' ';
     k += put_number(num + k, count);
-    text(p, num, k, p->cx, y, 1, 0xb4b4b4ffu);
+    text(p, num, k, p->cx, y, LOOK_CAP_S, LOOK_CAP_RGBA);
 }
 
 /* ------------------------------------------------------------------------------------------------------------------
@@ -1816,7 +1820,7 @@ int drv_edp_draw(void)
 {
     volatile u32 *e = edp();
     u32 s, mode = EDP_OFF, value = 0, cur = 0, names = 0, index = 0, arts = 0, w, h, paint, k, i, gnames = 0, gvalue = 0;
-    u32 zero[4], satw[3], lk[EDL_WORDS], fav = 0, fsum[5];
+    u32 zero[4], satw[3], lk[EDL_WORDS], fav = 0, fsum[DRV_FAV_SUM_WORDS];
     volatile u32 *l = edl();
     const volatile s16 *sq = (const volatile s16 *)((u32)edp_sin_q + UNCACHED);
     u8 sat[HUES], ang[HUES];
@@ -1840,7 +1844,7 @@ int drv_edp_draw(void)
         gnames = e[EDP_GNAMES];
         gvalue = e[EDP_GVALUE];
         fav = e[EDP_FAV];
-        for (i = 0; i < 5; i++)
+        for (i = 0; i < DRV_FAV_SUM_WORDS; i++)
             fsum[i] = e[EDP_FSUM + i];
         for (i = 0; i < EDL_WORDS; i++)
             lk[i] = l[i];

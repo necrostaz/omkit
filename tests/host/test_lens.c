@@ -1,5 +1,5 @@
 /* Host test of the lens (both builds): the lens table's check (src/core/lens.c, lens_table_parse, lens_table_find) and
- * the lens's start and choice (lens_raw_read, lens_list, lens_look, lens_raw_now) with the tables on a "card" and a
+ * the lens's start and choice (lens_raw_read, lens_list, lens_codes, lens_look, lens_raw_now) with the tables on a "card" and a
  * stand-in for the driver. The tables are built here field by field as the computer's tool writes them (OLNS: the head
  * of 32 bytes, records of 16); the records of mode raw are the PC model's (test_fxlens_vec.h, checked against the
  * model by test_fxlens). The tables' values against the tools' are checked byte for byte elsewhere, with the tools
@@ -315,6 +315,12 @@ static void test_raw(void)
     CHECK(host_lens_item_calls == 1 && host_lens_items == 2 && !strcmp(host_lens_item[1], "kolosov"));
     CHECK(lens_list(&m, names, OMK_LENS_TYPES) == 2 && host_lens_item_calls == 1);
     CHECK(lens_list(&other, names, OMK_LENS_TYPES) == 0);
+    {   /* API 22: the listed types' codes, in lens_list's order; only for the module that took the types */
+        char codes[OMK_LENS_TYPES][OMK_LENS_CODE];
+
+        CHECK(lens_codes(&m, codes, OMK_LENS_TYPES) == 2 && !strcmp(codes[0], "M") && !strcmp(codes[1], "K"));
+        CHECK(lens_codes(&m, codes, 1) == 1 && lens_codes(&other, codes, OMK_LENS_TYPES) == 0);
+    }
 
     host_look_active = 1;
     CHECK(lens_raw_now() == 0);             /* no choice yet */
@@ -350,10 +356,41 @@ static void test_raw(void)
 #endif
 }
 
+/* The types' codes (lens_codes): core's whole table - every code 1..OMK_LENS_CODE - 1 letters, the first upper case, the
+ * others lower case, no two alike (a new type that breaks this fails here); the rule on made-up tables */
+static void test_codes(void)
+{
+    static const char *const want[] = {"M", "K", "So", "P", "Z", "Si"};
+    static const char *const two[] = {"monocle", "macro"};
+    static const char *const near[] = {"zone plate", "zoom", "soft", "softer", ""};
+    char codes[OMK_LENS_TYPES + 1][OMK_LENS_CODE], c[OMK_LENS_CODE];
+    u32 n = lens_codes_all(codes, OMK_LENS_TYPES + 1), i, j, k;
+
+    CHECK(n >= 1 && n <= OMK_LENS_TYPES);
+    for (i = 0; i < n; i++) {
+        k = (u32)strlen(codes[i]);
+        CHECK(k >= 1 && k <= OMK_LENS_CODE - 1 && codes[i][0] >= 'A' && codes[i][0] <= 'Z');
+        for (j = 1; j < k; j++)
+            CHECK(codes[i][j] >= 'a' && codes[i][j] <= 'z');
+        for (j = 0; j < i; j++)
+            CHECK(strcmp(codes[i], codes[j]) != 0);
+        if (i < sizeof(want) / sizeof(want[0]))
+            CHECK(!strcmp(codes[i], want[i]));
+    }
+    CHECK(n >= sizeof(want) / sizeof(want[0]));
+    CHECK(lens_code_of(two, 2, 0, c) == 2 && !strcmp(c, "Mo") && lens_code_of(two, 2, 1, c) == 2 && !strcmp(c, "Ma"));
+    CHECK(lens_code_of(two, 1, 0, c) == 1 && !strcmp(c, "M"));      /* alone: one letter */
+    CHECK(lens_code_of(near, 5, 0, c) == 3 && !strcmp(c, "Zon"));   /* the space left out */
+    CHECK(lens_code_of(near, 5, 1, c) == 3 && !strcmp(c, "Zoo"));
+    CHECK(lens_code_of(near, 5, 2, c) == 3 && !strcmp(c, "Sof"));   /* no unique start within 3 letters: 3 of them */
+    CHECK(lens_code_of(near, 5, 4, c) == 0 && !c[0] && lens_code_of(near, 5, 5, c) == 0 && !c[0]);
+}
+
 int main(int argc, char **argv)
 {
     host_dir = argc > 1 ? argv[1] : ".";
     test_table();
+    test_codes();
     mem_init();
     cfg_load();
     omk_dir(LOG_DIR);

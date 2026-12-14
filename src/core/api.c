@@ -369,6 +369,7 @@ static const omk_api api = {
     look_lens,
     look_flags,
     look_favs,
+    lens_codes,
 };
 
 const omk_api *omk_api_get(void)

@@ -96,6 +96,7 @@ typedef void (*omk_look_fn)(u32 event, u32 arg, void *ctx);
 #define OMK_LENS_VARIANTS 4                 /* a type's looks besides Off */
 #define OMK_LENS_TYPES 8                    /* lens types at most */
 #define OMK_LENS_NAME 16                    /* a type's name in lens_list with its terminator */
+#define OMK_LENS_CODE 4                     /* API 22: a type's short code in lens_codes with its terminator ("So") */
 #define OMK_LENS_ABSENT 0xffu               /* look_lens's type: the entry's lens is a type core does not have (its table
                                                not on the card): its stills go without a lens, flagged as refused */
 #define OMK_EDIT_FAV 6                      /* API 22: the favourites - snapshots of an entry with its edits (look_favs). In
@@ -115,7 +116,8 @@ typedef void (*omk_look_fn)(u32 event, u32 arg, void *ctx);
 #define OMK_FAV_REMOVE 2
 #define OMK_FAV_LEAVE 3
 #define OMK_FAV_MAX 20                      /* slots at most */
-#define OMK_FAV_SUM 19                      /* a slot's summary line with its terminator, e.g. "L3 B3 H2 G1 FR2 C" */
+#define OMK_FAV_SUM 21                      /* a slot's summary line with its terminator, e.g. "LSo3 B3 H2 G1 FR2 C"
+                                               (the longest: "LSo4 B5 H5 G3 FGY3 C", 20 characters) */
 #define OMK_EDIT_RESET 0x80                 /* with a group: the group back to the entry's own values (index, value 0) */
 #define OMK_EDIT_EVENT(group, index, value) ((u32)(group) << 24 | (u32)(index) << 16 | ((u32)(value) & 0xffff))
 #define OMK_EDIT_GROUP_OF(arg) ((arg) >> 24 & 0x7f)
@@ -418,6 +420,15 @@ typedef struct {
      * OMK_FAV_REMOVE (the row): the module keeps the slots and answers with look_favs. Only the owner of the look;
      * copied. 0; -1 not the owner or bad; -2 the row is not available on this firmware */
     int (*look_favs)(omk_mod *m, const omk_look_favs *f);
+
+    /* API 22. The lens types' short codes, for the favourites' summary ("LSo2": the lens soft, variant 2): codes[i] is the
+     * code of type i of lens_list, in the same order; the number of them. A code is the shortest start of the type's name
+     * (its letters, spaces left out) that no other type core knows starts with - every type of core's table, whether its
+     * table is on the card or not, so the codes do not change with the card - the first letter upper case, the others
+     * lower case: monocle "M", kolosov "K", soft "So", pinhole "P", zone plate "Z", sieve "Si"; at most OMK_LENS_CODE - 1
+     * letters. For showing only, never for storing: a type core gains later may lengthen another's code. Only the module
+     * that took the types with lens_list; 0 - none (as lens_list) */
+    u32 (*lens_codes)(omk_mod *m, char (*codes)[OMK_LENS_CODE], u32 max);
 } omk_api;
 
 #define OMK_ISP_LIVE 1
