@@ -725,6 +725,23 @@ CASES = {
                                  b"FILMLOOK: favourite 1 in force: PORTRA400.ISP",
                                  b"FILMLOOK: working set back: preset 3 TRIX.ISP"],
                     "absent": [b"favourites not given", b"not among the slots"]},
+    # The captions under the cassettes (the owner's design, 2026-12-14): the lens in a slot's summary by its type's code
+    # from core - soft "So" (sieve, in core's table but not on this card, shares its first letter); Ektar not edited
+    # takes lens_default soft 2, added (INFO): the summary "LSo2". What the look's item and the row draw: the entry, the
+    # slot, the summary's words (the drawing itself: font5 at 2, the row on two lines - the renderer's stand)
+    "filmfavlens": {"file": "good", "log": True, "modules": {"FILMLOOK": "good"},
+                    "dirs": ["OMKIT/FILMLOOK", "OMKIT/DSP", "OMKIT/LENS"], "filmfavlens": True, "timeout": 300, "safe": True,
+                    "card_files": {**FX_PROGRAMS, "OMKIT/LENS/SOFT.LNS": "bundle:LENS/SOFT.LNS",
+                                   "OMKIT/LENS/MONOCLE.LNS": "bundle:LENS/MONOCLE.LNS",
+                                   **{f"OMKIT/FILMLOOK/{n}.ISP": f"resources/modules/filmlook/presets/{n}.ISP"
+                                      for n in ("EKTAR", "PORTRA400", "TRIX")}},
+                    "ini": ini("[core]", "log_level = debug", "[modules]", "FILMLOOK = on", "[FILMLOOK]", "favorites = 2",
+                               "lens_default = soft,2"),
+                    "expect": [b"look: favourites row in place: 5354", b"modules: 1 running, 0 failed",
+                               b"FILMLOOK: lens: 2 types (the first monocle), a preset not edited: soft"],
+                    "sequence": [b"FILMLOOK: favourite 1 added: EKTAR.ISP (LSo2)",
+                                 b"FILMLOOK: favourite 1 in force: EKTAR.ISP"],
+                    "absent": [b"favourites not given", b"no codes from core", b"not installed"]},
     # The slot's preset file replaced (another CRC): the slot removed at the start, no row
     "filmfavcrc": {"file": "good", "log": True, "sessions": ["filmfav"], "timeout": 150,
                    "card_files": {"OMKIT/FILMLOOK/TRIX.ISP": "resources/modules/filmlook/presets/HP5SC.ISP"},
@@ -2418,6 +2435,7 @@ def prof_hint(ctx, d: Path) -> list[dict]:
     return s
 
 
+EDP_FSUM = 25                                              # ... the slot's summary (6 words with its zero)
 EDP_MODE, EDP_VALUE, EDP_INDEX, EDP_FAV = 4, 5, 14, 24    # editor.c's drv_edp_shared words: the mode, the editor's
 EDP_LOOK, EDP_LOOK_LEVEL, EDP_LOOK_CURVE, EDP_LOOK_FAV = 4, 5, 7, 10   # value, the entry | count << 16, the favourites row
 
@@ -2669,6 +2687,23 @@ def film_fav_over(ctx, d: Path) -> list[dict]:
     s += turn("sub", -1, 2500) + press("up", 2500) + get + edp(ctx, "on2")         # Tri-X; the row: slot 1 in force
     s += press("ok", 2000) + [{"token": "WAIT:2000"}]                              # the screen closed on the row
     return s
+
+
+def film_fav_lens(ctx, d: Path) -> list[dict]:
+    """filmfavlens: Ektar (lens_default soft 2) on the look's item, added, then the row: what each draws"""
+    item = lambda name: [{"token": "GET:2148", "max": 2000}, {"frame": f"favlens_{name}.png"}]
+    s = press("ok", 1500) + press("ok", 1500) + turn("sub", 1, 900) + turn("sub", 1, 2500)   # the slot (Ektar)
+    s += press("down", 1500) + item("look") + edp(ctx, "look")                    # the look's item: Ektar, 1 / 3
+    s += press("info", 2500) + item("added") + edp(ctx, "added")                  # added: the row comes (Already)
+    s += press("up", 2500) + item("row") + edp(ctx, "row")                        # the row: slot 1, "LSo2"
+    s += press("ok", 2000) + [{"token": "WAIT:2000"}]
+    return s
+
+
+def fav_sum_text(words: list[int]) -> str:
+    """EDP_FSUM..: the summary's bytes up to its zero (DRV_FAV_SUM_WORDS words)"""
+    b = b"".join(w.to_bytes(4, "little") for w in words[EDP_FSUM:EDP_FSUM + 6])
+    return b.split(b"\0")[0].decode("ascii", "replace")
 
 
 def film_fav_over_check(res: dict, log: str, reads: dict, card: Card, d: Path) -> None:
@@ -3085,6 +3120,8 @@ def scenario(ctx, case: dict) -> dict:
         steps += film_fav_over(ctx, case["_dir"])
     if case.get("filmfavboot"):
         steps += film_fav_boot(ctx, case["_dir"])
+    if case.get("filmfavlens"):
+        steps += film_fav_lens(ctx, case["_dir"])
     if case.get("profhint"):
         steps += prof_hint(ctx, case["_dir"])
     if case.get("filmgrain"):
@@ -3243,6 +3280,14 @@ def check(ctx, case: dict, res: dict, reads: dict, log: str, card: Card, d: Path
         film_fav_draw_check(res, log, reads, d)
     if case.get("filmfavover"):
         film_fav_over_check(res, log, reads, card, d)
+    if case.get("filmfavlens"):
+        w = {t: edp_words(reads, t) for t in ("look", "added", "row")}
+        res["drawn"] = {t: [x[EDP_MODE], hex(x[EDP_INDEX]), hex(x[EDP_FAV]), fav_sum_text(x)] for t, x in w.items()
+                        if len(x) > EDP_FSUM + 5}
+        res["ok"] = (res["ok"] and len(res["drawn"]) == 3 and w["look"][EDP_MODE] == EDP_LOOK and
+                     w["look"][EDP_INDEX] == 0 | 3 << 16 and w["added"][EDP_MODE] == EDP_LOOK and
+                     w["row"][EDP_MODE] == EDP_LOOK_FAV and w["row"][EDP_FAV] == fav_word(0, 1, 1) and
+                     fav_sum_text(w["row"]) == "LSo2")
     if case.get("filmfavboot"):
         w = {t: edp_words(reads, t) for t in ("down1", "down2")}
         res["drawn"] = {t: [x[EDP_MODE], hex(x[EDP_INDEX]), hex(x[EDP_FAV])] for t, x in w.items() if len(x) > EDP_FAV}
