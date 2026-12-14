@@ -100,13 +100,20 @@ typedef void (*omk_look_fn)(u32 event, u32 arg, void *ctx);
                                                not on the card): its stills go without a lens, flagged as refused */
 #define OMK_EDIT_FAV 6                      /* API 22: the favourites - snapshots of an entry with its edits (look_favs). In
                                                look_edits' groups: favourites on (the hints on the look's item, the
-                                               favourites row over it while there is a slot). Events: index 0 - a dial
-                                               chose slot `value` (1..count) on the favourites row: the UI has stepped to
-                                               its entry already; index 1 - INFO on the look's item: add the entry shown
-                                               with its edits; index 2 - INFO on the favourites row: remove slot `value` */
+                                               favourites row over it while there is a slot). A slot is an overlay: it is
+                                               in force only while the cursor is on the favourites row and changes neither
+                                               the chosen entry nor any entry's edits (the working set: the entry chosen
+                                               on the look's item with its own edits). Events: index 0 - slot `value`
+                                               (1..count) is in force now (the cursor came onto the row, or a dial on it
+                                               stopped there; the UI shows its entry already, no OMK_LOOK_ENTRY follows);
+                                               index 1 - INFO on the look's item: add the entry shown with its edits;
+                                               index 2 - INFO on the favourites row: remove slot `value` (the next slot's
+                                               index 0 follows, or index 3 with the last one gone); index 3 - the cursor
+                                               left the row (or the row went): the working set is in force again */
 #define OMK_FAV_CHOSEN 0
 #define OMK_FAV_ADD 1
 #define OMK_FAV_REMOVE 2
+#define OMK_FAV_LEAVE 3
 #define OMK_FAV_MAX 20                      /* slots at most */
 #define OMK_FAV_SUM 19                      /* a slot's summary line with its terminator, e.g. "L3 B3 H2 G1 FR2 C" */
 #define OMK_EDIT_RESET 0x80                 /* with a group: the group back to the entry's own values (index, value 0) */
@@ -136,9 +143,14 @@ typedef struct omk_look_favs {
     u8 count;                               /* slots 0..OMK_FAV_MAX (0: no row) */
     u8 max;                                 /* the slots the user may fill (count == max or more: the "Full" hint) */
     u8 last;                                /* the slot chosen last, 1..count; 0 - none. The cursor coming onto the row
-                                               loads it when the look's state is no slot (else the first) */
-    u8 match;                               /* the slot equal to the chosen entry with its edits now, 1..count: the row
-                                               shows it ("Already" on the look's item); 0 - none ("-") */
+                                               puts it in force when the working set is no slot (else the first) */
+    u8 match;                               /* the slot equal to the look's state now, 1..count: the row shows it
+                                               ("Already" on the look's item); 0 - none ("-"). The slot in force while
+                                               there is one (on), else match_of of the chosen entry */
+    u8 on;                                  /* the slot in force (OMK_FAV_CHOSEN, not OMK_FAV_LEAVE since), 1..count; 0 -
+                                               the working set. Read by the UI at the module's first look_favs only: a
+                                               slot in force at power-off is in force again, the cursor on the row */
+    u8 zero[3];
     struct {
         u8 entry;                           /* the slot's entry (its index in look_list) */
         char sum[OMK_FAV_SUM];              /* its summary under the cassette: a letter and a strength of what is on */
@@ -398,10 +410,13 @@ typedef struct {
 
     /* API 22. The favourites row (OMK_EDIT_FAV in look_edits' groups): its slots, the one shown and the one equal to the
      * entry with its edits now (the hint on the look's item: Add, Full or Already), given again after every change. The
-     * row is over the look's item while count > 0; a dial on it steps the slots as the presets (to the slot's entry at
-     * once) and sends OMK_FAV_CHOSEN; INFO sends OMK_FAV_ADD (the look's item) or OMK_FAV_REMOVE (the row): the module
-     * keeps the slots and answers with look_favs. Only the owner of the look; copied. 0; -1 not the owner or bad; -2 the
-     * row is not available on this firmware */
+     * row is over the look's item while count > 0. The cursor coming onto it puts the slot shown in force, a dial on it
+     * steps the slots as the presets (the slot's entry and values shown at once) and puts the one it stops on in force
+     * (OMK_FAV_CHOSEN); the cursor leaving it brings the working set back (OMK_FAV_LEAVE): the module applies the slot's
+     * entry with the slot's edits meanwhile, and gives the editors, the grain, the optics and the lens of that state
+     * (as of the slot's entry) - core keeps them for the stills as ever. INFO sends OMK_FAV_ADD (the look's item) or
+     * OMK_FAV_REMOVE (the row): the module keeps the slots and answers with look_favs. Only the owner of the look;
+     * copied. 0; -1 not the owner or bad; -2 the row is not available on this firmware */
     int (*look_favs)(omk_mod *m, const omk_look_favs *f);
 } omk_api;
 

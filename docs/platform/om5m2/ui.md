@@ -358,9 +358,13 @@ decoded picture; the owner's rule, 2026-12-11):
   `tools/mkicons_film.py` (`hint()`) and kept with the module's resources.
 
 The favourites row is an item of OMKit's own (5354) above the look's item. The cursor keys are wrapped: the screen object's
-up and down handlers (the native ones, then the driver) let the driver load the favourite the row shows when the cursor
-comes onto it, and rebuild the column when the row has come or gone meanwhile. A dial's click on the row only shows the
-next favourite; the load follows when no click has come for 0.3 s, from the core's loop (OMKit code; emulator).
+up and down handlers (the native ones, then the driver) let the driver put the favourite the row shows in force when the
+cursor comes onto it, bring the working set back when the cursor leaves it, and rebuild the column when the row has come
+or gone meanwhile. A favourite is an overlay: the driver keeps the working entry apart from the entry shown, and the
+other rows show the favourite's values only while the cursor is on the row. A dial's click on the row only shows the
+next favourite; it is put in force when no click has come for 0.3 s, from the core's loop. The screen opened off the row
+with a favourite in force (the row memory 2148 keeps the strip 111 for OMKit's rows) brings the working set back too
+(OMKit code; emulator).
 
 Not shown: "Color All / Color Select INFO" and "Mid / Hi/Sh INFO" (pictures 16253..16256) and the "edited" mark 16251. Their
 widgets are in layouts the firmware carries over with 900 x 600 coordinates and fall outside this camera's 720 x 480

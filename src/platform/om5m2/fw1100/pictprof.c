@@ -279,6 +279,13 @@ typedef struct {
                                                drv_ticks | 1), 0 - none */
     u32 fav_in;                             /* the cursor is on the row (the up and down keys' wrappers): coming onto it
                                                loads the slot it shows */
+    /* A slot is an overlay (the owner, 2026-12-14): in force only while the cursor is on the row. look_work is the working
+     * entry - the one chosen on the look's item (its dial, the module's list, the test scenario), the module's own
+     * choice and its OMK_LOOK_ENTRY's; look_index is the entry shown, the slot's while one is in force. fav_live: a slot
+     * is in force as the GUI put it (fav_load; the module's first look_favs at power-on), until the cursor leaves the
+     * row (fav_leave) */
+    u32 look_work;
+    u32 fav_live;
     dial2_t f;
     /* The entries' OMK_LOOK_FLAG_* (API 22, look_flags; the core task writes them once a list): the column at a dial's
      * step knows the new entry's rows before the module answers; flags_n - how many given, 0 none */
@@ -2322,6 +2329,7 @@ static void look_step(volatile shared_t *sh, s32 d)
 
     if (n) {
         sh->look_index = (sh->look_index + (d > 0 ? 1 : n - 1)) % n;
+        sh->look_work = sh->look_index;     /* on the look's item no slot is in force: the working entry is the one shown */
         sh->look_pick++;
         sh->ed.stale = 1;                   /* the editors' values are the entry's before until the module's next */
         sh->ed.g.stale = 1;
@@ -2627,6 +2635,7 @@ static void fav_get(volatile shared_t *sh, fav_state *f);
 static void fav_set(volatile shared_t *sh, const fav_state *f);
 static int fav_load(volatile shared_t *sh, fav_state *f, u32 k, int gui);
 static int fav_settle(volatile shared_t *sh, int now, int gui);
+static int fav_leave(volatile shared_t *sh, int gui);
 
 /* After a "default" action of the picture mode screen (thunks.s, the wrapper of the screen's +52..+64; GUI task): 1 - the
  * look's column is not the one given (a dial's step on the look's item or on the favourites row brought or took the Color
@@ -2657,16 +2666,18 @@ u32 drv_look_col_check(void)
 }
 
 /* After the up and down keys' action of the picture mode screen (thunks.s, the wrappers of the screen's +44 and +48;
- * GUI task): the cursor has moved, its item is 2148's. Leaving the favourites row loads the slot a step left on it; coming
- * onto it loads the slot it shows - the one equal to the look's state, else the one chosen last, else the first (the
- * owner, 2026-12-11). 1 - the look's column is not the one given (the slot's entry brought or took the Color + Level row,
- * the module's slots came or went since the column was made): the wrapper makes it again before the screen makes the
- * child under the cursor (0x60e3cc61 follows in the keys' set). Only while the cursor is on the look's item or the row */
+ * GUI task): the cursor has moved, its item is 2148's. Coming onto the favourites row puts the slot it shows in force -
+ * the one equal to the working set, else the one chosen last, else the first (the owner, 2026-12-11); leaving it for any
+ * other row brings the working set back, a step not loaded yet dropped (the owner, 2026-12-14: a slot is an overlay).
+ * 1 - the look's column is not the one given (the slot's or the working entry brought or took the Color + Level row, the
+ * module's slots came or went since the column was made): the wrapper makes it again before the screen makes the child
+ * under the cursor (0x60e3cc61 follows in the keys' set). Only while the cursor is on the look's item or the row, or on
+ * the strip just left the row (the strip is in every column, found by 2148 = 111 with the row memory cleared) */
 u32 drv_look_move_check(void)
 {
     volatile shared_t *sh = shared();
     fav_state f;
-    u32 item, st, on, k;
+    u32 item, st, on, k, left = 0;
     int ev = 0;
 
     if (!sh || !sh->look || drv_cpu() || sh->col_bits == LC_NONE || !ed_screen())
@@ -2675,11 +2686,13 @@ u32 drv_look_move_check(void)
     on = item == ITEM_FAV;
     st = drv_lock();
     if (fav_on(sh)) {
-        ev = fav_settle(sh, 1, 1);
-        if (on && !sh->fav_in) {
+        if (!on && sh->fav_in) {
+            ev = fav_leave(sh, 1);
+            left = 1;
+        } else if (on && !sh->fav_in) {
             fav_get(sh, &f);
             if ((k = fav_enter(&f)) != 0) {
-                ev |= fav_load(sh, &f, k, 1);
+                ev = fav_load(sh, &f, k, 1);
                 fav_set(sh, &f);
             }
         }
@@ -2688,7 +2701,8 @@ u32 drv_look_move_check(void)
     drv_unlock(st);
     if (ev)
         drv_wake();
-    if ((item != ITEM_CC_ID && item != ITEM_FAV) || look_col_bits(sh) == sh->col_bits)
+    if ((item != ITEM_CC_ID && item != ITEM_FAV && !(left && item == ID_COLORTONE)) ||
+        look_col_bits(sh) == sh->col_bits)
         return 0;
     sh->col_rebuilds++;
     return 1;
@@ -2714,14 +2728,24 @@ void drv_screen_open(u32 screen)
                                                  drv_scr_act3};
     volatile shared_t *sh = shared();
     volatile u32 *w = (volatile u32 *)(screen + SCR_ACT_AT);
-    u32 k;
+    u32 k, on, st;
+    int ev;
 
     if (!sh || drv_cpu() || screen < GUARD_HI || !look_installed)
         return;
     for (k = 0; k < SCR_ACTS; k++)
         if (w[k] == scr_native[k])
             w[k] = (u32)wrap[k];
-    sh->fav_in = sh->look && item_now(sh) == ITEM_FAV;   /* opened on the row: no "coming onto it" */
+    on = sh->look && item_now(sh) == ITEM_FAV;  /* opened on the row: no "coming onto it" */
+    if (!on && sh->fav_live && fav_on(sh)) {    /* a slot in force, the screen opened elsewhere (the row memory changed
+                                                   meanwhile): the working set, as the cursor left the row */
+        st = drv_lock();
+        ev = fav_leave(sh, 1);
+        drv_unlock(st);
+        if (ev)
+            drv_wake();
+    }
+    sh->fav_in = on;
 }
 
 static int ed_screen(void)
@@ -3106,11 +3130,11 @@ static void fav_rows(volatile shared_t *sh, u32 src)
     }
 }
 
-/* Slot k (the row's numbering) loaded: its entry chosen as a dial's step on the look's item chooses one, the editors
- * stale even for the same entry (the slot's edits are another state) until the module's values come, the optics rows
- * its strengths; the event to the module (OMK_FAV_CHOSEN; it answers with the entry's values) and the pick for core's
- * OMK_LOOK_ENTRY after it. gui: the GUI task (the look's item's picture now; the core task leaves it to the item's next
- * redraw, drv_look_cc_hint). Under drv_lock. 0 - the ring is full: nothing changed (review, A11) */
+/* Slot k (the row's numbering) put in force: its entry shown (the working entry, look_work, stays: no OMK_LOOK_ENTRY),
+ * the editors stale even for the same entry (the slot's edits are another state) until the module's values come, the
+ * optics rows its strengths; the event to the module (OMK_FAV_CHOSEN; it answers with the slot's values). gui: the GUI
+ * task (the look's item's picture now; the core task leaves it to the item's next redraw, drv_look_cc_hint). Under
+ * drv_lock. 0 - the ring is full: nothing changed (review, A11) */
 static int fav_load(volatile shared_t *sh, fav_state *f, u32 k, int gui)
 {
     u32 src = fav_src(f, k), entry;
@@ -3126,8 +3150,7 @@ static int fav_load(volatile shared_t *sh, fav_state *f, u32 k, int gui)
         if (gui)
             drv_edp_look(sh->look_names, entry, sh->look_count);
     }
-    sh->look_pick++;                        /* always, the same entry too: the module's OMK_LOOK_ENTRY after the event ends
-                                               the slot's choice there (filmlook.c fav_chose) */
+    sh->fav_live = 1;
     sh->ed.stale = 1;
     sh->ed.g.stale = 1;
     sh->ed.l.stale = 1;
@@ -3175,8 +3198,42 @@ static int fav_settle(volatile shared_t *sh, int now, int gui)
     return ev;
 }
 
-/* Core task, at the start of look_service (before drv_look_stats: the module gets the slot's event and its entry in one
- * loop): the slot the dial stopped on, loaded */
+/* The cursor left the favourites row, or the row went (the last slot removed; the screen opened elsewhere): the working
+ * set back - the working entry shown, the optics rows its strengths kept from the module (o_ent: never a slot's, see
+ * drv_look_optics), the editors stale until the module's values, the hint on the look's item from match_of - and
+ * OMK_FAV_LEAVE to the module (the owner, 2026-12-14). A step not loaded yet is dropped: no slot is put in force on the
+ * way out. Under drv_lock. 1 - the event queued; 0 - no slot in force, or the ring full (lost: the slot stays in force
+ * until the cursor leaves the row again) */
+static int fav_leave(volatile shared_t *sh, int gui)
+{
+    u32 m;
+
+    sh->fs.pend = 0;
+    sh->fav_pend_t = 0;
+    if (!sh->fav_live)
+        return 0;
+    if (sh->ed.head - sh->ed.tail >= ED_RING) {
+        sh->ed.lost++;
+        return 0;
+    }
+    sh->fav_live = 0;
+    if (sh->look_work < sh->look_count && sh->look_work != sh->look_index) {
+        sh->look_index = sh->look_work;
+        if (gui)
+            drv_edp_look(sh->look_names, sh->look_index, sh->look_count);
+    }
+    sh->ed.stale = 1;
+    sh->ed.g.stale = 1;
+    sh->ed.l.stale = 1;
+    row_entry(sh);
+    m = sh->fv.match_of[sh->look_index < OMK_LOOK_MAX ? sh->look_index : 0];
+    sh->fs.match = m <= sh->fs.count ? m : 0;
+    sh->fav_hold = drv_ticks() | 1;
+    return ed_push(&sh->ed, OMK_EDIT_EVENT(OMK_EDIT_FAV, OMK_FAV_LEAVE, 0));
+}
+
+/* Core task, at the start of look_service (before drv_look_stats: the module gets the slot's event in this loop): the
+ * slot the dial stopped on, put in force */
 void drv_look_settle(void)
 {
     volatile shared_t *sh = shared();
@@ -3256,9 +3313,10 @@ static int item_now_store(u32 item)
 
 /* INFO on the look's item 5029 (add) or on the favourites row (remove the slot shown) - thunks.s _drv_lens_info, the
  * column's INFO, GUI task, CPU 0. The module never sees a key: an event OMK_FAV_ADD (value: the entry the UI shows, its
- * OMK_LOOK_ENTRY may come later) or OMK_FAV_REMOVE (value: the slot) goes into the editors' ring, and the row and the hint
- * show at once what the module will answer (favstep.h fav_info, from its last values; its own replace them when they
- * agree or after ED_HOLD_US). The native path follows as before (it does nothing on these items: the screen's event table
+ * OMK_LOOK_ENTRY may come later) or OMK_FAV_REMOVE (value: the slot; then the next slot's OMK_FAV_CHOSEN, or with the
+ * last one gone OMK_FAV_LEAVE: the working set back, the owner 2026-12-14) goes into the editors' ring, and the row and
+ * the hint show at once what the module will answer (favstep.h fav_info, from its last values; its own replace them when
+ * they agree or after ED_HOLD_US). The native path follows as before (it does nothing on these items: the screen's event table
  * has no INFO). What the trampoline then does on the screen (a2): bit 0 - make the column again (0x60e3cc23: the first
  * slot added, the last removed), bit 1 - and the child under the cursor (0x60e3cc61: the row left with the cursor on it;
  * the row memory then gives 5029, the item under it), bit 2 - +84 = 1, as the dial sets' tails put it after an item's
@@ -3270,35 +3328,24 @@ u32 drv_look_info_key(u32 item)
 {
     volatile shared_t *sh = shared();
     fav_state f;
-    u32 st, bits, v = 0, next = 0, r = 0, row = item == ITEM_FAV, src, gone = 0, n;
+    u32 st, bits, v = 0, next = 0, r = 0, row = item == ITEM_FAV, n;
 
     if (!sh || drv_cpu() || !sh->look || !ed_screen() || (row && !fav_row_shown(sh)))
         return 0;
     st = drv_lock();
     if (fav_on(sh)) {
         fav_get(sh, &f);
-        src = fav_src(&f, fav_row(&f));     /* the slot to remove in the module's list: its entry, for "the next preset" */
-        if (row && src && src <= sh->fv.count)
-            gone = sh->fv.slot[src - 1].entry;
         bits = fav_info(&f, row, &v, &next);
-        n = 1 + (bits & FAV_LOAD ? 1 : 0);
+        n = 1 + (bits & (FAV_LOAD | FAV_LEAVE) ? 1 : 0);
         if (bits & FAV_EVENT && sh->ed.head - sh->ed.tail <= ED_RING - n) {   /* room for all its events, or none */
-            ed_push(&sh->ed, OMK_EDIT_EVENT(OMK_EDIT_FAV, row ? OMK_FAV_REMOVE : OMK_FAV_ADD, row ? v : sh->look_index));
+            ed_push(&sh->ed, OMK_EDIT_EVENT(OMK_EDIT_FAV, row ? OMK_FAV_REMOVE : OMK_FAV_ADD, row ? v : sh->look_work));
             sh->fav_pend_t = 0;
-            if (bits & FAV_LOAD) {
+            if (bits & FAV_LOAD)
                 fav_load(sh, &f, next, 1);  /* the slot after it (the old k + 1, round), as a step to it (the owner) */
-            } else if (row && sh->look_count) {
-                /* the last one gone: the preset after the slot's, with its own settings (the owner) - as a dial's step
-                   on the look's item, where the cursor goes */
-                sh->look_index = (gone + 1) % sh->look_count;
-                sh->look_pick++;
-                sh->ed.stale = 1;
-                sh->ed.g.stale = 1;
-                sh->ed.l.stale = 1;
-                row_entry(sh);
-                drv_edp_look(sh->look_names, sh->look_index, sh->look_count);
-            }
             fav_set(sh, &f);
+            if (bits & FAV_LEAVE)
+                fav_leave(sh, 1);           /* the last one gone: the working set back (the owner, 2026-12-14), on the
+                                               look's item, where the cursor goes */
             sh->fav_hold = drv_ticks() | 1;
             r = 4;
             if (bits & FAV_COLUMN) {
@@ -3816,32 +3863,53 @@ int drv_look_flags(const u8 *flags, u32 count)
 
 /* The favourites row's slots from the module (core task: at its start and whenever they change); the first call installs
  * the row (fav_service). What the row shows takes them unless a step or INFO of the GUI waits for the module's answer
- * and they do not agree with it (the module's answer to an earlier event; the hold's end takes them in any case). 0, -1
- * bad, -2 the row not installed (the module keeps its favourites off) */
+ * and they do not agree with it (the module's answer to an earlier event; the hold's end takes them in any case).
+ * The module's first call (its start) with a slot in force (on: the cursor was on the row at power-off, the camera's
+ * shot since then the slot's): the row memory gives the row back while 2148 holds the strip stored in its place (the
+ * row memory is RAM only), the slot's entry shown, the working entry kept - the screen opens on the row with the slot in
+ * force; 2148 anything else, the cursor is not on the row: OMK_FAV_LEAVE, the working set back. 0, -1 bad, -2 the row
+ * not installed (the module keeps its favourites off) */
 typedef char favs_by_words[sizeof(struct omk_look_favs) % 4 == 0 && __alignof__(struct omk_look_favs) >= 4 ? 1 : -1];
+static u32 favs_given;                      /* the module's first look_favs taken (core task only) */
 
 int drv_look_favs(const struct omk_look_favs *f)
 {
     volatile shared_t *sh = shared();
     const u32 *b = (const u32 *)f;          /* omk_look_favs is word aligned, a whole number of words */
     volatile u32 *to;
-    u32 i, st;
+    u32 i, st, boot = 0, strip = 0;
 
     if (!look_installed || !sh || !f || f->count > OMK_FAV_MAX || f->max > OMK_FAV_MAX || f->last > f->count ||
-        f->match > f->count)
+        f->match > f->count || f->on > f->count)
         return -1;
     for (i = 0; i < OMK_LOOK_MAX; i++)
         if (f->match_of[i] > f->count)
             return -1;
     if (!fav_service(1) && !sh->fav_ok)
         return -2;
+    if (!favs_given) {
+        favs_given = 1;
+        boot = f->on && f->slot[f->on - 1].entry < sh->look_count;
+        if (boot)
+            strip = !drv_cpu() && drv_setting_read(ID_ITEM_NOW) == ID_COLORTONE;
+    }
     st = drv_lock();
     to = (volatile u32 *)&sh->fv;
-    for (i = 0; i < sizeof(*f) / 4; i++)    /* 127 words: under the lock, as short as it can be (review A11) */
+    for (i = 0; i < sizeof(*f) / 4; i++)    /* 128 words: under the lock, as short as it can be (review A11) */
         to[i] = b[i];
     if (!sh->fav_hold || (f->count == sh->fs.count && f->last == sh->fs.last))
         fav_take(sh);
     sh->fs.max = f->max;
+    if (boot && strip) {
+        sh->row_item = ITEM_FAV;
+        sh->look_work = sh->look_index;
+        sh->look_index = f->slot[f->on - 1].entry;
+        sh->fav_live = 1;
+        fav_rows(sh, f->on);
+        drv_edp_look(sh->look_names, sh->look_index, sh->look_count);
+    } else if (boot && sh->ed.head - sh->ed.tail < ED_RING) {
+        ed_push(&sh->ed, OMK_EDIT_EVENT(OMK_EDIT_FAV, OMK_FAV_LEAVE, 0));
+    }
     drv_unlock(st);
     return 0;
 }
@@ -4433,8 +4501,10 @@ int drv_look_optics(u32 entry, const u8 *v)
     if (((volatile u32 *)((u32)drv_emu_look_ui + UNCACHED))[0])
         i = ((volatile u32 *)((u32)drv_emu_look_ui + UNCACHED))[0] - 1;
 #endif
-    for (k = 0; k < OMK_OPTICS_ROWS; k++)
-        sh->o_ent[entry][k] = (u8)(v[k] + 1);
+    if (!sh->fav_live || entry != sh->look_index)   /* a slot's strengths are not its entry's own: the way back to the
+                                                       working set (fav_leave) and a dial's step show those */
+        for (k = 0; k < OMK_OPTICS_ROWS; k++)
+            sh->o_ent[entry][k] = (u8)(v[k] + 1);
     if (entry != i) {
         drv_unlock(st);
         return 0;
@@ -4537,6 +4607,7 @@ int drv_look_list(const char *const *names, u32 count, u32 current)
     sh->look_names = (u32)blk;
     sh->look_count = count;
     sh->look_index = count ? current % count : 0;
+    sh->look_work = sh->look_index;
     drv_edp_look(sh->look_names, sh->look_index, count);
     drv_unlock(st);
     return 0;
@@ -4565,6 +4636,9 @@ int drv_look_choose(int on, u32 index)
     if (sh->prof)
         ui_changed(sh, OMK_PROF_NONE);
     st = drv_lock();
+    if (sh->fav_live)
+        fav_leave(sh, 0);                   /* a choice on the look's item: no slot in force */
+    sh->look_work = index;
     if (sh->look_index != index) {
         sh->look_index = index;
         if (sh->look) {
@@ -4644,7 +4718,7 @@ void drv_look_stats(drv_look_info *st)
     st->ui_on = sh->look_ui;
     st->active = sh->look;
     st->pick = sh->look_pick;
-    st->index = sh->look_index;
+    st->index = sh->look_work;              /* the working entry: OMK_LOOK_ON and OMK_LOOK_ENTRY carry it, never a slot's */
     st->count = sh->look_count;
     st->swallowed = sh->swallowed;
     st->swallow_kind = sh->swallow_kind;

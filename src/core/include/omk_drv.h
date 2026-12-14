@@ -173,7 +173,8 @@ int drv_prof_service(void);
  * by name - drv_look_slots lists them) shows the look. drv_look_install: 0; -1 no such slot; 1..3 as drv_prof_install;
  * 4 the slot's column is not the one known; above 20 the UI pointers. drv_look_list: the entries' names (copied), the
  * chosen one: 0, -1 bad, -2 no memory. drv_look_stats: seq changes when the user turns the look on or off (ui_on), pick
- * when a dial chooses an entry (index). drv_look_active: any task on CPU 0 */
+ * when a dial on the look's item chooses an entry (index: the working entry - not a favourite's, which is shown only
+ * while the cursor is on the favourites row). drv_look_active: any task on CPU 0 */
 typedef struct {
     u32 seq, ui_on, active, pick, index, count, swallowed, swallow_kind, dial_last;
 } drv_look_info;
@@ -196,8 +197,8 @@ u32 drv_look_trace(u32 *from, u32 *lost, u32 *t, u32 *w, u32 max);    /* the dia
 struct omk_look_edits;
 int drv_look_edits(const struct omk_look_edits *e);
 u32 drv_look_edit_take(u32 *ev, u32 max, u32 *lost);
-/* API 22, the favourites row (core task): drv_look_settle - the slot a dial's steps left on the row, loaded once the dial
- * has stopped (its event and entry for the module); drv_look_due_ms - how soon the core loop is to run again for it, ms
+/* API 22, the favourites row (core task): drv_look_settle - the slot a dial's steps left on the row, put in force once
+ * the dial has stopped (its event for the module); drv_look_due_ms - how soon the core loop is to run again for it, ms
  * (0 - nothing waits) */
 void drv_look_settle(void);
 u32 drv_look_due_ms(void);

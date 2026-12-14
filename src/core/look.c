@@ -260,7 +260,8 @@ int look_favs(omk_mod *m, const omk_look_favs *f)
     u32 i;
     int rc;
 
-    if (!m || m != owner || !f || f->count > OMK_FAV_MAX || f->last > f->count || f->match > f->count)
+    if (!m || m != owner || !f || f->count > OMK_FAV_MAX || f->last > f->count || f->match > f->count ||
+        f->on > f->count)
         return -1;
     for (i = 0; i < f->count; i++)
         if (f->slot[i].entry >= OMK_LOOK_MAX || f->slot[i].sum[OMK_FAV_SUM - 1])
@@ -272,7 +273,8 @@ int look_favs(omk_mod *m, const omk_look_favs *f)
     if (rc && rc != -2)
         log_printf(OMK_LOG_WARN, "look: favourites not taken, code %d", rc);
     else if (!rc)
-        log_printf(OMK_LOG_DEBUG, "look: favourites %u of %u, last %u, match %u", f->count, f->max, f->last, f->match);
+        log_printf(OMK_LOG_DEBUG, "look: favourites %u of %u, last %u, match %u, in force %u", f->count, f->max, f->last,
+                   f->match, f->on);
     return rc;
 }
 

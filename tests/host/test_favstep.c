@@ -121,13 +121,13 @@ int main(void)
     /* INFO on the row at "-": nothing */
     CHECK(fav_info(&f, 1, &v, &next) == 0 && f.count == 2);
 
-    /* the cursor onto the row: the slot equal to the state - nothing to load; none equal - the one chosen last, else the
-       first; no slots - none */
+    /* the cursor onto the row: the slot equal to the working set - put in force (an overlay is in force on the row
+       always, the module keeps which); none equal - the one chosen last, else the first; no slots - none */
     memset(&f, 0, sizeof(f));
     f.count = 3, f.max = 10, f.match = 2;
-    CHECK(fav_enter(&f) == 0);
-    f.last = 3;                             /* chosen last another one: the equal slot still wins, shown, not loaded */
-    CHECK(fav_enter(&f) == 0 && fav_row(&f) == 2);
+    CHECK(fav_enter(&f) == 2);
+    f.last = 3;                             /* chosen last another one: the equal slot still wins */
+    CHECK(fav_enter(&f) == 2 && fav_row(&f) == 2);
     f.last = 0;
     f.match = 0;
     CHECK(fav_enter(&f) == 1);
@@ -167,11 +167,11 @@ int main(void)
     f.count = 3, f.max = 10, f.pend = 3, f.match = 1;
     CHECK(fav_info(&f, 1, &v, &next) == (FAV_EVENT | FAV_LOAD) && v == 3 && next == 1 && f.count == 2 && f.match == 1 &&
           !f.pend && fav_src(&f, 1) == 1);
-    /* the only slot removed: the row goes, nothing shown */
+    /* the only slot removed: the row goes, nothing shown, the working set back (the owner, 2026-12-14) */
     memset(&f, 0, sizeof(f));
     f.count = 1, f.max = 10, f.match = 1, f.last = 1;
-    CHECK(fav_info(&f, 1, &v, &next) == (FAV_EVENT | FAV_COLUMN) && v == 1 && !next && f.count == 0 && !f.match &&
-          !f.last && fav_row(&f) == 0);
+    CHECK(fav_info(&f, 1, &v, &next) == (FAV_EVENT | FAV_COLUMN | FAV_LEAVE) && v == 1 && !next && f.count == 0 &&
+          !f.match && !f.last && fav_row(&f) == 0);
     if (failed)
         return 1;
     printf("ok\n");
