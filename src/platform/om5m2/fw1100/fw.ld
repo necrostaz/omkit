@@ -15,7 +15,8 @@ f_remove = 0x606aa784;
 f_rename = 0x606aa6ba;                  /* a0 old path, a1 new path -> d0 0; request 0x10009 */
 f_mkdir = 0x606aa81f;
 f_exists = 0x606ab659;
-f_dcache_inv = 0x608442e6;              /* invalidate a data cache range, L1 and second level, this CPU */
+f_dcache_inv = 0x608442e6;              /* invalidate a data cache range, L1 and second level, this CPU; also
+                                           discards its bus buffer (bit 0): not for use, drv.c drv_dcache_inv */
 f_dcache_wbinv = 0x60844232;            /* write back and drop a data cache range: L1 written back, the bus
                                            buffer drained (bit 4), L1 dropped; this CPU */
 f_ev_create = 0x60051ace;               /* acre_Event1 */
