@@ -58,6 +58,8 @@ void favs_rehash(favs_t *f);
 int favs_add(favs_t *f, const edit_rec *r, u32 max);
 /* Slot n out, the ones after it a place up: 1, 0 - no such slot */
 int favs_remove(favs_t *f, u32 n);
+/* Slot k's number after slot n was removed (the slot chosen last, the slot in force): 0 - it was n (or k was 0) */
+u32 favs_shift(u32 k, u32 n);
 /* A record read from the store, len bytes of it, into a list: the count kept (0 - none, not of this layout). Slots of
  * another edits format are dropped here (*dropped counts them); the others are left for the module to check (file, CRC) */
 u32 favs_take(favs_t *f, int len, u32 *dropped);

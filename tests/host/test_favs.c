@@ -1,5 +1,5 @@
 /* FILMLOOK's favourites list (src/modules/filmlook/favs.c): adding in order, the same snapshot refused, a full list,
- * removal with the shift, the store record read back (its layout and slots of another format), the slots' hashes (a
+ * removal with the shift (and a slot's number past it), the store record read back (its layout and slots of another format), the slots' hashes (a
  * forced collision too), the summary line */
 #include <stdio.h>
 #include <string.h>
@@ -105,6 +105,9 @@ int main(void)
     CHECK(favs_remove(&f, 2) == 1 && f.count == 3 && favs_find(&f, &c) == 2 && favs_find(&f, &d) == 3);
     CHECK(f.slot[3].file[0] == 0 && f.slot[3].crc == 0);
     CHECK(favs_remove(&f, 3) == 1 && favs_remove(&f, 1) == 1 && f.count == 1 && favs_find(&f, &c) == 1);
+    /* a slot's number past a removal (the slot in force, the one chosen last): the removed one - none, the ones after it
+       a place up, the ones before it kept, none stays none */
+    CHECK(favs_shift(2, 2) == 0 && favs_shift(3, 2) == 2 && favs_shift(1, 2) == 1 && favs_shift(0, 1) == 0);
     /* the store's record: as written (FAVS_SIZE of its count); another length or layout - none */
     favs_add(&f, &a, OMK_FAV_MAX);
     memcpy(&g, &f, sizeof(g));

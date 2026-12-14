@@ -51,13 +51,19 @@
  * the type, rear dial the variant, as the grain item) sends OMK_EDIT_LENS where the firmware has it; core keeps the
  * chosen preset's lens for the look's stills ([optics] lens = on and the lens tables on the card).
  * The favourites (API 22, favs.c): a slot is a snapshot of a preset with all its edits, not edited itself - added by INFO
- * on the look's item, removed by INFO on the favourites row (over the look's item while there is a slot). A dial on the
- * row chooses a slot: its preset with the slot's edits, which replace that preset's own (stored as ever); later edits go
- * to the preset, the slot stays. Not added when every slot is taken or the same snapshot is there. The slots are kept in
- * the order they were added, in one store record; at the start a slot whose file is not among the presets or changed
+ * on the look's item (the working set: the chosen preset with its own edits), removed by INFO on the favourites row (over
+ * the look's item while there is a slot). A slot is an overlay: it is in force only while the cursor is on the row - the
+ * cursor coming onto it, or a dial on it stopping, puts a slot in force (OMK_FAV_CHOSEN): its preset's tables with the
+ * slot's edits, and the editors, grain, optics and lens of that state for the rows and the stills. It changes neither the
+ * chosen preset (KEY_PRESET) nor any preset's edits; the cursor leaving the row (OMK_FAV_LEAVE) brings the working set
+ * back as it was. With the cursor on the row at a menu's exit or a power-off the slot stays in force (KEY_FAVON, its
+ * record: at power-on the tables are the slot's from the start, and core puts the cursor back on the row). The last slot
+ * removed: the working set. Not added when every slot is taken or the same snapshot is there. The slots are kept in the
+ * order they were added, in one store record; at the start a slot whose file is not among the presets or changed
  * (another CRC) is removed. Core gets, besides the slots, the slot equal to each preset with its edits now (match_of),
  * so a dial's step on the look's item shows the new preset's hint (Add or Already) at once; the module keeps a 32-bit
- * hash of each preset's record and of each slot in memory and compares the bytes only on a hash hit.
+ * hash of each preset's record and of each slot in memory and compares the bytes only on a hash hit. The log names what
+ * is in force: "favourite n in force: FILE", "working set back: preset N FILE"; EXIF (exif = on) the state in force.
  */
 #include "omk_api.h"
 #include "edits.h"
@@ -68,6 +74,8 @@
 #define KEY_ACTIVE 1                        /* u32: 1 - the look is on */
 #define KEY_PRESET 2                        /* the chosen preset's file name with its terminator (13 bytes up to 1.0) */
 #define KEY_FAVS 3                          /* API 22: the favourites, favs_t (FAVS_SIZE of its count) */
+#define KEY_FAVON 4                         /* API 22: the favourite in force (the cursor on its row), its edit_rec; none -
+                                               the working set */
 #define KEY_EDIT 16                         /* KEY_EDIT + k (k < OMK_LOOK_MAX): one preset's edits, edit_rec */
 #define RES_PICTURE 1                       /* id = OMK_LOOK_PIC_*: u16 w, u16 h, 4-bit meaning values */
 #define PIC_MAX (4 + 64 * 60)
@@ -94,7 +102,7 @@ typedef struct {
 /* The store's size: the presets' edits, then the favourites' record (KEY_FAVS) for OMK_FAV_MAX slots - fixed, not by
  * the INI's favorites: the store file keeps its length whatever the key says (a smaller size with more data stored
  * would make core refuse both copies) */
-#define STORE_SIZE (64 + OMK_LOOK_MAX * (8 + sizeof(edit_rec)) + 8 + FAVS_SIZE(OMK_FAV_MAX))
+#define STORE_SIZE (64 + OMK_LOOK_MAX * (8 + sizeof(edit_rec)) + 8 + FAVS_SIZE(OMK_FAV_MAX) + 8 + sizeof(edit_rec))
 
 enum { NOTHING, APPLY, STOCK };
 
@@ -130,6 +138,11 @@ static s32 ldef_type = -1;                  /* lens_default: its type (-1 none) 
 static u32 ldef_v;
 static favs_t *favs;                        /* API 22: the favourites (favorites > 0, core took look_favs); 0 - off */
 static u32 fav_max, fav_last;               /* the slots the user may fill; the one chosen last (0 - none) */
+/* The slot in force, 1..favs->count, 0 - the working set (the preset `current` with its own edits). A slot is an overlay
+ * (the owner, 2026-12-14): in force only while the cursor is on the favourites row (OMK_FAV_CHOSEN .. OMK_FAV_LEAVE),
+ * it changes neither `current` nor any preset's edits; kept in the store (KEY_FAVON) for a power-off on the row */
+static u32 fav_on;
+static u32 fav_gone;                        /* the slot in force removed: its tables stay until CHOSEN or LEAVE */
 static omk_look_favs fav_out;               /* what core was given last (look_favs again only when it changes) */
 /* Each preset's record as favs_rec makes it (file, CRC, edits): its hash, and the slot equal to it now (match_of, 0 none).
  * In memory only: made at favs_init, the table again at an add or a removal, a preset's cell at its edit (fav_cell) */
@@ -137,6 +150,24 @@ static u32 fav_ph[OMK_LOOK_MAX];
 static u8 fav_mo[OMK_LOOK_MAX];
 static int favs_publish(void);
 static void fav_cell(u32 k);
+static u32 preset_of(const char *file);
+
+/* What is in force: the working set - the chosen preset with its own edits - or, while a favourite is (fav_on), the
+ * slot's preset with the slot's edits, the preset's own left as they are: t is filled then. *k: its preset (count -
+ * none); 0 - no preset */
+static const preset *live(preset *t, u32 *k)
+{
+    u32 i;
+
+    if (favs && fav_on && fav_on <= favs->count && (i = preset_of(favs->slot[fav_on - 1].file)) < count) {
+        *t = presets[i];
+        t->e = favs->slot[fav_on - 1].e;
+        *k = i;
+        return t;
+    }
+    *k = current;
+    return current < count ? &presets[current] : 0;
+}
 
 /* The grain tile of a preset: the number of its container, -1 - its file is gone */
 static s32 tile_of(const preset *p)
@@ -150,14 +181,17 @@ static s32 tile_of(const preset *p)
     return i < ntiles ? (s32)i : -1;
 }
 
-/* The chosen preset's grain to core: the grain item shows it, the look's stills get it */
+/* The grain in force (live) to core: the grain item shows it, the look's stills get it */
 static void grain_publish(void)
 {
+    preset t;
+    const preset *p;
+    u32 k;
     int rc;
 
-    if (!ntiles || current >= count)
+    if (!ntiles || !(p = live(&t, &k)))
         return;
-    rc = api->look_grain(self, current, tile_of(&presets[current]), presets[current].e.grain);
+    rc = api->look_grain(self, k, tile_of(p), p->e.grain);
     if (rc)
         api->log(self, OMK_LOG_WARN, "grain not given to core, code %d", rc);
 }
@@ -178,41 +212,45 @@ static s32 lens_of(const preset *p, u32 *v)
     return i < nltypes ? (s32)i : p->e.lens_v ? -2 : -1;
 }
 
-/* The chosen preset's lens to core: the item shows it, the look's stills get it */
+/* The lens in force (live) to core: the item shows it, the look's stills get it */
 static void lens_publish(void)
 {
-    u32 v = 0;
+    preset lt;
+    const preset *p;
+    u32 v = 0, k;
     s32 t;
     int rc;
 
-    if (!nltypes || current >= count)
+    if (!nltypes || !(p = live(&lt, &k)))
         return;
-    t = lens_of(&presets[current], &v);
+    t = lens_of(p, &v);
     if (t == -2) {                          /* asked for, not on the card: core refuses it at the stills (the flag) */
-        api->log(self, OMK_LOG_WARN, "preset %u: lens %s not on the card: the stills without it", current + 1,
-                 presets[current].e.lens);
-        rc = api->look_lens(self, current, OMK_LENS_ABSENT, presets[current].e.lens_v);
+        api->log(self, OMK_LOG_WARN, "preset %u: lens %s not on the card: the stills without it", k + 1, p->e.lens);
+        rc = api->look_lens(self, k, OMK_LENS_ABSENT, p->e.lens_v);
     } else {
-        rc = api->look_lens(self, current, t < 0 ? 0 : (u32)t, t < 0 ? 0 : v);
+        rc = api->look_lens(self, k, t < 0 ? 0 : (u32)t, t < 0 ? 0 : v);
     }
     if (rc)
         api->log(self, OMK_LOG_WARN, "lens not given to core, code %d", rc);
 }
 
-/* The chosen preset's optics strengths to core: the rows show them, core keeps them for the look's stills. all: every
- * other preset's first - the rows keep each preset's and show them at once when a dial chooses it (the column is drawn
- * in that step, before the preset's apply); core keeps the last ones given as the chosen preset's, so those go last */
+/* The optics strengths in force (live) to core: the rows show them, core keeps them for the look's stills. all: every
+ * preset's own first - the rows keep each preset's and show them at once when a dial chooses it (the column is drawn
+ * in that step, before the preset's apply); core keeps the last ones given as the chosen preset's, so those go last (a
+ * slot's in force: its own too, then the slot's) */
 static void optics_publish(u32 all)
 {
-    u32 i;
+    preset t;
+    const preset *p;
+    u32 i, k;
     int rc;
 
-    if (!optics_on || current >= count)
+    if (!optics_on || !(p = live(&t, &k)))
         return;
     for (i = 0; all && i < count; i++)
-        if (i != current)
+        if (i != k || p != &presets[k])
             api->look_optics(self, i, presets[i].e.optics, OMK_OPTICS_ROWS);
-    rc = api->look_optics(self, current, presets[current].e.optics, OMK_OPTICS_ROWS);
+    rc = api->look_optics(self, k, p->e.optics, OMK_OPTICS_ROWS);
     if (rc && rc != -3)                     /* -3: [optics] layer = off - core has said so once at its start */
         api->log(self, OMK_LOG_WARN, "optics strengths not given to core, code %d", rc);
 }
@@ -444,9 +482,10 @@ static void exif_text(const u8 *ispb)
 {
     char t[TEXT_MAX];
     u32 k = 0, i;
-    const preset *p = &presets[current];
+    preset pt;
+    const preset *p = live(&pt, &i);        /* what is in force: a favourite's preset and edits while one is */
 
-    if (!exif)
+    if (!exif || !p)
         return;
     k = put_str(t, k, "FILMLOOK ");
     for (i = 0; p->file[i] && k < TEXT_MAX - 1; i++)     /* the fields are split at spaces: none in the name */
@@ -514,19 +553,25 @@ static void exif_text(const u8 *ispb)
     api->exif_comment(self, t);
 }
 
-/* What the editors show for the chosen preset (its block in base, the edited one in work) */
+/* What the editors show for the state in force (its block in base, the edited one in work): the working set's, a
+ * favourite's while one is in force (the owner: the rows show what the shot gets) */
 static void show(void)
 {
     omk_look_edits st;
-    u32 parts = get16(base + OMK_ISPB_PRESENT), groups = 0;
+    preset t;
+    const preset *p;
+    u32 parts = get16(base + OMK_ISPB_PRESENT), groups = 0, k;
     int rc;
+
+    if (!(p = live(&t, &k)))
+        return;
 
     /* an editor only where it can act: the curve needs the gamma and the tone; the filter row a black-and-white preset
      * (the file's own block, as core was told by look_flags). Color/Vivid is taken out until one scheme for the sector
      * editors (with hue and luminosity) is decided; edits.c keeps its arithmetic */
     if ((parts & PART_CURVE) == PART_CURVE)
         groups |= 1u << OMK_EDIT_TONE;
-    if (filter_on && presets[current].mono)
+    if (filter_on && p->mono)
         groups |= 1u << OMK_EDIT_LEVEL;     /* API 22: the Color + Level row (with core before 22: Color/Level on 5374) */
     if (ntiles)
         groups |= 1u << OMK_EDIT_GRAIN;     /* the grain item: whatever the preset */
@@ -537,8 +582,8 @@ static void show(void)
     if (favs)
         groups |= 1u << OMK_EDIT_FAV;       /* the favourites' hints and row */
 
-    edits_show(base, work, &presets[current].e, groups, &st);
-    st.entry = current;
+    edits_show(base, work, &p->e, groups, &st);
+    st.entry = k;
     rc = api->look_edits(self, &st);
     if (rc && groups && !edits_warned) {
         edits_warned = 1;
@@ -548,67 +593,70 @@ static void show(void)
 
 /* What became of the chosen preset's filter (edits_apply), told once a preset: a matrix the filter cannot take (a log
  * line of the release), a colour preset's filter (a record made before its file was replaced: a debug line) */
-static void filter_told(int rc)
+static void filter_told(int rc, u32 k)
 {
     if (rc == EDITS_FILTER_ON)              /* a debug build: the row written, for a check against the host model */
-        OMK_LOG_D(api, self, "preset %u: filter row %d %d %d", current + 1, (s16)omk_ispb_u16(work, OMK_ISPB_MATRIX),
+        OMK_LOG_D(api, self, "preset %u: filter row %d %d %d", k + 1, (s16)omk_ispb_u16(work, OMK_ISPB_MATRIX),
                   (s16)omk_ispb_u16(work, OMK_ISPB_MATRIX + 2), (s16)omk_ispb_u16(work, OMK_ISPB_MATRIX + 4));
     if (rc != EDITS_FILTER_COLOUR && rc != EDITS_FILTER_RANGE) {
-        if (rc == EDITS_FILTER_NONE && filter_said == current + 1)
+        if (rc == EDITS_FILTER_NONE && filter_said == k + 1)
             filter_said = 0;
         return;
     }
-    if (filter_said == current + 1)
+    if (filter_said == k + 1)
         return;
-    filter_said = current + 1;
+    filter_said = k + 1;
     if (rc == EDITS_FILTER_RANGE)
-        api->log(self, OMK_LOG_WARN, "%s: filter not applied: matrix out of range", presets[current].file);
+        api->log(self, OMK_LOG_WARN, "%s: filter not applied: matrix out of range", presets[k].file);
     else
-        OMK_LOG_D(api, self, "%s: filter not applied: a colour preset", presets[current].file);
+        OMK_LOG_D(api, self, "%s: filter not applied: a colour preset", presets[k].file);
 }
 
-/* The chosen preset's tables, with its edits, to the ISP service. Its block is read from the card once, when it becomes
- * the chosen one (at power-on restore_early has read it already); an edit only changes the copy. The preset's "on" line
+/* The tables in force, with their edits, to the ISP service: the chosen preset's (the working set), or a favourite's
+ * preset with the slot's edits while one is in force (live). A preset's block is read from the card once, when it comes
+ * into force (at power-on restore_early has read it already); an edit only changes the copy. The preset's "on" line
  * (fresh) is kept over a refusal as too soon (-2), when the tables go at a later tick. 0, or the service's code (-2: too
  * soon, again at the next tick) */
 static int apply(void)
 {
     const u8 *ispb;
     const char *why;
-    u32 n, ispb_n;
+    preset t;
+    const preset *p;
+    u32 n, ispb_n, k;
     int rc;
 
-    if (current >= count)
+    if (!(p = live(&t, &k)))
         return -1;
-    if (base_of != current) {
-        n = load(presets[current].file);
+    if (base_of != k) {
+        n = load(p->file);
         why = !n ? "cannot open" : n >= MAX_FILE ? "too large" : isp_check(buf, n, &ispb, &ispb_n, 0, 0);
         if (!why && ispb_n != ISPB_SIZE)
             why = "the ISPB section is not of the OM5M2 layout";
         if (why) {
-            api->log(self, OMK_LOG_ERROR, "%s: %s, the camera's own tables stay", presets[current].file, why);
+            api->log(self, OMK_LOG_ERROR, "%s: %s, the camera's own tables stay", p->file, why);
             return -1;
         }
         copy_block(base, ispb, ISPB_SIZE);
-        base_of = current;
+        base_of = k;
         fresh = 1;
     }
     copy_block(work, base, ISPB_SIZE);
     {
-        edits_t e = presets[current].e;
+        edits_t e = p->e;
 
         if (!filter_on)                     /* no row to take it off: a stored filter waits for one */
             e.filter = e.level = 0;
-        filter_told(edits_apply(work, &e));
+        filter_told(edits_apply(work, &e), k);
     }
     rc = api->isp_override(self, work, ISPB_SIZE);
     if (rc == -2)
         return rc;
     if (rc)
-        api->log(self, OMK_LOG_ERROR, "%s: tables refused, code %d", presets[current].file, rc);
+        api->log(self, OMK_LOG_ERROR, "%s: tables refused, code %d", p->file, rc);
     else if (fresh)
-        api->log(self, OMK_LOG_INFO, "preset %u '%s' (%s, CRC %08x) on%s, %s", current + 1, presets[current].title,
-                 presets[current].file, presets[current].crc, edits_changed(&presets[current].e) ? ", edited" : "",
+        api->log(self, OMK_LOG_INFO, "preset %u '%s' (%s, CRC %08x) on%s%s, %s", k + 1, p->title, p->file, p->crc,
+                 edits_changed(&p->e) ? ", edited" : "", p == &presets[k] ? "" : ", a favourite's edits",
                  edits_mono(work) ? "black and white (no colour grain)" : "colour");
     fresh = 0;                              /* told, or refused for good (logged above) */
     if (!rc) {
@@ -772,18 +820,29 @@ static void load_edits(void)
  * with all the others: one open, and add() stays the only place a preset comes from. Anything wrong here (the file gone
  * or damaged, not in `presets =`) is left to the usual way after the list: this function reports nothing then.
  * look_tried / look_rc: look_set was called here, and its answer - module_init does not ask twice */
-static u32 look_tried, early, early_crc;    /* early: the tables of the stored preset (file CRC early_crc) are in force */
+static u32 look_tried, early, early_crc;    /* early: the tables of early_file (its CRC early_crc) are in force */
 static int look_rc;
+static char early_file[OMK_NAME_MAX];
 
 static void restore_early(const char *saved)
 {
     const u8 *ispb;
-    edit_rec r;
+    edit_rec r, f;
     edits_t e;
-    u32 n, k, ispb_n;
+    u32 n, k, ispb_n, fav = 0;
 
+    /* a favourite in force at power-off (the cursor on its row, KEY_FAVON): its preset with its edits, not the working
+     * set's - the slot is checked against the list after it (fav_restore), apply() puts any difference right */
+    if (store && api->version >= 22 && api->store_get(store, KEY_FAVON, &f, sizeof(f)) == (int)sizeof(f) &&
+        f.e.format == EDITS_FORMAT) {
+        f.file[sizeof(f.file) - 1] = 0;
+        fav = f.file[0] && listed(f.file);
+    }
+    if (fav)
+        saved = f.file;
     if (!saved[0] || !listed(saved))
         return;
+    copy(early_file, saved, OMK_NAME_MAX);
     n = load(saved);
     if (!n || n >= MAX_FILE || isp_check(buf, n, &ispb, &ispb_n, 0, 0) || ispb_n != ISPB_SIZE)
         return;
@@ -798,7 +857,7 @@ static void restore_early(const char *saved)
         ((u8 *)&e)[n] = 0;
     /* the preset's edits as load_edits will take them: the same file (name and CRC), a format still read, without the
      * editor taken out. Should the two ever differ, apply() puts it right at the first tick */
-    for (k = 0; store && edits_save && k < OMK_LOOK_MAX; k++)
+    for (k = 0; !fav && store && edits_save && k < OMK_LOOK_MAX; k++)
         if (rec_get(k, &r) && same(r.file, saved) && r.crc == early_crc && r.e.format >= 1 && r.e.format <= EDITS_FORMAT) {
             rec_clean(&r.e);
             e = r.e;
@@ -806,6 +865,10 @@ static void restore_early(const char *saved)
             if (api->version < 22)          /* no filter row (apply() asks filter_on, known later) */
                 e.filter = e.level = 0;
         }
+    if (fav && f.crc == early_crc) {
+        rec_clean(&f.e);
+        e = f.e;
+    }
     edits_apply(work, &e);
     if (api->isp_override(self, work, ISPB_SIZE))   /* core logs a refusal; apply() tries again and says more */
         return;
@@ -823,8 +886,6 @@ static void remember(void)
 }
 
 /* ---- the favourites (API 22) ---- */
-static u32 fav_chose;                       /* a slot chose current: the OMK_LOOK_ENTRY of the same step has nothing to do */
-
 static u32 preset_of(const char *file)      /* its index, count - none */
 {
     u32 i;
@@ -900,9 +961,12 @@ static int favs_publish(void)
     o.count = favs->count;
     o.max = (u8)fav_max;
     o.last = fav_last <= favs->count ? (u8)fav_last : 0;
+    o.on = fav_on <= favs->count ? (u8)fav_on : 0;
     for (k = 0; k < count; k++)
         o.match_of[k] = fav_mo[k];
-    if (current < count)
+    if (o.on)
+        o.match = o.on;                     /* the look's state is the slot in force */
+    else if (current < count)
         o.match = fav_mo[current];
     for (i = 0; i < favs->count; i++) {
         k = preset_of(favs->slot[i].file);  /* there: favs_init and favs_add keep only slots of the presets */
@@ -932,7 +996,32 @@ static void favs_store(void)
         api->log(self, OMK_LOG_WARN, "favourites not stored");
 }
 
-/* An OMK_EDIT_FAV event: 1 - a slot chose the preset (apply it), 0 - nothing more to do */
+/* The working set back (OMK_FAV_LEAVE: the cursor left the favourites row, or the slot in force was the last one removed;
+ * or an event of the working set while a slot was in force - the cursor has left the row then): no slot in force, none
+ * stored; the slot's preset gets its own optics
+ * strengths in core's rows again (the slot's were given as its). The tables at the next apply. 1 - a slot was in force */
+static int fav_back(void)
+{
+    preset t;
+    u32 k = count;
+
+    if (!fav_on && !fav_gone)
+        return 0;
+    if (fav_on)
+        live(&t, &k);
+    fav_on = fav_gone = 0;
+    if (store)
+        api->store_del(store, KEY_FAVON);
+    if (optics_on && k < count && k != current)
+        api->look_optics(self, k, presets[k].e.optics, OMK_OPTICS_ROWS);
+    if (current < count)
+        api->log(self, OMK_LOG_INFO, "working set back: preset %u %s", current + 1, presets[current].file);
+    return 1;
+}
+
+/* An OMK_EDIT_FAV event: 1 - the state in force changed (apply it), 0 - nothing more to do. A slot is an overlay (the
+ * owner, 2026-12-14): choosing one puts it in force while the cursor is on its row, with neither the chosen preset nor
+ * any preset's edits changed; the cursor leaving the row brings the working set back */
 static int fav_event(u32 arg)
 {
     s32 v = OMK_EDIT_VALUE_OF(arg);
@@ -943,21 +1032,18 @@ static int fav_event(u32 arg)
 
     switch (OMK_EDIT_INDEX_OF(arg)) {
     case OMK_FAV_CHOSEN:
-        if (v < 1 || v > favs->count || (k = preset_of(favs->slot[v - 1].file)) >= count)
+        if (v < 1 || v > favs->count || preset_of(favs->slot[v - 1].file) >= count)
             return 0;
-        if (!edits_save && current < count && k != current) {
-            edits_reset(&presets[current].e, OMK_EDIT_GROUPS);   /* as a dial's step: an edit lasts while its preset
-                                                                    stays chosen */
-            fav_cell(current);
-            optics_publish(0);              /* the rows keep its strengths (now 0) for a dial's way back to it */
-        }
-        presets[k].e = favs->slot[v - 1].e; /* the slot's edits replace the preset's (the user's decision) */
-        current = k;
-        fav_last = (u32)v;
-        fav_chose = 1;
-        save_edits(k);
-        optics_publish(0);
-        api->log(self, OMK_LOG_INFO, "favourite %d chosen: %s", v, presets[k].file);
+        fav_on = fav_last = (u32)v;
+        fav_gone = 0;
+        if (store && api->store_set(store, KEY_FAVON, &favs->slot[v - 1], sizeof(edit_rec), OMK_STORE_PERSIST))
+            api->log(self, OMK_LOG_WARN, "the favourite in force not stored");
+        api->log(self, OMK_LOG_INFO, "favourite %d in force: %s", v, favs->slot[v - 1].file);
+        break;
+    case OMK_FAV_LEAVE:                     /* the tables of the working set in any case: a removal of the slot in force
+                                               left them as they were */
+        fav_back();
+        favs_publish();
         return 1;
     case OMK_FAV_ADD:                       /* value: the entry the UI shows (its OMK_LOOK_ENTRY may come later) */
         k = v >= 0 && (u32)v < count ? (u32)v : current;
@@ -979,8 +1065,15 @@ static int fav_event(u32 arg)
     case OMK_FAV_REMOVE:
         if (v < 1 || !favs_remove(favs, (u32)v))
             return 0;
-        fav_last = fav_last == (u32)v ? 0 : fav_last > (u32)v ? fav_last - 1 : fav_last;   /* the same slot, shifted;
-                                               core loads the one after it with its own event (OMK_FAV_CHOSEN) */
+        fav_last = favs_shift(fav_last, (u32)v);    /* the same slot, shifted; core puts the one after it in force with
+                                                       its own event (OMK_FAV_CHOSEN), or the working set back with the
+                                                       last one gone (OMK_FAV_LEAVE): the tables wait for it */
+        if (fav_on == (u32)v) {             /* its tables in force until the next slot or the working set */
+            fav_gone = 1;
+            if (store)
+                api->store_del(store, KEY_FAVON);
+        }
+        fav_on = favs_shift(fav_on, (u32)v);
         favs_store();
         fav_table();
         api->log(self, OMK_LOG_INFO, "favourite %d removed, %u left", v, favs->count);
@@ -989,7 +1082,30 @@ static int fav_event(u32 arg)
         return 0;
     }
     favs_publish();
-    return 0;
+    return OMK_EDIT_INDEX_OF(arg) == OMK_FAV_CHOSEN;
+}
+
+/* Power-on: the favourite in force at power-off (KEY_FAVON: the cursor was on its row) - in force again if a slot is
+ * still that record (checked as the slots are); else the working set, the record dropped */
+static void fav_restore(void)
+{
+    edit_rec r, q;
+    u32 i = 0;
+
+    if (api->store_get(store, KEY_FAVON, &q, sizeof(q)) != (int)sizeof(q))
+        return;
+    q.file[sizeof(q.file) - 1] = 0;
+    if (q.e.format == EDITS_FORMAT) {       /* as the slots were checked (rec_clean), made again as favs_rec makes one */
+        rec_clean(&q.e);
+        favs_rec(&r, q.file, q.crc, &q.e);
+        i = favs_find(favs, &r);
+    }
+    if (i) {
+        fav_on = fav_last = i;
+        return;
+    }
+    api->store_del(store, KEY_FAVON);
+    api->log(self, OMK_LOG_INFO, "the favourite in force at power-off is not among the slots: the working set");
 }
 
 /* After look_list: the favourites from the store, each slot checked against the presets - a file not among them (gone,
@@ -1005,6 +1121,8 @@ static void favs_init(int list_rc)
     if (api->version < 22 || api->size < sizeof(*api) || list_rc || !count || want <= 0 || !store) {
         api->log(self, OMK_LOG_INFO, "favourites: %s", api->version < 22 ? "core before API 22" :
                  want <= 0 ? "off (favorites = 0)" : !store ? "no store" : "no presets");
+        if (store)
+            api->store_del(store, KEY_FAVON);   /* no row to be on: the working set (the slots stay) */
         return;
     }
     if (want > OMK_FAV_MAX) {
@@ -1050,6 +1168,7 @@ static void favs_init(int list_rc)
     favs_rehash(favs);                      /* the slots as checked (rec_clean changed them in place) */
     for (k = 0; k < count; k++)
         fav_cell(k);
+    fav_restore();
     rc = favs_publish();
     if (rc) {
         api->log(self, OMK_LOG_WARN, "favourites not available, code %d", rc);
@@ -1060,6 +1179,9 @@ static void favs_init(int list_rc)
     if (changed)
         favs_store();
     api->log(self, OMK_LOG_INFO, "favourites: %u of %u restored", favs->count, fav_max);
+    if (fav_on)                             /* core keeps the cursor on the row, or answers OMK_FAV_LEAVE */
+        api->log(self, OMK_LOG_INFO, "favourite %u in force: %s (the cursor on its row at power-off)", fav_on,
+                 favs->slot[fav_on - 1].file);
 }
 
 /* Core task, about every TICK_MS: what the events asked for */
@@ -1093,10 +1215,6 @@ static void tick(void *ctx)
 static void on_look(u32 event, u32 arg, void *ctx)
 {
     (void)ctx;
-    if (event != OMK_LOOK_ENTRY)
-        fav_chose = 0;                      /* a slot's OMK_LOOK_ENTRY follows its event before any other (core counts a
-                                               pick at every load): another event first - it never came, the flag ends
-                                               (review A11; a slot's own event sets it again) */
     switch (event) {
     case OMK_LOOK_ON:
         edit_only = 0;
@@ -1110,13 +1228,10 @@ static void on_look(u32 event, u32 arg, void *ctx)
         pending = STOCK;
         api->log(self, OMK_LOG_INFO, "look off");
         break;
-    case OMK_LOOK_ENTRY:
-        if (arg < count && arg == current && fav_chose) {
-            fav_chose = 0;                  /* the step of a slot: chosen and applied at its OMK_EDIT_FAV already */
-            return;
-        }
-        fav_chose = 0;
+    case OMK_LOOK_ENTRY:                    /* a dial on the look's item: the working set's preset (a slot never sends
+                                               one; a slot still in force here - the cursor has left its row) */
         if (arg < count) {
+            fav_back();
             if (!edits_save && current < count && arg != current) {
                 edits_reset(&presets[current].e, OMK_EDIT_GROUPS);    /* an edit lasts while its preset stays chosen */
                 fav_cell(current);
@@ -1129,6 +1244,12 @@ static void on_look(u32 event, u32 arg, void *ctx)
         break;
     case OMK_LOOK_EDIT:                     /* one or many in a row: applied once, at the tick after them. Color/Vivid
                                                is not shown (see show) */
+        if (OMK_EDIT_GROUP_OF(arg) != OMK_EDIT_FAV && fav_back()) {
+            edit_only = 0;                  /* an edit of the working set with a slot in force: the cursor has left the
+                                               favourites row (its OMK_FAV_LEAVE lost) - the working set's tables */
+            pending = APPLY;
+            favs_publish();
+        }
         if (current < count && OMK_EDIT_GROUP_OF(arg) == OMK_EDIT_GRAIN && ntiles) {
             preset *p = &presets[current];
             s32 v = OMK_EDIT_VALUE_OF(arg);
@@ -1207,7 +1328,9 @@ static void on_look(u32 event, u32 arg, void *ctx)
                 return;
             edit_only = 0;
             pending = APPLY;
-            break;                          /* a slot chosen: remembered and applied as a dial's step */
+            tick(0);                        /* a slot in force or the working set back: applied at once (the working
+                                               preset and its edits stay as stored: nothing to remember) */
+            return;
         }
         if (current >= count || OMK_EDIT_GROUP_OF(arg) != OMK_EDIT_TONE ||
             !edits_event(&presets[current].e, arg))
@@ -1420,12 +1543,13 @@ int module_init(const omk_api *a, omk_mod *m)
         api->log(self, OMK_LOG_INFO, "%u cassette pictures, %u presets without one", arts, count - arts);
     else
         api->log(self, OMK_LOG_INFO, "art = off: no cassette pictures");
-    for (i = 0; i < count; i++)
+    for (i = 0; i < count; i++) {
         if (same(presets[i].file, saved))
             current = i;
-    if (early && current < count && same(presets[current].file, saved) && presets[current].crc == early_crc) {
-        base_of = current;                  /* base holds this preset's block already: apply() does not read the file */
-        fresh = 1;
+        if (early && same(presets[i].file, early_file) && presets[i].crc == early_crc) {
+            base_of = i;                    /* base holds this preset's block already: apply() does not read the file */
+            fresh = 1;
+        }
     }
     if (store && edits_save)
         load_edits();
@@ -1443,9 +1567,11 @@ int module_init(const omk_api *a, omk_mod *m)
     if (rc)
         api->log(self, OMK_LOG_WARN, "presets not given to the editor, code %d", rc);
     filter_init(rc);
-    favs_init(rc);
     optics_publish(1);                      /* now, not at the first apply: the column the UI builds when the user steps
-                                               onto the look has the optics rows only once core has had their values */
+                                               onto the look has the optics rows only once core has had their values.
+                                               Before favs_init: every preset's own strengths, before a slot in force
+                                               (core shows a slot's as such, never as its preset's own) */
+    favs_init(rc);
     if (active && count) {
         rc = look_tried ? look_rc : api->look_set(self, 1);
         if (rc) {                           /* the picture mode was changed without OMKit: the look is off */

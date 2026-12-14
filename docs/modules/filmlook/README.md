@@ -157,24 +157,33 @@ is (section 8). Of the bundled presets 9 are black and white ([presets.md](prese
 ### 2.6. Favourites
 
 A favourite keeps a preset together with all its edits - the tone curve, the filter, the lens, Bloom, Halation and the
-grain - as one set to come back to. It is never edited: it is added or removed. Choosing it loads the set; later edits go
-to the preset's own edits as before.
+grain - as one set to come back to. It is never edited: it is added or removed. A favourite is laid over the look only
+while the cursor is on the favourites row; it changes neither the preset chosen on the look's item nor any preset's own
+edits.
 
+- **The working set** is the preset chosen on the look's item with that preset's own edits, kept as before. Every row
+  but the favourites row edits it.
 - **Add.** INFO on the look's item adds the preset shown with its edits now. The hint in place of "Reset OK Hold" says
   what INFO does: **Add**, **Already** (this preset with these very edits is a favourite: INFO adds nothing; also when
   all slots are taken) or **Full** (all `favorites` slots taken and this set is none of them: INFO adds nothing).
 - **The row.** Once there is a favourite, a row with a heart comes in above the look's item (at once, the cursor stays on
-  the look's item). The cursor moved onto the row loads the favourite it shows: the one equal to the look's state now
-  (nothing to load), else the one chosen last, else the first. Both dials step the favourites as the look's item steps
-  the presets: the next or the previous one, round. Each click shows the favourite at once; the one the dial stops on
-  (0.3 s after the last click) is loaded - its preset and its edits - so a fast turn passes the others by. The row always
-  shows the favourite equal to the look's state; when the state was edited away from every favourite it shows "- / N".
-  Under the preset's cassette: a heart (filled - a favourite shown), "n / N" and a summary - a letter and a strength of each edit that is on, in the order lens (`L3`),
-  Bloom (`B3`), Halation (`H2`), grain (`G1`), filter (`FR2`: the filter's colour and level - `FYE`, `FOR`, `FR`, `FG`,
-  `FGY`, `FM`, `FB`, `FC`), `C` when the tone curve is edited.
+  the look's item). The cursor moved onto the row puts the favourite it shows in force: the one equal to the working
+  set, else the one chosen last, else the first. Both dials step the favourites as the look's item steps the presets:
+  the next or the previous one, round. Each click shows the favourite at once; the one the dial stops on (0.3 s after
+  the last click) is put in force - its preset and its edits - so a fast turn passes the others by. While the cursor is
+  on the row the other rows show the favourite's values. Under the preset's cassette: a heart (filled - a favourite
+  shown), "n / N" and a summary - a letter and a strength of each edit that is on, in the order lens (`L3`), Bloom
+  (`B3`), Halation (`H2`), grain (`G1`), filter (`FR2`: the filter's colour and level - `FYE`, `FOR`, `FR`, `FG`, `FGY`,
+  `FM`, `FB`, `FC`), `C` when the tone curve is edited.
+- **Leaving the row.** The cursor moved to any other row brings the working set back exactly as it was, and the rows
+  show its values again. A favourite cannot be copied into the working set: to edit from it, choose its preset on the
+  look's item.
+- **Shooting with a favourite.** The menu closed (or the camera turned off) with the cursor on the row: the pictures are
+  taken with the favourite, and its name is in the EXIF text. After power-on the favourite is in force again while the
+  cursor is still on the row.
 - **Remove.** INFO on the row removes the favourite shown (hint **Del**); the others move up a number and the next one
-  is loaded (after the last in the list - the first). With the last one removed the row goes away, the cursor is on the
-  look's item and the preset after the removed favourite's preset is chosen.
+  is put in force (after the last in the list - the first). With the last one removed the row goes away, the cursor is
+  on the look's item and the working set is back.
 - **Order** - as added; up to `favorites` (section 5; 10 by default, at most 20, 0 - no favourites). With `favorites`
   lowered below the favourites kept, the last ones added are removed at power-on (a log line); 0 keeps them on the card
   unused.
@@ -358,7 +367,8 @@ FILMLOOK writes its lines to `OMKIT\LOG\CORE.LOG` with the prefix `FILMLOOK:`. T
 | `favourites: N of M restored` | the favourites found at power-on and the slots (`favorites`); `off (favorites = 0)`, `core before API 22` - none, and why; `favourites not available, code N` (a warning) - the firmware cannot show the row; `favourites not given to core, code N` (a warning) - a later change of the row was refused |
 | `favourite N added: FILE (SUMMARY)` | INFO on the look's item added a favourite (`no edits` for a preset as its file) |
 | `already favourite N`, `favourites full (M), not added` | INFO on the look's item added nothing |
-| `favourite N chosen: FILE` | a favourite was loaded: the dial stopped on it, the cursor came onto the row, or the one before was removed |
+| `favourite N in force: FILE` | a favourite was put in force: the dial stopped on it, the cursor came onto the row, or the one before was removed; `(the cursor on its row at power-off)` - at power-on |
+| `working set back: preset N FILE` | the cursor left the favourites row (or the last favourite was removed): the working set is in force again |
 | `favourite N removed, K left` | INFO on the row removed a favourite |
 | `favourite N: FILE changed, removed`, `... not among the presets, removed` | a favourite dropped at power-on |
 | `favourites: N beyond favorites = M, removed` | `favorites` was lowered: the last N added were dropped at power-on |

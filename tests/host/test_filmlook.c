@@ -829,10 +829,13 @@ static void run_again(const char *what)
 
 /* The favourites (API 22), an empty "card" at "favs", the same store at the later power-ons. favorites = 3: slot 1 the
  * chosen preset as it is, slot 2 with a curve edit, slot 3 the first preset; the same snapshot and a fourth refused;
- * a slot chosen from another preset (its edits replace that preset's, the step's OMK_LOOK_ENTRY does nothing more);
- * slot 1 removed (the others a place up, the row shows "-") */
+ * a slot in force from another preset - an overlay: the working preset and every preset's edits untouched, the working
+ * set back when the cursor leaves the row; slot 1 removed (the others a place up). "favsover": a power-on with a slot in
+ * force (the cursor on its row at power-off) */
 /* match_of as core got it last: for every preset the slot equal byte for byte to its record now (compared here without
  * the hashes), 0 past the presets; match that of the chosen preset */
+static u8 recs_favs[FAVS_SIZE(OMK_FAV_MAX)];
+
 static int match_ok(void)
 {
     edit_rec r;
@@ -851,7 +854,7 @@ static int match_ok(void)
             return 0;
         }
     }
-    return favs_got.match == (current < count ? favs_got.match_of[current] : 0);
+    return favs_got.match == (fav_on ? fav_on : current < count ? favs_got.match_of[current] : 0);
 }
 
 static void run_favs(const char *what)
@@ -875,6 +878,39 @@ static void run_favs(const char *what)
         CHECK(favs && favs->count == 0 && favs_got.count == 0 && favs_got.max == 3);
         CHECK(strstr(logtext, "changed, removed") && strstr(logtext, "favourite 2: NOSUCH.ISP not among the presets, removed"));
         CHECK(strstr(logtext, "favourites: 0 of 3 restored") && f_store_get(0, KEY_FAVS, &n, 4) < 0);
+        return;
+    }
+    if (!strcmp(what, "favsover")) {        /* a copy of the "favsagain" card with slot 2 (the first preset, no edits) in
+                                               force at power-off: its tables from the start (the early restore), the
+                                               working set (the chosen preset, curve +3) untouched; the cursor leaves the
+                                               row - the working set; slot 2 in force removed - none in force, the tables
+                                               wait for core's next event; a record no slot has - the working set */
+        edit_rec r;
+
+        f_store_open(0, 0);
+        CHECK(f_store_get(0, KEY_FAVS, recs_favs, sizeof(recs_favs)) == (int)FAVS_SIZE(2));
+        memcpy(&r, recs_favs + FAVS_HEAD + sizeof(edit_rec), sizeof(r));
+        f_store_set(0, KEY_FAVON, &r, sizeof(r), OMK_STORE_PERSIST);
+        store_write();
+        CHECK(module_init(&fake, (omk_mod *)&fake) == 0);
+        CHECK(strstr(logtext, r.file) && strstr(logtext, "its tables are on, before the presets are read"));
+        CHECK(fav_on == 2 && fav_last == 2 && favs_got.on == 2 && favs_got.match == 2 && favs_got.last == 2 &&
+              current == CHOSEN && base_of == 0 && strstr(logtext, "favourite 2 in force: "));
+        look_active = 1;
+        tick_fn(0);
+        CHECK(last_edits.entry == 0 && last_edits.tone[1] == 0 && presets[CHOSEN].e.tone[1] == 3);
+        on_look(OMK_LOOK_EDIT, OMK_EDIT_EVENT(OMK_EDIT_FAV, OMK_FAV_LEAVE, 0), 0);
+        CHECK(fav_on == 0 && last_edits.entry == CHOSEN && last_edits.tone[1] == 3 && base_of == CHOSEN &&
+              f_store_get(0, KEY_FAVON, &r, sizeof(r)) < 0);
+        on_look(OMK_LOOK_EDIT, OMK_EDIT_EVENT(OMK_EDIT_FAV, OMK_FAV_CHOSEN, 2), 0);
+        n = count_of(T_OVERRIDE);
+        on_look(OMK_LOOK_EDIT, OMK_EDIT_EVENT(OMK_EDIT_FAV, OMK_FAV_REMOVE, 2), 0);
+        CHECK(fav_on == 0 && fav_gone && favs->count == 1 && favs_got.on == 0 && count_of(T_OVERRIDE) == n &&
+              f_store_get(0, KEY_FAVON, &r, sizeof(r)) < 0);
+        logtext[0] = 0;
+        on_look(OMK_LOOK_EDIT, OMK_EDIT_EVENT(OMK_EDIT_FAV, OMK_FAV_LEAVE, 0), 0);   /* the slot in force gone: logged */
+        CHECK(count_of(T_OVERRIDE) == n + 1 && last_edits.entry == CHOSEN && !fav_gone &&
+              strstr(logtext, "working set back: preset "));
         return;
     }
     if (!strcmp(what, "favsagain")) {       /* the power-on after "favs": the two slots back, in their order, "-" */
@@ -948,35 +984,60 @@ static void run_favs(const char *what)
     on_look(OMK_LOOK_EDIT, OMK_EDIT_EVENT(OMK_EDIT_FAV, OMK_FAV_ADD, 0), 0);
     CHECK(favs->count == 3 && strstr(logtext, "favourites full (3), not added"));
     CHECK(f_store_get(0, KEY_FAVS, &n, 4) == (int)FAVS_SIZE(3));
-    /* slot 1 from the first preset: the chosen preset's own edit (the curve) replaced by the slot's (none) */
-    n = count_of(T_OVERRIDE);
-    on_look(OMK_LOOK_EDIT, OMK_EDIT_EVENT(OMK_EDIT_FAV, OMK_FAV_CHOSEN, 1), 0);
-    CHECK(current == CHOSEN && fav_last == 1 && presets[CHOSEN].e.tone[1] == 0 && count_of(T_OVERRIDE) == n + 1);
-    CHECK(favs_got.last == 1 && favs_got.match == 1 && last_edits.entry == CHOSEN && strstr(logtext, "favourite 1 chosen: "));
-    CHECK(match_ok() && favs_got.match_of[0] == 0);
-    for (i = 0; i < favs->count; i++)       /* the slots' optics strengths: the rows show them at a dial's step (A8) */
-        CHECK(!memcmp(favs_got.slot[i].optics, favs->slot[i].e.optics, OMK_OPTICS_ROWS));
-    on_look(OMK_LOOK_ENTRY, CHOSEN, 0);     /* the step's own event: applied already */
+    /* a slot is an overlay (the owner, 2026-12-14). The working set: the first preset with its curve -2; the chosen
+       preset keeps its own curve +3. Slot 1 (the chosen preset, no edits) in force: its tables and its state in the
+       editors (its entry), the working preset and every preset's edits untouched, the slot's record stored */
+    {
+        edit_rec r;
+        u32 keys = presets[0].key;
+
+        n = count_of(T_OVERRIDE);
+        on_look(OMK_LOOK_EDIT, OMK_EDIT_EVENT(OMK_EDIT_FAV, OMK_FAV_CHOSEN, 1), 0);
+        CHECK(current == 0 && fav_on == 1 && fav_last == 1 && count_of(T_OVERRIDE) == n + 1 && base_of == CHOSEN);
+        CHECK(presets[0].e.tone[0] == -2 && presets[CHOSEN].e.tone[1] == 3 && presets[0].key == keys);
+        CHECK(favs_got.last == 1 && favs_got.match == 1 && favs_got.on == 1 && last_edits.entry == CHOSEN &&
+              last_edits.tone[1] == 0 && strstr(logtext, "favourite 1 in force: "));
+        CHECK(f_store_get(0, KEY_FAVON, &r, sizeof(r)) == (int)sizeof(r) && !memcmp(&r, &favs->slot[0], sizeof(r)));
+        CHECK(match_ok() && favs_got.match_of[0] == 0 && favs_got.match_of[CHOSEN] == 2);
+        for (i = 0; i < favs->count; i++)   /* the slots' optics strengths: the rows show them at a dial's step (A8) */
+            CHECK(!memcmp(favs_got.slot[i].optics, favs->slot[i].e.optics, OMK_OPTICS_ROWS));
+        /* the dial stopped on slot 2: the same preset with the slot's curve +3; a slot that is not there: nothing */
+        on_look(OMK_LOOK_EDIT, OMK_EDIT_EVENT(OMK_EDIT_FAV, OMK_FAV_CHOSEN, 2), 0);
+        CHECK(fav_on == 2 && favs_got.on == 2 && favs_got.match == 2 && last_edits.tone[1] == 3 &&
+              count_of(T_OVERRIDE) == n + 2 && current == 0);
+        on_look(OMK_LOOK_EDIT, OMK_EDIT_EVENT(OMK_EDIT_FAV, OMK_FAV_CHOSEN, 7), 0);
+        CHECK(fav_on == 2 && fav_last == 2 && count_of(T_OVERRIDE) == n + 2);
+        /* the cursor leaves the row: the working set back as it was, the record gone, the slot's preset given its own
+           optics strengths again (core's rows keep each preset's) */
+        optics_n[CHOSEN] = 0;
+        on_look(OMK_LOOK_EDIT, OMK_EDIT_EVENT(OMK_EDIT_FAV, OMK_FAV_LEAVE, 0), 0);
+        CHECK(fav_on == 0 && favs_got.on == 0 && favs_got.match == 0 && count_of(T_OVERRIDE) == n + 3 && base_of == 0);
+        CHECK(last_edits.entry == 0 && last_edits.tone[0] == -2 && presets[CHOSEN].e.tone[1] == 3);
+        CHECK(f_store_get(0, KEY_FAVON, &r, sizeof(r)) < 0 && strstr(logtext, "working set back: preset 1 "));
+        CHECK(optics_n[CHOSEN] == 1 && !memcmp(optics_of[CHOSEN], presets[CHOSEN].e.optics, OMK_OPTICS_ROWS));
+        CHECK(match_ok());
+        /* an edit of the working set with a slot in force (its OMK_FAV_LEAVE lost): the working set back first, the edit
+           is the working preset's */
+        on_look(OMK_LOOK_EDIT, OMK_EDIT_EVENT(OMK_EDIT_FAV, OMK_FAV_CHOSEN, 2), 0);
+        on_look(OMK_LOOK_EDIT, OMK_EDIT_EVENT(OMK_EDIT_TONE, 2, 1), 0);
+        tick_fn(0);
+        CHECK(fav_on == 0 && presets[0].e.tone[2] == 1 && presets[CHOSEN].e.tone[2] == 0 && last_edits.entry == 0);
+        on_look(OMK_LOOK_EDIT, OMK_EDIT_EVENT(OMK_EDIT_TONE, 2, 0), 0);
+        tick_fn(0);
+        /* slot 1 removed with slot 2 in force: the slot in force and the last chosen shifted (now 1) */
+        on_look(OMK_LOOK_EDIT, OMK_EDIT_EVENT(OMK_EDIT_FAV, OMK_FAV_CHOSEN, 2), 0);
+        on_look(OMK_LOOK_EDIT, OMK_EDIT_EVENT(OMK_EDIT_FAV, OMK_FAV_REMOVE, 1), 0);
+        CHECK(favs->count == 2 && fav_on == 1 && fav_last == 1 && favs_got.last == 1 && favs_got.on == 1 &&
+              favs_got.match == 1 && favs_got.slot[0].entry == CHOSEN && favs_got.slot[1].entry == 0 &&
+              strstr(logtext, "favourite 1 removed, 2 left"));
+        CHECK(match_ok() && favs_got.match_of[CHOSEN] == 1 && favs_got.match_of[0] == 0);   /* the table again, renumbered */
+        CHECK(f_store_get(0, KEY_FAVS, &n, 4) == (int)FAVS_SIZE(2));
+        CHECK(f_store_get(0, KEY_FAVON, &r, sizeof(r)) == (int)sizeof(r) && !memcmp(&r, &favs->slot[0], sizeof(r)));
+        on_look(OMK_LOOK_EDIT, OMK_EDIT_EVENT(OMK_EDIT_FAV, OMK_FAV_LEAVE, 0), 0);
+        CHECK(fav_on == 0 && current == 0 && presets[CHOSEN].key && presets[CHOSEN].e.tone[1] == 3);   /* its own, stored */
+    }
+    on_look(OMK_LOOK_ENTRY, CHOSEN, 0);     /* the chosen preset the working one again: the card of the next power-ons */
     tick_fn(0);
-    CHECK(count_of(T_OVERRIDE) == n + 1 && current == CHOSEN && !fav_chose);
-    /* a slot's event whose entry never comes: the next event ends the flag, the preset's later step is applied */
-    on_look(OMK_LOOK_EDIT, OMK_EDIT_EVENT(OMK_EDIT_FAV, OMK_FAV_CHOSEN, 1), 0);
-    CHECK(fav_chose && count_of(T_OVERRIDE) == n + 2);
-    on_look(OMK_LOOK_EDIT, OMK_EDIT_EVENT(OMK_EDIT_FAV, OMK_FAV_CHOSEN, 7), 0);   /* no such slot: nothing chosen */
-    CHECK(!fav_chose);
-    on_look(OMK_LOOK_ENTRY, CHOSEN, 0);
-    CHECK(count_of(T_OVERRIDE) == n + 3);
-    n += 2;
-    on_look(OMK_LOOK_EDIT, OMK_EDIT_EVENT(OMK_EDIT_FAV, OMK_FAV_CHOSEN, 2), 0);
-    CHECK(presets[CHOSEN].e.tone[1] == 3 && favs_got.last == 2 && favs_got.match == 2 && count_of(T_OVERRIDE) == n + 2);
-    on_look(OMK_LOOK_EDIT, OMK_EDIT_EVENT(OMK_EDIT_FAV, OMK_FAV_CHOSEN, 4), 0);   /* no such slot */
-    CHECK(fav_last == 2 && count_of(T_OVERRIDE) == n + 2);
-    on_look(OMK_LOOK_EDIT, OMK_EDIT_EVENT(OMK_EDIT_FAV, OMK_FAV_REMOVE, 1), 0);
-    CHECK(favs->count == 2 && fav_last == 1 && favs_got.last == 1 && favs_got.match == 1 &&   /* the last chosen, shifted */
-          favs_got.slot[0].entry == CHOSEN && favs_got.slot[1].entry == 0 && strstr(logtext, "favourite 1 removed, 2 left"));
-    CHECK(match_ok() && favs_got.match_of[CHOSEN] == 1 && favs_got.match_of[0] == 0);   /* the table again, renumbered */
-    CHECK(f_store_get(0, KEY_FAVS, &n, 4) == (int)FAVS_SIZE(2));
-    CHECK(presets[CHOSEN].key && presets[CHOSEN].e.tone[1] == 3);   /* the preset's edits: the slot's, stored */
     store_write();                          /* the "card" of the next power-on */
     /* edits not kept (save_preset_edits = off): a step resets the preset left - its cell follows (no slot now); the first
      * preset's curve back to 0 makes it slot 2's snapshot */

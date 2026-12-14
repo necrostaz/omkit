@@ -96,6 +96,11 @@ int favs_remove(favs_t *f, u32 n)
     return 1;
 }
 
+u32 favs_shift(u32 k, u32 n)
+{
+    return k == n ? 0 : k > n ? k - 1 : k;
+}
+
 u32 favs_take(favs_t *f, int len, u32 *dropped)
 {
     u32 i, k;
