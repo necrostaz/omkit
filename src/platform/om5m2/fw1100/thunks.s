@@ -1986,9 +1986,22 @@ nd_found\@:
 # there), written to (4,a1), retf. The OM-3 has 5 -> 2 s and 6 -> 1 s (60 s in all, as ND16); here 5 and 6 get those
 # while nddrv.c's merge is in (drv_nd_long 1), else 1/8 s (ND32 4 s, ND64 8 s in all: past 16 frames longer than that
 # the camera's own merge fails); the others go to the stock cases (cmp 1,d0 and on, flags as left here). Only d0, as
-# the original
+# the original. While the merge is in, the fastest frame of 5 and 6 too: (6,a1), set before from the rule (1/64 s,
+# 1536) and only ever lowered by the rules after it, becomes 1/32 s at most (ND32 1 s, ND64 2 s in all). Frames of
+# 1/64 s come faster than the merge gives their buffers back, and the camera stops (on the camera: 1/32 s works, 1/64 s
+# fails)
 const_nd_eighth = 768
 const_nd_two = -256				# 2 s
+const_nd_fast = 1280				# 1/32 s
+	.macro	ND_FAST
+	movhu	(6,a1),d0
+	exth	d0
+	cmp	const_nd_fast,d0
+	ble	nd_fast_ok\@
+	mov	const_nd_fast,d0
+	movhu	d0,(6,a1)
+nd_fast_ok\@:
+	.endm
 	.global	_drv_tramp_nd_slow
 _drv_tramp_nd_slow:
 	movbu	(29,a0),d0
@@ -2002,12 +2015,14 @@ nd_slow_five:
 	mov	(_drv_nd_long+0x40000000),d0
 	cmp	0,d0
 	beq	nd_slow_eighth
+	ND_FAST
 	mov	const_nd_two,d0
 	jmp	nd_slow_store			# movhu d0,(4,a1); retf [],0
 nd_slow_six:
 	mov	(_drv_nd_long+0x40000000),d0
 	cmp	0,d0
 	beq	nd_slow_eighth
+	ND_FAST
 	clr	d0				# 1 s
 	jmp	nd_slow_store
 nd_slow_eighth:

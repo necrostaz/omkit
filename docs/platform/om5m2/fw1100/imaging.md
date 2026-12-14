@@ -396,7 +396,7 @@ of them and all the data below are stock.
 | Site (back) | Stock bytes | What | Basis | Used by |
 |---|---|---|---|---|
 | `0x6023c858` (`0x6023c869` case 3, `0x6023c873` case 4, `0x6023c87b` error, `0x6023c896` end) | `a0 03 c8 0f a0` | the step selector `0x6023c84d`: ND number 1..4 -> steps of the EV step at `(84,sp)`, any other: 0 steps, log 2319 | camera | `nddrv.c` (`drv_tramp_nd`: 5 and 6 too) |
-| `0x6023bcc4` (`0x6023bcc9`; store `0x6023bce7`) | `f8 40 1d a0 01` | Live ND's slowest frame by number (rule 26 of the Tv limit table `0x6058aa88`): ND2 32 s, ND4 16 s, ND8 8 s, else 4 s | camera | `nddrv.c` (`drv_tramp_nd_slow`) |
+| `0x6023bcc4` (`0x6023bcc9`; store `0x6023bce7`) | `f8 40 1d a0 01` | Live ND's slowest frame by number (rule 26 of the Tv limit table `0x6058aa88`): ND2 32 s, ND4 16 s, ND8 8 s, else 4 s | camera | `nddrv.c` (`drv_tramp_nd_slow`; with the merge also the fastest frame `(6,a1)`, 1/32 s for 5 and 6; the rule itself gives 1/64 s, its `+14`) |
 | `0x6023c8c4` (`0x6023c8ca`) | `5c 10 15 e5 f4` | the frame -> total lookup of `0x6023c899` | camera | `nddrv.c` (`drv_tramp_nd_total`) |
 | `0x6023c944` (`0x6023c94a`) | `5c 10 15 e5 f4` | the total -> frame lookup of `0x6023c902` (the shutter speed shown) | camera | `nddrv.c` (`drv_tramp_nd_frame`) |
 | `0x6067c8c9` (`0x6067c8ce`; its `ret` `0x6067c9ef`) | `93 86 83 9a 00` | a frame added to the composition (d0 0 light / 1 dark, d1 its buffer, a0 the ISEQ context) | camera | `nddrv.c` (`drv_tramp_ndp_frame`) |

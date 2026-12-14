@@ -28,8 +28,10 @@
  *    table 0x6058aa88 calls 0x6023bcc4, the slowest frame by number (ND2 32 s, ND4 16 s, ND8 8 s, any other 4 s; the
  *    OM-3 has ND32 2 s, ND64 1 s): there drv_tramp_nd_slow gives 5 and 6 the OM-3's while OMKit's merge is in
  *    (drv_nd_long: 60 s in all, as ND16), else 1/8 s, so the program stops the aperture (A) or the shutter at ND32 4 s,
- *    ND64 8 s, as at ND16 60 s. Besides, drv_tramp_nd_total / drv_tramp_nd_frame in the lookups of frame -> total
- *    0x6023c899 and total -> frame 0x6023c902 (the shutter speed shown, 0x614ba17d; call 131367) keep the 1/8 s limit
+ *    ND64 8 s, as at ND16 60 s. While the merge is in it also keeps their frames at 1/32 s or longer (the rule's +14
+ *    has 1/64 s: ND32 1 s, ND64 2 s at the shortest; frames of 1/64 s come faster than the merge gives their buffers
+ *    back, and the camera stops; on the camera 1/32 s works). Besides, drv_tramp_nd_total / drv_tramp_nd_frame in the
+ *    lookups of frame -> total 0x6023c899 and total -> frame 0x6023c902 (the shutter speed shown, 0x614ba17d; call 131367) keep the 1/8 s limit
  *    while it holds. ND2..ND16 unchanged.
  * The values the firmware keeps (1710 = 5 or 6, the CP mode 7 or 8) outlive the module: without it the popup has an empty
  * row and the selector gives no ND (log 2319). Used on the camera (0.4.0 test release): the menus, the CP button, the
