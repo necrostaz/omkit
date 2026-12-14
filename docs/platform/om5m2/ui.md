@@ -210,12 +210,32 @@ fill. Before hooking, core checks the first bytes of every firmware entry it cal
 | 5373 Color/Level (mono profile) | dark disc, hue ring of 48 sectors (r 107..117), filter ticks every 40 degrees (none at the top, then Ye, Or, R, M, B, C, G, GY), faint level circles, a needle to the filter with a cross at the level radius | about 90 fills | measured on the camera |
 | 5374 Color/Vivid (colour profile) | 12-gon frame in the hue colours (hue 0 yellow at the top, clockwise), scale -5 / 0 / +5, polygon of the 12 saturations, dots; the hue under the cursor a large dot with its spoke; "all hues" outlined in yellow | about 60 fills and strokes | measured on the camera |
 | 5375 tone curve | 200 x 200 frame with a 2 x 2 grid, the straight line, the curve through Sh at 1/4, Mid at 1/2, Hi at 3/4 (cubic segments), crosses on the points the dials edit, seven-segment numbers | about 80 OpenVG calls | measured on the camera |
-| 5029 on the film look | the chosen preset's cassette drawing with "n / N" under it; without one, a grey 224 x 92 rectangle with the name in a 5 x 8 font | 72..90 calls | emulator; bench of the renderer |
+| 5029 on the film look | the chosen preset's cassette drawing with "n / N" under it (section 4.3.1); without one, a grey 224 x 92 rectangle with the name in a 5 x 8 font and "n / N" under it | 72..90 calls | emulator; bench of the renderer |
+| 5354, the look's favourites row | the slot's cassette drawing (as on 5029), under it two lines (section 4.3.1): the heart (filled - a slot shown, an outline at "-") with "n / N", and the slot's summary (`LSo2 B3 G1 C`, up to 20 characters) | as 5029 and two lines of text | emulator; bench |
 | 5374 on the film look | Color/Vivid on the preset's sectors (vertices at their hues and colours, sectors the preset lacks drawn at 0 dimmed and skipped by the cursor), or Color/Level for a black-and-white preset, or the grain item | about 70 fills | emulator; bench |
 | 5375 on the film look | the preset's own curve (64 points from the module) and its three points | - | emulator; bench |
 
 The renderer's stack use is about 430..630 bytes of the task's 4 KB (bench of the renderer, against the firmware's own call
 frames).
+
+#### 4.3.1. Rule: the captions under the cassettes
+
+The text OMKit draws under a cassette (the look's item, the favourites row) follows one rule (the owner's choice of
+2026-12-14), so it reads the same on every row:
+
+1. **One face, one size.** The 5 x 7 font of the renderer (`font5`) at **two pixels a font pixel**: capitals 14 px high,
+   12 px a character, in one grey (`0xb4b4b4`), on the live view without a backing. The heart of the favourites row is
+   drawn in the same grid (7 x 6 font pixels, 3 apart from the text).
+2. **Whole pixels.** A line is centred on the surface, and its left edge falls on a whole pixel. At one pixel a font
+   pixel a centred line's edge, cx - (6n - 1) / 2, fell on half pixels, and the renderer drew every 1 px stroke as two
+   pixels at half strength (bench of the renderer); at two pixels a font pixel the edge is whole.
+3. **Under the cassette, in lines.** The first line's top is 7 px under the cassette (row 120 of the 256 x 256 surface,
+   the cassette at rows 18..113; under the 224 x 92 rectangle as well); a second line 18 px lower (14 px of capitals and
+   4 between). The look's item has one line, "n / N"; the favourites row two, the heart with "n / N" and the slot's
+   summary. Nothing else is under them down to the hint.
+4. **The width is the surface's.** One cassette is shown at a time, so a line may use the 256 px of the surface: 21
+   characters at most. The longest summary, `LSo4 B5 H5 G3 FGY3 C`, is 20 characters, 238 px. A longer line is cut to
+   the width; text is never made smaller to fit.
 
 ### 4.4. The film look's items
 

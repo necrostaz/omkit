@@ -63,8 +63,8 @@ Settings (section 5) go into a section `[FILMLOOK]`; none is needed for the defa
 ### 2.2. Choosing a preset
 
 The look's column in the picture mode screen starts with the look's own item: the chosen preset's **cassette picture**
-with "n / N" (its number and the count) under it, or, for a preset without a cassette picture, a grey rectangle with the
-preset's name. The dial labels read "Prev" and "Next". The cassette starts as far under the dial labels as the tone
+with "n / N" (its number and the count, in large type: 14 px capitals) under it, or, for a preset without a cassette
+picture, a grey rectangle with the preset's name and "n / N" under it. The dial labels read "Prev" and "Next". The cassette starts as far under the dial labels as the tone
 curve's window does (core 1.29).
 
 - The front and rear dials step through the presets, one preset per click; after the last comes the first.
@@ -171,10 +171,12 @@ edits.
   set, else the one chosen last, else the first. Both dials step the favourites as the look's item steps the presets:
   the next or the previous one, round. Each click shows the favourite at once; the one the dial stops on (0.3 s after
   the last click) is put in force - its preset and its edits - so a fast turn passes the others by. While the cursor is
-  on the row the other rows show the favourite's values. Under the preset's cassette: a heart (filled - a favourite
-  shown), "n / N" and a summary - a letter and a strength of each edit that is on, in the order lens (`L3`), Bloom
-  (`B3`), Halation (`H2`), grain (`G1`), filter (`FR2`: the filter's colour and level - `FYE`, `FOR`, `FR`, `FG`, `FGY`,
-  `FM`, `FB`, `FC`), `C` when the tone curve is edited.
+  on the row the other rows show the favourite's values. Under the preset's cassette, two lines: a heart (filled - a
+  favourite shown) with "n / N", and under it a summary - a letter and a strength of each edit that is on, in the order
+  lens (`LSo3`: `L`, the lens type's code and its variant), Bloom (`B3`), Halation (`H2`), grain (`G1`), filter (`FR2`:
+  the filter's colour and level - `FYE`, `FOR`, `FR`, `FG`, `FGY`, `FM`, `FB`, `FC`), `C` when the tone curve is edited,
+  e.g. `LSo4 B5 H5 G3 FGY3 C`. The lens codes come from `core`: the shortest start of the type's name no other type
+  shares - monocle `M`, kolosov `K`, soft `So`, pinhole `P`, zone plate `Z`, sieve `Si` (soft and sieve share the `S`).
 - **Leaving the row.** The cursor moved to any other row brings the working set back exactly as it was, and the rows
   show its values again. A favourite cannot be copied into the working set: to edit from it, choose its preset on the
   look's item.

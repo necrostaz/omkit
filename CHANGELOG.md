@@ -30,8 +30,10 @@ and OMKit uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
     0.3 s after the last click, so a fast turn passes the others by.
   - The menu closed or the camera turned off with the cursor on the row: the pictures are taken with the favourite and
     its name is in the EXIF text; after power-on it is in force again while the cursor is still on the row.
-  - Under the cassette: the heart, "n / N" and a summary of the edits (`L3 B3 H2 G1 FR2 C`). On the look's item the
-    hint compares the working set with the favourites; "- / N" on the row when none equals it.
+  - Under the cassette, two lines in large type: the heart with "n / N", and a summary of the edits
+    (`LSo3 B3 H2 G1 FR2 C`), the lens by its type's code - `M` monocle, `K` kolosov, `So` soft, `P` pinhole, `Z` zone
+    plate, `Si` sieve. On the look's item the hint compares the working set with the favourites; "- / N" on the row
+    when none equals it.
   - Hints in place of "Reset OK Hold", in the camera's own look (its word size, key plate, margins): Add, Already
     (the same set is a favourite; also with the list full), Full (the list full, the set none of them), Del. Every hint
     of OMKit is drawn by one rule and one path; no hint shows nothing in its place
@@ -54,6 +56,10 @@ and OMKit uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
   events (chosen, add, remove, leave: a favourite is an overlay that `OMK_FAV_LEAVE` takes away; `on` tells core at
   power-on which one was in force), and the pictures `OMK_LOOK_PIC_FAV` and the hints 17..20 are new
   ([docs/sdk.md](https://github.com/necrostaz/omkit/blob/main/docs/sdk.md#412-film-look-one-owner)).
+- **SDK, API 22:** `lens_codes` gives the lens types' short codes for showing, in `lens_list`'s order: the shortest
+  start of a type's name that no other type of `core` shares (`M`, `K`, `So`, `P`, `Z`, `Si`), the same whatever lens
+  tables are on the card ([docs/sdk.md](https://github.com/necrostaz/omkit/blob/main/docs/sdk.md#413a-lens-the-looks-owner)).
+  A favourite's summary (`OMK_FAV_SUM`) is 21 bytes now, `omk_look_favs` 552.
 - **SDK, API 22:** `look_flags` tells the UI which entries of the look are black and white before the module answers a
   dial's step (`OMK_LOOK_FLAG_MONO`); with it the bit `OMK_EDIT_LEVEL` in `look_edits` shows the Color + Level row of such
   an entry right after the look's item ([docs/sdk.md](https://github.com/necrostaz/omkit/blob/main/docs/sdk.md#412-film-look-one-owner)).
@@ -63,13 +69,17 @@ and OMKit uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
   last; each run leaves `build/emu/summary.json`. Topics and areas are in `tests/emu/tags.py` and `tests/areas.py`.
 - **Cases of your own module.** An extension file (`OMK_EMU_EXT` or `--ext`) adds cases, card sources, modules, checks
   and tools to the emulator tests without a change to `cases.py` (docs/emulator.md 7.1).
-- **More emulator cases.** 101 cases now (88 before): the image engine's service bench (`dsp`, `dspoff`, `dsppost`,
+- **More emulator cases.** 109 cases now (88 before): the image engine's service bench (`dsp`, `dspoff`, `dsppost`,
   `dspnew`, `dspgone`, on a copy of a release program), the test scenario (`shoot`, `shootwifi`,
   `shootsensors`), a restart request without USB (`mtprestart`), a profile's Sharpness and Contrast (`profsliders`),
   cassette pictures missing or refused (`filmart`) and the optics rows across a preset change (`filmopticsswitch`).
 
 ### Changed
 
+- **Larger captions under the film look's cassette.** "n / N" under the cassette is drawn twice as large (capitals
+  14 px instead of 7) and on whole pixels, sharp where the small one was blurred; a preset without a cassette picture
+  has it under its rectangle now, not inside. The captions under the cassettes follow one rule
+  ([docs/platform/om5m2/ui.md](https://github.com/necrostaz/omkit/blob/main/docs/platform/om5m2/ui.md#431-rule-the-captions-under-the-cassettes)).
 - **Faster emulator tests.** A session ends when the emulator does, not three seconds later; `OMK_EMU_WORK` moves the
   tests' folder to a fast disk (under WSL: the Linux disk). A short case takes about half the time it did.
 - **One emulator at a time.** The emulator tests hold a lock for each session and stop, or wait with `--wait`, while
