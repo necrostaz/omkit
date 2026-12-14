@@ -17,11 +17,13 @@ that suits you; the maintainers decide what is merged.
 ## 2. Proposing a change
 
 - **Small pull requests, one topic each.** The maintainers decide whether and when a change is merged.
-- **Target `develop`**, not `main`: `main` holds the releases. A change made against an older release is brought up to
-  the tip of `develop` before it is sent.
-- **Do not change version numbers** of `core` or the modules: the maintainers give the next number when they merge.
-  The same goes for the numbers of the API: the API level (`OMK_API_VERSION`), event ids, ISP block part bits and
-  picture ids are given by the maintainers at the merge, in the order changes land.
+- **Target `main` or `develop`**, and base the change on the tip of that branch. Before a pull request is merged into
+  `main`, the maintainers run the full tests on `main` with the change. Releases are the tags `vX.Y.Z`, which the
+  maintainers set when a release is published.
+- **Numbers are the maintainers' job.** Version numbers of `core` and the modules are given by the maintainers at the
+  merge. If your change needs a new number of the API - the API level (`OMK_API_VERSION`), an event id, an ISP block
+  part bit, a picture id - take the next free one in the branch you target. Work in progress elsewhere is not your
+  concern: when numbers meet, the maintainers renumber their own unreleased work.
 - **The changelog** is written by the maintainers at the merge; describe the user-visible change in the pull request.
 - In the pull request, say what you tested and where: `make test`, an emulator, a camera (its firmware, the build kind,
   the lines of the log that matter).
