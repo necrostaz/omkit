@@ -133,13 +133,18 @@ static u32 put(char *o, u32 n, char c)
     return n;
 }
 
-static u32 item(char *o, u32 n, char letter, u32 v)
+/* " " (but first), the letter, the code (0 - none) and the strength v (0 - nothing) */
+static u32 item(char *o, u32 n, char letter, const char *code, u32 v)
 {
+    u32 i;
+
     if (!v)
         return n;
     if (n)
         n = put(o, n, ' ');
     n = put(o, n, letter);
+    for (i = 0; code && i < OMK_LENS_CODE - 1 && code[i]; i++)
+        n = put(o, n, code[i]);
     return v < 10 ? put(o, n, (char)('0' + v)) : n;
 }
 
@@ -148,10 +153,10 @@ u32 favs_sum(char *out, const favs_sum_in *in)
     static const char fname[9][3] = {"", "YE", "OR", "R", "G", "GY", "M", "B", "C"};
     u32 n = 0, i;
 
-    n = item(out, n, 'L', in->lens);
-    n = item(out, n, 'B', in->bloom);
-    n = item(out, n, 'H', in->halation);
-    n = item(out, n, 'G', in->grain);
+    n = item(out, n, 'L', in->code, in->lens);
+    n = item(out, n, 'B', 0, in->bloom);
+    n = item(out, n, 'H', 0, in->halation);
+    n = item(out, n, 'G', 0, in->grain);
     if (in->filter >= 1 && in->filter <= 8) {
         if (n)
             n = put(out, n, ' ');

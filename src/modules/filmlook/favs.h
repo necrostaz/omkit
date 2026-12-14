@@ -36,6 +36,7 @@ typedef char favs_slots_aligned[__builtin_offsetof(favs_t, slot) == FAVS_HEAD ? 
 /* What a summary shows of a slot: the values in effect (the module resolves the defaults), 0 - off */
 typedef struct {
     u32 lens;                               /* the lens' variant 1..OMK_LENS_VARIANTS */
+    const char *code;                       /* ... its type's code from core (lens_codes: "M", "So"), 0 or "" - none */
     u32 bloom, halation;                    /* 1..OMK_OPTICS_MAX */
     u32 grain;                              /* 1..3 */
     u32 filter, level;                      /* 1..8 (Ye, Or, R, G, GY, M, B, C), 1..3 */
@@ -63,8 +64,9 @@ u32 favs_shift(u32 k, u32 n);
 /* A record read from the store, len bytes of it, into a list: the count kept (0 - none, not of this layout). Slots of
  * another edits format are dropped here (*dropped counts them); the others are left for the module to check (file, CRC) */
 u32 favs_take(favs_t *f, int len, u32 *dropped);
-/* The summary of a slot: a letter and a strength of what is on, in the order L B H G F C ("L3 B3 H2 G1 FR2 C"); the
- * filter its colour and level. At most OMK_FAV_SUM bytes with the terminator. Its length */
+/* The summary of a slot: a letter and a strength of what is on, in the order L B H G F C ("LSo3 B3 H2 G1 FR2 C"); the
+ * lens its type's code between (at most OMK_LENS_CODE - 1 letters), the filter its colour and level. At most OMK_FAV_SUM
+ * bytes with the terminator. Its length */
 u32 favs_sum(char *out, const favs_sum_in *in);
 
 #endif

@@ -18,9 +18,9 @@ static void rec(edit_rec *r, const char *file, u32 crc, int tone)
     favs_rec(r, file, crc, &e);
 }
 
-static void sum(const char *want, u32 l, u32 b, u32 h, u32 g, u32 f, u32 lv, u32 c)
+static void sum(const char *want, const char *code, u32 l, u32 b, u32 h, u32 g, u32 f, u32 lv, u32 c)
 {
-    favs_sum_in in = {l, b, h, g, f, lv, c};
+    favs_sum_in in = {l, code, b, h, g, f, lv, c};
     char out[OMK_FAV_SUM + 8];
     u32 n;
 
@@ -128,14 +128,19 @@ int main(void)
     n = favs_take(&g, 2, &dropped);
     CHECK(n == 0 && g.count == 0);
     hashes();
-    /* the summary: L B H G F C, a letter and a strength; the filter its colour and level */
-    sum("", 0, 0, 0, 0, 0, 0, 0);
-    sum("L3 B3 H2 G1 FR2", 3, 3, 2, 1, 3, 2, 0);
-    sum("L4 B5 H5 G3 FGY3 C", 4, 5, 5, 3, 5, 3, 1);    /* the longest: 18 characters */
-    sum("FYE2", 0, 0, 0, 0, 1, 2, 0);
-    sum("H1 FOR1 C", 0, 0, 1, 0, 2, 1, 1);
-    sum("G2 FC3", 0, 0, 0, 2, 8, 3, 0);
-    sum("C", 0, 0, 0, 0, 9, 1, 1);           /* no such filter: left out */
+    /* the summary: L B H G F C, a letter and a strength; the lens its type's code between; the filter its colour and
+     * level */
+    sum("", "So", 0, 0, 0, 0, 0, 0, 0);
+    sum("L3 B3 H2 G1 FR2", 0, 3, 3, 2, 1, 3, 2, 0);           /* no code: the letter and the variant */
+    sum("LM3 B3 H2 G1 FR2", "M", 3, 3, 2, 1, 3, 2, 0);
+    sum("LSo4 B5 H5 G3 FGY3 C", "So", 4, 5, 5, 3, 5, 3, 1);   /* the longest: 20 characters */
+    sum("LSi1", "Si", 1, 0, 0, 0, 0, 0, 0);
+    sum("LZon2 C", "Zone", 2, 0, 0, 0, 0, 0, 1);             /* at most OMK_LENS_CODE - 1 letters */
+    sum("L2", "", 2, 0, 0, 0, 0, 0, 0);
+    sum("FYE2", "So", 0, 0, 0, 0, 1, 2, 0);                   /* the lens Off: no code */
+    sum("H1 FOR1 C", 0, 0, 0, 1, 0, 2, 1, 1);
+    sum("G2 FC3", 0, 0, 0, 0, 2, 8, 3, 0);
+    sum("C", 0, 0, 0, 0, 0, 9, 1, 1);           /* no such filter: left out */
     if (!failed)
         printf("ok\n");
     return failed;

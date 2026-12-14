@@ -134,6 +134,7 @@ static u32 filter_on;                       /* API 22: the filter row of the bla
 static u32 filter_said;                     /* the preset whose filter refusal was logged + 1 (once a preset) */
 static char (*ltypes)[OMK_LENS_NAME];       /* API 21: the lens types core has */
 static u32 nltypes;                         /* ... how many (0 - no lens) */
+static char lcodes[OMK_LENS_TYPES][OMK_LENS_CODE];   /* API 22: their short codes for the summary ("So"); "" - none */
 static s32 ldef_type = -1;                  /* lens_default: its type (-1 none) and variant */
 static u32 ldef_v;
 static favs_t *favs;                        /* API 22: the favourites (favorites > 0, core took look_favs); 0 - off */
@@ -906,6 +907,7 @@ static void fav_sum(u32 i, const edits_t *e, char *out)
     t.e = *e;
     lt = nltypes ? lens_of(&t, &v) : -1;
     in.lens = lt >= 0 ? v : 0;
+    in.code = lt >= 0 ? lcodes[lt] : 0;
     in.bloom = optics_on ? e->optics[OMK_OPTICS_BLOOM] : 0;
     in.halation = optics_on ? e->optics[OMK_OPTICS_HALATION] : 0;
     in.grain = ntiles && tile_of(&t) >= 0 ? e->grain : 0;
@@ -1427,6 +1429,8 @@ static void lens_init(void)
         api->log(self, OMK_LOG_INFO, "lens: no lens types from core");
         return;
     }
+    if (api->version >= 22 && api->lens_codes(self, lcodes, OMK_LENS_TYPES) != nltypes)
+        api->log(self, OMK_LOG_WARN, "lens: no codes from core: the favourites' summary shows the lens as L and its variant");
     def = api->cfg_str(self, "lens_default", "");
     for (k = 0; def[k] && def[k] != ',' && k < OMK_LENS_NAME - 1; k++)
         want[k] = def[k];

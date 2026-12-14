@@ -457,6 +457,17 @@ static u32 f_lens_list(omk_mod *m, char (*names)[OMK_LENS_NAME], u32 max)
     return lens_types < max ? lens_types : max;
 }
 
+static u32 f_lens_codes(omk_mod *m, char (*codes)[OMK_LENS_CODE], u32 max)
+{
+    static const char *const c[2] = {"M", "K"};
+    u32 i;
+
+    (void)m;
+    for (i = 0; i < lens_types && i < max; i++)
+        strcpy(codes[i], c[i]);
+    return i;
+}
+
 static int f_look_lens(omk_mod *m, u32 entry, u32 type, u32 variant)
 {
     (void)m;
@@ -536,6 +547,7 @@ static void fake_init(void)
     fake.look_lens = f_look_lens;
     fake.look_flags = f_look_flags;
     fake.look_favs = f_look_favs;
+    fake.lens_codes = f_lens_codes;
     fake.cfg_int = f_cfg_int;
 }
 
@@ -1096,6 +1108,13 @@ int main(int argc, char **argv)
         cfg_lens_default = "kolosov,3";
         CHECK(module_init(&fake, (omk_mod *)&fake) == 0);
         CHECK(nltypes == 2 && ldef_type == 1 && ldef_v == 3 && strstr(logtext, "lens: 2 types (the first monocle)"));
+        {   /* API 22: the types' codes from core; the summary names the lens by its code (kolosov f/7: "LK3") */
+            char s[OMK_FAV_SUM];
+
+            CHECK(!strcmp(lcodes[0], "M") && !strcmp(lcodes[1], "K"));
+            fav_sum(0, &presets[0].e, s);
+            CHECK(!strncmp(s, "LK3", 3) && (s[3] == 0 || s[3] == ' '));
+        }
         look_active = 1;
         on_look(OMK_LOOK_ON, CHOSEN, 0);
         CHECK(lens_n >= 1 && lens_entry == CHOSEN && lens_type == 1 && lens_variant == 3);
