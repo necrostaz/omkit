@@ -21,17 +21,23 @@ and OMKit uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
   lens, Bloom, Halation, the grain) as a favourite; a heart row above the look's item, shown once there is one, steps
   the favourites with both dials as the look's item steps the presets, and INFO on it removes the one shown
   ([docs/modules/filmlook/README.md](https://github.com/necrostaz/omkit/blob/main/docs/modules/filmlook/README.md#26-favourites)).
-  - The cursor onto the row loads the favourite shown: the one equal to the look's state, else the one chosen last,
-    else the first. A dial's click shows the next favourite at once; the one the dial stops on is loaded 0.3 s after
-    the last click, so a fast turn passes the others by.
-  - Under the cassette: the heart, "n / N" and a summary of the edits (`L3 B3 H2 G1 FR2 C`). The row always shows the
-    favourite equal to the look's state, "- / N" when there is none.
+  - A favourite is laid over the look only while the cursor is on its row: it changes neither the preset chosen on
+    the look's item nor any preset's own edits. Moving the cursor to any other row brings that working set back
+    exactly as it was; the other rows show the favourite's values while the cursor is on the row and the working set's
+    after.
+  - The cursor onto the row puts the favourite shown in force: the one equal to the working set, else the one chosen
+    last, else the first. A dial's click shows the next favourite at once; the one the dial stops on is put in force
+    0.3 s after the last click, so a fast turn passes the others by.
+  - The menu closed or the camera turned off with the cursor on the row: the pictures are taken with the favourite and
+    its name is in the EXIF text; after power-on it is in force again while the cursor is still on the row.
+  - Under the cassette: the heart, "n / N" and a summary of the edits (`L3 B3 H2 G1 FR2 C`). On the look's item the
+    hint compares the working set with the favourites; "- / N" on the row when none equals it.
   - Hints in place of "Reset OK Hold", in the camera's own look (its word size, key plate, margins): Add, Already
     (the same set is a favourite; also with the list full), Full (the list full, the set none of them), Del. Every hint
     of OMKit is drawn by one rule and one path; no hint shows nothing in its place
     ([docs/platform/om5m2/ui.md](https://github.com/necrostaz/omkit/blob/main/docs/platform/om5m2/ui.md#461-rule-one-look-and-one-path-for-every-hint)).
-  - Removing a favourite loads the next one; the last one removed, the row goes, the cursor is on the look's item and
-    the preset after the removed favourite's is chosen. The screen shows each of these, and the row of a first
+  - Removing a favourite puts the next one in force; the last one removed, the row goes, the cursor is on the look's
+    item and the working set is back. The screen shows each of these, and the row of a first
     favourite, at once after INFO, with no other key or dial
     ([docs/platform/om5m2/ui.md](https://github.com/necrostaz/omkit/blob/main/docs/platform/om5m2/ui.md#47-redraw-after-info)).
   - Up to 10 favourites by default, `favorites = 0..20` in `[FILMLOOK]`; kept across power-offs; a favourite whose
@@ -45,7 +51,8 @@ and OMKit uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
   screen ([docs/config.md](https://github.com/necrostaz/omkit/blob/main/docs/config.md#123-ui-scripts-uiname)).
 - **SDK, API 22:** `look_favs` gives the favourites row its slots (`omk_look_favs`, with `match_of` - the slot equal to
   each entry with its edits, so a dial's step shows the new entry's hint at once), the group `OMK_EDIT_FAV` brings its
-  events (chosen, add, remove), and the pictures `OMK_LOOK_PIC_FAV` and the hints 17..20 are new
+  events (chosen, add, remove, leave: a favourite is an overlay that `OMK_FAV_LEAVE` takes away; `on` tells core at
+  power-on which one was in force), and the pictures `OMK_LOOK_PIC_FAV` and the hints 17..20 are new
   ([docs/sdk.md](https://github.com/necrostaz/omkit/blob/main/docs/sdk.md#412-film-look-one-owner)).
 - **SDK, API 22:** `look_flags` tells the UI which entries of the look are black and white before the module answers a
   dial's step (`OMK_LOOK_FLAG_MONO`); with it the bit `OMK_EDIT_LEVEL` in `look_edits` shows the Color + Level row of such
