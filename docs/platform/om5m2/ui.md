@@ -210,8 +210,8 @@ fill. Before hooking, core checks the first bytes of every firmware entry it cal
 | 5373 Color/Level (mono profile) | dark disc, hue ring of 48 sectors (r 107..117), filter ticks every 40 degrees (none at the top, then Ye, Or, R, M, B, C, G, GY), faint level circles, a needle to the filter with a cross at the level radius | about 90 fills | measured on the camera |
 | 5374 Color/Vivid (colour profile) | 12-gon frame in the hue colours (hue 0 yellow at the top, clockwise), scale -5 / 0 / +5, polygon of the 12 saturations, dots; the hue under the cursor a large dot with its spoke; "all hues" outlined in yellow | about 60 fills and strokes | measured on the camera |
 | 5375 tone curve | 200 x 200 frame with a 2 x 2 grid, the straight line, the curve through Sh at 1/4, Mid at 1/2, Hi at 3/4 (cubic segments), crosses on the points the dials edit, seven-segment numbers | about 80 OpenVG calls | measured on the camera |
-| 5029 on the film look | the chosen preset's cassette drawing with "n / N" under it (section 4.3.1); without one, a grey 224 x 92 rectangle with the name in a 5 x 8 font and "n / N" under it | 72..90 calls | emulator; bench of the renderer |
-| 5354, the look's favourites row | the slot's cassette drawing (as on 5029), under it two lines (section 4.3.1): the heart (filled - a slot shown, an outline at "-") with "n / N", and the slot's summary (`LSo2 B3 G1 C`, up to 20 characters) | as 5029 and two lines of text | emulator; bench |
+| 5029 on the film look | the chosen preset's cassette drawing with the counter "n / N" under it (section 4.3.1); without one, a grey 224 x 92 rectangle with the name in a 5 x 8 font and the counter under it | 72..90 calls | emulator; bench of the renderer |
+| 5354, the look's favourites row | the slot's cassette drawing (as on 5029), under it two lines (section 4.3.1): the heart (filled - a slot shown, an outline at "-") with the counter "n / N", and the slot's summary (`LSo2 B3 G1 C`, up to 20 characters) | as 5029 and two lines of text | emulator; bench |
 | 5374 on the film look | Color/Vivid on the preset's sectors (vertices at their hues and colours, sectors the preset lacks drawn at 0 dimmed and skipped by the cursor), or Color/Level for a black-and-white preset, or the grain item | about 70 fills | emulator; bench |
 | 5375 on the film look | the preset's own curve (64 points from the module) and its three points | - | emulator; bench |
 
@@ -220,22 +220,25 @@ frames).
 
 #### 4.3.1. Rule: the captions under the cassettes
 
-The text OMKit draws under a cassette (the look's item, the favourites row) follows one rule (the owner's choice of
-2026-12-14), so it reads the same on every row:
+The text OMKit draws under a cassette (the look's item, the favourites row, the grain and lens items) follows one rule
+(the owner's choices of 2026-12-14 and 2026-12-15), so it reads the same on every row:
 
-1. **One face, one size.** The 5 x 7 font of the renderer (`font5`) at **two pixels a font pixel**: capitals 14 px high,
-   12 px a character, in one grey (`0xb4b4b4`), on the live view without a backing. The heart of the favourites row is
-   drawn in the same grid (7 x 6 font pixels, 3 apart from the text).
-2. **Whole pixels.** A line is centred on the surface, and its left edge falls on a whole pixel. At one pixel a font
-   pixel a centred line's edge, cx - (6n - 1) / 2, fell on half pixels, and the renderer drew every 1 px stroke as two
-   pixels at half strength (bench of the renderer); at two pixels a font pixel the edge is whole.
-3. **Under the cassette, in lines.** The first line's top is 7 px under the cassette (row 120 of the 256 x 256 surface,
-   the cassette at rows 18..113; under the 224 x 92 rectangle as well); a second line 18 px lower (14 px of capitals and
-   4 between). The look's item has one line, "n / N"; the favourites row two, the heart with "n / N" and the slot's
-   summary. Nothing else is under them down to the hint.
-4. **The width is the surface's.** One cassette is shown at a time, so a line may use the 256 px of the surface: 21
-   characters at most. The longest summary, `LSo4 B5 H5 G3 FGY3 C`, is 20 characters, 238 px. A longer line is cut to
-   the width; text is never made smaller to fit.
+1. **Counters in a digit face of their own.** Every counter "n / N" (the look's item, the favourites row, the grain
+   item's tile, the lens item's type) is drawn in one face of its own (`capfont.h`): the digits 0..9, "/" and "-", 10 px
+   high and 6 px wide, the vertical strokes 2 px and the horizontal 1 px, 2 px between characters and 5 px for a space,
+   in one grey (`0xb4b4b4`), on the live view without an outline or a backing. The favourites row's heart (11 x 10, an
+   outline or filled) stands 3 px left of its counter.
+2. **Other text in `font5`.** The slot's summary under the favourites row's counter is the 5 x 7 font of the renderer
+   (`font5`) at two pixels a font pixel: capitals 14 px high, 12 px a character, in the same grey.
+3. **Whole pixels.** A line is centred on the surface, and its left edge falls on a whole pixel (the renderer draws a
+   1 px stroke at a half pixel as two pixels at half strength; bench of the renderer).
+4. **Under the cassette, in lines.** The cassette ends at row 112 of the 256 x 256 surface (rows 18..112; under the
+   224 x 92 rectangle as well). The counter is on rows 120..129, 7 px under it, on every item at the same place; the
+   favourites row's summary on rows 137..150, 7 px under the counter (17 px from line to line). Nothing else is under
+   them down to the hint.
+5. **The width is the surface's.** One cassette is shown at a time, so a line may use the 256 px of the surface: 21
+   characters of `font5` at most. The longest summary, `LSo4 B5 H5 G3 FGY3 C`, is 20 characters, 238 px; the widest
+   counter, the heart with "20 / 20", 58 px. A longer line is cut to the width; text is never made smaller to fit.
 
 ### 4.4. The film look's items
 
@@ -295,7 +298,7 @@ The editors use the Color Creator layout's widgets (screen coordinates of this c
 | 0x3da, colour sample | after "Color" | 4227..4233 (by hue group) | the empty stub 4236 on the look's items | as above |
 | 0xf6d, comma | after the sample: (546, 85), 10 x 24 | 10834 | the empty stub 4236 on every OMKit editor item (5373, 5374, 5375 of a profile or of the look, and the look's item); stock on the native Color Creator item | firmware data; emulator; measured on the camera |
 | 0x3dc, rear dial's value | right of the label | text "+-0" | emptied on the look's item | firmware code; OMKit code |
-| 0x3d6 / 0x3d7, Reset button and text | (418, 380), 146 x 42 | frame 10180 / 10181, text 10167 | see 4.6 | firmware data; emulator |
+| 0x3d6 / 0x3d7, Reset button: its frame and its text | (418, 380), 146 x 42 | frame 10180 / 10181 / 10180 (the frame's kinds 1..3), text 10167 | the frame with every hint of OMKit, the hint in the text's place; see 4.6 | firmware data; emulator |
 
 The GUI takes a label's or a pictogram's picture from the widget's state word at every draw and draws it centred in the
 widget, clipped by it. OMKit writes a word only while it holds one of the pictures it expects, and puts the stock ones
@@ -337,45 +340,101 @@ control is designed to it; the camera's own Color/Vivid labels "Color" and "Vivi
 
 ### 4.6. Hints
 
-"Reset OK Hold" is a native picture (10167, 140 x 40, in a 144 x 40 frame) in the Color Creator layout's Reset button. A
-flag byte of the panel's background block shows it; the Color Creator handler sets it when 615 or 616 is not 0. OMKit's
+"Reset OK Hold" is a native picture (10167, 140 x 40) in the Color Creator layout's Reset button. A flag byte of the
+panel's background block (+4278+8) shows it; the Color Creator handler sets it when 615 or 616 is not 0. OMKit's
 trampolines set it when the values differ from what a long OK resets them to: Color/Level - a filter or a level other than
 2; Color/Vivid - any saturation not 0; curve - any of Hi, Mid, Sh not 0; grain item - a strength other than Off. On the
 look's item 5029 there is nothing to reset; with favourites (core API 23) the same widget shows the module's hint
 instead - Add, Added or Full on the look's item, Del on the favourites row - through the word of Reset's picture list
-(`0x610c1868`), which the driver points at the module's picture and back to 10167 elsewhere. The Bloom and Halation rows
+(`0x610c1868`), which the driver points at the hint's picture and back to 10167 elsewhere. The Bloom and Halation rows
 put the camera's Reset when their strength is not 0, but a slider row's frame draws no widget of the Color Creator layout,
 so nothing shows there (OMKit code; emulator). INFO on the look's item or on the favourites row is answered as an
 action the screen took (§4.7), so the item and its hint are drawn again at once, as after a dial's step.
 
+**The button's frame.** Widget 0x3d6 draws a frame 144 x 40 round the hint (its picture 10180 at (1, 1), the hint at
+(3, 1)), chosen by a second byte of the block (+4278+9): 0 - none, 2 - picture 10181 (a fill one step lighter), 3 -
+10180. The camera's Color Creator sets it only with the hint shown: 2 when a field of a UI object (`0x61e5a764`, its
+u16 at +44) is 312, else 3 when the touch panel is on (setting 425, `MODE_TOUCH_PANEL_ONOFF`), else 0 (firmware code
+`0x60e4ac1d..0x60e4ac4f`; emulator: with 425 = 0 the camera's Reset shows without its frame). On OMKit's items the
+frame is part of the hint's look: kind 3 with every hint shown, whatever setting 425 is, 0 with none (section 4.6.1).
+
+**Touch.** The frame is the camera's touch button: a touch on it (with the touch panel on) is action 9 of the picture
+mode screen's touch handler (`0x60e3d38d`, "direct_picturemode_art_operate"; the action a u16 at (54, sp), 1..21, by
+the table `0x611a0b98`), which sends the Reset event `0x9755` to the column's parent. Its zone answers whether a hint
+and its frame are shown or not, also with the frame's byte 0; with setting 425 = 0 no touch reaches the handler
+(emulator). On the camera's Color Creator item it is the camera's Reset; on OMKit's items there is nothing for it to
+do, and the native path did harm or nothing useful: on a colour profile's Color/Vivid a second touch wrote 2149 and
+closed the screen; on the look's item it wrote 0 to its dials' cells, which the driver takes as no step (emulator).
+So the driver hooks the handler right after it reads the action (`0x60e3d3c0`, `thunks.s` `_drv_tramp_touch`): action 9 with an editor of OMKit's under the cursor (core's editor
+mode on: a profile's items, the look's item and its editors, the favourites row, the grain and lens items; or an optics
+row) returns as the handler does for no action, and the debug log says "editor: touch on the hint swallowed: item N".
+Every other touch, and every touch on the camera's own items, goes the firmware's way.
+
+After a touch the column stays in its touch state until the next key: in the emulator the next key is lost and the one
+after it closes the screen (event `0x972b`, setting 2149 written), on the camera's own Color Creator as on OMKit's items
+(emulator; not seen on the camera).
+
 #### 4.6.1. Rule: one look and one path for every hint
 
 Every hint of OMKit - core's and every module's - follows the camera's own "Reset [OK Hold]" (10167, measured on the
-decoded picture; the owner's rule, 2026-12-11):
+decoded picture; the owner's rules of 2026-12-11 and 2026-12-15):
 
 - **Place and size.** One picture 140 x 40 in the native Reset widget (0x3d7, (418, 380), 146 x 42, the picture at
-  (3, 1)); never a widget or a layout of its own.
-- **The word** (the action: Reset, Add, Del, Full, Added) in the dial labels' face (`tools/dial_label.py`) scaled to
-  the capitals of "Reset": 25 px, rows 8..32, white with the labels' 1 px outline, edge and halo.
-- **The key** (INFO; the camera's OK Hold) on the right, in a plate drawn as the camera's "OK": the plate's outline on
-  rows 5..34 (halo 4 and 35), its corner pixel the halo and the pixel inside it a light step (a radius of about
-  1.5 px), a 1 px halo around it, 2 clear plate columns either side of the letters; the letters dark, 22 px, rows 9..30.
-- **A sign** (the favourites' heart) on the left, as high as the capitals (19 px wide): an outline where the action
-  adds, filled elsewhere.
-- **Gaps and margins.** Between the outlines of two parts always 2 columns (the camera's "Reset" to its plate); the
-  whole centred in the 140 columns, at least 1 column from the edge to an outline (the camera's: the halo in columns 0
-  and 139).
-- **Fit.** A hint that does not fit drops the key's plate, never shrinks the word; a word that does not fit alone gets a
-  shorter word ("Del", not "Remove"; the face draws "D" with "P"'s stem and bars and a bowl the whole height). Widths
-  by the outlines: Add INFO 135, Del INFO 123, Full 68, Added 108.
+  (3, 1)), in the button's frame (0x3d6, kind 3); never a widget or a layout of its own.
+- **The camera's own font and key.** The word (the action: Add, Del, Full, Added) is set in the camera's font of the
+  menu language and the key (INFO) is the camera's own INFO key icon (`@A012@` of its texts), both read from the
+  camera's memory on the camera itself; a sign (the favourites' heart, the module's) stands on the left: an outline
+  where the action adds, filled elsewhere. The camera's "Reset OK Hold" stays the camera's picture.
+- **Layout.** The heart, 1 clear column, the word with its capitals' top on row 8 (the camera's "Reset"), 1 clear
+  column, the key's icon in the middle of the rows; the whole centred in the 140 columns, to the edge if need be.
+  Widths by the columns used (English): Add INFO 140, Del INFO 128, Full 70, Added 112.
+- **Built on the camera.** The driver (`pictprof.c`, the builder in `hintfont.h`) builds the four pictures at start-up
+  and again when the menu language changes (section 4.6.2), as picture objects of its own; it only reads the
+  firmware's data and never calls its drawing code. Nothing of the font or the icon leaves the camera's memory.
+- **Fallback.** If any check of the font or the icon fails, or a word does not fit, all four hints are the module's own
+  pictures (FILMLOOK draws them with `tools/mkicons_film.py`, `hint()`: the word in the dial labels' face, the key in a
+  plate drawn as the camera's "OK"), and the log says why ("look: hints from the module's pictures, the camera's font
+  not used: ..."); the camera's font in use is logged as "look: hints in the camera's font ...".
 - **One path.** The driver shows a hint by one function, `drv_hint_show(panel, kind)` (`editor.c`; kinds in
-  `hint.h`): the picture into the word of Reset's picture list, the panel's flag (+4278+8) on, no button frame (+9 = 0).
+  `hint.h`): the picture into the word of Reset's picture list, the panel's flag (+4278+8) on, the frame (+9) kind 3.
   Every editor item's trampoline (`thunks.s` `ITEM_HINT`) and the optics rows call it (INFO's hint comes from the
-  item's redraw that follows it); nothing else writes the flag or the word.
-- **No hint is the flag off** - no blank picture: the GUI then draws nothing of the widget, and no other item's hint is
-  left on the screen (emulator: no picture of the widget read).
-- The camera's own "Reset OK Hold" stays the camera's picture. The pictures of the film look's hints are drawn by
-  `tools/mkicons_film.py` (`hint()`) and kept with the module's resources.
+  item's redraw that follows it); nothing else writes the flag, the frame or the word. The frame's words of widget
+  0x3d6 (`0x610c1830`, `0x610c1840`, `0x610c1850`) keep the camera's pictures on every item.
+- **No hint is the flag off** - no blank picture, no frame: the GUI then draws nothing of the widget, and no other
+  item's hint is left on the screen (emulator: no picture of the widget read).
+- **A touch on it does nothing** on OMKit's items (section 4.6).
+
+#### 4.6.2. The camera's font and the INFO key icon
+
+What the driver reads to build the hints (firmware code and data of fw 1.1; the emulator):
+
+| What | Where | Checked |
+|---|---|---|
+| The font of the menu language | the resource loader's slot 2 (`0x60178fe3`): its record of the slot at `0xa26df210` (the directory entry, the address, the size); where that is empty (the emulator loads the resources itself), the slot's place in the loader's code (`mov 0xa3fdf540,d0` at `0x60179047`) and the largest record it takes (`cmp 0x9fc00` at `0x60179060`) | the address in `0xa0000000..0xafffffff`, the size up to `0x9fc00` |
+| The font's header | +8 the line's height (46..48 px in every language of the firmware), +16 256 pointers to pages of 256 pointers to glyph records, absolute | the height 40..56, each page and record inside the font |
+| A glyph's record | +0 the box's width and height, +2 its top (signed, from the line's top), +4 the bitmap, +8 the left bearing (signed), +9 the advance's width, +10 the right bearing (signed), +11 and +12 the paddings left and right | the box up to 64 x 40 |
+| A bitmap | a 4-byte header (lines - 1 and width - 1, 12 bits each; format byte 2), then runs, a byte each: the value << 4 \| the length - 1; a run never crosses a row | the format, the size equal to the box (so in every font of the firmware), every run inside its row, the values 0..6 |
+| The values | 0 clear, 1 the sign, 2 and 3 its steps to the outline, 4 the outline, 5 the edge, 6 the halo: the values of the camera's hint pictures, in another order (`0, 1, 3, 4, 2, 5, 6`); where two parts meet, the sign stays on top, then its steps, the outline, the edge, the halo | - |
+| The INFO key icon | the icon table of record 0 of the resource block in slot 0 (`0xa3091000`, its first word; up to slot 1, `0xa3791000`): entries `{u16 width, u16 height, u32 bitmap}` for the icons `@A000@`..`@A082@` of the texts; INFO is `@A012@`, 64 x 32 | the entry and its bitmap inside the record, the size equal to the bitmap's, up to 96 x 40 |
+| The text's step | from one glyph to the next: the advance's width and the left padding, plus the bearings' overlap past the paddings (`hintfont.h` `hf_advance`) | the whole hint at most 140 columns |
+
+The driver takes the font's print (its place, header and the records and first bitmap bytes of the glyphs it uses) at
+every pass of its loop (about once a second) and builds the pictures again when the print has changed and then held
+for one pass - after the menu language changed, once the new font is loaded.
+
+#### 4.6.3. Firmware findings behind the hints
+
+| Finding | Basis |
+|---|---|
+| The Color Creator item's handler (`0x60e4ab3a`) ends (`0x60e4ac1d..0x60e4ac4f`) by setting the panel's +4278+8 to 0 when 615 and 616 are 0, else 1, and +4278+9 to 0 with +8 = 0, else 2 when the u16 at +44 of the UI object in `0x61e5a764` (made by `0x60f37d03`, read by `0x60f37fc4`) is 312, else 3 when setting 425 is 1, else 0 | firmware code; the meaning of 312 is not known |
+| Setting 425 is `MODE_TOUCH_PANEL_ONOFF` (the firmware's table of setting names); 1 in the emulator by default | firmware data; emulator |
+| Widget 0x3d6 holds three states `{0xffff, 7, 7, picture}` at `0x610c1824..0x610c1857`: 10180, 10181 (the fill index 58 instead of 52), 10180; kind 3 draws 10180 at the widget's (1, 1), the hint 10167 at (3, 1) | firmware data; emulator |
+| On the screen: the frame 144 x 40 at (479, 381), the hint 140 x 40 at (481, 381); the frame's fill index 52 (29, 29, 29), its 2 px border index 57 (114, 114, 114), its corners index 56 (76, 76, 76); index 58 is (77, 77, 77) | emulator |
+| The picture mode screen's touch handler `0x60e3d38d` ("direct_picturemode_art_operate") reads the action (u16 at (54, sp)), takes 1..21 by the table `0x611a0b98`; action 9 is the Reset button (`0x60e3d9ba`: event `0x9755` to the column's object at +76, then the parent's router `0x60e9c10e`, `0x60e9f56b`); its exit `0x60e3daea` returns (24, sp), 0 for no action | firmware code; emulator traces |
+| A touch is the event `0x971d` (down) and `0x9755` (the action, once or twice a touch); a touch on the live view beside the panel (at (300, 240)) is action 11, which writes 2149 and closes the screen | emulator traces |
+| The Reset zone answers with any frame kind (also 0, and with no hint shown); with setting 425 = 0 no touch reaches the handler | emulator |
+| After a touch the next key is lost and the one after it is the event `0x972b`, which writes 2149 and closes the screen; the same on the camera's Color Creator item | emulator; not seen on the camera |
+| The emulator (om-emu) models the touch panel of this camera (steps `touch down`, `touch up`) | emulator |
 
 The favourites row is an item of OMKit's own (5354) above the look's item. The cursor keys are wrapped: the screen object's
 up and down handlers (the native ones, then the driver) let the driver put the favourite the row shows in force when the
@@ -533,7 +592,8 @@ because the firmware itself never calls the OpenVG image functions; paths need n
   preset keeps the rectangle with its name. The renderer on CPU 1 trusts what core accepted.
 - The renderer replays the records in order (fill non-zero, fill even-odd, stroke with butt / round / square caps), lifted
   66 px towards the top of the surface: the cassettes span rows 84..179 of 256 and start at row 18, where the curve's
-  window begins (section 4.5.1; 80 px, to row 4, before core 1.29). It prints "n / N" under it. A preset without a
+  window begins (section 4.5.1; 80 px, to row 4, before core 1.29). It prints the counter "n / N" under it (section
+  4.3.1). A preset without a
   drawing gets its grey rectangle at the same top.
 - The grain item is drawn in the same style and place: a cassette split 2/3 : 1/3 - the tile's name in capitals on the label,
   a strip of four 22 x 22 pictograms Off, Low, Med, High with the chosen one framed in yellow, "n / N" of the tile under it;
