@@ -56,7 +56,9 @@
 #define EDP_FSUM 25                         /* ... its summary with a zero, DRV_FAV_SUM_WORDS words (6: 21 bytes) */
 #define EDP_LOOK_HINT 31                    /* film look, GUI task: the look's item's hint kind, from drv_edp_cc to its
                                                trampoline's drv_edp_cc_hint */
-#define EDP_WORDS 32
+#define EDP_TOUCHES 32                      /* touches on the hint of an item of ours swallowed (drv_touch_hint, GUI task) */
+#define EDP_TOUCH_ITEM 33                   /* ... the item of the last one | its CPU << 16 */
+#define EDP_WORDS 48                        /* three whole 64-byte lines */
 #define EDP_OFF 0
 #define EDP_LEVEL 1
 #define EDP_VIVID 2
@@ -79,7 +81,7 @@
 #define EDP_SEG_SIZE MAX_SEG                /* work buffer: the segments, then MAX_PTS points of 2 x s16 */
 #define EDP_WORK_SIZE (EDP_SEG_SIZE + 4 * MAX_PTS)
 
-typedef char edp_fsum_fits[EDP_FSUM + DRV_FAV_SUM_WORDS <= EDP_LOOK_HINT ? 1 : -1];
+typedef char edp_fsum_fits[EDP_FSUM + DRV_FAV_SUM_WORDS <= EDP_LOOK_HINT && sizeof(u32) * EDP_WORDS % 64 == 0 ? 1 : -1];
 u32 drv_edp_shared[EDP_WORDS] __attribute__((aligned(64), section(".data.cpu_shared")));
 
 /* The film look's editors, written with the block above under its EDP_SEQ (GUI task), read by the renderer: through the
@@ -220,6 +222,35 @@ void drv_hint_show(u32 panel, u32 kind)
     p[PANEL_HINT] = pic != 0;
     p[PANEL_HINT + 1] = frame;
     e[EDP_HINT] = kind | frame << 8 | pic << 16;
+}
+
+/* The touch handler of the picture mode screen (0x60e3d38d, "direct_picturemode_art_operate", GUI task) after it read the
+ * touch's action (thunks.s _drv_tramp_touch at 0x60e3d3c0). Action 9 is the Reset button: the place of the hint (widget
+ * 0x3d7) in its frame - the camera's Reset of the Color Creator item 5029, whose touch zone answers with or without a
+ * hint or frame shown (emulator; not with the touch panel off, setting 425). On our items there is nothing for it to
+ * reset (the look's item: 0 written to its dials' cells, no step for the driver; Color/Vivid of a profile: the screen
+ * closed, setting 2149 written - emulator): the frame is only the look of the hint there. 1 - a touch on the hint of an item of ours
+ * (our editor's mode on, or an optics row of the look under the cursor): the handler returns as it does for no action;
+ * 0 - the firmware's own way (the camera's Color Creator item and every other item). Elsewhere than on CPU 0 (never
+ * seen) only the mode in the shared block decides, and nothing is logged (the log and the optics rows' state are core's) */
+#define TOUCH_RESET 9                       /* the action of the Reset button (the handler's table 0x611a0b98, 1..21) */
+int drv_look_row_now(void);                 /* pictprof.c: 1 - an optics row of the look under the cursor */
+u32 drv_look_item_now(void);                /* pictprof.c: the item under the cursor (2148; the lens item's in its place) */
+
+u32 drv_touch_hint(u32 action)
+{
+    volatile u32 *e = edp();
+    u32 item, cpu = drv_cpu();
+
+    if (action != TOUCH_RESET || (e[EDP_MODE] == EDP_OFF && (cpu || !drv_look_row_now())))
+        return 0;
+    item = cpu ? 0 : drv_look_item_now();
+    e[EDP_TOUCH_ITEM] = item | cpu << 16;
+    e[EDP_TOUCHES]++;
+    if (cpu)
+        return 1;
+    log_printf(OMK_LOG_DEBUG, "editor: touch on the hint swallowed: item %u", item);
+    return 1;
 }
 
 /* A label word: written only while it holds one of the pictures we put there */

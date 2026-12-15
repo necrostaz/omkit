@@ -123,6 +123,8 @@
 #define ITEM_CC_KEY 0x611b7aa0              /* 5029 - 6 */
 #define ITEM_CC_STUB 0x60e49e1f
 #define C3D_SITE 0x60ccf4f7
+#define TOUCH_SITE 0x60e3d3c0               /* the picture mode screen's touch handler 0x60e3d38d after it logged the action */
+#define TOUCH_OUT 0x60e3daea                /* its end: mov (24,sp),d0; ret [d2,d3,a2,a3],96 (fw.ld touch_out) */
 #define TAKE_RECENT_MS 3000                 /* the camera is writing a picture for a while after the reader ran */
 /* Profile cells (settings): colour profile k (0..2), monochrome k */
 #define CELL_C_SHARP 904                    /* + k */
@@ -367,6 +369,7 @@ void drv_item_vivid(void);                  /* thunks.s: the Color/Vivid item ha
 void drv_item_curve(void);                  /* thunks.s: the tone curve item handler with the "background" */
 void drv_item_cc(void);                     /* thunks.s: the Color Creator item: our drawing off */
 void drv_tramp_c3d(void);                   /* thunks.s: entry of the Color Creator renderer, CPU 1 */
+void drv_tramp_touch(void);                 /* thunks.s: the picture mode screen's touch handler, GUI task */
 void drv_tramp_lva(void);
 void drv_fw_mode_changed(void);             /* thunks.s: the stock callback of 111 0x602dd18d, GUI task only */
 void drv_ui_read(void);
@@ -1021,6 +1024,7 @@ static void install_editor(void)
 {
     static const u8 c3d_site[5] = {0x92, 0xfc, 0xdd, 0xa8, 0x80};     /* mov a0,a2; mov 0x60f580a8,a1 (the last two bytes
                                                                          are checked apart) */
+    static const u8 touch_site[5] = {0xf8, 0xbc, 0x36, 0xa0, 0x01};   /* movhu (54,sp),d0; cmp 1,d0 */
     int rc;
 
     if (editor_tried)
@@ -1032,8 +1036,20 @@ static void install_editor(void)
         rc = *(volatile u8 *)(C3D_SITE + 5 + UNCACHED) == 0xf5 && *(volatile u8 *)(C3D_SITE + 6 + UNCACHED) == 0x60 ?
              drv_code_jump(C3D_SITE, c3d_site, (void *)drv_tramp_c3d) : 10;
     editor_ok = !rc;
-    if (rc)
+    if (rc) {
         log_printf(OMK_LOG_WARN, "profiles: no graphic editors: %d", rc);
+        return;
+    }
+    /* The picture mode screen's touch handler: a touch on the hint of our items does nothing (editor.c drv_touch_hint).
+     * Its end 0x60e3daea (the trampoline leaves there) is checked too. Without it the editors stay; the camera's touch
+     * Reset then acts on our items as well */
+    rc = *(volatile u8 *)(TOUCH_OUT + UNCACHED) == 0x58 && *(volatile u8 *)(TOUCH_OUT + 1 + UNCACHED) == 0x18 &&
+         *(volatile u8 *)(TOUCH_OUT + 2 + UNCACHED) == 0xdf && *(volatile u8 *)(TOUCH_OUT + 3 + UNCACHED) == 0xf0 &&
+         *(volatile u8 *)(TOUCH_OUT + 4 + UNCACHED) == 0x60 ? drv_code_jump(TOUCH_SITE, touch_site, (void *)drv_tramp_touch)
+                                                            : 10;
+    if (rc)
+        log_printf(OMK_LOG_WARN, "profiles: no touch hook at %x: %d (a touch on our hints acts as the camera's Reset)",
+                   TOUCH_SITE, rc);
 }
 
 /* The allocator setup hook, once: for the profiles and for the grain texture. 0, or drv_code_jump's code */
@@ -4145,6 +4161,14 @@ static int row_of_item(u32 item)
         if (item == row_item[r])
             return (int)r;
     return -1;
+}
+
+/* 1 - an optics row of the look under the cursor (editor.c drv_touch_hint: the GUI task, CPU 0) */
+int drv_look_row_now(void)
+{
+    volatile shared_t *sh = shared();
+
+    return sh && sh->rows_ok && !drv_cpu() && row_of_item(item_now(sh)) >= 0;
 }
 
 /* The target of key in switch i, 0 - absent. The switches are section 7 data (0x611a..., 0x611b...), outside the

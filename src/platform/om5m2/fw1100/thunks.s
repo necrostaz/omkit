@@ -16,7 +16,7 @@
 	.global	_drv_tramp_off, _drv_tramp_card, _drv_tramp_sleep, _drv_tramp_gate, _drv_tramp_wake
 	.global	_drv_tramp_take, _drv_ui_read, _drv_ui_write, _drv_ui_write4, _drv_ui_avail, _drv_ui_set
 	.global	_drv_tramp_alloc, _drv_tramp_lvr, _drv_tramp_lva, _drv_fw_mode_changed
-	.global	_drv_item_level, _drv_item_vivid, _drv_item_curve, _drv_item_cc, _drv_tramp_c3d, _drv_c3d_swap
+	.global	_drv_item_level, _drv_item_vivid, _drv_item_curve, _drv_item_cc, _drv_tramp_c3d, _drv_tramp_touch, _drv_c3d_swap
 	.global	_drv_vg_create_path, _drv_vg_clear_path, _drv_vg_append, _drv_vg_draw_path, _drv_vg_destroy_path, _drv_vg_create_paint
 	.global	_drv_vg_set_color, _drv_vg_set_paint, _drv_vg_destroy_paint, _drv_vg_seti, _drv_vg_setfv, _drv_vg_setf, _drv_vg_load_identity, _drv_vg_clear
 	.global	_drv_column_color, _drv_column_look, _drv_mf0, _drv_mf1, _drv_mf2, _drv_mf3, _drv_mf4, _drv_mf5, _drv_mf6, _drv_mf7
@@ -972,6 +972,25 @@ _drv_item_cc:
 	clr	d0
 	movhu	d0,(2,a0)			# the rear dial's value text ("+-0", widget 0x3dc): empty
 	jmp	item_back
+
+# The picture mode screen's touch handler 0x60e3d38d ("direct_picturemode_art_operate", GUI task), at 0x60e3d3c0 right
+# after it logged the touch: the call before wrote d0, d1, a0, a1 and the displaced instructions load d0 next (d2, d3, a2,
+# a3 are kept by C). drv_touch_hint (editor.c) with the action, the u16 at (54,sp): 1 - a touch on the hint of an item of
+# ours, out of the handler as its branch of no action does (0x60e3dad6..) - the result (24,sp) 0, then its end
+# 0x60e3daea; 0 - the displaced movhu (54,sp),d0; cmp 1,d0 and on at 0x60e3d3c5 (bge: the flags of this cmp)
+_drv_tramp_touch:
+	movhu	(54,sp),d0
+	add	-32,sp
+	call	_drv_touch_hint,[],0
+	add	32,sp
+	cmp	0,d0
+	beq	1f
+	clr	d0
+	mov	d0,(24,sp)
+	jmp	touch_out
+1:	movhu	(54,sp),d0
+	cmp	1,d0
+	jmp	touch_back
 
 # Entry of the Color Creator renderer 0x60ccf4f7 (C3D_MAIN, CPU 1; a0 the 4 bytes of data, the caller made the frame with
 # call ...,[d2,d3,a2,a3],212). d0, d1, a1 are written there before they are read; d2..a3 are saved by that call. drv_edp_draw
