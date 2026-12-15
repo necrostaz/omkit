@@ -249,7 +249,7 @@ u32 drv_touch_hint(u32 action)
     e[EDP_TOUCHES]++;
     if (cpu)
         return 1;
-    log_printf(OMK_LOG_DEBUG, "editor: touch on the hint swallowed: item %u", item);
+    log_printf(OMK_LOG_INFO, "editor: touch on the hint swallowed: item %u", item);
     return 1;
 }
 

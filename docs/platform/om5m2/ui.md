@@ -367,7 +367,7 @@ do, and the native path did harm or nothing useful: on a colour profile's Color/
 closed the screen; on the look's item it wrote 0 to its dials' cells, which the driver takes as no step (emulator).
 So the driver hooks the handler right after it reads the action (`0x60e3d3c0`, `thunks.s` `_drv_tramp_touch`): action 9 with an editor of OMKit's under the cursor (core's editor
 mode on: a profile's items, the look's item and its editors, the favourites row, the grain and lens items; or an optics
-row) returns as the handler does for no action, and the debug log says "editor: touch on the hint swallowed: item N".
+row) returns as the handler does for no action, and the log says "editor: touch on the hint swallowed: item N" (level I).
 Every other touch, and every touch on the camera's own items, goes the firmware's way.
 
 After a touch the column stays in its touch state until the next key: in the emulator the next key is lost and the one

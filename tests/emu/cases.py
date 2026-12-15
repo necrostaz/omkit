@@ -2570,7 +2570,7 @@ def film_touch(ctx, d: Path, where: str) -> list[dict]:
 
 def film_touch_check(ctx, res: dict, where: str, log: str, card, reads: dict, d: Path) -> None:
     """The touches: no UI write on our items and the screen open, the item and the dials' cells as before (the camera's
-    Color Creator: its Reset, 615 = 616 = 0, written), editor.c's count of the touches swallowed and the debug log's
+    Color Creator: its Reset, 615 = 616 = 0, written), editor.c's count of the touches swallowed and the log's
     lines"""
     gets = [(int(a), int(b)) for a, b in re.findall(r'"get":\{"id":(\d+),"value":(-?\d+)\}', log)]
     states = re.findall(r'"token":"GET:2148".*?"state_after":"([^"]*)"', log)
@@ -2597,7 +2597,7 @@ def film_touch_check(ctx, res: dict, where: str, log: str, card, reads: dict, d:
         n0, n1, n2 = out["start"][0], out["1"][0], out["2"][0]
         ok = (open_ and seq[0:3] == seq[3:6] == seq[6:9] and seq[0] == item and
               out["writes_1"] == out["writes_2"] == [] and n0 < n1 < n2 and out["1"][1] == out["2"][1] == item and
-              out["logged"] == (n2 - n0 if ctx.kind == "debug" else 0))
+              out["logged"] == n2 - n0)
     res["touch_ok"] = ok
     res["ok"] = res["ok"] and ok
 
