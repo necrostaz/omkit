@@ -315,7 +315,7 @@ static void test_raw(void)
     CHECK(host_lens_item_calls == 1 && host_lens_items == 2 && !strcmp(host_lens_item[1], "kolosov"));
     CHECK(lens_list(&m, names, OMK_LENS_TYPES) == 2 && host_lens_item_calls == 1);
     CHECK(lens_list(&other, names, OMK_LENS_TYPES) == 0);
-    {   /* API 22: the listed types' codes, in lens_list's order; only for the module that took the types */
+    {   /* API 23: the listed types' codes, in lens_list's order; only for the module that took the types */
         char codes[OMK_LENS_TYPES][OMK_LENS_CODE];
 
         CHECK(lens_codes(&m, codes, OMK_LENS_TYPES) == 2 && !strcmp(codes[0], "M") && !strcmp(codes[1], "K"));

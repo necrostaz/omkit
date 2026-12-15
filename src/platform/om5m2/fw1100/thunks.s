@@ -1911,7 +1911,7 @@ _drv_item_lens:
 	call	_drv_edp_lens,[],0
 	ITEM_HINT
 
-# The Color + Level row's redraw case (switch 0x611b79a8, API 22): as _drv_item_lens, its values drv_edp_filter
+# The Color + Level row's redraw case (switch 0x611b79a8, API 23): as _drv_item_lens, its values drv_edp_filter
 _drv_item_filter:
 	mov	a3,a0
 	mov	a0,a1
@@ -1920,7 +1920,7 @@ _drv_item_filter:
 	call	_drv_edp_filter,[],0
 	ITEM_HINT
 
-# The favourites row's redraw case (switch 0x611b79a8, API 22): as _drv_item_lens, its values drv_edp_fav (its hint Del
+# The favourites row's redraw case (switch 0x611b79a8, API 23): as _drv_item_lens, its values drv_edp_fav (its hint Del
 # while the row shows a slot)
 _drv_item_fav:
 	mov	a3,a0

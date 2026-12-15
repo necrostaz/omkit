@@ -8,7 +8,7 @@
 #include "omk_types.h"
 #include "omk_events.h"
 
-#define OMK_API_VERSION 22
+#define OMK_API_VERSION 23
 
 #define OMK_LOG_OFF 0
 #define OMK_LOG_ERROR 1
@@ -60,7 +60,7 @@ typedef void (*omk_prof_fn)(u32 prof, void *ctx);
 #define OMK_LOOK_ENTRY 2                    /* a dial chose another entry; arg: its index */
 #define OMK_LOOK_EDIT 3                     /* API 16: an editor of the look's column changed a value; arg: OMK_EDIT_EVENT */
 #define OMK_LOOK_MAX 64                     /* entries */
-#define OMK_LOOK_FLAG_MONO 1                /* API 22, look_flags: a black-and-white entry (its Color + Level row) */
+#define OMK_LOOK_FLAG_MONO 1                /* API 23, look_flags: a black-and-white entry (its Color + Level row) */
 #define OMK_NAME_MAX 40                     /* API 15: a long file name of the module folder with its terminator */
 typedef void (*omk_look_fn)(u32 event, u32 arg, void *ctx);
 
@@ -69,10 +69,10 @@ typedef void (*omk_look_fn)(u32 event, u32 arg, void *ctx);
 #define OMK_EDIT_VIVID 1                    /* Color/Vivid: index 0..11 a sector of the entry; value -5..5, its shift from the
                                                entry's own saturation, 0.05 a step */
 #define OMK_EDIT_LEVEL 2                    /* Color/Level: index 0 the filter 0..8 (0 - none; 1 Ye, 2 Or, 3 R, 4 G, 5 GY,
-                                               6 M, 7 B, 8 C), 1 the level 1..3; a long OK: the group's reset. API 22: in
+                                               6 M, 7 B, 8 C), 1 the level 1..3; a long OK: the group's reset. API 23: in
                                                look_edits' groups - the Color + Level row of a black-and-white entry, right
                                                after the look's item (core given look_flags): the rear dial steps the
-                                               filter, the front dial the level (before API 22: item Color/Level last) */
+                                               filter, the front dial the level (before API 23: item Color/Level last) */
 #define OMK_EDIT_GROUPS 3
 #define OMK_EDIT_GRAIN 3                    /* API 17: the grain item, the column's last. In look_edits' groups: the item is
                                                shown. Events: index 0 - the grain tile (the front dial), value its number in
@@ -96,10 +96,10 @@ typedef void (*omk_look_fn)(u32 event, u32 arg, void *ctx);
 #define OMK_LENS_VARIANTS 4                 /* a type's looks besides Off */
 #define OMK_LENS_TYPES 8                    /* lens types at most */
 #define OMK_LENS_NAME 16                    /* a type's name in lens_list with its terminator */
-#define OMK_LENS_CODE 4                     /* API 22: a type's short code in lens_codes with its terminator ("So") */
+#define OMK_LENS_CODE 4                     /* API 23: a type's short code in lens_codes with its terminator ("So") */
 #define OMK_LENS_ABSENT 0xffu               /* look_lens's type: the entry's lens is a type core does not have (its table
                                                not on the card): its stills go without a lens, flagged as refused */
-#define OMK_EDIT_FAV 6                      /* API 22: the favourites - snapshots of an entry with its edits (look_favs). In
+#define OMK_EDIT_FAV 6                      /* API 23: the favourites - snapshots of an entry with its edits (look_favs). In
                                                look_edits' groups: favourites on (the hints on the look's item, the
                                                favourites row over it while there is a slot). A slot is an overlay: it is
                                                in force only while the cursor is on the favourites row and changes neither
@@ -139,7 +139,7 @@ typedef struct omk_look_edits {
     signed char vivid_base[12];             /* a sector's own saturation in the entry, 0.05 a step (rounded, -127..127):
                                                the vertex is drawn at vivid_base + vivid */
 } omk_look_edits;
-/* API 22. The favourites row (look_favs): its slots in their order, what the row and the hints show. Word aligned, a
+/* API 23. The favourites row (look_favs): its slots in their order, what the row and the hints show. Word aligned, a
  * whole number of words: core copies it by words */
 typedef struct omk_look_favs {
     u8 count;                               /* slots 0..OMK_FAV_MAX (0: no row) */
@@ -182,8 +182,8 @@ typedef struct omk_look_favs {
 #define OMK_LOOK_PIC_LENS 14                /* API 21: the editor column's lens item, 66 x 50 */
 #define OMK_LOOK_PIC_LENS_TYPE 15           /* API 21: the lens item's label over the dial that changes the type, up to
                                                56 x 24 (over the variant's dial: OMK_LOOK_PIC_STRENGTH) */
-#define OMK_LOOK_PIC_FAV 16                 /* API 22: the editor column's favourites item, 66 x 50 */
-#define OMK_LOOK_PIC_HINT_ADD 17            /* API 22: the hints in place of the camera's "Reset OK Hold", 140 x 40: INFO */
+#define OMK_LOOK_PIC_FAV 16                 /* API 23: the editor column's favourites item, 66 x 50 */
+#define OMK_LOOK_PIC_HINT_ADD 17            /* API 23: the hints in place of the camera's "Reset OK Hold", 140 x 40: INFO */
 #define OMK_LOOK_PIC_HINT_DEL 18            /* adds (on the look's item), INFO removes (on the favourites row), the */
 #define OMK_LOOK_PIC_HINT_FULL 19           /* slots are full, the entry with its edits is a favourite already */
 #define OMK_LOOK_PIC_HINT_ALREADY 20
@@ -412,7 +412,7 @@ typedef struct {
      * ND16 and works as it always did */
     int (*nd_steps)(omk_mod *m, u32 max);
 
-    /* API 22. What the UI must know of every entry before the module answers a dial's step (the column is built in that
+    /* API 23. What the UI must know of every entry before the module answers a dial's step (the column is built in that
      * step): flags[i] for entry i of look_list, count of them, OMK_LOOK_FLAG_* bits. OMK_LOOK_FLAG_MONO - a black-and-white
      * entry: its column has the Color + Level row (OMK_EDIT_LEVEL) right after the look's item, and a dial's step onto or
      * off it brings the row or takes it away at once. A module gives them after look_list (and again with a new list)
@@ -420,7 +420,7 @@ typedef struct {
      * row is not available on this firmware (none is shown) */
     int (*look_flags)(omk_mod *m, const u8 *flags, u32 count);
 
-    /* API 22. The favourites row (OMK_EDIT_FAV in look_edits' groups): its slots, the one shown and the one equal to the
+    /* API 23. The favourites row (OMK_EDIT_FAV in look_edits' groups): its slots, the one shown and the one equal to the
      * entry with its edits now (the hint on the look's item: Add, Full or Already), given again after every change. The
      * row is over the look's item while count > 0. The cursor coming onto it puts the slot shown in force, a dial on it
      * steps the slots as the presets (the slot's entry and values shown at once) and puts the one it stops on in force
@@ -431,7 +431,7 @@ typedef struct {
      * copied. 0; -1 not the owner or bad; -2 the row is not available on this firmware */
     int (*look_favs)(omk_mod *m, const omk_look_favs *f);
 
-    /* API 22. The lens types' short codes, for the favourites' summary ("LSo2": the lens soft, variant 2): codes[i] is the
+    /* API 23. The lens types' short codes, for the favourites' summary ("LSo2": the lens soft, variant 2): codes[i] is the
      * code of type i of lens_list, in the same order; the number of them. A code is the shortest start of the type's name
      * (its letters, spaces left out) that no other type core knows starts with - every type of core's table, whether its
      * table is on the card or not, so the codes do not change with the card - the first letter upper case, the others

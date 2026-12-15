@@ -199,7 +199,7 @@ u32 drv_look_trace(u32 *from, u32 *lost, u32 *t, u32 *w, u32 max);    /* the dia
 struct omk_look_edits;
 int drv_look_edits(const struct omk_look_edits *e);
 u32 drv_look_edit_take(u32 *ev, u32 max, u32 *lost);
-/* API 22, the favourites row (core task): drv_look_settle - the slot a dial's steps left on the row, put in force once
+/* API 23, the favourites row (core task): drv_look_settle - the slot a dial's steps left on the row, put in force once
  * the dial has stopped (its event for the module); drv_look_due_ms - how soon the core loop is to run again for it, ms
  * (0 - nothing waits) */
 void drv_look_settle(void);
@@ -246,12 +246,12 @@ u32 drv_nd_ui_read(u32 id, u32 stored);
 u32 drv_nd_ui_write(u32 id, u32 value);
 int drv_ui_share(void);
 int drv_ui_share_service(void);
-/* The look's Color + Level row (API 22, platform pictprof.c): drv_look_flags - OMK_LOOK_FLAG_* of every entry (copied,
+/* The look's Color + Level row (API 23, platform pictprof.c): drv_look_flags - OMK_LOOK_FLAG_* of every entry (copied,
  * count <= OMK_LOOK_MAX); the row is installed at the first call. 0; -1 bad or no look; -2 the row not available (not
  * installed: the column has none). drv_look_filter_labels: 1 - its "Level" dial label picture is in place. Core task */
 int drv_look_flags(const u8 *flags, u32 count);
 int drv_look_filter_labels(void);
-/* The look's favourites row (API 22, platform pictprof.c): drv_look_favs - its slots and what it and the hints show
+/* The look's favourites row (API 23, platform pictprof.c): drv_look_favs - its slots and what it and the hints show
  * (copied; checked by core). 0; -1 bad or no look; -2 the row not available (not installed). Core task */
 struct omk_look_favs;
 int drv_look_favs(const struct omk_look_favs *f);

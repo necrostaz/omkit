@@ -236,7 +236,7 @@ int look_lens(omk_mod *m, u32 entry, u32 type, u32 variant)
     return 0;
 }
 
-/* API 22: which entries are black and white (their Color + Level row): to the driver, which builds the column at a
+/* API 23: which entries are black and white (their Color + Level row): to the driver, which builds the column at a
  * dial's step before the module answers */
 int look_flags(omk_mod *m, const u8 *flags, u32 count)
 {

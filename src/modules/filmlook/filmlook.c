@@ -5,7 +5,7 @@
  * whether the look is on are kept in the module's store and brought back at the next power-on.
  * The editors after the look's item change the chosen preset's values in a copy of its tables (edits.c),
  * the file is not touched. Shown, in this order (core's column): the Color + Level row of a black-and-white preset right
- * after the look's item (API 22), the tone curve, the lens item, the optics rows and the grain item last. edits.c also
+ * after the look's item (API 23), the tone curve, the lens item, the optics rows and the grain item last. edits.c also
  * holds the sectors' saturation (Color/Vivid), but it is not shown (show()), and such edits stored by earlier versions
  * are dropped at load. The edits of every preset are kept in the store by its file name and CRC (save_preset_edits); a
  * changed file drops them.
@@ -29,7 +29,7 @@
  *   optics = on            ; API 20: the optics rows Bloom and Halation (strengths 0..5 per preset) after the lens item
  *   lens = on              ; API 21: the lens per preset (a type and its variant) when core has lens types
  *   lens_default =         ; the lens of a preset not edited: a type and its variant 1..4 (monocle,3); empty - Off
- *   favorites = 10         ; API 22: the favourites' slots, at most 20 (more: a warning and 20); 0 - no favourites
+ *   favorites = 10         ; API 23: the favourites' slots, at most 20 (more: a warning and 20); 0 - no favourites
  *
  * The grain (core 1.15, API 17): core keeps the grain tiles (OMKIT\GRAIN\*.GRN) and puts the grain on the look's stills;
  * the grain item, the column's last, steps the tile (front dial) and the strength Off, Low, Med, High (rear dial), a long
@@ -40,7 +40,7 @@
  * The optics rows (API 20): Bloom and Halation, strengths 0 (off) .. 5 per preset, kept with its edits (EDITS_FORMAT 3;
  * older records: 0); a long OK on a row sets it to 0. Core keeps the chosen preset's strengths for the look's stills; the
  * effects themselves are core's optics layer ([optics] layer = on in OMKIT.INI; without it the rows are not shown).
- * The colour filter (API 22): the Color + Level row of a black-and-white preset (the block's rule, omk_ispb.h, on the
+ * The colour filter (API 23): the Color + Level row of a black-and-white preset (the block's rule, omk_ispb.h, on the
  * file's own block) - the rear dial the filter (none, Ye, Or, R, M, B, C, G, GY), the front dial its level 1..3, a long OK
  * no filter. The camera's filter matrix in front of the film: one row of luma weights y P F (P the preset's matrix, F
  * the filter's) in all three rows, so the frame stays black and white and the preset's curves and toning stay (edits.c).
@@ -50,7 +50,7 @@
  * its edits (EDITS_FORMAT 4; older records: not edited); a preset not edited takes lens_default. The lens item (front dial
  * the type, rear dial the variant, as the grain item) sends OMK_EDIT_LENS where the firmware has it; core keeps the
  * chosen preset's lens for the look's stills ([optics] lens = on and the lens tables on the card).
- * The favourites (API 22, favs.c): a slot is a snapshot of a preset with all its edits, not edited itself - added by INFO
+ * The favourites (API 23, favs.c): a slot is a snapshot of a preset with all its edits, not edited itself - added by INFO
  * on the look's item (the working set: the chosen preset with its own edits), removed by INFO on the favourites row (over
  * the look's item while there is a slot). A slot is an overlay: it is in force only while the cursor is on the row - the
  * cursor coming onto it, or a dial on it stopping, puts a slot in force (OMK_FAV_CHOSEN): its preset's tables with the
@@ -73,8 +73,8 @@
 
 #define KEY_ACTIVE 1                        /* u32: 1 - the look is on */
 #define KEY_PRESET 2                        /* the chosen preset's file name with its terminator (13 bytes up to 1.0) */
-#define KEY_FAVS 3                          /* API 22: the favourites, favs_t (FAVS_SIZE of its count) */
-#define KEY_FAVON 4                         /* API 22: the favourite in force (the cursor on its row), its edit_rec; none -
+#define KEY_FAVS 3                          /* API 23: the favourites, favs_t (FAVS_SIZE of its count) */
+#define KEY_FAVON 4                         /* API 23: the favourite in force (the cursor on its row), its edit_rec; none -
                                                the working set */
 #define KEY_EDIT 16                         /* KEY_EDIT + k (k < OMK_LOOK_MAX): one preset's edits, edit_rec */
 #define RES_PICTURE 1                       /* id = OMK_LOOK_PIC_*: u16 w, u16 h, 4-bit meaning values */
@@ -130,14 +130,14 @@ static int same(const char *a, const char *b);
 static char (*tiles)[13];                   /* the grain tiles core has (their container files), API 17 */
 static u32 ntiles, tile_default;
 static u32 optics_on;                       /* API 20: the optics rows shown (optics = on) */
-static u32 filter_on;                       /* API 22: the filter row of the black-and-white presets (core took look_flags) */
+static u32 filter_on;                       /* API 23: the filter row of the black-and-white presets (core took look_flags) */
 static u32 filter_said;                     /* the preset whose filter refusal was logged + 1 (once a preset) */
 static char (*ltypes)[OMK_LENS_NAME];       /* API 21: the lens types core has */
 static u32 nltypes;                         /* ... how many (0 - no lens) */
-static char lcodes[OMK_LENS_TYPES][OMK_LENS_CODE];   /* API 22: their short codes for the summary ("So"); "" - none */
+static char lcodes[OMK_LENS_TYPES][OMK_LENS_CODE];   /* API 23: their short codes for the summary ("So"); "" - none */
 static s32 ldef_type = -1;                  /* lens_default: its type (-1 none) and variant */
 static u32 ldef_v;
-static favs_t *favs;                        /* API 22: the favourites (favorites > 0, core took look_favs); 0 - off */
+static favs_t *favs;                        /* API 23: the favourites (favorites > 0, core took look_favs); 0 - off */
 static u32 fav_max, fav_last;               /* the slots the user may fill; the one chosen last (0 - none) */
 /* The slot in force, 1..favs->count, 0 - the working set (the preset `current` with its own edits). A slot is an overlay
  * (the owner, 2026-12-14): in force only while the cursor is on the favourites row (OMK_FAV_CHOSEN .. OMK_FAV_LEAVE),
@@ -573,7 +573,7 @@ static void show(void)
     if ((parts & PART_CURVE) == PART_CURVE)
         groups |= 1u << OMK_EDIT_TONE;
     if (filter_on && p->mono)
-        groups |= 1u << OMK_EDIT_LEVEL;     /* API 22: the Color + Level row (with core before 22: Color/Level on 5374) */
+        groups |= 1u << OMK_EDIT_LEVEL;     /* API 23: the Color + Level row (with core before 23: Color/Level on 5374) */
     if (ntiles)
         groups |= 1u << OMK_EDIT_GRAIN;     /* the grain item: whatever the preset */
     if (optics_on)
@@ -834,7 +834,7 @@ static void restore_early(const char *saved)
 
     /* a favourite in force at power-off (the cursor on its row, KEY_FAVON): its preset with its edits, not the working
      * set's - the slot is checked against the list after it (fav_restore), apply() puts any difference right */
-    if (store && api->version >= 22 && api->store_get(store, KEY_FAVON, &f, sizeof(f)) == (int)sizeof(f) &&
+    if (store && api->version >= 23 && api->store_get(store, KEY_FAVON, &f, sizeof(f)) == (int)sizeof(f) &&
         f.e.format == EDITS_FORMAT) {
         f.file[sizeof(f.file) - 1] = 0;
         fav = f.file[0] && listed(f.file);
@@ -863,7 +863,7 @@ static void restore_early(const char *saved)
             rec_clean(&r.e);
             e = r.e;
             edits_reset(&e, OMK_EDIT_VIVID);
-            if (api->version < 22)          /* no filter row (apply() asks filter_on, known later) */
+            if (api->version < 23)          /* no filter row (apply() asks filter_on, known later) */
                 e.filter = e.level = 0;
         }
     if (fav && f.crc == early_crc) {
@@ -886,7 +886,7 @@ static void remember(void)
         api->store_set(store, KEY_PRESET, presets[current].file, slen(presets[current].file) + 1, OMK_STORE_PERSIST);
 }
 
-/* ---- the favourites (API 22) ---- */
+/* ---- the favourites (API 23) ---- */
 static u32 preset_of(const char *file)      /* its index, count - none */
 {
     u32 i;
@@ -1120,8 +1120,8 @@ static void favs_init(int list_rc)
     u32 i, k, no, dropped = 0, changed = 0;
 
     want = api->cfg_int(self, "favorites", FAVS_DEFAULT);
-    if (api->version < 22 || api->size < sizeof(*api) || list_rc || !count || want <= 0 || !store) {
-        api->log(self, OMK_LOG_INFO, "favourites: %s", api->version < 22 ? "core before API 22" :
+    if (api->version < 23 || api->size < sizeof(*api) || list_rc || !count || want <= 0 || !store) {
+        api->log(self, OMK_LOG_INFO, "favourites: %s", api->version < 23 ? "core before API 23" :
                  want <= 0 ? "off (favorites = 0)" : !store ? "no store" : "no presets");
         if (store)
             api->store_del(store, KEY_FAVON);   /* no row to be on: the working set (the slots stay) */
@@ -1349,7 +1349,7 @@ static void on_look(u32 event, u32 arg, void *ctx)
     tick(0);                                /* at once if the ISP service takes it now, otherwise at the next tick */
 }
 
-/* API 22: which presets are black and white (their file's block) to core, so that the UI shows their filter row at a
+/* API 23: which presets are black and white (their file's block) to core, so that the UI shows their filter row at a
  * dial's step at once; the row is then shown for them (show). Not with a list core refused */
 static void filter_init(int list_rc)
 {
@@ -1357,8 +1357,8 @@ static void filter_init(int list_rc)
     u32 i, n = 0;
     int rc;
 
-    if (api->version < 22 || api->size < sizeof(*api) || list_rc || !count) {
-        api->log(self, OMK_LOG_INFO, "filter row: %s", api->version < 22 ? "core before API 22" : "no presets");
+    if (api->version < 23 || api->size < sizeof(*api) || list_rc || !count) {
+        api->log(self, OMK_LOG_INFO, "filter row: %s", api->version < 23 ? "core before API 23" : "no presets");
         return;
     }
     for (i = 0; i < count; i++) {
@@ -1429,7 +1429,7 @@ static void lens_init(void)
         api->log(self, OMK_LOG_INFO, "lens: no lens types from core");
         return;
     }
-    if (api->version >= 22 && api->lens_codes(self, lcodes, OMK_LENS_TYPES) != nltypes)
+    if (api->version >= 23 && api->lens_codes(self, lcodes, OMK_LENS_TYPES) != nltypes)
         api->log(self, OMK_LOG_WARN, "lens: no codes from core: the favourites' summary shows the lens as L and its variant");
     def = api->cfg_str(self, "lens_default", "");
     for (k = 0; def[k] && def[k] != ',' && k < OMK_LENS_NAME - 1; k++)

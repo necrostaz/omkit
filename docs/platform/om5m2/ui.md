@@ -341,7 +341,7 @@ control is designed to it; the camera's own Color/Vivid labels "Color" and "Vivi
 flag byte of the panel's background block shows it; the Color Creator handler sets it when 615 or 616 is not 0. OMKit's
 trampolines set it when the values differ from what a long OK resets them to: Color/Level - a filter or a level other than
 2; Color/Vivid - any saturation not 0; curve - any of Hi, Mid, Sh not 0; grain item - a strength other than Off. On the
-look's item 5029 there is nothing to reset; with favourites (core API 22) the same widget shows the module's hint
+look's item 5029 there is nothing to reset; with favourites (core API 23) the same widget shows the module's hint
 instead - Add, Already or Full on the look's item, Del on the favourites row - through the word of Reset's picture list
 (`0x610c1868`), which the driver points at the module's picture and back to 10167 elsewhere. The Bloom and Halation rows
 put the camera's Reset when their strength is not 0, but a slider row's frame draws no widget of the Color Creator layout,

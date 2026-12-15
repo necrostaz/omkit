@@ -1255,14 +1255,14 @@ int drv_look_lens_labels(void)
     return 0;
 }
 
-/* The look's favourites row (API 22): not installed on the host */
+/* The look's favourites row (API 23): not installed on the host */
 int drv_look_favs(const struct omk_look_favs *f)
 {
     (void)f;
     return -2;
 }
 
-/* The look's Color + Level row (API 22): the flags kept for the tests */
+/* The look's Color + Level row (API 23): the flags kept for the tests */
 u8 host_look_flags[OMK_LOOK_MAX];
 u32 host_look_flags_n, host_look_flags_calls;
 

@@ -51,19 +51,19 @@ and OMKit uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
   screen's keys (OK, INFO, MENU, the arrows) and both dials pressed by their own paths, checks of the item under the
   cursor, the film look's entry and a setting, and pictures in between, so that a session without hands can walk the
   screen ([docs/config.md](https://github.com/necrostaz/omkit/blob/main/docs/config.md#123-ui-scripts-uiname)).
-- **SDK, API 22:** `look_favs` gives the favourites row its slots (`omk_look_favs`, with `match_of` - the slot equal to
+- **SDK, API 23:** `look_favs` gives the favourites row its slots (`omk_look_favs`, with `match_of` - the slot equal to
   each entry with its edits, so a dial's step shows the new entry's hint at once), the group `OMK_EDIT_FAV` brings its
   events (chosen, add, remove, leave: a favourite is an overlay that `OMK_FAV_LEAVE` takes away; `on` tells core at
   power-on which one was in force), and the pictures `OMK_LOOK_PIC_FAV` and the hints 17..20 are new
   ([docs/sdk.md](https://github.com/necrostaz/omkit/blob/main/docs/sdk.md#412-film-look-one-owner)).
-- **SDK, API 22:** `lens_codes` gives the lens types' short codes for showing, in `lens_list`'s order: the shortest
+- **SDK, API 23:** `lens_codes` gives the lens types' short codes for showing, in `lens_list`'s order: the shortest
   start of a type's name that no other type of `core` shares (`M`, `K`, `So`, `P`, `Z`, `Si`), the same whatever lens
   tables are on the card ([docs/sdk.md](https://github.com/necrostaz/omkit/blob/main/docs/sdk.md#413a-lens-the-looks-owner)).
   A favourite's summary (`OMK_FAV_SUM`) is 21 bytes now, `omk_look_favs` 552.
-- **SDK, API 22:** `look_flags` tells the UI which entries of the look are black and white before the module answers a
+- **SDK, API 23:** `look_flags` tells the UI which entries of the look are black and white before the module answers a
   dial's step (`OMK_LOOK_FLAG_MONO`); with it the bit `OMK_EDIT_LEVEL` in `look_edits` shows the Color + Level row of such
   an entry right after the look's item ([docs/sdk.md](https://github.com/necrostaz/omkit/blob/main/docs/sdk.md#412-film-look-one-owner)).
-  Modules built with this SDK need a `core` with API 22.
+  Modules built with this SDK need a `core` with API 23.
 - **Choosing the emulator tests.** `tests/emu/emu.py run` takes `--tag`, `--changed[=BASE]`, `--smoke`, `--failed` and
   `--dry` (`make test-emu TAGS=... CHANGED=...`): the cases of a topic, of what a branch changed, the ones that failed
   last; each run leaves `build/emu/summary.json`. Topics and areas are in `tests/emu/tags.py` and `tests/areas.py`.
