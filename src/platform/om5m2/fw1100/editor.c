@@ -49,8 +49,8 @@
 #define EDP_GVALUE 21                       /* ... the tile shown (0xff none) | the number of tiles << 8 | the strength << 16;
                                                the lens item: the type | the number of types << 8 | the variant << 16 */
 #define EDP_DROPPED 22                      /* points that did not fit a path (MAX_PTS, MAX_SEG): that drawing is incomplete */
-#define EDP_HINT 23                         /* the hint shown last (drv_hint_show): its kind (hint.h) | its picture << 16 (0 -
-                                               none: the flag off) */
+#define EDP_HINT 23                         /* the hint shown last (drv_hint_show): its kind (hint.h) | the frame's kind << 8 |
+                                               its picture << 16 (0 - none: the flag off) */
 #define EDP_FAV 24                          /* the favourites row: the slot's entry (0xff none) | the slot (0 "-") << 8 |
                                                the slots << 16 */
 #define EDP_FSUM 25                         /* ... its summary with a zero, DRV_FAV_SUM_WORDS words (6: 21 bytes) */
@@ -172,17 +172,19 @@ enum { LABELS_STOCK, LABELS_PLAIN, LABELS_LEVEL, LABELS_CURVE, LABELS_CURVE_MID,
  * (widget 0xf6d, 10834, 10 x 24 at (546, 85): the stock screen reads "Color <sample>, Vivid"): the GUI draws it on the
  * items 5373, 5374 and 5375 too, where it draws no sample (emulator widget trace; seen on the camera as a dot between the
  * labels), so it is blank on every item of ours and stock only on the native Color Creator item. The frame of the Reset
- * button (widget 0x3d6: 10180, 10181, 10180): blank on the film look's item */
-static const struct { u32 word, pic; } blanks[] = {
-    {0x610c1808, 10834}, {0x610c1830, 10180}, {0x610c1840, 10181}, {0x610c1850, 10180}};
+ * button (widget 0x3d6: 10180, 10181, 10180, words 0x610c1830/40/50) keeps the camera's pictures: it frames every hint
+ * of ours (drv_hint_show) */
+#define COMMA_WORD 0x610c1808
+#define PIC_COMMA 10834
 
 /* The hints (hint.h): one picture 140 x 40 in the place of the camera's "Reset OK Hold" text - widget 0x3d7 of the Color
  * Creator layout, (418, 380) 146 x 42, its picture at (3, 1) - and one path for every item of ours: drv_hint_show. The
  * widget's state list 0x610c185c {0xffff, 7, 7, 10167}: the picture word 0x610c1868 (firmware data, section 7, CPU 0
  * only), read at every draw; the panel's byte +4278+8 turns the widget on (the Color Creator handler 0x60e4ac1d..
  * writes it: 1 - its values differ from the reset ones), +9 the button frame's kind (widget 0x3d6: 10180/10181; 0 none).
- * A hint shown: its picture in the word, the flag 1, no frame. None: the flag 0 only - the GUI then reads no picture of
- * the widget (emulator: the stock Color Creator at 0/0 reads neither 10167 nor 10180), the word stays as it was. The
+ * A hint shown: its picture in the word, the flag 1, the frame HINT_FRAME_ON (hint.h: always on our items, as the
+ * camera's own with the touch panel on). None: the flag 0 and no frame - the GUI then reads no picture of the widget
+ * (emulator: the stock Color Creator at 0/0 reads neither 10167 nor 10180), the word stays as it was. The
  * word holds the camera's 10167 or a favourites' hint of the film look (pictprof.c IMG_LOOK_HINT 4247..4250: Add, Del,
  * Full, Added); it is written only while it holds one of them, and set back to 10167 with the stock labels */
 #define HINT_WORD 0x610c1868
@@ -211,12 +213,13 @@ void drv_hint_show(u32 panel, u32 kind)
     volatile u32 *e = edp();
     u8 *p = (u8 *)panel;
     u32 pic = kind == HINT_RESET ? PIC_HINT_STOCK : kind >= HINT_ADD && kind <= HINT_ADDED ? drv_look_hint_pic(kind) : 0;
+    u32 frame = hint_frame(kind, pic);
 
     if (pic)
         hint_put(pic);
     p[PANEL_HINT] = pic != 0;
-    p[PANEL_HINT + 1] = 0;
-    e[EDP_HINT] = kind | pic << 16;
+    p[PANEL_HINT + 1] = frame;
+    e[EDP_HINT] = kind | frame << 8 | pic << 16;
 }
 
 /* A label word: written only while it holds one of the pictures we put there */
@@ -230,24 +233,20 @@ static void label_put(u32 a, u32 stock, u32 to)
         *w = to;
 }
 
-/* The colour sample, the comma after it and the Reset frame: blank or the stock pictures; each word only while it holds
- * one of the two */
-static void samples(u32 sample, u32 comma, u32 frame)
+/* The colour sample and the comma after it: blank or the stock pictures; each word only while it holds one of the two */
+static void samples(u32 sample, u32 comma)
 {
     volatile u32 *w;
-    u32 i, blank;
+    u32 i;
 
     for (i = 0; i < SAMPLES; i++) {
         w = (volatile u32 *)(SAMPLE_WORD + 16 * i);
         if (*w == PIC_SAMPLE + i || *w == PIC_BLANK)
             *w = sample ? PIC_BLANK : PIC_SAMPLE + i;
     }
-    for (i = 0; i < sizeof(blanks) / sizeof(blanks[0]); i++) {
-        w = (volatile u32 *)blanks[i].word;
-        blank = i ? frame : comma;          /* blanks[0] is the comma */
-        if (*w == blanks[i].pic || *w == PIC_BLANK)
-            *w = blank ? PIC_BLANK : blanks[i].pic;
-    }
+    w = (volatile u32 *)COMMA_WORD;
+    if (*w == PIC_COMMA || *w == PIC_BLANK)
+        *w = comma ? PIC_BLANK : PIC_COMMA;
 }
 
 /* A dial pictogram's word: written only while it holds one of the two pictograms */
@@ -301,8 +300,7 @@ static void labels(u32 state)
        without a sample before it on every item of ours */
     samples(state == LABELS_LOOK || state == LABELS_LOOK_VIVID || state == LABELS_GRAIN || state == LABELS_LENS ||
             state == LABELS_FILTER,
-            state != LABELS_STOCK,
-            state == LABELS_LOOK);
+            state != LABELS_STOCK);
     if (state == LABELS_STOCK)
         hint_put(PIC_HINT_STOCK);           /* the camera's own items read the word: its Reset back */
 }
