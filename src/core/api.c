@@ -10,6 +10,7 @@
 #include "omk_log.h"
 #include "omk_mem.h"
 #include "omk_mod.h"
+#include "omk_nd.h"
 #include "omk_store.h"
 
 static void api_log(omk_mod *m, int level, const char *fmt, ...)
@@ -367,6 +368,7 @@ static const omk_api api = {
     look_optics,
     lens_list,
     look_lens,
+    nd_steps,
 };
 
 const omk_api *omk_api_get(void)

@@ -6,6 +6,7 @@
 #include "omk_prof.h"
 #include "omk_isp.h"
 #include "omk_look.h"
+#include "omk_nd.h"
 #include "omk_taskdump.h"
 #include "omk_log.h"
 #include "omk_store.h"
@@ -481,6 +482,7 @@ void core_main(void)
         isp_service(now);
         dbg_where(DBG_W_GRAIN);
         grain_service(now);
+        nd_service(now);                    /* the Live ND steps' GUI data back after the firmware unpacked it */
         dbg_where(DBG_W_MODULES);
         modules_tick(now);
         dbg_where(DBG_W_TASKDUMP);

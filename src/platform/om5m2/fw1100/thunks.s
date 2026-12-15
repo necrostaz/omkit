@@ -258,6 +258,14 @@ _drv_setting_read:
 	add	4,sp
 	rets
 
+# The settings server's write: d0 id, d1 value (nddrv.c alone)
+	.global	_drv_setting_write
+_drv_setting_write:
+	add	-4,sp
+	call	f_setting_write,[],4
+	add	4,sp
+	rets
+
 	.ifdef	OMK_DEBUG				# the test scenario's keys and events, the restart job, the reset, the USB hold
 # API 0xD0002 (0x6032b57f): d0 the key's application event, d1 state (0 pressed, 1 released) -> d0 the API's answer (u16).
 # Its callers use call ...,[d2,d3],16 (0x602f4b4a, 0x6085b565); it ends with ret [d2,d3],16
@@ -711,8 +719,7 @@ _drv_tramp_lvr:
 	.macro	LVA_COPY
 	clr	d0
 	movbu	d0,(752,a1)			# saturation 0
-	mov	1,d0
-	movbu	d0,(754,a1)			# gradation 1 (normal)
+	movbu	d0,(754,a1)			# gradation 0 (Normal; 1 is High Key: pictprof.c, S_GRADATION)
 	movbu	(6,a0),d0
 	movbu	d0,(753,a1)
 	movbu	(7,a0),d0
@@ -1901,3 +1908,388 @@ _drv_lens_open:
 	beq	1f
 	jmp	lens_open_back			# cmp 5029,d0 and on
 1:	jmp	lens_open_editor		# clr d0: +84 = 0
+
+# Live ND beyond ND16 (nddrv.c): the exposure module's step selector at 0x6023c858, in place of cmp 3,d0; beq 0x6023c869;
+# cmp 4,d0. d0 the ND number (struct +29, (53,sp)), d2 a stop's steps (3, 2, 1: the EV step 1/3, 1/2, 1), (84,sp) where
+# the steps go. 3 and 4 to the stock cases (1 and 2 never get here), 5 and 6: number x d2 steps as the stock cases give
+# them (4: d2 << 2), the rest to the stock error path (log 2319, 0 steps) with d0 unchanged. Only d1 and a0 more, which
+# the stock cases spend too (ret [d2,d3,a2,a3],80 after them)
+	.global	_drv_tramp_nd
+_drv_tramp_nd:
+	cmp	3,d0
+	beq	nd_three_j
+	cmp	4,d0
+	beq	nd_four_j
+	cmp	5,d0
+	bcs	nd_bad_j
+	cmp	6,d0
+	bhi	nd_bad_j
+	extb	d2
+	clr	d1
+	mov	d0,a0
+nd_mul:
+	add	d2,d1
+	add	-1,a0
+	cmp	0,a0
+	bne	nd_mul
+	mov	(84,sp),a0
+	movbu	d1,(a0)
+	jmp	nd_done
+nd_three_j:
+	jmp	nd_three
+nd_four_j:
+	jmp	nd_four
+nd_bad_j:
+	jmp	nd_bad
+
+# The shot's ND number, 0x6023dd27 in the exposure's callback that fills the ND settings (+28 on, +29 the number), in place
+# of mov 7761,d0; mov 0,a0; clr d1; call 0x6005faa9: the same read, and ND16 (4) becomes ND32 or ND64 (5, 6) by the
+# choice beside the setting (drv_nd_long word 2, SH_NUMBER; ndvirt.h). Property 7761 follows the setting 1710. It is the
+# shot's one read of the number, chosen in the menu or on the CP button alike: the CP button does not reach the shot by its
+# own setting (2228) - the moment its strip stands on an ND step, the GUI writes 1710 = the step and 1709 = 1 through the
+# same UI method the menu uses, and 2228 only when the button is let go (traced in the emulator). 7761 is in no other code
+# of the firmware but its set-up (0x6023d623)
+	.global	_drv_tramp_nd_number
+_drv_tramp_nd_number:
+	mov	7761,d0
+	mov	0,a0
+	clr	d1
+	call	nd_number_read,[d2,d3],12
+	extbu	d0
+	cmp	4,d0
+	bne	1f
+	mov	(_drv_nd_long+0x40000008),d1
+	cmp	0,d1
+	beq	1f
+	mov	d1,d0
+1:	jmp	nd_number_back
+
+# Live ND frames of 1/8 s at most above ND16 (nddrv.c). Above 16 frames the camera fails at the end of a shot whose frames
+# are longer than 1/8 s (ND32 4 s works, 5 s fails; ND64 8 s works, 10 s fails), while 16 frames of 3.75 s work. The two
+# conversions of the exposure module, frame Tv -> total Tv 0x6023c899 and total -> frame 0x6023c902, call the common part
+# 0x6023c7c1, which leaves on their stack: (16,sp) the Tv table (s16, APEX x 256; indexes 0..2 special values, 3 = 60 s),
+# (20,sp) the ND steps, (21,sp) the table's last index, (22,sp) the index of the Tv given. Both then look the result up with
+# mov (16,sp),a0; extbu d1; add d1,d1; movhu (d1,a0),d2 (6 bytes; d1 the result's index), in place of which these jump.
+# ND_EIGHTH: a0 the table -> d0 the index of 1/8 s (768) when the steps are more than 4 EV (ND32, ND64; a step is
+# table[4] - table[3]: 86, 128 or 256) and the limit is on (drv_nd_long 0: nddrv.c's merge not in), else 0. d1, d2
+# change; a1 keeps the result's index meanwhile
+	.macro	ND_EIGHTH
+	mov	(_drv_nd_long+0x40000000),d0
+	cmp	0,d0
+	bne	nd_none\@
+	movhu	(8,a0),d2
+	exth	d2
+	movhu	(6,a0),d0
+	exth	d0
+	sub	d0,d2				# a step's units
+	movbu	(20,sp),d1
+	clr	d0
+nd_ev\@:
+	cmp	0,d1
+	beq	nd_evd\@
+	add	d2,d0
+	add	-1,d1
+	bra	nd_ev\@
+nd_evd\@:
+	cmp	1152,d0				# ND16: 1032 or 1024; ND32: 1290 or 1280
+	ble	nd_none\@
+	movbu	(21,sp),d2
+	mov	3,d1
+nd_find\@:
+	cmp	d2,d1
+	bhi	nd_none\@
+	mov	d1,d0
+	add	d0,d0
+	movhu	(d0,a0),d0
+	cmp	768,d0
+	beq	nd_found\@
+	add	1,d1
+	bra	nd_find\@
+nd_none\@:
+	clr	d1
+nd_found\@:
+	mov	d1,d0
+	.endm
+
+# The exposure's slowest frame Tv for Live ND, 0x6023bcc4 (rule 26 of the Tv limit table 0x6058aa88, request 7745 on):
+# by the ND number (29,a0): 1 -> 32 s, 2 -> 16 s, 3 -> 8 s, any other -> 4 s (ND16: 60 s in all; the aperture stops
+# there), written to (4,a1), retf. The OM-3 has 5 -> 2 s and 6 -> 1 s (60 s in all, as ND16); here 5 and 6 get those
+# while nddrv.c's merge is in (drv_nd_long 1), else 1/8 s (ND32 4 s, ND64 8 s in all: past 16 frames longer than that
+# the camera's own merge fails); the others go to the stock cases (cmp 1,d0 and on, flags as left here). Only d0, as
+# the original. While the merge is in, the fastest frame of 5 and 6 too: (6,a1), set before from the rule (1/64 s,
+# 1536) and only ever lowered by the rules after it, becomes 1/32 s at most (ND32 1 s, ND64 2 s in all). On the camera
+# 1/32 s works and 1/64 s stops it; the likely reason, not measured: the frames come in faster than the merge gives
+# their buffers back
+const_nd_eighth = 768
+const_nd_two = -256				# 2 s
+const_nd_fast = 1280				# 1/32 s
+	.macro	ND_FAST
+	movhu	(6,a1),d0
+	exth	d0
+	cmp	const_nd_fast,d0
+	ble	nd_fast_ok\@
+	mov	const_nd_fast,d0
+	movhu	d0,(6,a1)
+nd_fast_ok\@:
+	.endm
+	.global	_drv_tramp_nd_slow
+_drv_tramp_nd_slow:
+	movbu	(29,a0),d0
+	cmp	5,d0
+	beq	nd_slow_five
+	cmp	6,d0
+	beq	nd_slow_six
+	cmp	1,d0
+	jmp	nd_slow_back			# beq 0x6023bcd5 and on
+nd_slow_five:
+	mov	(_drv_nd_long+0x40000000),d0
+	cmp	0,d0
+	beq	nd_slow_eighth
+	ND_FAST
+	mov	const_nd_two,d0
+	jmp	nd_slow_store			# movhu d0,(4,a1); retf [],0
+nd_slow_six:
+	mov	(_drv_nd_long+0x40000000),d0
+	cmp	0,d0
+	beq	nd_slow_eighth
+	ND_FAST
+	clr	d0				# 1 s
+	jmp	nd_slow_store
+nd_slow_eighth:
+	mov	const_nd_eighth,d0
+	jmp	nd_slow_store
+
+# 0x6023c8c4 in frame -> total: a frame longer than 1/8 s gives the total of 1/8 s frames (the index of 1/8 s less the steps,
+# never below 3 as 1/8 s is at index 12 or more and the steps at most 18, 12, 6)
+	.global	_drv_tramp_nd_total
+_drv_tramp_nd_total:
+	extbu	d1
+	mov	d1,a1
+	movbu	(22,sp),d0
+	cmp	3,d0
+	bcs	nd_total_get			# a special value: as the firmware gives it
+	mov	(16,sp),a0
+	ND_EIGHTH
+	cmp	0,d0
+	beq	nd_total_get
+	movbu	(22,sp),d1
+	cmp	d0,d1
+	bcc	nd_total_get			# frames of 1/8 s or shorter
+	movbu	(20,sp),d1
+	sub	d1,d0
+	mov	d0,a1
+nd_total_get:
+	mov	a1,d1
+	mov	(16,sp),a0
+	add	d1,d1
+	movhu	(d1,a0),d2
+	jmp	nd_total_back
+
+# 0x6023c944 in total -> frame: frames of 1/8 s at the longest
+	.global	_drv_tramp_nd_frame
+_drv_tramp_nd_frame:
+	extbu	d1
+	mov	d1,a1
+	movbu	(22,sp),d0
+	cmp	3,d0
+	bcs	nd_frame_get
+	mov	(16,sp),a0
+	ND_EIGHTH
+	cmp	0,d0
+	beq	nd_frame_get
+	mov	a1,d1
+	cmp	d0,d1
+	bcc	nd_frame_get
+	mov	d0,a1
+nd_frame_get:
+	mov	a1,d1
+	mov	(16,sp),a0
+	add	d1,d1
+	movhu	(d1,a0),d2
+	jmp	nd_frame_back
+
+# ---------------------------------------------------------------------------------------------------------------
+# Live ND merge (nddrv.c, [LIVEND] merge): the capture's composition seen from the ISEQ task (CPU 0) and the image
+# engine's end callbacks (interrupts of the CPU that posted). Every hook calls C with all registers and the flags kept,
+# then runs the bytes it displaced.
+	.global	_drv_tramp_ndp_frame, _drv_tramp_ndp_req, _drv_tramp_ndp_done
+	.global	_drv_fw_buf_addr, _drv_fw_nd_merge
+
+	.macro	NDP_CALL fn
+	movm	[d2,d3,a2,a3,other],(sp)
+	mov	psw,d2
+	add	-4,sp
+	mov	d2,(sp)
+	add	-32,sp
+	call	\fn,[],0
+	add	32,sp
+	mov	(sp),d2
+	add	4,sp
+	mov	d2,psw
+	movm	(sp),[d2,d3,a2,a3,other]
+	.endm
+
+# 0x6067c8c9, a frame into the composition: d0 0 light / 1 dark, d1 its buffer id, a0 the ISEQ's context ->
+# drv_ndp_frame(type, id, context): 0 the firmware adds the frame, 1 taken (the function returns 0, success, at once)
+_drv_tramp_ndp_frame:
+	movm	[d2,d3,a2,a3,other],(sp)
+	mov	psw,d2
+	add	-4,sp
+	mov	d2,(sp)
+	add	-32,sp
+	mov	a0,(12,sp)
+	call	_drv_ndp_frame,[],0
+	cmp	0,d0
+	bne	ndp_frame_taken
+	add	32,sp
+	mov	(sp),d2
+	add	4,sp
+	mov	d2,psw
+	movm	(sp),[d2,d3,a2,a3,other]
+	.byte	0x93,0x86,0x83,0x9a,0x00	# displaced: mov a0,a3; mov d1,d2; mov d0,d3; mov 0,a2
+	jmp	ndp_frame_back
+ndp_frame_taken:
+	add	32,sp
+	mov	(sp),d2
+	add	4,sp
+	mov	d2,psw
+	movm	(sp),[d2,d3,a2,a3,other]
+	clr	d0
+	jmp	ndp_frame_ret			# its ret [d2,d3,a2,a3],36
+
+# 0x6067ceea, the composition's request of job 11: a0 the request {callback, context, parameters} -> drv_ndp_req
+_drv_tramp_ndp_req:
+	movm	[d2,d3,a2,a3,other],(sp)
+	mov	psw,d2
+	add	-4,sp
+	mov	d2,(sp)
+	add	-32,sp
+	mov	a0,d0
+	call	_drv_ndp_req,[],0
+	add	32,sp
+	mov	(sp),d2
+	add	4,sp
+	mov	d2,psw
+	movm	(sp),[d2,d3,a2,a3,other]
+	.byte	0x93,0x0c,0x00,0x42,0x04	# displaced: mov a0,a3; clr d3; clr d0; mov d0,(4,sp)
+	jmp	ndp_req_back
+
+	.ifdef	OMK_DEBUG				# [LIVEND] log: hooks that only record (nddrv.c)
+	.global	_drv_tramp_ndp_ldone, _drv_tramp_ndp_ddone
+# 0x6067cda6 / 0x6067ce45, the firmware's end callbacks of job 11 (light, dark): d0 the result -> drv_ndp_fwdone(result, 0/1)
+_drv_tramp_ndp_ldone:
+	movm	[d2,d3,a2,a3,other],(sp)
+	mov	psw,d2
+	add	-4,sp
+	mov	d2,(sp)
+	add	-32,sp
+	clr	d1
+	call	_drv_ndp_fwdone,[],0
+	add	32,sp
+	mov	(sp),d2
+	add	4,sp
+	mov	d2,psw
+	movm	(sp),[d2,d3,a2,a3,other]
+	.byte	0xcf,0xe0,0xf8,0xfe,0xb0	# displaced: movm [d2,d3,a2],(sp); add -80,sp
+	jmp	ndp_ldone_back
+
+_drv_tramp_ndp_ddone:
+	movm	[d2,d3,a2,a3,other],(sp)
+	mov	psw,d2
+	add	-4,sp
+	mov	d2,(sp)
+	add	-32,sp
+	mov	1,d1
+	call	_drv_ndp_fwdone,[],0
+	add	32,sp
+	mov	(sp),d2
+	add	4,sp
+	mov	d2,psw
+	movm	(sp),[d2,d3,a2,a3,other]
+	.byte	0xcf,0xe0,0xf8,0xfe,0xb0	# displaced: movm [d2,d3,a2],(sp); add -80,sp
+	jmp	ndp_ddone_back
+	.endif
+
+# The end callback of the merge's own job 11 (as _drv_tramp_dsp_done): a0 the context, d0 the result -> drv_ndp_done
+_drv_tramp_ndp_done:
+	movm	[d2,d3,a2,a3],(sp)
+	add	-16,sp
+	call	_drv_ndp_done,[],0
+	add	16,sp
+	ret	[d2,d3,a2,a3],16
+
+# 0x60412932: d0 a buffer id -> d0 its address
+_drv_fw_buf_addr:
+	add	-4,sp
+	call	f_buf_addr,[d2,d3,a2,a3],44
+	add	4,sp
+	rets
+
+# 0x6032cb7e, job 11 (the capture's ND composition) to the image engine, slot 16: d0 the record (19 words) -> d0 (u16) 0,
+# or the firmware's refusal
+_drv_fw_nd_merge:
+	mov	d0,a0
+	add	-4,sp
+	call	f_nd_merge,[a2],12
+	add	4,sp
+	exthu	d0
+	rets
+
+	.global	_drv_fw_buf_free
+	.ifdef	OMK_DEBUG				# [LIVEND] log: a hook that only records (nddrv.c)
+# 0x604125b2, the buffer manager's allocation (call: d0 the pool, a0 where the id goes): -> drv_ndp_alloc(pool, caller)
+	.global	_drv_tramp_ndp_alloc
+_drv_tramp_ndp_alloc:
+	movm	[d2,d3,a2,a3,other],(sp)
+	mov	psw,d2
+	add	-4,sp
+	mov	d2,(sp)
+	add	-32,sp
+	mov	mdr,d1
+	call	_drv_ndp_alloc,[],0
+	add	32,sp
+	mov	(sp),d2
+	add	4,sp
+	mov	d2,psw
+	movm	(sp),[d2,d3,a2,a3,other]
+	.byte	0x43,0x18			# displaced: mov a0,(24,sp)
+	.byte	0xfc,0xcf,0x02,0x9b,0x00,0x00	# mov 39682,d3 (its first 3 bytes in the jump's place)
+	jmp	ndp_alloc_back
+	.endif
+
+# 0x604125b2: d0 a pool, d1 where its id goes (u16) -> d0 (u16) 0, or the manager's refusal
+	.global	_drv_fw_buf_alloc, _drv_fw_buf_release
+_drv_fw_buf_alloc:
+	mov	d1,a0
+	add	-4,sp
+	call	f_buf_alloc,[d2,d3,a2,a3],52
+	add	4,sp
+	exthu	d0
+	rets
+
+# 0x6041271e: d0 a buffer id, one reference given back (the composition's release at its end) -> d0 (u16) 0, or a refusal
+_drv_fw_buf_release:
+	add	-4,sp
+	call	f_buf_release,[],4
+	add	4,sp
+	exthu	d0
+	rets
+
+# 0x60412c0d: d0 a pool -> d0 its free buffers
+_drv_fw_buf_free:
+	add	-4,sp
+	call	f_buf_free,[d2,d3,a2,a3],48
+	add	4,sp
+	exthu	d0
+	rets
+
+# 0x605a4671, the composition's clip level (the merge handler 0x6067c33a calls it so): d0 its block of 10 u16 {the 4 white
+# balance words x2 (0xa27403cc +50, +56, +52, +54), the frame's 4 words, ctx +6708 << 2, the result} -> d0 (u16) 0
+	.global	_drv_fw_nd_limit
+_drv_fw_nd_limit:
+	mov	d0,a0
+	add	-4,sp
+	call	f_nd_limit,[d2,d3,a2,a3],44
+	add	4,sp
+	exthu	d0
+	rets

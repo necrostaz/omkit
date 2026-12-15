@@ -14,6 +14,7 @@
 #include "omk_store.h"
 #include "omk_ev.h"
 #include "omk_isp.h"
+#include "omk_nd.h"
 #include "host_drv.h"
 
 static int failed;
@@ -289,6 +290,11 @@ static int fake_init(void *entry, const omk_api *api, omk_mod *m)
     for (i = 0; i < m->bss; i++)
         CHECK(m->image[image + i] == 0);
 
+    /* Live ND steps (API 22): the stock ones need nothing, more are installed once and kept, the platform's top caps */
+    CHECK(api->nd_steps(m, 3) == OMK_ND_STOCK && !host_nd_installs);
+    CHECK(api->nd_steps(m, 9) == 6 && host_nd_installs == 1 && host_nd_max == 6);
+    CHECK(host_nd_merge == 1);              /* the merge of every frame, by default, no log */
+    CHECK(api->nd_steps(m, 5) == 6 && host_nd_installs == 1);
     api->log(m, OMK_LOG_INFO, "fake init, greeting %s", api->cfg_str(m, "greeting", "?"));
     CHECK(api->cfg_int(m, "number", 0) == 42);
     st = api->store_open(m, 64);
@@ -528,6 +534,23 @@ static void test_load(void)
     CHECK(modules_load() == 1);
     CHECK(calls == 1);
     CHECK(modules_count() == 1 && module_at(0)->state == MOD_RUNNING);
+    CHECK(!strcmp(nd_owner(), "HELLO"));
+    host_nd_unpacked = 1;                   /* the firmware unpacked its GUI data again: put back by the core loop, once */
+    nd_service(5000);
+    nd_service(5100);
+    CHECK(host_nd_puts == 1 && !host_nd_unpacked);
+    {
+        /* the step chosen beyond the camera's own: in the module's store at the next pass, the old settings looked at once */
+        u32 c = 0;
+
+        CHECK(host_nd_adopts == 1);
+        host_nd_choice = 0x0805;
+        nd_service(5200);
+        CHECK(store_get(module_at(0)->store, 0x4e44, &c, sizeof(c)) == sizeof(c) && c == 0x0805);
+        host_nd_choice = 0;                 /* back to one of the camera's */
+        nd_service(5300);
+        CHECK(store_get(module_at(0)->store, 0x4e44, &c, sizeof(c)) == sizeof(c) && !c && host_nd_adopts == 1);
+    }
     {
         /* whole lines for the image: 64 in front of it is not its own block's data, the block ends on a boundary */
         omk_mod *m = module_at(0);

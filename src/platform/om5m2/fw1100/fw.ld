@@ -29,6 +29,7 @@ f_date = 0x60111291;
 f_ftell = 0x606aa5dc;
 f_sleep = 0x60051a2b;
 f_setting_read = 0x602f4c5b;
+f_setting_write = 0x602cfd76;             /* the settings server: d0 id, d1 value; stores and runs the setting's followers */
 /* the test scenario (drv.c drv_shutter): API 0xD0002, a key of the key task's image (d0 the key's event, d1 state 0 pressed,
  * 1 released; the shell's "ui key skey" -> 0x601310b8); posting an event to the application's queue (d0 event, d1 0) */
 f_key_api = 0x6032b57f;
@@ -104,6 +105,30 @@ vg_clear = 0x613daad8;
 /* ISP colour table override, ispdrv.c */
 isp_w_back = 0x6037c51f;                /* past mov a1,d1; mov a0,d3; mov d3,(sp) at the register writer 0x6037c519 */
 isp_b_back = 0x603e8fbf;                /* past mov a0,d3; mov d3,a3; inc4 a3 at the colour builder 0x603e8fba */
+/* Live ND beyond ND16, nddrv.c: the exposure module's step selector 0x6023c84d (drv_tramp_nd at 0x6023c858) */
+nd_three = 0x6023c869;                  /* the case of 3: mov (84,sp),a0; d2 x 3 */
+nd_four = 0x6023c873;                   /* the case of 4: extb d2; asl2 d2; mov (84,sp),a0; movbu d2,(a0) */
+nd_bad = 0x6023c87b;                    /* the error path: 0 steps, log 2319 with d0 */
+nd_done = 0x6023c896;                   /* ret [d2,d3,a2,a3],80 */
+nd_slow_back = 0x6023bcc9;              /* the Live ND slowest frame 0x6023bcc4 after cmp 1,d0: beq 0x6023bcd5 */
+nd_slow_store = 0x6023bce7;             /* its movhu d0,(4,a1); retf [],0 */
+nd_total_back = 0x6023c8ca;             /* frame -> total after its lookup: mov (0xa26ffa10),d1 */
+nd_number_read = 0x6005faa9;            /* a property's value: d0 id, d1 default, a0 0 -> d0 */
+nd_number_back = 0x6023dd34;            /* the exposure's ND number after its read: movbu d0,(29,a3) */
+nd_frame_back = 0x6023c94a;             /* total -> frame after its lookup: mov (0xa26ffa10),d1 */
+/* the Live ND merge, nddrv.c ([LIVEND] merge): the ISEQ composition and its job 11 */
+ndp_frame_back = 0x6067c8ce;            /* a frame in 0x6067c8c9, past mov a0,a3; mov d1,d2; mov d0,d3; mov 0,a2 */
+ndp_req_back = 0x6067ceef;              /* job 11's request 0x6067ceea, past mov a0,a3; clr d3; clr d0; mov d0,(4,sp) */
+ndp_ldone_back = 0x6067cdab;            /* the light end callback 0x6067cda6, past movm [d2,d3,a2],(sp); add -80,sp */
+ndp_ddone_back = 0x6067ce4a;            /* the dark one 0x6067ce45, the same */
+f_buf_addr = 0x60412932;                /* d0 a buffer id -> d0 its address */
+f_nd_merge = 0x6032cb7e;                /* job 11: a0 the record -> d0 (u16) */
+ndp_alloc_back = 0x604125ba;            /* the allocation 0x604125b2 past mov a0,(24,sp); mov 39682,d3 */
+f_buf_free = 0x60412c0d;                /* d0 a pool -> d0 its free buffers */
+f_nd_limit = 0x605a4671;                /* a0 the block of the clip level -> d0 (u16) 0, the level at +18 */
+f_buf_alloc = 0x604125b2;               /* d0 a pool, a0 where the id goes (u16) -> d0 (u16) 0 */
+f_buf_release = 0x6041271e;             /* d0 a buffer id: a reference given back -> d0 (u16) */
+ndp_frame_ret = 0x6067c9ef;             /* the frame's function 0x6067c8c9: its ret [d2,d3,a2,a3],36 */
 /* the look's grain, graindrv.c: S and A */
 grain_sel_back = 0x603ecda8;            /* the selector 0x603ecda1 past mov a0,a2; inc4 a2; mov (a2),a1; movbu (16,a1),d0 */
 grain_set_back = 0x6036fc79;            /* past mov (a2),a0; mov (24,a0),a0 at 0x6036fc74 */

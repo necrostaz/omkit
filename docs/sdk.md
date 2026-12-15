@@ -62,8 +62,8 @@ keep working data that only the module touches in static variables).
 - The table **only grows**: new functions are added at the end, existing slots keep their place and meaning. A function
   that is removed keeps its slot and returns a failure (`overlay_removed`).
 - The build stores the SDK's `OMK_API_VERSION` in the `.OMM` header. `core` refuses to load a module whose level is
-  newer than its own (`needs a newer core API`). A module built with this SDK (level 21) therefore runs only on a `core`
-  with level 21 or later (`core` with the lens); the bundled modules of a release are built so.
+  newer than its own (`needs a newer core API`). A module built with this SDK (level 22) therefore runs only on a `core`
+  with level 22 or later (`core` with the Live ND steps); the bundled modules of a release are built so.
 - A module checks in `module_init` that the table is big enough for what it uses, and checks `api->version` before
   calling a function of a later level. The modules in this tree start with
   `if (a->version < OMK_API_VERSION || a->size < sizeof(*a)) return 1;`.
@@ -313,6 +313,20 @@ shows the item (the editor column's item after the tone curve; [platform/om5m2/u
 the UI is at, as the owner gives them with `look_lens`. Its pictures: `OMK_LOOK_PIC_LENS` 14 (the item, 66 x 50) and
 `OMK_LOOK_PIC_LENS_TYPE` 15 (the label over the type's dial, up to 56 x 24); the variant's dial shows
 `OMK_LOOK_PIC_STRENGTH` (`OMK_LOOK_PICTURES` 16).
+
+### 4.13b. Live ND steps (one owner)
+
+The camera's Live ND (Shooting Menu 2, Computational Modes) has its own highest step, `OMK_ND_STOCK` 4 (ND16) on the
+OM-5 Mark II. `core` can add the steps above it that the platform has (OM-5 Mark II 1.1: 5 - ND32, 6 - ND64) to the
+ND Number popup, the CP button's settings and its cycle, and the exposure. A step is the setting's value: ND 2^step.
+
+| Function | L | Meaning |
+|---|---|---|
+| `int nd_steps(omk_mod *m, u32 max)` | 22 | steps up to `max`, **init only**, one module. Returns the highest step now: `max` or less (what the platform has); `OMK_ND_STOCK` for `max` up to it (nothing changed); 0 - not on this firmware; -1 - bad; -2 - the firmware is not as expected (nothing changed); -3 - not from `module_init`, or another module has the service. Once in, the steps stay for the run |
+
+The camera's settings never hold a step above its own: they hold `OMK_ND_STOCK`, and `core` keeps the step chosen in the
+module's store (key `0x4e44`; `nd_steps` opens the store, 32 bytes, if the module has not). Without OMKit the camera is at
+ND16 and works as it always did ([modules/livend/README.md](modules/livend/README.md)).
 
 ### 4.14. ISP colour tables (one owner)
 
