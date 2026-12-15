@@ -317,6 +317,7 @@ modes. The driver does the firmware-specific work; `core` owns the profile servi
 |---|---|
 | UI settings object, read method (+8) | after the stock read: while a profile is active and the stored 111 reads Natural (mode 1), returns 54..59; 903 / 989 read the profile number. If the stored mode is not Natural (reset, custom mode recall, remote control), the profile turns off |
 | UI settings object, write methods (+0, +4) | 111 = 54..59: the profile is chosen and Natural is stored; another 111: profile off; 2149 never receives 54..59 |
+| the same two methods, settings 1710 and 2228 | Live ND32 and ND64 (`nddrv.c`), apart from the picture modes: handed over first and nothing else done; the two methods are hooked when the profiles, the film look or LIVEND asks ([fw1100/imaging.md](fw1100/imaging.md), section 10) |
 | Availability handler of 111 | lets 54..59 through, otherwise the stock handler |
 | Picture mode strip list | a new 47-entry list in the arena: the ten stock modes, colour 1..3, mono 1..3 (copies of the firmware's own entries for 54..59), then the ART filters; the pointer is written before the count |
 | Rebuild | storing Natural over Natural does not rebuild, so after a profile change the driver calls the 111 callback itself, in the GUI task, once |

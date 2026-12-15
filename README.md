@@ -81,7 +81,8 @@ Details: [docs/modules/filmlook/README.md](docs/modules/filmlook/README.md).
 - **Shutter speeds up to 60 s**, as at ND16.
 - **ND2 to ND16 stay the camera's own**: OMKit takes no part in those shots.
 
-Before you start the camera without the OMKit card, choose ND16 or less: without OMKit, ND32 and ND64 give no ND.
+Without the OMKit card the camera is at ND16 in place of ND32 or ND64 and works as it always did; with the card back,
+your choice is back too.
 
 Details: [docs/modules/livend/README.md](docs/modules/livend/README.md).
 

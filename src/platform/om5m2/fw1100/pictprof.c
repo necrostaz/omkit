@@ -319,6 +319,7 @@ static u8 *strip;                           /* the new strip list */
 static int installed;                       /* the profiles */
 static int base_installed;                  /* the shared state and the UI hooks (profiles, film look or both) */
 static int look_installed;
+static int nd_shares;                       /* Live ND32 and ND64 (nddrv.c) use the UI hooks */
 #define ID_CC_HUE 615                       /* the Color Creator item's dial cells: the hue 0..29 (on the camera the rear */
 #define ID_CC_VIVID 616                     /* dial; "sub" in the emulator) and the vividness (the front dial; "main" in
                                                the emulator; a dial test on the camera) */
@@ -501,6 +502,10 @@ void drv_ui_read_fix(u32 id, u32 *where, u32 ret)
     u32 p, n;
     int r;
 
+    if (id == DRV_ND_ID_NUMBER || id == DRV_ND_ID_CP) {     /* Live ND32 and ND64 (nddrv.c): theirs alone */
+        *where = drv_nd_ui_read(id, *where);
+        return;
+    }
     if (!sh)
         return;
     if ((r = row_of_id(sh, id)) != 0) {     /* an optics row's virtual setting, or its item on the screen (read as 111 by
@@ -565,6 +570,8 @@ u32 drv_ui_write_fix(u32 id, u32 value)
     volatile shared_t *sh = shared();
     u32 p = prof_of_mode(value);
 
+    if (id == DRV_ND_ID_NUMBER || id == DRV_ND_ID_CP)       /* Live ND32 and ND64 (nddrv.c): theirs alone */
+        return drv_nd_ui_write(id, value);
     if (!sh)
         return p && (id == ID_COLORTONE || id == ID_RECENT_SCP) ? NATURAL : value;
     if (drv_cpu())
@@ -1119,7 +1126,7 @@ static u32 tables_service(void);
 
 int drv_prof_service(void)
 {
-    if (!installed && !look_installed)
+    if (!installed && !look_installed && !nd_shares)
         return 0;
     if (icons_service())
         return 2;
@@ -1131,6 +1138,30 @@ int drv_prof_service(void)
     if (!stock_ok())
         return -1;
     return put_pointers() ? -1 : 1;
+}
+
+/* The UI hooks for Live ND32 and ND64 (nddrv.c), with or without the profiles and the film look: the shared state and the
+ * pointers, as drv_prof_install puts them. 0, or the step that failed */
+int drv_ui_share(void)
+{
+    int rc;
+
+    if (nd_shares)
+        return 0;
+    rc = install_shared();
+    if (rc)
+        return rc;
+    nd_shares = 1;
+    rc = installed || look_installed ? 0 : put_pointers();
+    if (rc)
+        nd_shares = 0;
+    return rc;
+}
+
+/* Their upkeep while neither the profiles nor the look do it: as drv_prof_service */
+int drv_ui_share_service(void)
+{
+    return installed || look_installed ? 0 : drv_prof_service();
 }
 
 /* A profile chosen from outside (import.c: OM Workspace, the parse task, CPU 0): as the user's choice in the UI - the module

@@ -353,8 +353,9 @@ typedef struct {
      * the exposure. One module, only from module_init; once in, they stay for the run. The highest step now: max or less
      * (what the platform has), OMK_ND_STOCK for max <= OMK_ND_STOCK, 0 - not available on this firmware; -1 bad, -2 the
      * firmware is not as expected (nothing changed), -3 not from module_init or another module has the service.
-     * A step above the camera's own outlives the module in the camera's settings: without it the camera shows an empty
-     * row in the ND Number popup and shoots without ND (the module's documentation tells the user) */
+     * The camera's settings never hold a step above its own: they hold OMK_ND_STOCK, and core keeps the step chosen in the
+     * module's store (key 0x4e44; opened here when the module has not opened it), so without the module the camera is at
+     * ND16 and works as it always did */
     int (*nd_steps)(omk_mod *m, u32 max);
 } omk_api;
 

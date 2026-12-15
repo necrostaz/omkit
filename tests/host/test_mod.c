@@ -540,6 +540,18 @@ static void test_load(void)
     nd_service(5100);
     CHECK(host_nd_puts == 1 && !host_nd_unpacked);
     {
+        /* the step chosen beyond the camera's own: in the module's store at the next pass, the old settings looked at once */
+        u32 c = 0;
+
+        CHECK(host_nd_adopts == 1);
+        host_nd_choice = 0x0805;
+        nd_service(5200);
+        CHECK(store_get(module_at(0)->store, 0x4e44, &c, sizeof(c)) == sizeof(c) && c == 0x0805);
+        host_nd_choice = 0;                 /* back to one of the camera's */
+        nd_service(5300);
+        CHECK(store_get(module_at(0)->store, 0x4e44, &c, sizeof(c)) == sizeof(c) && !c && host_nd_adopts == 1);
+    }
+    {
         /* whole lines for the image: 64 in front of it is not its own block's data, the block ends on a boundary */
         omk_mod *m = module_at(0);
         omk_mem_info mi;

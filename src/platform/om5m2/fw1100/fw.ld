@@ -29,6 +29,7 @@ f_date = 0x60111291;
 f_ftell = 0x606aa5dc;
 f_sleep = 0x60051a2b;
 f_setting_read = 0x602f4c5b;
+f_setting_write = 0x602cfd76;             /* the settings server: d0 id, d1 value; stores and runs the setting's followers */
 /* the test scenario (drv.c drv_shutter): API 0xD0002, a key of the key task's image (d0 the key's event, d1 state 0 pressed,
  * 1 released; the shell's "ui key skey" -> 0x601310b8); posting an event to the application's queue (d0 event, d1 0) */
 f_key_api = 0x6032b57f;
@@ -112,6 +113,8 @@ nd_done = 0x6023c896;                   /* ret [d2,d3,a2,a3],80 */
 nd_slow_back = 0x6023bcc9;              /* the Live ND slowest frame 0x6023bcc4 after cmp 1,d0: beq 0x6023bcd5 */
 nd_slow_store = 0x6023bce7;             /* its movhu d0,(4,a1); retf [],0 */
 nd_total_back = 0x6023c8ca;             /* frame -> total after its lookup: mov (0xa26ffa10),d1 */
+nd_number_read = 0x6005faa9;            /* a property's value: d0 id, d1 default, a0 0 -> d0 */
+nd_number_back = 0x6023dd34;            /* the exposure's ND number after its read: movbu d0,(29,a3) */
 nd_frame_back = 0x6023c94a;             /* total -> frame after its lookup: mov (0xa26ffa10),d1 */
 /* the Live ND merge, nddrv.c ([LIVEND] merge): the ISEQ composition and its job 11 */
 ndp_frame_back = 0x6067c8ce;            /* a frame in 0x6067c8c9, past mov a0,a3; mov d1,d2; mov d0,d3; mov 0,a2 */

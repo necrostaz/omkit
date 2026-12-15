@@ -37,7 +37,7 @@ On a card put together by hand:
 | the CP button's strip (hold the CP button and turn a dial) | the cells **ND32** and **ND64** after ND16 |
 | the shooting screen with Live ND On | the sign **ND32** or **ND64** in front of **-LV** |
 | shooting with Live ND On | the exposure takes 5 or 6 EV for ND32 or ND64; OMKit merges all 32 or 64 frames into the picture |
-| the shutter speed at ND32 or ND64 | **60 s at the longest**, as ND2 to ND16 (frames of 2 s at ND32, 1 s at ND64, as the OM-3 has); **1 s at ND32 and 2 s at ND64 at the shortest** (frames of 1/32 s: shorter ones come in faster than OMKit can merge them, and the camera stops; the camera itself allows 1/2 s and 1 s) |
+| the shutter speed at ND32 or ND64 | **60 s at the longest**, as ND2 to ND16 (frames of 2 s at ND32, 1 s at ND64, as the OM-3 has); **1 s at ND32 and 2 s at ND64 at the shortest** (frames of 1/32 s; the camera itself allows 1/2 s and 1 s, but with those frames of 1/64 s it stopped in our tests, most likely because they come in faster than OMKit can merge them) |
 
 **How ND32 and ND64 keep every frame.** Live ND takes many short frames and merges them into one picture. The camera
 holds every frame in memory until the end of the shot, and its memory holds 16: on its own it would lose every frame
@@ -70,15 +70,27 @@ Section `[LIVEND]` in `OMKIT.INI`:
 | `merge` | `on` | `on`: OMKit merges every frame of ND32 and ND64, and their shutter speed goes to 60 s. `off`: the camera merges them itself, which keeps only the first 16 frames, and ND32 and ND64 stop at 4 s and 8 s (with longer frames the camera fails to write the shot). |
 | `log` | `off` | **Debug build only** (a release build ignores it and says so in `CORE.LOG`). `on` writes every step of each Live ND shot (its frames, OMKit's merges, with their times) to `CORE.LOG`, for a bug report. |
 
-## 4. Before you remove the card
+## 4. Without the card
 
-The camera keeps the ND Number you chose. When the camera starts without OMKit while ND32 or ND64 is chosen:
+**The camera itself never holds more than ND16.** When you choose ND32 or ND64, the camera's own settings hold ND16, and
+OMKit remembers on the card which step you meant (`OMKIT\STORE\LIVEND.STA` and `LIVEND.STB`). So:
 
-- the ND Number popup shows an empty row;
-- Live ND shoots without ND.
+- when the camera starts without the OMKit card, it is at ND16 and works as it always did;
+- with the card back, ND32 or ND64 is back, as long as the camera is still at ND16;
+- the same goes for the CP button when you left it on ND32 or ND64.
 
-**Choose ND16 or less before you start the camera without the OMKit card.** The same applies to the CP button: take
-ND32 and ND64 out of its cycle in CP Button Settings.
+**Custom modes C1 to C4.** The camera saves ND16 in them too. OMKit remembers one choice for the whole camera, not one for
+each custom mode: while ND32 is chosen, every mode saved with ND16 is at ND32. Once you choose another ND number, they are
+at ND16. The sign on the shooting screen always shows the step the shot will have.
+
+**If you used LIVEND 1.0 from a test build** (it was in no OMKit release): it kept ND32 and ND64 in the camera's settings.
+At the first start OMKit puts ND16 there, keeps your choice, and writes a line to `CORE.LOG`. It cannot change the custom
+modes: if you saved C1 to C4 with ND32 or ND64, choose the ND number there again and save them. Until then such a mode has
+an empty ND Number row and shoots without ND when the camera starts without OMKit.
+
+For developers: everything in the camera's interface that shows the step was checked in the emulator, and all of it goes
+through OMKit's reading. The camera's settings code also reads the old value by itself when a new one is written; it gets
+ND16 there, which changes nothing.
 
 ## 5. What is not known yet
 

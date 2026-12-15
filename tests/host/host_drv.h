@@ -78,6 +78,7 @@ extern u32 host_fxr_setups;
 extern char host_lens_item[HOST_LENS_TYPES][HOST_LENS_NAME];   /* drv_look_lens_types: the types given, how many (~0 never), */
 extern u32 host_lens_items, host_lens_item_calls;   /* the calls; drv_look_lens: the last entry, type, variant */
 extern u32 host_nd_max, host_nd_installs, host_nd_unpacked, host_nd_puts, host_nd_merge; /* API 22: drv_nd_* */
+extern u32 host_nd_choice, host_nd_adopts;
 extern u32 host_lens_item_entry, host_lens_item_type, host_lens_item_variant;
 extern int host_lens_item_rc;                       /* what drv_look_lens_types answers */
 extern int host_dsp_init;                 /* what drv_dsp_init answers (both builds) */

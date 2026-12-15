@@ -117,6 +117,7 @@ void *drv_fwheap_alloc(u32 size);
 void drv_fwheap_free(void *p);
 
 u32 drv_setting_read(u32 id);           /* read-only access to the working value of a setting */
+void drv_setting_write(u32 id, u32 value);  /* the settings server's write (CPU 0, a task): nddrv.c's one repair alone */
 
 /* Startup timeline kept by the firmware: name up to 20 characters and time in drv_ticks. 0 - no more entries */
 int drv_boot_event(u32 i, char *name, u32 *time);
@@ -212,11 +213,17 @@ int drv_look_lens(u32 entry, u32 type, u32 variant);
 int drv_look_lens_labels(void);
 /* Live ND beyond the camera's own steps (API 22, core/nd.c; platform nddrv.c). drv_nd_supported: the highest step the
  * platform can give (6 - ND64), 0 - none. drv_nd_install: steps up to max in the menus, the CP button and the exposure, once
- * (0; 1 - unexpected values in place, nothing changed; 2 - the jump could not go in; -1 bad max). drv_nd_service: core
- * loop, puts back what the firmware's unpacking of its GUI data took (1 - put back). drv_nd_state (debug build): the
- * highest step installed (0 - none), the ND number now, the times put back. Core task */
+ * (0; 1 - unexpected values in place, nothing changed; 2 - a jump or the UI's hooks could not go in; -1 bad max).
+ * drv_nd_service: core loop, puts back what the firmware's unpacking of its GUI data took (1 - put back). drv_nd_state
+ * (debug build): the highest step installed (0 - none), the ND number now, the times put back.
+ * The camera's settings hold ND16 for a step beyond it, the step itself is core's to keep: drv_nd_choice - the steps
+ * chosen now (0 none), one word for the store, given back to drv_nd_install at the next start. drv_nd_adopt: the settings
+ * of a camera that still holds such steps itself (LIVEND 1.0) put right, once the modules run (what was changed, 0
+ * nothing). Core task */
 int drv_nd_supported(void);
-int drv_nd_install(u32 max);
+int drv_nd_install(u32 max, u32 choice);
+u32 drv_nd_choice(void);
+u32 drv_nd_adopt(void);
 int drv_nd_service(void);
 void drv_nd_state(u32 *max, u32 *number, u32 *put);
 /* Every frame of the steps beyond the camera's own merged by OMKit ([LIVEND] merge), after drv_nd_install: log 1 (debug
@@ -224,6 +231,15 @@ void drv_nd_state(u32 *max, u32 *number, u32 *put);
  * installed). drv_nd_merge_service: core loop, each shot's summary (and events) to the log once the camera is quiet */
 int drv_nd_merge(u32 log);
 void drv_nd_merge_service(void);
+/* Between the UI hooks' file (pictprof.c) and nddrv.c: the two settings whose values are nddrv.c's. drv_nd_ui_read: what
+ * the UI gets for the stored value; drv_nd_ui_write: what is stored for the UI's. drv_ui_share: the hooks in, with or
+ * without the profiles (0, else the step that failed); drv_ui_share_service: kept in while nothing else does it */
+#define DRV_ND_ID_NUMBER 1710               /* the Live ND number */
+#define DRV_ND_ID_CP 2228                   /* the CP button's mode */
+u32 drv_nd_ui_read(u32 id, u32 stored);
+u32 drv_nd_ui_write(u32 id, u32 value);
+int drv_ui_share(void);
+int drv_ui_share_service(void);
 /* The look's optics rows (API 20, platform pictprof.c): drv_look_optics - entry's strengths (OMK_OPTICS_ROWS of
  * 0..OMK_OPTICS_MAX) to show; another entry than the UI shows: dropped (0). 0, -1 bad, -2 the rows are not available
  * (not installed on this firmware). Core task */

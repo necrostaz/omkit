@@ -324,9 +324,9 @@ ND Number popup, the CP button's settings and its cycle, and the exposure. A ste
 |---|---|---|
 | `int nd_steps(omk_mod *m, u32 max)` | 22 | steps up to `max`, **init only**, one module. Returns the highest step now: `max` or less (what the platform has); `OMK_ND_STOCK` for `max` up to it (nothing changed); 0 - not on this firmware; -1 - bad; -2 - the firmware is not as expected (nothing changed); -3 - not from `module_init`, or another module has the service. Once in, the steps stay for the run |
 
-A step above the camera's own is kept in the camera's settings and outlives the module: without OMKit the ND Number
-popup shows an empty row for it and the camera shoots without ND. The module tells its users to choose ND16 or less
-before they take the card out ([modules/livend/README.md](modules/livend/README.md)).
+The camera's settings never hold a step above its own: they hold `OMK_ND_STOCK`, and `core` keeps the step chosen in the
+module's store (key `0x4e44`; `nd_steps` opens the store, 32 bytes, if the module has not). Without OMKit the camera is at
+ND16 and works as it always did ([modules/livend/README.md](modules/livend/README.md)).
 
 ### 4.14. ISP colour tables (one owner)
 

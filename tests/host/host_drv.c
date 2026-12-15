@@ -1285,16 +1285,29 @@ void drv_fx_service(u32 now)
 /* Live ND beyond the camera's steps (API 22, core/nd.c): the install as asked (6 the platform's highest), the service
  * puts the GUI data back when host_nd_unpacked says the firmware took it */
 u32 host_nd_max, host_nd_installs, host_nd_unpacked, host_nd_puts;
+u32 host_nd_choice, host_nd_adopts;
 
 int drv_nd_supported(void)
 {
     return 6;
 }
 
-int drv_nd_install(u32 max)
+u32 drv_nd_choice(void)
+{
+    return host_nd_choice;
+}
+
+u32 drv_nd_adopt(void)
+{
+    host_nd_adopts++;
+    return 0;
+}
+
+int drv_nd_install(u32 max, u32 choice)
 {
     if (max <= 4 || max > 6)
         return -1;
+    host_nd_choice = choice;
     host_nd_installs++;
     host_nd_max = max;
     return 0;

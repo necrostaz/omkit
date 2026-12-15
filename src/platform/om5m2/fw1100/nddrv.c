@@ -29,17 +29,22 @@
  *    OM-3 has ND32 2 s, ND64 1 s): there drv_tramp_nd_slow gives 5 and 6 the OM-3's while OMKit's merge is in
  *    (drv_nd_long: 60 s in all, as ND16), else 1/8 s, so the program stops the aperture (A) or the shutter at ND32 4 s,
  *    ND64 8 s, as at ND16 60 s. While the merge is in it also keeps their frames at 1/32 s or longer (the rule's +14
- *    has 1/64 s: ND32 1 s, ND64 2 s at the shortest; frames of 1/64 s come faster than the merge gives their buffers
- *    back, and the camera stops; on the camera 1/32 s works). Besides, drv_tramp_nd_total / drv_tramp_nd_frame in the
+ *    has 1/64 s: ND32 1 s, ND64 2 s at the shortest; on the camera frames of 1/32 s work and of 1/64 s stop it - the
+ *    likely reason, not measured: they come in faster than the merge gives their buffers back). Besides, drv_tramp_nd_total / drv_tramp_nd_frame in the
  *    lookups of frame -> total 0x6023c899 and total -> frame 0x6023c902 (the shutter speed shown, 0x614ba17d; call 131367) keep the 1/8 s limit
  *    while it holds. ND2..ND16 unchanged.
- * The values the firmware keeps (1710 = 5 or 6, the CP mode 7 or 8) outlive the module: without it the popup has an empty
- * row and the selector gives no ND (log 2319). Used on the camera (0.4.0 test release): the menus, the CP button, the
+ * The camera's settings never hold a value of ours (without OMKit the popup would have an empty row and the selector give
+ * no ND, log 2319): they hold ND16, 1710 = 4 and 2228 = 6, and the choice beside each (SH_NUMBER, SH_CP) says when ND32 or
+ * ND64 is meant (ndvirt.h). The UI sees ours through the UI settings object's hooks, which the profiles and the film look
+ * share (drv_nd_ui_read, drv_nd_ui_write), the shot through its one read of the number (drv_tramp_nd_number), the merge
+ * through nd_number; core/nd.c keeps the choice in LIVEND's store. One choice for the camera: a custom mode C1..C4 saved
+ * with ND32 holds ND16 and is ND32 again while the choice is on. Used on the camera (0.4.0 test release): the menus, the CP button, the
  * exposure. Not tried there yet: many 64-frame compositions (this camera has 3 DIGITAL_ND_9BIT_BAYER buffers, the OM-1 6),
  * the live view simulation (1711); the pictures below (emulator only) */
 #include "omk_drv.h"
 #include "omk_core.h"
 #include "omk_log.h"
+#include "ndvirt.h"
 
 #define UNCACHED DRV_UNCACHED
 #define REC_ND 0x6051485cu                  /* 1710's range record */
@@ -49,8 +54,8 @@
 #define REC_ELEM 14                         /* u16: a value's size */
 #define STOCK_ND_VALUES 0x6050d499u
 #define STOCK_CP_VALUES 0x6050da8eu
-#define ID_ND 1710
-#define ID_CP 2228
+#define ID_ND DRV_ND_ID_NUMBER
+#define ID_CP DRV_ND_ID_CP
 #define CP_ENTRY 0x611943a4u                /* the CP Button Settings screen's entry: screen, list, count */
 #define CP_SCREEN 0x16f
 #define CP_STOCK_LIST 0x61193dc0u
@@ -59,6 +64,7 @@
 #define SLOW_SITE 0x6023bcc4u               /* Live ND's slowest frame: movbu (29,a0),d0; cmp 1,d0 */
 #define TOTAL_SITE 0x6023c8c4u             /* frame -> total's lookup: mov (16,sp),a0; extbu d1; add d1,d1; movhu */
 #define FRAME_SITE 0x6023c944u              /* total -> frame's, the same */
+#define NUMBER_SITE 0x6023dd27u             /* the exposure's ND number: mov 7761,d0; mov 0,a0; clr d1; call 0x6005faa9 */
 #define ND_STOCK_MAX 4
 #define ND_MAX 6                            /* ND64; drv_tramp_nd takes 5..6 */
 
@@ -66,6 +72,7 @@ extern void drv_tramp_nd(void);
 extern void drv_tramp_nd_slow(void);
 extern void drv_tramp_nd_total(void);
 extern void drv_tramp_nd_frame(void);
+extern void drv_tramp_nd_number(void);
 
 /* 1710's values 1..6 (bytes), 2228's (u16) with ND32 and ND64, the CP Button Settings list with their cells. Constants of
  * the core image: the settings server and the GUI only read them */
@@ -76,6 +83,21 @@ static const u16 cp_list[2][12] = {{2211, 2212, 2213, 2214, 2215, 2216, 2217, 22
                                    {2211, 2212, 2213, 2214, 2215, 2216, 2217, 2218, 2224, 2225, 2226, 2227}};
 static const u16 cp_stock[CP_STOCK_N] = {2211, 2212, 2213, 2214, 2215, 2216, 2224, 2225, 2226, 2227};
 static const u16 cp_stock_values[CP_STOCK_VALUES] = {1, 2, 3, 4, 5, 6, 14, 15, 16, 17};
+
+/* Shared words, used only through the uncached alias (shared_word; the trampolines read them by address), in 64 bytes of
+ * their own cache lines: the exposure module and the allocation's record run on any CPU.
+ * SH_LONG (thunks.s, ND32's and ND64's slowest and fastest frame and the shutter speed's lookups): 0 - frames of 1/8 s at
+ * most (4 s and 8 s in all), 1 - 2 s and 1 s (60 s in all, as ND16), only while our merge is in. SH_NDP (debug build): the
+ * merge's state (ndp) for drv_ndp_alloc. SH_NUMBER, SH_CP: the choice of ND32 or ND64 beside 1710 (5, 6) and 2228 (7, 8),
+ * 0 none (ndvirt.h); written by the UI's write hook, read by its read hook, the exposure (drv_tramp_nd_number) and the
+ * merge */
+u32 drv_nd_long[16] __attribute__((aligned(64), section(".data.cpu_shared")));
+enum { SH_LONG, SH_NDP, SH_NUMBER, SH_CP };
+
+static volatile u32 *shared_word(u32 i)
+{
+    return (volatile u32 *)((u32)&drv_nd_long[i] + UNCACHED);
+}
 
 static u32 max;                             /* 5 or 6 once installed; 0 */
 #ifdef OMK_DEBUG
@@ -142,6 +164,61 @@ static void cp_entry_put(void)
     e[2] = CP_STOCK_N + max - ND_STOCK_MAX;
 }
 
+/* The UI settings object's hooks (pictprof.c, drv_ui_read_fix and drv_ui_write_fix: shared with the profiles and the film
+ * look) give us 1710 and 2228 alone. The UI reads and writes both only there (traced in the emulator: the ND Number popup,
+ * the CP button, the shooting screen; the Super Control Panel does not show the step); the settings server reads them
+ * itself for the old value of a write. A write of ND16 over ND16 (ND16 -> ND32) is stored and announced as any other: the
+ * write method and the server do not compare the values (code, emulator) */
+u32 drv_nd_ui_read(u32 id, u32 stored)
+{
+    return id == ID_ND ? ndv_read(stored, NDV_NUMBER, *shared_word(SH_NUMBER)) :
+                         ndv_read(stored, NDV_CP, *shared_word(SH_CP));
+}
+
+u32 drv_nd_ui_write(u32 id, u32 value)
+{
+    u32 cp = id != ID_ND, choice, r;
+
+    if (!max)
+        return value;
+    r = ndv_write(value, cp ? NDV_CP : NDV_NUMBER, max - ND_STOCK_MAX, &choice);
+    *shared_word(cp ? SH_CP : SH_NUMBER) = choice;
+    return r;
+}
+
+/* The ND number in use: the setting's, ND32 and ND64 by the choice beside it */
+static u32 nd_number(void)
+{
+    return drv_nd_ui_read(ID_ND, drv_setting_read(ID_ND));
+}
+
+u32 drv_nd_choice(void)
+{
+    return *shared_word(SH_NUMBER) | *shared_word(SH_CP) << 8;
+}
+
+/* LIVEND 1.0 (test builds) stored 5 and 6, 7 and 8 themselves: ND16 stored in their place, the choice ours. The settings
+ * server's own write (CPU 0, as its getter); the values in the custom modes C1..C4 stay. Bit 0 the number, bit 1 the CP
+ * mode */
+u32 drv_nd_adopt(void)
+{
+    u32 r = 0, v;
+
+    if (!max)
+        return 0;
+    v = drv_setting_read(ID_ND);
+    if (ndv_valid(v, NDV_NUMBER, ND_MAX - ND_STOCK_MAX)) {
+        drv_setting_write(ID_ND, drv_nd_ui_write(ID_ND, v > max ? ND_STOCK_MAX : v));
+        r |= 1;
+    }
+    v = drv_setting_read(ID_CP);
+    if (ndv_valid(v, NDV_CP, ND_MAX - ND_STOCK_MAX)) {
+        drv_setting_write(ID_CP, drv_nd_ui_write(ID_CP, v > max + NDV_CP - ND_STOCK_MAX ? NDV_CP : v));
+        r |= 2;
+    }
+    return r;
+}
+
 int drv_nd_supported(void)
 {
     return ND_MAX;
@@ -165,12 +242,14 @@ static int nd_unexpected(const char *what)
 }
 
 /* Everything checked first, nothing changed unless all of it is stock (the log says which check failed). 0, or 1 -
- * unexpected values (the firmware or another patch), 2 - the jump could not go in, -1 bad max */
-int drv_nd_install(u32 m)
+ * unexpected values (the firmware or another patch), 2 - the jump or the UI hooks could not go in, -1 bad max. choice: as
+ * drv_nd_choice gave it in an earlier run */
+int drv_nd_install(u32 m, u32 choice)
 {
     static const u8 before[5] = {0xa0, 0x03, 0xc8, 0x0f, 0xa0};
     static const u8 lookup[5] = {0x5c, 0x10, 0x15, 0xe5, 0xf4};
     static const u8 slow[5] = {0xf8, 0x40, 0x1d, 0xa0, 0x01};
+    static const u8 number[5] = {0x2c, 0x51, 0x1e, 0x90, 0x00};
     volatile const u8 *v = mem8(STOCK_ND_VALUES);
     volatile const u16 *c = mem16(STOCK_CP_VALUES);
     u32 i;
@@ -198,9 +277,19 @@ int drv_nd_install(u32 m)
         rc = nd_jump(FRAME_SITE, lookup, drv_tramp_nd_frame);
     if (!rc)
         rc = nd_jump(SEL_SITE, before, drv_tramp_nd);
+    if (!rc)
+        rc = nd_jump(NUMBER_SITE, number, drv_tramp_nd_number);
     if (rc)
         return rc == 1 ? 1 : 2;
+    /* the UI's hooks before the UI may choose a step of ours: none may reach the camera's settings */
+    rc = drv_ui_share();
+    if (rc) {
+        log_printf(OMK_LOG_WARN, "live nd: no hooks of the UI settings (%d)", rc);
+        return 2;
+    }
     max = m;
+    *shared_word(SH_NUMBER) = ndv_valid(choice & 0xff, NDV_NUMBER, m - ND_STOCK_MAX);
+    *shared_word(SH_CP) = ndv_valid(choice >> 8 & 0xff, NDV_CP, m - ND_STOCK_MAX);
     rec_put(REC_ND, nd_values, m, 1);
     rec_put(REC_CP, cp_values[m - 5], CP_STOCK_VALUES + m - ND_STOCK_MAX, 2);
     drv_dcache_evict();                     /* CPU 0's cached view of both records (never dirty: the protected range) */
@@ -482,6 +571,8 @@ int drv_nd_service(void)
         pics_build();
     if (pics_put())
         r = 1;
+    if (drv_ui_share_service() > 0)
+        r = 1;
     if (cp_entry_stock()) {
         cp_entry_put();
         r = 1;
@@ -497,7 +588,7 @@ int drv_nd_service(void)
 void drv_nd_state(u32 *m, u32 *number, u32 *put)
 {
     *m = max;
-    *number = drv_setting_read(ID_ND);
+    *number = nd_number();
     *put = puts;
 }
 #endif
@@ -634,21 +725,14 @@ u32 drv_fw_buf_release(u32 id);
 void drv_ndp_req(u32 req);
 void drv_ndp_done(u32 result);
 
-/* thunks.s: ND32's and ND64's slowest frame and the shutter speed's lookups (the exposure module, any CPU). Word 0: 0 -
- * 1/8 s (4 s and 8 s in all), 1 - 2 s and 1 s (60 s in all, as ND16): only while our merge is in. 64 bytes, own cache
- * lines, used only through the uncached alias (nd_long_set; the trampolines read it by address). Debug build: word 1 the
- * merge's state (ndp) for drv_ndp_alloc, which any CPU runs */
-u32 drv_nd_long[16] __attribute__((aligned(64), section(".data.cpu_shared")));
-
 static void nd_long_set(u32 on)
 {
-    *(volatile u32 *)((u32)drv_nd_long + UNCACHED) = on;
+    *shared_word(SH_LONG) = on;
 }
 
 static volatile ndp_t *ndp;                 /* set once, before the hooks; read on CPU 0 alone */
 
 #ifdef OMK_DEBUG
-#define NDP_SHARED 1                        /* drv_nd_long's word of ndp */
 extern void drv_tramp_ndp_ldone(void);
 extern void drv_tramp_ndp_ddone(void);
 extern void drv_tramp_ndp_alloc(void);
@@ -929,7 +1013,7 @@ static u32 ndp_take_frame(volatile ndp_t *p, u32 idx, u32 id, u32 ctx)
             ndp_summary(p, OUT_NEVER, 0);
         }
         p->take = 0;
-        p->nd = drv_setting_read(ID_ND);
+        p->nd = nd_number();
         if (p->nd <= ND_STOCK_MAX) {        /* ND2..ND16: the camera's own */
             if (ndp_log)
                 ndp_task(p, EV_TAKE, 0, id, p->nd | 0x40);
@@ -1149,7 +1233,7 @@ void drv_ndp_fwdone(u32 result, u32 dark)
  * so a CPU that does not see it yet only misses the record; two CPUs at once may write the same entry */
 void drv_ndp_alloc(u32 pool, u32 caller)
 {
-    volatile ndp_t *p = (volatile ndp_t *)((volatile u32 *)((u32)drv_nd_long + UNCACHED))[NDP_SHARED];
+    volatile ndp_t *p = (volatile ndp_t *)*shared_word(SH_NDP);
 
     if (p && (pool & 0xff00) == NDP_POOL)
         ndp_put(p->aev, &p->naev, NDP_AEV, EV_ALLOC, drv_cpu(), pool, caller);
@@ -1200,7 +1284,7 @@ int drv_nd_merge(u32 log)
     ndp = p;                                /* before the hooks: they look at it */
 #ifdef OMK_DEBUG
     ndp_log = log;
-    ((volatile u32 *)((u32)drv_nd_long + UNCACHED))[NDP_SHARED] = (u32)p;
+    *shared_word(SH_NDP) = (u32)p;
     if (log) {                              /* these only record */
         rc = nd_jump(NDP_LDONE_SITE, done, drv_tramp_ndp_ldone);
         if (!rc)

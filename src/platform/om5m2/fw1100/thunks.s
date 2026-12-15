@@ -258,6 +258,14 @@ _drv_setting_read:
 	add	4,sp
 	rets
 
+# The settings server's write: d0 id, d1 value (nddrv.c alone)
+	.global	_drv_setting_write
+_drv_setting_write:
+	add	-4,sp
+	call	f_setting_write,[],4
+	add	4,sp
+	rets
+
 	.ifdef	OMK_DEBUG				# the test scenario's keys and events, the restart job, the reset, the USB hold
 # API 0xD0002 (0x6032b57f): d0 the key's application event, d1 state (0 pressed, 1 released) -> d0 the API's answer (u16).
 # Its callers use call ...,[d2,d3],16 (0x602f4b4a, 0x6085b565); it ends with ret [d2,d3],16
@@ -1934,6 +1942,28 @@ nd_four_j:
 nd_bad_j:
 	jmp	nd_bad
 
+# The shot's ND number, 0x6023dd27 in the exposure's callback that fills the ND settings (+28 on, +29 the number), in place
+# of mov 7761,d0; mov 0,a0; clr d1; call 0x6005faa9: the same read, and ND16 (4) becomes ND32 or ND64 (5, 6) by the
+# choice beside the setting (drv_nd_long word 2, SH_NUMBER; ndvirt.h). Property 7761 follows the setting 1710. It is the
+# shot's one read of the number, chosen in the menu or on the CP button alike: the CP button does not reach the shot by its
+# own setting (2228) - the moment its strip stands on an ND step, the GUI writes 1710 = the step and 1709 = 1 through the
+# same UI method the menu uses, and 2228 only when the button is let go (traced in the emulator). 7761 is in no other code
+# of the firmware but its set-up (0x6023d623)
+	.global	_drv_tramp_nd_number
+_drv_tramp_nd_number:
+	mov	7761,d0
+	mov	0,a0
+	clr	d1
+	call	nd_number_read,[d2,d3],12
+	extbu	d0
+	cmp	4,d0
+	bne	1f
+	mov	(_drv_nd_long+0x40000008),d1
+	cmp	0,d1
+	beq	1f
+	mov	d1,d0
+1:	jmp	nd_number_back
+
 # Live ND frames of 1/8 s at most above ND16 (nddrv.c). Above 16 frames the camera fails at the end of a shot whose frames
 # are longer than 1/8 s (ND32 4 s works, 5 s fails; ND64 8 s works, 10 s fails), while 16 frames of 3.75 s work. The two
 # conversions of the exposure module, frame Tv -> total Tv 0x6023c899 and total -> frame 0x6023c902, call the common part
@@ -1987,9 +2017,9 @@ nd_found\@:
 # while nddrv.c's merge is in (drv_nd_long 1), else 1/8 s (ND32 4 s, ND64 8 s in all: past 16 frames longer than that
 # the camera's own merge fails); the others go to the stock cases (cmp 1,d0 and on, flags as left here). Only d0, as
 # the original. While the merge is in, the fastest frame of 5 and 6 too: (6,a1), set before from the rule (1/64 s,
-# 1536) and only ever lowered by the rules after it, becomes 1/32 s at most (ND32 1 s, ND64 2 s in all). Frames of
-# 1/64 s come faster than the merge gives their buffers back, and the camera stops (on the camera: 1/32 s works, 1/64 s
-# fails)
+# 1536) and only ever lowered by the rules after it, becomes 1/32 s at most (ND32 1 s, ND64 2 s in all). On the camera
+# 1/32 s works and 1/64 s stops it; the likely reason, not measured: the frames come in faster than the merge gives
+# their buffers back
 const_nd_eighth = 768
 const_nd_two = -256				# 2 s
 const_nd_fast = 1280				# 1/32 s
