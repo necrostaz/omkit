@@ -402,6 +402,16 @@ typedef struct {
     u32 (*lens_list)(omk_mod *m, char (*names)[OMK_LENS_NAME], u32 max);
     int (*look_lens)(omk_mod *m, u32 entry, u32 type, u32 variant);
 
+    /* API 22. Live ND steps beyond the camera's own (OMK_ND_STOCK, ND16): steps up to max (5 - ND32, 6 - ND64; the
+     * step is the setting's value, ND 2^step) in the camera's Live ND menu, the CP button's settings and its cycle, and
+     * the exposure. One module, only from module_init; once in, they stay for the run. The highest step now: max or less
+     * (what the platform has), OMK_ND_STOCK for max <= OMK_ND_STOCK, 0 - not available on this firmware; -1 bad, -2 the
+     * firmware is not as expected (nothing changed), -3 not from module_init or another module has the service.
+     * The camera's settings never hold a step above its own: they hold OMK_ND_STOCK, and core keeps the step chosen in the
+     * module's store (key 0x4e44; opened here when the module has not opened it), so without the module the camera is at
+     * ND16 and works as it always did */
+    int (*nd_steps)(omk_mod *m, u32 max);
+
     /* API 22. What the UI must know of every entry before the module answers a dial's step (the column is built in that
      * step): flags[i] for entry i of look_list, count of them, OMK_LOOK_FLAG_* bits. OMK_LOOK_FLAG_MONO - a black-and-white
      * entry: its column has the Color + Level row (OMK_EDIT_LEVEL) right after the look's item, and a dial's step onto or
@@ -430,6 +440,8 @@ typedef struct {
      * that took the types with lens_list; 0 - none (as lens_list) */
     u32 (*lens_codes)(omk_mod *m, char (*codes)[OMK_LENS_CODE], u32 max);
 } omk_api;
+
+#define OMK_ND_STOCK 4                      /* API 22: ND16, the camera's own highest step */
 
 #define OMK_ISP_LIVE 1
 #define OMK_ISP_STILLS 2

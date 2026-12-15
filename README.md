@@ -71,6 +71,21 @@ Details: [docs/modules/creatprf/README.md](docs/modules/creatprf/README.md).
 
 Details: [docs/modules/filmlook/README.md](docs/modules/filmlook/README.md).
 
+### Live ND32 and ND64 (LIVEND, experimental)
+
+- The camera's **Live ND** goes past ND16: **ND32 (5 EV)** and **ND64 (6 EV)** join ND2 to ND16 in the ND Number menu,
+  in the CP Button Settings and in the CP button's cycle, with their own ND32 and ND64 signs on the shooting screen.
+- **Every frame is in the picture.** On its own the camera keeps only 16 frames, so an ND32 or ND64 shot would show only
+  part of the exposure; OMKit merges the 32 or 64 frames itself while they come in, with the camera's own white balance
+  and highlight levels, and the camera finishes the picture as usual (JPEG and RAW).
+- **Shutter speeds up to 60 s**, as at ND16.
+- **ND2 to ND16 stay the camera's own**: OMKit takes no part in those shots.
+
+Without the OMKit card the camera is at ND16 in place of ND32 or ND64 and works as it always did; with the card back,
+your choice is back too.
+
+Details: [docs/modules/livend/README.md](docs/modules/livend/README.md).
+
 Writing your own module: [docs/modules.md](docs/modules.md) and the [SDK](docs/sdk.md); the example module HELLO:
 [docs/modules/hello/README.md](docs/modules/hello/README.md). Sending a change or a new module to this
 repository: [CONTRIBUTING.md](CONTRIBUTING.md).

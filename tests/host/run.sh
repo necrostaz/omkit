@@ -188,8 +188,8 @@ if [ "$out" = ok ]; then pass "filmlook edits: the blocks and the pace"; else fa
 # of the record; the read-only probe's walk of a heap's list; the phase `raw`'s descriptor, requests, mark, guards and
 # dump header; the column's switches; the two-dial items' steps (the grain item, the lens item); the favourites row's
 # steps, hints and INFO; the look's column; a picture profile's shot fields (gradation Normal, so that the contrast
-# chooses the tone)
-for t in test_texfill test_edtrig test_optprobe test_dspwork test_fxprobe test_fxraw test_rowsw test_dial2 test_favstep test_filtrow test_lookcol test_profshot; do
+# chooses the tone); Live ND32's and ND64's virtual values
+for t in test_texfill test_edtrig test_optprobe test_dspwork test_fxprobe test_fxraw test_rowsw test_dial2 test_favstep test_filtrow test_lookcol test_profshot test_ndvirt; do
     if out=$("$BIN/$t" 2>&1) && [ "$out" = ok ]; then pass "driver: ${t#test_}"; else fail "driver: ${t#test_}"; echo "$out" | sed 's/^/        /'; fi
 done
 

@@ -299,6 +299,7 @@ These are for developers and troubleshooting; the bundled modules need neither.
 |---|---|---|
 | `[FILMLOOK]` | film looks in a picture mode slot | `slot`, `name`, `presets`, `scope`, `art`, `save_preset_edits`, `grain`, `grain_tile`, `optics`, `lens`, `lens_default`, `favorites` (lowered below the favourites kept, it removes the last ones added at power-on), `exif`: [modules/filmlook/README.md](modules/filmlook/README.md#5-settings) |
 | `[CREATPRF]` | colour and monochrome profiles | `mono_filters`: [modules/creatprf/README.md](modules/creatprf/README.md#4-settings) |
+| `[LIVEND]` | Live ND32 and ND64 | `max`, `merge`, `log` (debug build only): [modules/livend/README.md](modules/livend/README.md#3-settings) |
 | `[HELLO]` | the example module for developers | `greeting`, `hide`, `fail`: [modules/hello/README.md](modules/hello/README.md) |
 
 ## 10. The sample `core` writes

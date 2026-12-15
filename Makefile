@@ -37,7 +37,7 @@ CFLAGS := -Os -ffreestanding -fno-builtin -fno-tree-loop-distribute-patterns -fn
 # report are its debug parts)
 DEBUG_OBJS := taskdump.o dring.o debug.o shoot.o uiscript.o handsfree.o memprobe.o
 DEBUG_DRV_OBJS := fxprobe.o
-OBJS := $(addprefix $(OUT)/,main.o clock.o mem.o cfg.o log.o store.o util.o module.o event.o api.o power.o prof.o look.o isp.o grain.o dsp.o lens.o fxphase.o $(if $(filter debug,$(BUILD)),$(DEBUG_OBJS)) drv.o pictprof.o editor.o import.o ptp.o ispdrv.o graindrv.o fxlease.o fxraw.o $(if $(filter debug,$(BUILD)),$(DEBUG_DRV_OBJS)) dspdrv.o kernel.o thunks.o)
+OBJS := $(addprefix $(OUT)/,main.o clock.o mem.o cfg.o log.o store.o util.o module.o event.o api.o power.o prof.o look.o isp.o grain.o dsp.o lens.o nd.o fxphase.o $(if $(filter debug,$(BUILD)),$(DEBUG_OBJS)) drv.o pictprof.o editor.o import.o ptp.o ispdrv.o graindrv.o nddrv.o fxlease.o fxraw.o $(if $(filter debug,$(BUILD)),$(DEBUG_DRV_OBJS)) dspdrv.o kernel.o thunks.o)
 LD_SCRIPTS := src/core/core.ld src/platform/$(PLATFORM)/fw.ld
 
 all: $(OUT)/CORE.BIN
@@ -110,6 +110,10 @@ $(OUT)/ispdrv.o: src/platform/$(PLATFORM)/ispdrv.c src/core/include/*.h src/sdk/
 	@mkdir -p $(OUT)
 	$(TC)gcc $(CFLAGS) -c $< -o $@
 
+$(OUT)/nddrv.o: src/platform/$(PLATFORM)/nddrv.c src/core/include/*.h src/sdk/include/*.h
+	@mkdir -p $(OUT)
+	$(TC)gcc $(CFLAGS) -c $< -o $@
+
 $(OUT)/graindrv.o: src/platform/$(PLATFORM)/graindrv.c src/platform/$(PLATFORM)/texfill.h src/core/include/*.h src/sdk/include/*.h
 	@mkdir -p $(OUT)
 	$(TC)gcc $(CFLAGS) -c $< -o $@
@@ -155,7 +159,7 @@ $(OUT)/CORE.BIN: $(OUT)/core.body
 # checked the same way by tools/dspset.py), and OMKIT.INI: core's own sample (src/core/cfg.c) with the bundled modules on, made by
 # tools/cardini.py, so that the modules run from the first start (core writes its sample, which loads no module,
 # only when the card has no OMKIT.INI). RELEASE_MODULES: name:version, in load order
-RELEASE_MODULES := creatprf:1.6 filmlook:1.14
+RELEASE_MODULES := creatprf:1.6 filmlook:1.14 livend:1.0
 CARD := $(OUT)/card/OMKIT
 
 card: $(OUT)/CORE.BIN
@@ -197,10 +201,10 @@ $(TEST)/test_shoot: $(HOST_CORE) tests/host/test_shoot.c $(HOST_DEPS)
 	@mkdir -p $(TEST)
 	$(HOST_CC) $(HOST_CFLAGS) $(HOST_INC) $(HOST_CORE) tests/host/host_drv.c tests/host/test_shoot.c -o $@
 
-$(TEST)/test_mod: $(HOST_CORE) src/core/module.c src/core/api.c src/core/event.c src/core/lens.c tests/host/test_mod.c \
+$(TEST)/test_mod: $(HOST_CORE) src/core/module.c src/core/api.c src/core/event.c src/core/lens.c src/core/nd.c tests/host/test_mod.c \
 		$(HOST_DEPS)
 	@mkdir -p $(TEST)
-	$(HOST_CC) $(HOST_CFLAGS) $(HOST_INC) $(HOST_CORE) src/core/module.c src/core/api.c src/core/event.c src/core/lens.c \
+	$(HOST_CC) $(HOST_CFLAGS) $(HOST_INC) $(HOST_CORE) src/core/module.c src/core/api.c src/core/event.c src/core/lens.c src/core/nd.c \
 		tests/host/host_drv.c tests/host/test_mod.c -o $@
 
 $(TEST)/test_ispb: src/modules/filmlook/edits.c src/modules/filmlook/*.h tests/host/test_ispb.c src/sdk/include/*.h
@@ -287,6 +291,10 @@ $(TEST)/test_rowsw: src/platform/$(PLATFORM)/rowsw.h tests/host/test_rowsw.c src
 	@mkdir -p $(TEST)
 	$(HOST_CC) $(HOST_CFLAGS) -Isrc/sdk/include -Isrc/platform/$(PLATFORM) tests/host/test_rowsw.c -o $@
 
+$(TEST)/test_ndvirt: src/platform/$(PLATFORM)/ndvirt.h tests/host/test_ndvirt.c src/sdk/include/omk_types.h
+	@mkdir -p $(TEST)
+	$(HOST_CC) $(HOST_CFLAGS) -Isrc/sdk/include -Isrc/platform/$(PLATFORM) tests/host/test_ndvirt.c -o $@
+
 $(TEST)/test_dial2: src/platform/$(PLATFORM)/dial2.h tests/host/test_dial2.c src/sdk/include/omk_types.h
 	@mkdir -p $(TEST)
 	$(HOST_CC) $(HOST_CFLAGS) -Isrc/sdk/include -Isrc/platform/$(PLATFORM) tests/host/test_dial2.c -o $@
@@ -322,7 +330,7 @@ test-hello:
 HOST_TESTS := $(TEST)/test_core $(TEST)/test_mod $(TEST)/test_ispb $(TEST)/test_ispfile $(TEST)/test_filmlook $(TEST)/test_filter $(TEST)/test_favs $(TEST)/test_lookcol \
               $(TEST)/test_texfill $(TEST)/test_edtrig $(TEST)/test_optprobe $(TEST)/test_dspwork $(TEST)/test_fxprobe $(TEST)/test_fxraw \
               $(TEST)/test_dspimg $(TEST)/test_lens $(TEST)/test_grain $(TEST)/test_fx $(TEST)/test_fxbh $(TEST)/test_fxh2 $(TEST)/test_fxlens \
-              $(TEST)/test_rowsw $(TEST)/test_dial2 $(TEST)/test_favstep $(TEST)/test_filtrow $(TEST)/test_profshot $(if $(filter debug,$(BUILD)),$(TEST)/test_shoot $(TEST)/test_debug)
+              $(TEST)/test_rowsw $(TEST)/test_dial2 $(TEST)/test_favstep $(TEST)/test_filtrow $(TEST)/test_profshot $(TEST)/test_ndvirt $(if $(filter debug,$(BUILD)),$(TEST)/test_shoot $(TEST)/test_debug)
 
 # One kind's host tests (BUILD)
 test-host: $(HOST_TESTS) test-hello

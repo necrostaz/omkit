@@ -146,6 +146,11 @@ when the sector mask is not 0. The matrix, Cb/Cr and the sector records are regi
 - Natural's ROM tone is exactly 4 x i up to node 194 and then rises to 1023. The firmware's tone builder starts from a
   curve chosen by mode, contrast and gradation, remaps it by ISO and applies the Highlight & Shadow spline to a copy
   inside S (firmware code). At ISO 6400 Natural's tone is a table built in RAM (measured on the camera).
+- The choice (`0x603e7f72`) looks at the gradation (B+1797, setting 105 as it is) first: 1 High Key (`0x60541d42`), -1
+  Low Key (`0x60541f42`) and 2 Auto have curves of their own, whatever the contrast. Only gradation 0 (Normal) goes on
+  to the contrast (B+1796): the mode's offset plus the contrast picks the curve, -2..+2 = `0x60540f42`, `0x60540342`,
+  Natural's, `0x60540142`, `0x60541142`. The colour and monochrome profiles (codes 11, 12) take Natural's offset 0
+  (firmware code).
 - The tone is turned off by bit 0x100 of S+4; an override must clear it (firmware code; core does).
 
 ### 3.5. The 12 hue sectors

@@ -249,13 +249,31 @@ int drv_dcache_inv_fw(u32 addr, u32 len);    /* thunks.s */
 /* Debug build's [core] fw_cache_inv only: not the way to drop a line after a write past the cache. The range check
  * keeps it to lines that cannot be dirty (the protected range is never written through the cache, that would be an
  * NMI), but 0x608442e6 also discards this CPU's whole bus buffer (bit 0 of 0x98100000 + 0x400 * CPU, whatever the range), and
- * with it writes still on their way to memory: on CPU 1 it reset the camera. Use reading (pictprof.c, evict_cache) or
+ * with it writes still on their way to memory: on CPU 1 it reset the camera. Use reading (drv_dcache_evict) or
  * 0x60844232 (drv_dcache_wbinv_fw, dspdrv.c); docs/platform/om5m2/memory.md, section 6 */
 int drv_dcache_inv(u32 addr, u32 len)
 {
     if (addr < GUARD_LO || addr + len > GUARD_HI || addr + len < addr)
         return -1;
     return drv_dcache_inv_fw(addr, len);
+}
+
+#define EVICT_FROM 0x61100000u              /* section 7 data (outside the protected range), read through the cache */
+#define EVICT_SIZE 0x40000u                 /* the data cache is 8 KB per CPU, 2 ways x 256 lines x 16 bytes: 256 KB is
+                                             * far more */
+#define DCACHE_LINE 16
+
+/* Push lines of this CPU's data cache out by reading more than its size through the cache: clean lines are simply
+ * dropped, so the next cached read of protected words fetches what was written through the uncached alias (proven on
+ * the camera since core 0.64; memory.md, section 6). Nothing of anyone else's is lost: a dirty line is written back */
+void drv_dcache_evict(void)
+{
+    volatile const u32 *p = (volatile const u32 *)EVICT_FROM;
+    u32 i, sum = 0;
+
+    for (i = 0; i < EVICT_SIZE / 4; i += DCACHE_LINE / 4)
+        sum += p[i];
+    (void)sum;
 }
 
 /* Uncached firmware heap scheap_phyalloc 0x60023818 (implementation 0x60023b01): one for all CPUs, under a hardware semaphore.

@@ -102,8 +102,8 @@ before it changes a still. Details belong to the imaging side ([still-pipeline.m
    Every new place `core` writes is checked against the range.
 3. **After such a write, the writing CPU may still hold the old line.** Either the code never reads that word through the
    cache again, or it pushes the line out of its cache:
-   - **by reading** more than the data cache holds through the cached addresses (`evict_cache` in
-     `platform/om5m2/fw1100/pictprof.c`, 256 KiB): the lines of the protected range are never dirty, so they are simply
+   - **by reading** more than the data cache holds through the cached addresses (`drv_dcache_evict` in
+     `platform/om5m2/fw1100/drv.c`, 256 KiB): the lines of the protected range are never dirty, so they are simply
      dropped, and the next cached read fetches the new word. This is the default way for words of the protected range,
      used at every power-on since core 0.64 (measured on the camera);
    - **or with the firmware's clean and invalidate** `0x60844232` (`drv_dcache_wbinv_fw`, thunks.s): it writes the lines of
