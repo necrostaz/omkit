@@ -755,7 +755,7 @@ _drv_tramp_lvr:
 	.macro	LVA_COPY
 	clr	d0
 	movbu	d0,(752,a1)			# saturation 0
-	movbu	d0,(754,a1)			# gradation 0, Normal (GRADATION_NORMAL, pictprof.c): 1 is High Key, whose
+	movbu	d0,(754,a1)			# gradation 0, Normal (GRADATION_NORMAL, profshot.h): 1 is High Key, whose
 					# fixed curve leaves the contrast out
 	movbu	(6,a0),d0
 	movbu	d0,(753,a1)
