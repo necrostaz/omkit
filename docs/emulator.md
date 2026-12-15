@@ -103,9 +103,10 @@ make test-emu CHANGED=develop                                    # the cases of 
 
 The same steps by hand take `--kind debug` or `--kind release` (both by default); `python3 tests/emu/emu.py list`
 names the cases of each kind. Variables: `TC=<prefix>` takes another MN10300 toolchain (as for `make`), `NODE=<file>`
-another `node`, `OMK_EMU_DIR=<folder>` another om-emu folder (made by `setup`), `OMK_EMU_WORK=<folder>` another
-folder for all that `build/emu/` holds (section 4.2), `OMK_EMU_EXT=<file>` an extension with cases of your own
-(section 7.1).
+another `node`, `OMK_EMU_DIR=<folder>` another om-emu folder (made by `setup`: the pinned commit with our patches),
+`OMK_EMU_WORK=<folder>` another folder for all that `build/emu/` holds (section 4.2), `OMK_EMU_EXT=<file>` an extension
+with cases of your own (section 7.1). `--other-emu <folder>` runs the cases on an om-emu that is not the pinned one, to
+check a newer om-emu (section 8.1).
 
 The two kinds are the two builds of [build.md](build.md) 3.5. The debug build is built with `EXTRA=-DOMK_EMU`, which adds
 what only the emulator needs (the safe program taken from memory instead of the NAND). The release build is the image
@@ -298,9 +299,32 @@ patches (`tests/emu/patches/series`, in `git format-patch` form):
 | `0002-trip.patch` | `OM_EMU_TRIP`: tripwires at firmware addresses a healthy session never reaches | the emulator models no reset: without them a firmware that asks for a restart (or takes an NMI) would pass unseen. The tests set the wires at the restart request and the NMI handler (`TRIPS` in `emu.py`) |
 | `0003-strict-env.patch` | `OM_STRICT` read from the environment again in the player's sessions | since om-emu's data-cache model the player (`bin/play.mjs`, which the tests drive) no longer passes `OM_STRICT` on, and the strict mode was silently off; the tests need it on |
 
-None of them changes anything without its variable. To move to a newer om-emu: clone it, apply the series (`git am`), fix a patch
-that no longer applies, run every case of both kinds on it and compare with the pinned one; then write the new commit
-into `UPSTREAM` and the patches (`git format-patch`) into `tests/emu/patches/`.
+None of them changes anything without its variable.
+
+### 8.1. Checking a newer om-emu
+
+`setup` makes the om-emu folder again whenever it is not the pinned commit with these patches, and `run` refuses one
+that is not. To check a newer om-emu before the pin moves, the runner takes another folder explicitly, as it is:
+
+```sh
+git clone https://github.com/flatpanda/om-emu ~/om-emu-next          # the commit you want to check
+git -C ~/om-emu-next checkout -b omkit <commit>
+git -C ~/om-emu-next am "$PWD"/tests/emu/patches/0*.patch           # fix a patch that no longer applies
+python3 tests/emu/emu.py setup --other-emu ~/om-emu-next            # the firmware unpacked there; nothing cloned
+python3 tests/emu/emu.py run --other-emu ~/om-emu-next              # every case of both kinds (or a choice, 4.1)
+make test-emu OTHER_EMU=~/om-emu-next                               # the same three steps
+```
+
+With `--other-emu` the runner does not look at the folder's commit or patches. Its runs go to their own folder,
+`build/emu/other-emu/<folder's name>/` (the cases' folders, `summary.json`, `history.jsonl`), so the pinned om-emu's
+results stay as they were; the builds, the loader and the blank card are shared. Every run says that it was not the
+pinned om-emu - a line before the cases and the last line, `emulator tests: ... on another om-emu, NOT the pinned
+one: <folder> (<commit>)` - and `summary.json` names the emulator (`"emulator": {"pinned": false, "dir": ...,
+"commit": ...}`; a run on the pinned one has `"pinned": true` and the pinned commit).
+
+Compare with the pinned om-emu: a case that fails on the new one only is a change of om-emu to understand before the
+pin moves (run it again on the pinned one to be sure). Then write the new commit into `UPSTREAM` and the patches
+(`git format-patch`) into `tests/emu/patches/`; the next `setup` makes the default folder again from them.
 
 om-emu is licensed under the MIT licence (its text is in [NOTICE](../NOTICE)); it is not part of OMKit and is cloned by
 the tests.

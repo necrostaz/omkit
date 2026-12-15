@@ -69,6 +69,9 @@ and OMKit uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 - **Choosing the emulator tests.** `tests/emu/emu.py run` takes `--tag`, `--changed[=BASE]`, `--smoke`, `--failed` and
   `--dry` (`make test-emu TAGS=... CHANGED=...`): the cases of a topic, of what a branch changed, the ones that failed
   last; each run leaves `build/emu/summary.json`. Topics and areas are in `tests/emu/tags.py` and `tests/areas.py`.
+- **Checking a newer om-emu.** `tests/emu/emu.py setup|run --other-emu <folder>` (`make test-emu OTHER_EMU=<folder>`)
+  runs the cases on an om-emu folder as it is, not the pinned one, in a folder of its own; every run and its
+  `summary.json` say so (docs/emulator.md 8.1).
 - **Cases of your own module.** An extension file (`OMK_EMU_EXT` or `--ext`) adds cases, card sources, modules, checks
   and tools to the emulator tests without a change to `cases.py` (docs/emulator.md 7.1).
 - **More emulator cases.** 114 cases now (88 before): the image engine's service bench (`dsp`, `dspoff`, `dsppost`,

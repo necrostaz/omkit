@@ -11,6 +11,10 @@ the firmware (https://github.com/flatpanda/om-emu), with our patches to it. Guid
     python3 tests/emu/emu.py tool NAME [ARG ...]        a tool an extension registered (not a case)
     python3 tests/emu/emu.py all [--firmware FILE | --download]   setup, build and every case of both kinds (make test-emu)
 
+--other-emu DIR (setup, run, tool, all): the cases on another om-emu folder, as it is - a newer om-emu with our patches,
+to check it before the pin moves (docs/emulator.md, section 8). setup only unpacks the firmware there; the runs, their
+summary and history go to <work>/other-emu/<folder's name>/, and each says that it was not the pinned om-emu.
+
 KIND: debug, release or both (the default). Everything is made under build/emu/ of this tree, or under OMK_EMU_WORK.
 The firmware is not part of OMKit: you get the official file yourself (docs/emulator.md, "The firmware"); --download
 has om-emu's own tool fetch it from the manufacturer's update server. Environment: OMK_FIRMWARE=FILE (as --firmware),
@@ -52,6 +56,8 @@ PATCHES = HERE / "patches"
 PLATFORM = ROOT / "release" / "platforms" / "om5m2" / "fw1100"
 MODEL = "E148"
 FW_NAME = "OLY_E_148_1100_0000_0000.BIN"
+OTHER = False                                           # --other-emu: EMU is not the pinned commit with our patches
+RUNS = WORK                                             # the cases' folders, summary.json, history.jsonl
 LOADER_PATCH = HERE / "loader_emu.json"
 LOADER = WORK / "loader" / "E1489999.BIN"               # the patched firmware the emulator starts (--main)
 BLANK = WORK / "blank.omsd"                             # a card the firmware formatted (bin/card.mjs new)
@@ -386,7 +392,11 @@ def setup(firmware: str | None, download: bool = False) -> None:
     need_tools()
     commit, url = pinned()
     mark = EMU / ".omkit-stamp"
-    if not (mark.is_file() and mark.read_text(encoding="ascii").strip() == stamp()):
+    if OTHER:                           # another om-emu, as it is: not made again, only given the firmware
+        if not (EMU / "emu" / "bin" / "play.mjs").is_file():
+            raise SystemExit(f"--other-emu {EMU}: not an om-emu folder (no emu/bin/play.mjs)")
+        say(f"om-emu: {EMU} as it is, {emu_commit()} (--other-emu: not the pinned {commit[:12]} with our patches)")
+    elif not (mark.is_file() and mark.read_text(encoding="ascii").strip() == stamp()):
         if EMU.exists():
             say(f"om-emu: {EMU} is not the pinned commit with these patches: made again")
             shutil.rmtree(EMU)
@@ -520,7 +530,7 @@ class Ctx:
         self.bundle = BUNDLE
         self.root = ROOT
         self.work = WORK
-        self.cases = WORK / "cases" / kind
+        self.cases = RUNS / "cases" / kind
         self.ext = ext
 
     def blob(self, name: str) -> bytes:
@@ -731,11 +741,36 @@ def check_setup(kind: str) -> None:
         raise SystemExit(f"no {kind} build: run `{Path(sys.argv[0]).name} build` first")
     # om-emu must be the pinned commit with these patches and have the firmware unpacked: its player would otherwise
     # download the firmware from the manufacturer by itself
+    # (--other-emu: any commit, but set up all the same)
     mark = EMU / ".omkit-stamp"
     blocks = list((EMU / "unpacked" / MODEL).glob("*.0100.bin")) + list((EMU / "unpacked" / MODEL).glob("*.0101.bin"))
-    if not (LOADER.is_file() and BLANK.is_file() and SAFE.is_file() and len(blocks) == 2 and mark.is_file()
-            and mark.read_text(encoding="ascii").strip() == stamp()):
-        raise SystemExit(f"om-emu is not set up (or its patches changed): run `{Path(sys.argv[0]).name} setup` first")
+    pinned_ok = mark.is_file() and mark.read_text(encoding="ascii").strip() == stamp()
+    if not (LOADER.is_file() and BLANK.is_file() and SAFE.is_file() and len(blocks) == 2 and (pinned_ok or OTHER)):
+        again = " --other-emu " + str(EMU) if OTHER else ""
+        raise SystemExit(f"om-emu is not set up (or its patches changed): run `{Path(sys.argv[0]).name} setup{again}` first")
+
+
+def emu_commit() -> str:
+    """The om-emu folder's commit: its hash, date and subject (git), for a run on another om-emu"""
+    r = subprocess.run(["git", "-C", str(EMU), "log", "-1", "--format=%h %cs %s"], capture_output=True, text=True)
+    return r.stdout.strip() if r.returncode == 0 else "no git commit"
+
+
+def emulator() -> dict:
+    """What the runs ran on: the pinned om-emu or (--other-emu) another one"""
+    if not OTHER:
+        return {"pinned": True, "upstream": pinned()[0][:12], "dir": str(EMU)}
+    return {"pinned": False, "dir": str(EMU), "commit": emu_commit()}
+
+
+def use_other_emu(folder: str) -> None:
+    """--other-emu: EMU is that folder, taken as it is; the runs go to a folder of their own, so that the pinned om-emu's
+    results, the last summary and the times stay as they were"""
+    global EMU, OTHER, RUNS, SUMMARY, HISTORY
+    EMU = Path(folder).expanduser().resolve()
+    OTHER = True
+    RUNS = WORK / "other-emu" / EMU.name
+    SUMMARY, HISTORY = RUNS / "summary.json", RUNS / "history.jsonl"
 
 
 # ---- choosing the cases ---------------------------------------------------------------------------------------------
@@ -840,7 +875,7 @@ def run_kind(kind: str, names: list[str], ext: Registry, results: list) -> list[
 
 def write_summary(results: list, started: str) -> None:
     doc = {"started": started, "commit": (git("rev-parse", "--short", "HEAD") or "").strip(), "tree": str(ROOT),
-           "results": results}
+           "emulator": emulator(), "results": results}
     SUMMARY.parent.mkdir(parents=True, exist_ok=True)
     SUMMARY.write_text(json.dumps(doc, indent=1), encoding="utf-8")
     with open(HISTORY, "a", encoding="utf-8") as f:
@@ -864,6 +899,8 @@ def main() -> int:
                     help="with no other choice: only the extensions' cases")
     ap.add_argument("--no-private", dest="private", action="store_false", help="without the extensions' cases")
     ap.add_argument("--dry", action="store_true", help="the plan only: the cases, their topics, the time estimated")
+    ap.add_argument("--other-emu", metavar="DIR",
+                    help="another om-emu folder, as it is (not the pinned one): to check a newer om-emu; marked so")
     ap.add_argument("--wait", action="store_true",
                     help="a busy emulator: wait for it (OMK_EMU_WAIT seconds, an hour by default) instead of stopping")
     a = ap.parse_intermixed_args()
@@ -871,6 +908,8 @@ def main() -> int:
     if a.wait and not WAIT:
         WAIT = 3600.0
     kinds = ["debug", "release"] if a.kind == "both" else [a.kind]
+    if a.other_emu:
+        use_other_emu(a.other_emu)
     files = [f for f in os.environ.get("OMK_EMU_EXT", "").split(os.pathsep) if f] + a.ext
     import cases
     ext = load_extensions(cases, files)
@@ -897,6 +936,9 @@ def main() -> int:
     if a.cmd in ("run", "all"):
         times = last_seconds()
         plan = {k: choose(a, cases, ext, k, times) for k in kinds}
+        other = f" on another om-emu, NOT the pinned one: {EMU} ({emu_commit()})" if OTHER else ""
+        if other:
+            say(f"om-emu:{other}; the runs in {RUNS}")
         if a.dry or a.changed:
             for k in kinds:
                 est = sum(times.get((n, k), 20.0) for n in plan[k])
@@ -918,9 +960,9 @@ def main() -> int:
             if results:
                 write_summary(results, started)
         if failed:
-            say(f"emulator tests: {len(failed)} failed: {' '.join(failed)}")
+            say(f"emulator tests: {len(failed)} failed{other}: {' '.join(failed)}")
             return 1
-        say(f"emulator tests: all passed ({len(results)})")
+        say(f"emulator tests: all passed ({len(results)}){other}")
     return 0
 
 
