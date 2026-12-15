@@ -63,8 +63,10 @@ Settings (section 5) go into a section `[FILMLOOK]`; none is needed for the defa
 ### 2.2. Choosing a preset
 
 The look's column in the picture mode screen starts with the look's own item: the chosen preset's **cassette picture**
-with "n / N" (its number and the count, in large type: 14 px capitals) under it, or, for a preset without a cassette
-picture, a grey rectangle with the preset's name and "n / N" under it. The dial labels read "Prev" and "Next". The cassette starts as far under the dial labels as the tone
+with "n / N" (its number and the count) under it, or, for a preset without a cassette picture, a grey rectangle with
+the preset's name and "n / N" under it. Every "n / N" of the look's column (the look's item, the favourites row, the
+grain and lens items) is in one digit face, 10 px high, grey, 7 px under the cassette (rows 120..129 of the drawing;
+[the rule](../../platform/om5m2/ui.md#431-rule-the-captions-under-the-cassettes)). The dial labels read "Prev" and "Next". The cassette starts as far under the dial labels as the tone
 curve's window does (core 1.29).
 
 - The front and rear dials step through the presets, one preset per click; after the last comes the first.
@@ -166,13 +168,17 @@ edits.
 - **Add.** INFO on the look's item adds the preset shown with its edits now. The hint in place of "Reset OK Hold" says
   what INFO does: **Add**, **Added** (this preset with these very edits is a favourite: INFO adds nothing; also when
   all slots are taken) or **Full** (all `favorites` slots taken and this set is none of them: INFO adds nothing).
+  The hints are framed as the camera's Reset button and set in the camera's own font of the menu language with its
+  INFO key, built on the camera by `core`; where that is not possible (a check of the font fails, a word does not
+  fit) they are the module's own pictures, the same words (the log says which). A touch on the hint does nothing.
 - **The row.** Once there is a favourite, a row with a heart comes in above the look's item (at once, the cursor stays on
   the look's item). The cursor moved onto the row puts the favourite it shows in force: the one equal to the working
   set, else the one chosen last, else the first. Both dials step the favourites as the look's item steps the presets:
   the next or the previous one, round. Each click shows the favourite at once; the one the dial stops on (0.3 s after
   the last click) is put in force - its preset and its edits - so a fast turn passes the others by. While the cursor is
   on the row the other rows show the favourite's values. Under the preset's cassette, two lines: a heart (filled - a
-  favourite shown) with "n / N", and under it a summary - a letter and a strength of each edit that is on, in the order
+  favourite shown) with "n / N" in the counters' digit face (rows 120..129 of the drawing), and 7 px under it (rows
+  137..150) a summary in large type (14 px capitals) - a letter and a strength of each edit that is on, in the order
   lens (`LSo3`: `L`, the lens type's code and its variant), Bloom (`B3`), Halation (`H2`), grain (`G1`), filter (`FR2`:
   the filter's colour and level - `FYE`, `FOR`, `FR`, `FG`, `FGY`, `FM`, `FB`, `FC`), `C` when the tone curve is edited,
   e.g. `LSo4 B5 H5 G3 FGY3 C`. The lens codes come from `core`: the shortest start of the type's name no other type

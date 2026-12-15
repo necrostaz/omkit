@@ -30,13 +30,15 @@ and OMKit uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
     0.3 s after the last click, so a fast turn passes the others by.
   - The menu closed or the camera turned off with the cursor on the row: the pictures are taken with the favourite and
     its name is in the EXIF text; after power-on it is in force again while the cursor is still on the row.
-  - Under the cassette, two lines in large type: the heart with "n / N", and a summary of the edits
+  - Under the cassette, two lines: the heart with "n / N", and a summary of the edits in large type
     (`LSo3 B3 H2 G1 FR2 C`), the lens by its type's code - `M` monocle, `K` kolosov, `So` soft, `P` pinhole, `Z` zone
     plate, `Si` sieve. On the look's item the hint compares the working set with the favourites; "- / N" on the row
     when none equals it.
-  - Hints in place of "Reset OK Hold", in the camera's own look (its word size, key plate, margins): Add, Added
-    (the same set is a favourite; also with the list full), Full (the list full, the set none of them), Del. Every hint
-    of OMKit is drawn by one rule and one path; no hint shows nothing in its place
+  - Hints in place of "Reset OK Hold", in the frame of the camera's Reset button: Add, Added (the same set is a
+    favourite; also with the list full), Full (the list full, the set none of them), Del. Their words are set in the
+    camera's own font of the menu language with the camera's INFO key, built on the camera at start-up and after a
+    change of the language; where that is not possible the module's own pictures stand in (the log says which). Every
+    hint of OMKit is drawn by one rule and one path; no hint shows nothing in its place, without its frame
     ([docs/platform/om5m2/ui.md](https://github.com/necrostaz/omkit/blob/main/docs/platform/om5m2/ui.md#461-rule-one-look-and-one-path-for-every-hint)).
   - Removing a favourite puts the next one in force; the last one removed, the row goes, the cursor is on the look's
     item and the working set is back. The screen shows each of these, and the row of a first
@@ -69,16 +71,19 @@ and OMKit uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
   last; each run leaves `build/emu/summary.json`. Topics and areas are in `tests/emu/tags.py` and `tests/areas.py`.
 - **Cases of your own module.** An extension file (`OMK_EMU_EXT` or `--ext`) adds cases, card sources, modules, checks
   and tools to the emulator tests without a change to `cases.py` (docs/emulator.md 7.1).
-- **More emulator cases.** 109 cases now (88 before): the image engine's service bench (`dsp`, `dspoff`, `dsppost`,
+- **More emulator cases.** 114 cases now (88 before): the image engine's service bench (`dsp`, `dspoff`, `dsppost`,
   `dspnew`, `dspgone`, on a copy of a release program), the test scenario (`shoot`, `shootwifi`,
   `shootsensors`), a restart request without USB (`mtprestart`), a profile's Sharpness and Contrast (`profsliders`),
-  cassette pictures missing or refused (`filmart`) and the optics rows across a preset change (`filmopticsswitch`).
+  cassette pictures missing or refused (`filmart`), the optics rows across a preset change (`filmopticsswitch`), the
+  hints' frame with the touch panel off (`filmframe`), the hints from the module's pictures (`filmhintfb`) and a touch
+  on the hint (`filmtouch`, `proftouch`, `stocktouch`).
 
 ### Changed
 
-- **Larger captions under the film look's cassette.** "n / N" under the cassette is drawn twice as large (capitals
-  14 px instead of 7) and on whole pixels, sharp where the small one was blurred; a preset without a cassette picture
-  has it under its rectangle now, not inside. The captions under the cassettes follow one rule
+- **Sharper captions under the film look's cassette.** "n / N" under the cassette, and under the grain and lens items'
+  drawings, is set in a digit face of its own (10 px high, its strokes whole pixels, 7 px under the cassette) on whole
+  pixels, sharp where the small one was blurred; a preset without a cassette picture has it under its rectangle now,
+  not inside. The captions under the cassettes follow one rule
   ([docs/platform/om5m2/ui.md](https://github.com/necrostaz/omkit/blob/main/docs/platform/om5m2/ui.md#431-rule-the-captions-under-the-cassettes)).
 - **Faster emulator tests.** A session ends when the emulator does, not three seconds later; `OMK_EMU_WORK` moves the
   tests' folder to a fast disk (under WSL: the Linux disk). A short case takes about half the time it did.
@@ -97,6 +102,10 @@ and OMKit uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **A touch on the Reset button's place** on a colour or monochrome profile's editors and on the film look's items does
+  nothing now (OMKit's items have nothing for the camera's Reset to do). Before, a second touch on a colour profile's
+  Color/Vivid closed the picture mode screen and set the picture mode as OK does (seen in the emulator). The camera's own
+  Color Creator keeps its Reset by touch ([docs/platform/om5m2/ui.md](https://github.com/necrostaz/omkit/blob/main/docs/platform/om5m2/ui.md#46-hints)).
 - **Contrast of the picture profiles.** A colour or monochrome profile's **Contrast** row had no effect, neither in the
   picture nor in live view: OMKit gave the profile's shot the gradation High Key, whose fixed tone curve the camera takes
   whatever the contrast is (the JPEG's MakerNote also named it High Key). The profile's shot now has the gradation
