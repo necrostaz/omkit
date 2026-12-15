@@ -84,6 +84,8 @@ Details: [docs/modules/filmlook/README.md](docs/modules/filmlook/README.md).
 Without the OMKit card the camera is at ND16 in place of ND32 or ND64 and works as it always did; with the card back,
 your choice is back too.
 
+LIVEND was contributed by [Sebastien](https://github.com/sgirard84).
+
 Details: [docs/modules/livend/README.md](docs/modules/livend/README.md).
 
 Writing your own module: [docs/modules.md](docs/modules.md) and the [SDK](docs/sdk.md); the example module HELLO:
@@ -170,6 +172,8 @@ them: [CONTRIBUTING.md](CONTRIBUTING.md).
 Many thanks to the authors of these projects. Their research, the information they published and their ideas helped
 OMKit a great deal.
 
+- [Sebastien](https://github.com/sgirard84) - the LIVEND module (Live ND32 and ND64) and a fix of the contrast slider of
+  the profiles (#4).
 - [om-emu](https://github.com/flatpanda/om-emu) - an emulator of OM System and Olympus camera firmware.
 - [caduceus-om3](https://github.com/androidfanman/caduceus-om3) - in-camera colour editing and firmware modifications
   for an OM System camera.
