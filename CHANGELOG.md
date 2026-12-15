@@ -34,7 +34,7 @@ and OMKit uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
     (`LSo3 B3 H2 G1 FR2 C`), the lens by its type's code - `M` monocle, `K` kolosov, `So` soft, `P` pinhole, `Z` zone
     plate, `Si` sieve. On the look's item the hint compares the working set with the favourites; "- / N" on the row
     when none equals it.
-  - Hints in place of "Reset OK Hold", in the camera's own look (its word size, key plate, margins): Add, Already
+  - Hints in place of "Reset OK Hold", in the camera's own look (its word size, key plate, margins): Add, Added
     (the same set is a favourite; also with the list full), Full (the list full, the set none of them), Del. Every hint
     of OMKit is drawn by one rule and one path; no hint shows nothing in its place
     ([docs/platform/om5m2/ui.md](https://github.com/necrostaz/omkit/blob/main/docs/platform/om5m2/ui.md#461-rule-one-look-and-one-path-for-every-hint)).

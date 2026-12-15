@@ -183,7 +183,7 @@ static const struct { u32 word, pic; } blanks[] = {
  * A hint shown: its picture in the word, the flag 1, no frame. None: the flag 0 only - the GUI then reads no picture of
  * the widget (emulator: the stock Color Creator at 0/0 reads neither 10167 nor 10180), the word stays as it was. The
  * word holds the camera's 10167 or a favourites' hint of the film look (pictprof.c IMG_LOOK_HINT 4247..4250: Add, Del,
- * Full, Already); it is written only while it holds one of them, and set back to 10167 with the stock labels */
+ * Full, Added); it is written only while it holds one of them, and set back to 10167 with the stock labels */
 #define HINT_WORD 0x610c1868
 #define PIC_HINT_STOCK 10167
 #define PIC_HINT_FIRST 4247
@@ -209,7 +209,7 @@ void drv_hint_show(u32 panel, u32 kind)
 {
     volatile u32 *e = edp();
     u8 *p = (u8 *)panel;
-    u32 pic = kind == HINT_RESET ? PIC_HINT_STOCK : kind >= HINT_ADD && kind <= HINT_ALREADY ? drv_look_hint_pic(kind) : 0;
+    u32 pic = kind == HINT_RESET ? PIC_HINT_STOCK : kind >= HINT_ADD && kind <= HINT_ADDED ? drv_look_hint_pic(kind) : 0;
 
     if (pic)
         hint_put(pic);
@@ -604,7 +604,7 @@ u32 drv_edp_cc(void)
         e[EDP_MODE] = EDP_LOOK;
         e[EDP_SEQ]++;
         labels(LABELS_LOOK);
-        e[EDP_LOOK_HINT] = drv_look_cc_hint();   /* the favourites' hint (Add, Already, Full), none without them */
+        e[EDP_LOOK_HINT] = drv_look_cc_hint();   /* the favourites' hint (Add, Added, Full), none without them */
         return 1;                           /* the trampoline runs the item's handler, then drv_edp_cc_hint */
     }
     e[EDP_LOOK_HINT] = HINT_NONE;

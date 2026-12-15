@@ -61,7 +61,7 @@
  * removed: the working set. Not added when every slot is taken or the same snapshot is there. The slots are kept in the
  * order they were added, in one store record; at the start a slot whose file is not among the presets or changed
  * (another CRC) is removed. Core gets, besides the slots, the slot equal to each preset with its edits now (match_of),
- * so a dial's step on the look's item shows the new preset's hint (Add or Already) at once; the module keeps a 32-bit
+ * so a dial's step on the look's item shows the new preset's hint (Add or Added) at once; the module keeps a 32-bit
  * hash of each preset's record and of each slot in memory and compares the bytes only on a hash hit. The log names what
  * is in force: "favourite n in force: FILE", "working set back: preset N FILE"; EXIF (exif = on) the state in force.
  */

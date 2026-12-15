@@ -147,7 +147,7 @@ typedef struct omk_look_favs {
     u8 last;                                /* the slot chosen last, 1..count; 0 - none. The cursor coming onto the row
                                                puts it in force when the working set is no slot (else the first) */
     u8 match;                               /* the slot equal to the look's state now, 1..count: the row shows it
-                                               ("Already" on the look's item); 0 - none ("-"). The slot in force while
+                                               ("Added" on the look's item); 0 - none ("-"). The slot in force while
                                                there is one (on), else match_of of the chosen entry */
     u8 on;                                  /* the slot in force (OMK_FAV_CHOSEN, not OMK_FAV_LEAVE since), 1..count; 0 -
                                                the working set. Read by the UI at the module's first look_favs only: a
@@ -186,7 +186,7 @@ typedef struct omk_look_favs {
 #define OMK_LOOK_PIC_HINT_ADD 17            /* API 23: the hints in place of the camera's "Reset OK Hold", 140 x 40: INFO */
 #define OMK_LOOK_PIC_HINT_DEL 18            /* adds (on the look's item), INFO removes (on the favourites row), the */
 #define OMK_LOOK_PIC_HINT_FULL 19           /* slots are full, the entry with its edits is a favourite already */
-#define OMK_LOOK_PIC_HINT_ALREADY 20
+#define OMK_LOOK_PIC_HINT_ADDED 20
 #define OMK_LOOK_PICTURES 21
 
 /* Event handler: data is the event structure from omk_events.h, ctx is what the module passed at registration */
@@ -421,7 +421,7 @@ typedef struct {
     int (*look_flags)(omk_mod *m, const u8 *flags, u32 count);
 
     /* API 23. The favourites row (OMK_EDIT_FAV in look_edits' groups): its slots, the one shown and the one equal to the
-     * entry with its edits now (the hint on the look's item: Add, Full or Already), given again after every change. The
+     * entry with its edits now (the hint on the look's item: Add, Full or Added), given again after every change. The
      * row is over the look's item while count > 0. The cursor coming onto it puts the slot shown in force, a dial on it
      * steps the slots as the presets (the slot's entry and values shown at once) and puts the one it stops on in force
      * (OMK_FAV_CHOSEN); the cursor leaving it brings the working set back (OMK_FAV_LEAVE): the module applies the slot's

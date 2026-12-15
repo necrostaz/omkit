@@ -2031,7 +2031,7 @@ u32 drv_ui_read_id(u32 id, u32 ret)
 #define IMG_LOOK_LENS 4244                  /* stub numbers (free next to the dial labels): the lens item's picture and */
 #define IMG_LOOK_LENS_TYPE 4245             /* its type dial's label */
 #define IMG_LOOK_FAV 4246                   /* stub numbers (free next to the dial labels): the favourites row's picture and */
-#define IMG_LOOK_HINT 4247                  /* its hints Add, Del, Full, Already (4247..4250, OMK_LOOK_PIC_HINT_*) */
+#define IMG_LOOK_HINT 4247                  /* its hints Add, Del, Full, Added (4247..4250, OMK_LOOK_PIC_HINT_*) */
 #define MODE_CC 21                          /* Color Creator, the UI's picture mode */
 
 typedef struct {
@@ -2071,8 +2071,8 @@ static const u8 look_h[OMK_LOOK_PICTURES] = {50,  60, LABEL_H, PANEL_H, SHOOT_H,
                                              24,  46, 46,      50,      24,      50, 40, 40, 40, 40};
 typedef char look_pictures_known[OMK_LOOK_PICTURES == 21 && OMK_LOOK_PIC_FAV == 16 && OMK_LOOK_PIC_HINT_ADD == 17 &&
                                  OMK_LOOK_PIC_HINT_DEL == 18 && OMK_LOOK_PIC_HINT_FULL == 19 &&
-                                 OMK_LOOK_PIC_HINT_ALREADY == 20 &&
-                                 HINT_DEL - HINT_ADD == 1 && HINT_ALREADY - HINT_ADD == 3 ? 1 : -1];
+                                 OMK_LOOK_PIC_HINT_ADDED == 20 &&
+                                 HINT_DEL - HINT_ADD == 1 && HINT_ADDED - HINT_ADD == 3 ? 1 : -1];
 
 static const look_slot_t *look_at;
 static u32 look_obj[OMK_LOOK_PICTURES], look_cap[OMK_LOOK_PICTURES], look_native[OMK_LOOK_PICTURES];
@@ -3387,18 +3387,18 @@ u32 drv_look_info_key(u32 item)
     return r;
 }
 
-/* editor.c drv_hint_show (GUI task): the picture of a favourites' hint kind (HINT_ADD..HINT_ALREADY, hint.h) - its stub
+/* editor.c drv_hint_show (GUI task): the picture of a favourites' hint kind (HINT_ADD..HINT_ADDED, hint.h) - its stub
  * number while the module's picture (OMK_LOOK_PIC_HINT_*, in the same order) is in the table, 0 otherwise */
 u32 drv_look_hint_pic(u32 kind)
 {
     volatile u32 *t = (volatile u32 *)IMG_TABLE;
     u32 pic = OMK_LOOK_PIC_HINT_ADD + kind - HINT_ADD;
 
-    return kind >= HINT_ADD && kind <= HINT_ALREADY && look_at && table_ok() && look_obj[pic] &&
+    return kind >= HINT_ADD && kind <= HINT_ADDED && look_at && table_ok() && look_obj[pic] &&
            t[look_number(pic)] == look_obj[pic] ? look_number(pic) : 0;
 }
 
-/* editor.c, the look's item 5029 (GUI task): the hint's kind in place of "Reset OK Hold" (Add, Already, Full), none
+/* editor.c, the look's item 5029 (GUI task): the hint's kind in place of "Reset OK Hold" (Add, Added, Full), none
  * without favourites */
 u32 drv_look_cc_hint(void)
 {

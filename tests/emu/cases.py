@@ -587,8 +587,8 @@ CASES = {
     # second preset - added, then full; the cursor onto the row puts the slot it shows in force (the working set Tri-X is
     # no slot: the first), both dials step the slots (in force when the dial stops), INFO removes the slot shown and puts
     # the one after it in force, the last one takes the row away with the cursor back on the look's item and the working
-    # set back (Tri-X: its filter row next). The hint word of the Reset text: Add, Already, Full on the look's item (Bloom 1 on the slot's
-    # preset: Add, back to 0: Already; the second slot fills the list: Already), Del on the row; what the row draws (EDP_FAV: the slot's entry, the slot, the
+    # set back (Tri-X: its filter row next). The hint word of the Reset text: Add, Added, Full on the look's item (Bloom 1 on the slot's
+    # preset: Add, back to 0: Added; the second slot fills the list: Added), Del on the row; what the row draws (EDP_FAV: the slot's entry, the slot, the
     # slots). INFO on the Color + Level row changes nothing (the level steps as before). Tri-X with Ye 3 added last: kept
     # for filmfavagain. The effects' programs on the card: the Bloom row in both kinds
     "filmfav": {"file": "good", "log": True, "modules": {"FILMLOOK": "good"}, "dirs": ["OMKIT/FILMLOOK", "OMKIT/DSP"],
@@ -655,7 +655,7 @@ CASES = {
                      "expect": [b"FILMLOOK: favourites: 1 of 5 restored", b"look: the user turned it on"],
                      "absent": [b"favourites not given", b"changed, removed"]},
     # The hints by their one path (editor.c drv_hint_show): what the widget in the place of "Reset OK Hold" draws on each
-    # move - Add, Already after INFO, Already again when the second slot fills the list (favorites = 2), Full on a preset
+    # move - Add, Added after INFO, Added again when the second slot fills the list (favorites = 2), Full on a preset
     # no slot has, Del on the row; the curve and the Bloom row: none at their reset values (no other item's hint left),
     # the camera's Reset when edited (on the row put, not drawn: see the check). One picture place for all
     "filmhint": {"file": "good", "log": True, "modules": {"FILMLOOK": "good"}, "dirs": ["OMKIT/FILMLOOK", "OMKIT/DSP"],
@@ -669,7 +669,7 @@ CASES = {
                  "absent": [b"favourites full", b"not installed"]},
     # The screen after INFO with no other key or dial (the owner's camera, 2026-12-11: the row came, went and changed
     # only with the next move): the first slot added on the look's item - the column with the favourites row redrawn at
-    # once, its heart filled (1 / 1) and Already; on the row, slot 2 of 2 removed - the row redrawn with the next slot
+    # once, its heart filled (1 / 1) and Added; on the row, slot 2 of 2 removed - the row redrawn with the next slot
     # (round: slot 1, Ektar) in force; the last removed - the column without the row, the cursor and the redraw on the
     # look's item, the working set (Portra 400). What each window drew: the items' redraws and the widgets
     "filmfavdraw": {"file": "good", "log": True, "modules": {"FILMLOOK": "good"}, "dirs": ["OMKIT/FILMLOOK"],
@@ -688,7 +688,7 @@ CASES = {
     # Bloom 2; the working set Tri-X with Ye 2 and Hi +1. The cursor onto the row: slot 1 in force - the look's item shows
     # Portra, its Bloom 1, no Color + Level row (Portra is colour); down to the look's item: Tri-X with its own values
     # back (Add; its Color + Level row next: Ye 2); a step to Portra: its own Bloom 2 kept through the visit (Add, not
-    # Already). Tri-X again, onto the row and the screen closed there: the slot stays in force - the last EXIF text given
+    # Added). Tri-X again, onto the row and the screen closed there: the slot stays in force - the last EXIF text given
     # (a debug build logs it) is the slot's, the pictures get it; kept for filmfavboot
     "filmfavover": {"file": "good", "log": True, "modules": {"FILMLOOK": "good"}, "dirs": ["OMKIT/FILMLOOK", "OMKIT/DSP"],
                     "filmfavover": True, "timeout": 400,
@@ -2343,9 +2343,9 @@ def filter_rows(p: list[int], f: int, level: int) -> list[int]:
 
 # The "Reset OK Hold" text's picture word (editor.c HINT_WORD): the camera's 10167, or the favourites' hints
 HINT_WORD = 0x610C1868
-HINT_STOCK, HINT_ADD, HINT_DEL, HINT_FULL, HINT_ALREADY = 10167, 4247, 4248, 4249, 4250
+HINT_STOCK, HINT_ADD, HINT_DEL, HINT_FULL, HINT_ADDED = 10167, 4247, 4248, 4249, 4250
 # The hint kinds (src/platform/om5m2/fw1100/hint.h) and editor.c's word of the hint shown last: kind | picture << 16
-KIND_NONE, KIND_RESET, KIND_ADD, KIND_DEL, KIND_FULL, KIND_ALREADY = range(6)
+KIND_NONE, KIND_RESET, KIND_ADD, KIND_DEL, KIND_FULL, KIND_ADDED = range(6)
 EDP_HINT = 23
 
 
@@ -2361,7 +2361,7 @@ def hint_steps(ctx, d: Path, tag: str, moves: list[dict]) -> list[dict]:
 
 def hint_pic_reads() -> list[dict]:
     """The picture table's objects of the hints (read with the screen open: the module's are in place then)"""
-    return [read(f"hpic{n}", PIC_TABLE + 4 * n, 4) for n in (HINT_STOCK, HINT_ADD, HINT_DEL, HINT_FULL, HINT_ALREADY)]
+    return [read(f"hpic{n}", PIC_TABLE + 4 * n, 4) for n in (HINT_STOCK, HINT_ADD, HINT_DEL, HINT_FULL, HINT_ADDED)]
 
 
 def hints_check(res: dict, reads: dict, d: Path, want: dict) -> None:
@@ -2369,7 +2369,7 @@ def hints_check(res: dict, reads: dict, d: Path, want: dict) -> None:
     kind alone, the panel's flag off) and what each window drew of the hints (the pictures by the table's objects, in
     order, no repeats in a row; one place for all): drawn None - the picture shown, or nothing for none; a list - those"""
     objs, seen_objs = {}, []
-    for n in (HINT_STOCK, HINT_ADD, HINT_DEL, HINT_FULL, HINT_ALREADY):
+    for n in (HINT_STOCK, HINT_ADD, HINT_DEL, HINT_FULL, HINT_ADDED):
         v = reads.get(f"hpic{n}")
         if v and int(v, 16):
             seen_objs.append(int.from_bytes(bytes.fromhex(v), "little"))
@@ -2399,15 +2399,15 @@ def hints_check(res: dict, reads: dict, d: Path, want: dict) -> None:
 
 
 def film_hint(ctx, d: Path) -> list[dict]:
-    """filmhint: each hint of the film look by its one path - Add, Already (INFO), Add, Already (INFO: the second slot,
+    """filmhint: each hint of the film look by its one path - Add, Added (INFO), Add, Added (INFO: the second slot,
     the list full), Full, Del (the row), the curve and the Bloom row at their reset values (none: no other item's hint
     left) and edited (the camera's Reset)"""
     h = lambda tag, moves: hint_steps(ctx, d, tag, moves)
     s = press("ok", 1500) + press("ok", 1500) + turn("sub", 1, 900) + turn("sub", 1, 2500)   # the slot (Ektar)
     s += h("add", press("down", 2000))                                             # 5029: Add
-    s += h("already", press("info", 2500))                                         # added (the row comes): Already
+    s += h("added", press("info", 2500))                                           # added (the row comes): Added
     s += h("add2", turn("sub", -1, 3000))                                          # Portra 400: Add
-    s += h("already2", press("info", 2500))                                        # added, the list full: Already
+    s += h("added2", press("info", 2500))                                          # added, the list full: Added
     s += h("full", turn("sub", -1, 3000))                                          # Tri-X: Full
     s += turn("sub", 1, 1500) + turn("sub", 1, 3000)                              # Ektar (slot 1)
     s += h("del", press("up", 2500))                                               # the row: Del
@@ -2466,16 +2466,16 @@ def film_fav(ctx, d: Path) -> list[dict]:
     s += press("ok", 1500) + press("ok", 1500)
     s += turn("sub", 1, 900) + turn("sub", 1, 2500)                                # Natural -> Vivid -> the slot (Ektar)
     s += press("down", 1500) + item("cc") + hint("start") + hits("start")
-    s += press("info", 2500) + item("add1") + hint("add1") + hits("add1")         # added: the row comes, Already
+    s += press("info", 2500) + item("add1") + hint("add1") + hits("add1")         # added: the row comes, Added
     s += press("info", 2500) + hint("again") + hits("again")                      # already
     down2, up2 = optics_row("bloom"), goto(5029, "up")                             # 5029 <-> Bloom (the curve between)
     s += down2 + turn("main", 1, 2000) + up2 + hint("bloom")                      # Ektar, Bloom 1: no slot, Add
-    s += down2 + turn("main", -1, 2000) + up2 + hint("bloom0")                    # Bloom 0: slot 1 again, Already
+    s += down2 + turn("main", -1, 2000) + up2 + hint("bloom0")                    # Bloom 0: slot 1 again, Added
     s += turn("sub", -1, 3000) + hint("portra")                                   # Portra 400: Add
-    # a step to Ektar (slot 1) and back: Already at once - the step's own redraw takes the new entry's slot from the
+    # a step to Ektar (slot 1) and back: Added at once - the step's own redraw takes the new entry's slot from the
     # module's match_of (its answer to the step comes after the redraw, and nothing draws the item again)
     s += turn("sub", 1, 3000) + hint("stepback") + turn("sub", -1, 3000)
-    s += press("info", 2500) + hint("add2") + hits("add2")                        # added, full: Already
+    s += press("info", 2500) + hint("add2") + hits("add2")                        # added, full: Added
     s += turn("sub", -1, 3000) + press("info", 2500) + hint("full")               # Tri-X: full
     s += press("up", 2500) + item("row") + hint("row") + edp(ctx, "row")          # onto the row: slot 1 (Ektar) in force
     s += turn("main", 1, 3000) + hint("slot2") + edp(ctx, "slot2")                # slot 2 (Portra 400)
@@ -2649,7 +2649,7 @@ def film_fav_draw_check(res: dict, log: str, reads: dict, d: Path) -> None:
         a, r1, r0 = (win[t]["edp"] for t in ("add", "rm1", "rm0"))
         ok = (win["ctl"]["items"] == [ITEM_CC] and
               win["add"]["items"] == [ITEM_CC] and win["add"]["row"] == 2 and win["add"]["cell"] == ITEM_CC and
-              win["add"]["hint"] == HINT_ALREADY and a[3] == KIND_ALREADY and
+              win["add"]["hint"] == HINT_ADDED and a[3] == KIND_ADDED and
               win["rm1"]["items"] == [ITEM_FAV_ID] and win["rm1"]["row"] == 1 and r1[0] == EDP_LOOK_FAV and
               r1[2] == hex(fav_word(0, 1, 1)) and win["rm1"]["hint"] == HINT_DEL and r1[3] == KIND_DEL and
               win["rm0"]["items"] == [ITEM_CC] and win["rm0"]["row"] == 1 and win["rm0"]["cell"] == ITEM_CC and
@@ -2674,7 +2674,7 @@ def film_fav_over(ctx, d: Path) -> list[dict]:
     s = press("ok", 1500) + press("ok", 1500) + turn("sub", 1, 900) + turn("sub", 1, 2500)   # the slot (Ektar)
     s += press("down", 1500) + turn("sub", -1, 2500)                               # Portra 400
     s += optics_row("bloom") + turn("main", 1, 2000) + goto(5029, "up")            # Bloom 1
-    s += press("info", 2500) + hint("added")                                       # slot 1: Portra, Bloom 1 (Already)
+    s += press("info", 2500) + hint("added")                                       # slot 1: Portra, Bloom 1 (Added)
     s += optics_row("bloom") + turn("main", 1, 2000) + goto(5029, "up") + hint("own2")    # its own Bloom 2: Add
     s += turn("sub", -1, 2500)                                                     # Tri-X
     s += press("down", 1500) + turn("sub", -1, 1500)                               # its Color + Level row: Ye 2
@@ -2694,7 +2694,7 @@ def film_fav_lens(ctx, d: Path) -> list[dict]:
     item = lambda name: [{"token": "GET:2148", "max": 2000}, {"frame": f"favlens_{name}.png"}]
     s = press("ok", 1500) + press("ok", 1500) + turn("sub", 1, 900) + turn("sub", 1, 2500)   # the slot (Ektar)
     s += press("down", 1500) + item("look") + edp(ctx, "look")                    # the look's item: Ektar, 1 / 3
-    s += press("info", 2500) + item("added") + edp(ctx, "added")                  # added: the row comes (Already)
+    s += press("info", 2500) + item("added") + edp(ctx, "added")                  # added: the row comes (Added)
     s += press("up", 2500) + item("row") + edp(ctx, "row")                        # the row: slot 1, "LSo2"
     s += press("ok", 2000) + [{"token": "WAIT:2000"}]
     return s
@@ -2724,7 +2724,7 @@ def film_fav_over_check(res: dict, log: str, reads: dict, card: Card, d: Path) -
     res["items"] = [int(m.group(1)) for m in re.finditer(r'"get":\{"id":2148,"value":(-?\d+)\}', log)]
     res["items_ok"] = res["items"][-4:] == [111, 5029, 111, 111]
     res["hints"] = {k[5:]: int.from_bytes(bytes.fromhex(v), "little") for k, v in reads.items() if k.startswith("hint_") and v}
-    res["hints_ok"] = res["hints"] == {"added": HINT_ALREADY, "own2": HINT_ADD, "work": HINT_ADD, "on": HINT_DEL,
+    res["hints_ok"] = res["hints"] == {"added": HINT_ADDED, "own2": HINT_ADD, "work": HINT_ADD, "on": HINT_DEL,
                                        "back": HINT_ADD, "portra": HINT_ADD}
     try:
         text = (card.get("OMKIT/LOG", "CORE.LOG") or b"").decode("ascii", "replace")
@@ -2768,9 +2768,9 @@ def film_fav_check(res: dict, log: str, reads: dict, d: Path) -> None:
     want = {"add1": 1, "again": 0, "add2": 0, "rm1": 0, "rm2": 1, "add3": 1}
     res["hits_ok"] = all(counts.get(t) == n for t, n in want.items())
     res["hints"] = {k[5:]: int.from_bytes(bytes.fromhex(v), "little") for k, v in reads.items() if k.startswith("hint_") and v}
-    # added, the list full and the state the new slot: Already (the owner: Full only for a state no slot has)
-    want = {"start": HINT_ADD, "add1": HINT_ALREADY, "again": HINT_ALREADY, "bloom": HINT_ADD, "bloom0": HINT_ALREADY,
-            "portra": HINT_ADD, "stepback": HINT_ALREADY, "add2": HINT_ALREADY, "full": HINT_FULL, "row": HINT_DEL,
+    # added, the list full and the state the new slot: Added (the owner: Full only for a state no slot has)
+    want = {"start": HINT_ADD, "add1": HINT_ADDED, "again": HINT_ADDED, "bloom": HINT_ADD, "bloom0": HINT_ADDED,
+            "portra": HINT_ADD, "stepback": HINT_ADDED, "add2": HINT_ADDED, "full": HINT_FULL, "row": HINT_DEL,
             "slot2": HINT_DEL, "rm1": HINT_DEL, "rm2": HINT_ADD}
     res["hints_ok"] = all(res["hints"].get(t) == v for t, v in want.items())
     w = {t: edp_words(reads, t) for t in ("row", "slot2", "rm1", "rm2", "after")}
@@ -3298,8 +3298,8 @@ def check(ctx, case: dict, res: dict, reads: dict, log: str, card: Card, d: Path
         # INFO answered as handled: the views' update redraws the item and its hint at once (filmfavdraw). The optics
         # rows' frame draws no widget of the Color Creator layout (the slider rows order no Color Creator background):
         # Bloom 1's Reset is put, not drawn
-        hints_check(res, reads, d, {"add": (KIND_ADD, HINT_ADD, None), "already": (KIND_ALREADY, HINT_ALREADY, None),
-                                    "add2": (KIND_ADD, HINT_ADD, None), "already2": (KIND_ALREADY, HINT_ALREADY, None),
+        hints_check(res, reads, d, {"add": (KIND_ADD, HINT_ADD, None), "added": (KIND_ADDED, HINT_ADDED, None),
+                                    "add2": (KIND_ADD, HINT_ADD, None), "added2": (KIND_ADDED, HINT_ADDED, None),
                                     "full": (KIND_FULL, HINT_FULL, None), "del": (KIND_DEL, HINT_DEL, None),
                                     "bloom0": (KIND_NONE, 0, None), "bloom1": (KIND_RESET, HINT_STOCK, []),
                                     "curve1": (KIND_RESET, HINT_STOCK, None), "curve0": (KIND_NONE, 0, None)})

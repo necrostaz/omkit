@@ -83,14 +83,14 @@ static u32 fav_src(const fav_state *f, u32 k)
     return f->gap && k >= f->gap ? k + 1 : k;
 }
 
-/* The hint in place of "Reset OK Hold" (hint.h): on the look's item Already while the state is a slot, else Full while
- * the slots are full, else Add (the owner: a full list and the state equal to a slot - Already, as the module answers);
+/* The hint in place of "Reset OK Hold" (hint.h): on the look's item Added while the state is a slot, else Full while
+ * the slots are full, else Add (the owner: a full list and the state equal to a slot - Added, as the module answers);
  * on the row Del while it shows a slot */
 static u32 fav_hint(const fav_state *f, u32 on_row)
 {
     if (on_row)
         return fav_row(f) ? HINT_DEL : HINT_NONE;
-    return f->match ? HINT_ALREADY : f->count >= f->max ? HINT_FULL : HINT_ADD;
+    return f->match ? HINT_ADDED : f->count >= f->max ? HINT_FULL : HINT_ADD;
 }
 
 /* Slot k loaded (the event goes to the module now): the look's state is the slot */

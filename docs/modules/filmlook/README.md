@@ -164,7 +164,7 @@ edits.
 - **The working set** is the preset chosen on the look's item with that preset's own edits, kept as before. Every row
   but the favourites row edits it.
 - **Add.** INFO on the look's item adds the preset shown with its edits now. The hint in place of "Reset OK Hold" says
-  what INFO does: **Add**, **Already** (this preset with these very edits is a favourite: INFO adds nothing; also when
+  what INFO does: **Add**, **Added** (this preset with these very edits is a favourite: INFO adds nothing; also when
   all slots are taken) or **Full** (all `favorites` slots taken and this set is none of them: INFO adds nothing).
 - **The row.** Once there is a favourite, a row with a heart comes in above the look's item (at once, the cursor stays on
   the look's item). The cursor moved onto the row puts the favourite it shows in force: the one equal to the working

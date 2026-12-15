@@ -32,7 +32,7 @@ icons of the same places (sign height and line width measured on them):
   id 17 hint: INFO adds      140 x 40  "heart Add [INFO]", the heart an outline: in place of the camera's
   id 18 hint: INFO removes   140 x 40  "heart Del [INFO]"                      "Reset [OK Hold]" hint
   id 19 hint: slots full     140 x 40  "heart Full" (no key: INFO does nothing there)
-  id 20 hint: a favourite    140 x 40  "heart Already" (the same)
+  id 20 hint: a favourite    140 x 40  "heart Added" (the same)
 
 The grain item, the lens item and the optics rows (ids 9, 14, 12, 13) share one sign, "a letter in a disc": a disc 28 px
 across, as the camera's own row signs (the "S" of a slider row, 46 x 46, in whose place the row signs stand), with a
@@ -100,7 +100,7 @@ PICTURES = {
     17: (140, 40, "hint", ("Add", "INFO", "outline"), None),
     18: (140, 40, "hint", ("Del", "INFO", "filled"), None),
     19: (140, 40, "hint", ("Full", None, "filled"), None),
-    20: (140, 40, "hint", ("Already", None, "filled"), None),
+    20: (140, 40, "hint", ("Added", None, "filled"), None),
 }
 # The words of the item picture id 8: letters as strokes in a box 0..w x 0..1 (y down, 1 = the cap height; lower
 # case from 0.3)

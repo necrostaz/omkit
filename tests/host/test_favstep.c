@@ -1,7 +1,7 @@
 /* Host test of the look's favourites row on the native Color/Vivid item's code (src/platform/om5m2/fw1100/favstep.h): the
  * writes the native code makes for a front dial step (the cell under the cursor, or all 12 at the "all" place; the same
  * value again at an end), a rear dial step (the cursor's ring) and a long OK (all 12 written 0) into a step of the slot
- * shown (round, from "-" forward the first and back the last); the hint (Add, Already, Full, Remove, none) and INFO's
+ * shown (round, from "-" forward the first and back the last); the hint (Add, Added, Full, Remove, none) and INFO's
  * prediction (add, already, full, remove with the shift, the row coming and going); what the row shows (the slot equal to
  * the state), the cursor coming onto it, one slot, a fast hand's steps, a removal loading the slot after it. Prints "ok" or
  * the failed checks */
@@ -104,18 +104,18 @@ int main(void)
     f.max = 2;
     CHECK(fav_hint(&f, 0) == HINT_ADD && fav_hint(&f, 1) == HINT_NONE);
     /* INFO on the look's item: added (the row comes) and shown at once - the look's state is the new slot, its heart
-       filled, "1 / 1" (the owner: the row shows the slot equal to the state); Already; another state added; Full */
+       filled, "1 / 1" (the owner: the row shows the slot equal to the state); Added; another state added; Full */
     CHECK(fav_info(&f, 0, &v, &next) == (FAV_EVENT | FAV_COLUMN) && f.count == 1 && f.match == 1 && fav_row(&f) == 1);
-    CHECK(fav_hint(&f, 0) == HINT_ALREADY && fav_hint(&f, 1) == HINT_DEL);
+    CHECK(fav_hint(&f, 0) == HINT_ADDED && fav_hint(&f, 1) == HINT_DEL);
     CHECK(fav_info(&f, 0, &v, &next) == FAV_EVENT && f.count == 1);
     f.match = 0;                            /* an edit: the state is no slot, the row shows "-" */
     CHECK(fav_row(&f) == 0 && fav_hint(&f, 1) == HINT_NONE);
     CHECK(fav_info(&f, 0, &v, &next) == FAV_EVENT && f.count == 2 && f.match == 2 && fav_row(&f) == 2);
-    CHECK(fav_hint(&f, 0) == HINT_ALREADY);   /* full, the state a slot: Already (the owner), not Full */
+    CHECK(fav_hint(&f, 0) == HINT_ADDED);   /* full, the state a slot: Added (the owner), not Full */
     f.match = 0;
     CHECK(fav_hint(&f, 0) == HINT_FULL && fav_info(&f, 0, &v, &next) == FAV_EVENT && f.count == 2);
-    f.match = 1;                            /* full and a step onto slot 1's state: Already again; on the row Del */
-    CHECK(fav_hint(&f, 0) == HINT_ALREADY && fav_hint(&f, 1) == HINT_DEL && fav_info(&f, 0, &v, &next) == FAV_EVENT &&
+    f.match = 1;                            /* full and a step onto slot 1's state: Added again; on the row Del */
+    CHECK(fav_hint(&f, 0) == HINT_ADDED && fav_hint(&f, 1) == HINT_DEL && fav_info(&f, 0, &v, &next) == FAV_EVENT &&
           f.count == 2);
     f.match = 0;
     /* INFO on the row at "-": nothing */

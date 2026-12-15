@@ -342,7 +342,7 @@ flag byte of the panel's background block shows it; the Color Creator handler se
 trampolines set it when the values differ from what a long OK resets them to: Color/Level - a filter or a level other than
 2; Color/Vivid - any saturation not 0; curve - any of Hi, Mid, Sh not 0; grain item - a strength other than Off. On the
 look's item 5029 there is nothing to reset; with favourites (core API 23) the same widget shows the module's hint
-instead - Add, Already or Full on the look's item, Del on the favourites row - through the word of Reset's picture list
+instead - Add, Added or Full on the look's item, Del on the favourites row - through the word of Reset's picture list
 (`0x610c1868`), which the driver points at the module's picture and back to 10167 elsewhere. The Bloom and Halation rows
 put the camera's Reset when their strength is not 0, but a slider row's frame draws no widget of the Color Creator layout,
 so nothing shows there (OMKit code; emulator). INFO on the look's item or on the favourites row is answered as an
@@ -355,7 +355,7 @@ decoded picture; the owner's rule, 2026-12-11):
 
 - **Place and size.** One picture 140 x 40 in the native Reset widget (0x3d7, (418, 380), 146 x 42, the picture at
   (3, 1)); never a widget or a layout of its own.
-- **The word** (the action: Reset, Add, Del, Full, Already) in the dial labels' face (`tools/dial_label.py`) scaled to
+- **The word** (the action: Reset, Add, Del, Full, Added) in the dial labels' face (`tools/dial_label.py`) scaled to
   the capitals of "Reset": 25 px, rows 8..32, white with the labels' 1 px outline, edge and halo.
 - **The key** (INFO; the camera's OK Hold) on the right, in a plate drawn as the camera's "OK": the plate's outline on
   rows 5..34 (halo 4 and 35), its corner pixel the halo and the pixel inside it a light step (a radius of about
@@ -367,7 +367,7 @@ decoded picture; the owner's rule, 2026-12-11):
   and 139).
 - **Fit.** A hint that does not fit drops the key's plate, never shrinks the word; a word that does not fit alone gets a
   shorter word ("Del", not "Remove"; the face draws "D" with "P"'s stem and bars and a bowl the whole height). Widths
-  by the outlines: Add INFO 135, Del INFO 123, Full 68, Already 125.
+  by the outlines: Add INFO 135, Del INFO 123, Full 68, Added 108.
 - **One path.** The driver shows a hint by one function, `drv_hint_show(panel, kind)` (`editor.c`; kinds in
   `hint.h`): the picture into the word of Reset's picture list, the panel's flag (+4278+8) on, no button frame (+9 = 0).
   Every editor item's trampoline (`thunks.s` `ITEM_HINT`) and the optics rows call it (INFO's hint comes from the

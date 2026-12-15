@@ -11,6 +11,6 @@
 #define HINT_ADD 2                          /* "Add INFO": INFO adds the look's state to the favourites */
 #define HINT_DEL 3                          /* "Del INFO": INFO removes the slot the favourites row shows */
 #define HINT_FULL 4                         /* "Full": the favourites are full and the state is none of them */
-#define HINT_ALREADY 5                      /* "Already": the state is a favourite */
+#define HINT_ADDED 5                        /* "Added": the state is a favourite */
 
 #endif

@@ -962,7 +962,7 @@ _drv_item_cc:
 	mov	a0,a1
 	call	item_cc_handler,[d2,d3,a2,a3],44
 	add	-32,sp
-	call	_drv_edp_cc_hint,[],0		# d0: the favourites' hint (Add, Already, Full) or none - no "Reset OK
+	call	_drv_edp_cc_hint,[],0		# d0: the favourites' hint (Add, Added, Full) or none - no "Reset OK
 	mov	d0,d1				# Hold" and no button: the look has nothing to reset (the handler sets
 	mov	a3,d0				# them from 615/616)
 	call	_drv_hint_show,[],0
