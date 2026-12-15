@@ -197,6 +197,13 @@ UIT_SCRIPT = (b'press ok 1500\n'
               b'log fav\n'
               b'press ok 2000\n')
 
+# The hints built from the camera's font (pictprof.c hint_font_build): its log line in the emulator (English, the
+# font's record at 0xa3fdf540). The fallback's case makes the INFO key icon's entry (the icon table of record 0, slot
+# 0x12) the one of icon 0xa039, 130 columns wide
+HINTS_CAMERA = (b"look: hints in the camera's font (font at a3fdf540, line 48 px): Add 140, Del 128, Full 70, "
+                b"Added 112 columns")
+ICON_INFO_SLOT, ICON_WIDE = 0xA3091008 + 4 * 0x12, 0xA344D658
+
 CASES = {
     "good": {"file": "good", "log": True},
     "nofile": {"file": None, "log": False},
@@ -663,10 +670,41 @@ CASES = {
                  "card_files": {**FX_PROGRAMS, **{f"OMKIT/FILMLOOK/{n}.ISP": f"resources/modules/filmlook/presets/{n}.ISP"
                                                   for n in ("EKTAR", "PORTRA400", "TRIX")}},
                  "ini": ini("[core]", "log_level = debug", "[modules]", "FILMLOOK = on", "[FILMLOOK]", "favorites = 2"),
-                 "expect": [b"look: favourites row in place: 5354", b"modules: 1 running, 0 failed"],
+                 "expect": [b"look: favourites row in place: 5354", b"modules: 1 running, 0 failed", HINTS_CAMERA],
                  "sequence": [b"FILMLOOK: favourite 1 added: EKTAR.ISP (", b"FILMLOOK: favourite 2 added: PORTRA400.ISP (",
                               b"FILMLOOK: preset 1: bloom 1"],
-                 "absent": [b"favourites full", b"not installed"]},
+                 "absent": [b"favourites full", b"not installed", b"hints from the module's pictures"]},
+    # The hints' fallback: the INFO key icon's entry in the firmware's icon table made one 130 columns wide (another
+    # icon's, before core starts): the four hints are the module's own pictures, by the same one path
+    "filmhintfb": {"file": "good", "log": True, "modules": {"FILMLOOK": "good"}, "dirs": ["OMKIT/FILMLOOK", "OMKIT/DSP"],
+                   "filmhint": True, "timeout": 400, "pre_write": [(ICON_INFO_SLOT, ICON_WIDE)],
+                   "card_files": {**FX_PROGRAMS, **{f"OMKIT/FILMLOOK/{n}.ISP": f"resources/modules/filmlook/presets/{n}.ISP"
+                                                    for n in ("EKTAR", "PORTRA400", "TRIX")}},
+                   "ini": ini("[core]", "log_level = debug", "[modules]", "FILMLOOK = on", "[FILMLOOK]", "favorites = 2"),
+                   "expect": [b"look: favourites row in place: 5354", b"modules: 1 running, 0 failed",
+                              b"look: hints from the module's pictures, the camera's font not used: the INFO key icon"],
+                   "absent": [b"hints in the camera's font", b"not installed"]},
+    # The frame with every hint of ours even with the touch panel off (425 = 0); the camera's Color Creator by its own
+    # rule (no frame at 425 = 0, the frame at 1)
+    "filmframe": {"file": "good", "log": True, "modules": {"FILMLOOK": "good"}, "dirs": ["OMKIT/FILMLOOK", "OMKIT/DSP"],
+                  "filmframe": True, "timeout": 300,
+                  "card_files": {**FX_PROGRAMS, **{f"OMKIT/FILMLOOK/{n}.ISP": f"resources/modules/filmlook/presets/{n}.ISP"
+                                                   for n in ("EKTAR", "PORTRA400", "TRIX")}},
+                  "ini": ini("[core]", "log_level = debug", "[modules]", "FILMLOOK = on", "[FILMLOOK]", "favorites = 2"),
+                  "expect": [b"modules: 1 running, 0 failed", HINTS_CAMERA], "absent": [b"not installed"]},
+    # A touch on the hint (the camera's Reset button) does nothing on our items (thunks.s _drv_tramp_touch): the look's
+    # item with Add, a colour profile's Color/Vivid with Reset (two touches each); on the camera's Color Creator it is its
+    # Reset (both modules loaded: the camera's item is the firmware's own all the same). The profiles' case without the
+    # look (its entries come before the profiles' on the strip)
+    **{name: {"file": "good", "log": True, "modules": {"CREATPRF": "good", "FILMLOOK": "good"} if look else {"CREATPRF": "good"},
+              "dirs": ["OMKIT/FILMLOOK", "OMKIT/DSP"], "filmtouch": where, "timeout": 300,
+              "card_files": {**FX_PROGRAMS, **{f"OMKIT/FILMLOOK/{n}.ISP": f"resources/modules/filmlook/presets/{n}.ISP"
+                                               for n in ("EKTAR", "PORTRA400", "TRIX")}},
+              "ini": ini("[core]", "log_level = debug", "[modules]", "CREATPRF = on", *(("FILMLOOK = on", "[FILMLOOK]",
+                         "favorites = 2") if look else ())),
+              "expect": [f"modules: {2 if look else 1} running, 0 failed".encode()],
+              "absent": [b"no touch hook", b"not installed"]}
+       for name, where, look in (("filmtouch", "look", 1), ("proftouch", "prof", 0), ("stocktouch", "stock", 1))},
     # The screen after INFO with no other key or dial (the owner's camera, 2026-12-11: the row came, went and changed
     # only with the next move): the first slot added on the look's item - the column with the favourites row redrawn at
     # once, its heart filled (1 / 1) and Added; on the row, slot 2 of 2 removed - the row redrawn with the next slot
@@ -2344,9 +2382,11 @@ def filter_rows(p: list[int], f: int, level: int) -> list[int]:
 # The "Reset OK Hold" text's picture word (editor.c HINT_WORD): the camera's 10167, or the favourites' hints
 HINT_WORD = 0x610C1868
 HINT_STOCK, HINT_ADD, HINT_DEL, HINT_FULL, HINT_ADDED = 10167, 4247, 4248, 4249, 4250
-# The hint kinds (src/platform/om5m2/fw1100/hint.h) and editor.c's word of the hint shown last: kind | picture << 16
+# The hint kinds (src/platform/om5m2/fw1100/hint.h) and editor.c's word of the hint shown last: kind | the frame's kind
+# << 8 | picture << 16. The frame (widget 0x3d6, picture 10180 at its (1, 1)): kind 3 with every hint of ours, 0 without
 KIND_NONE, KIND_RESET, KIND_ADD, KIND_DEL, KIND_FULL, KIND_ADDED = range(6)
 EDP_HINT = 23
+FRAME_PIC, FRAME_ON = 10180, 3
 
 
 def hint_steps(ctx, d: Path, tag: str, moves: list[dict]) -> list[dict]:
@@ -2360,15 +2400,18 @@ def hint_steps(ctx, d: Path, tag: str, moves: list[dict]) -> list[dict]:
 
 
 def hint_pic_reads() -> list[dict]:
-    """The picture table's objects of the hints (read with the screen open: the module's are in place then)"""
-    return [read(f"hpic{n}", PIC_TABLE + 4 * n, 4) for n in (HINT_STOCK, HINT_ADD, HINT_DEL, HINT_FULL, HINT_ADDED)]
+    """The picture table's objects of the hints and the frame (read with the screen open: ours are in place then)"""
+    return [read(f"hpic{n}", PIC_TABLE + 4 * n, 4) for n in (HINT_STOCK, HINT_ADD, HINT_DEL, HINT_FULL, HINT_ADDED, FRAME_PIC)]
 
 
 def hints_check(res: dict, reads: dict, d: Path, want: dict) -> None:
-    """want: tag -> (kind, picture or 0, drawn). The hint shown last (editor.c EDP_HINT: kind | picture << 16; none - the
-    kind alone, the panel's flag off) and what each window drew of the hints (the pictures by the table's objects, in
-    order, no repeats in a row; one place for all): drawn None - the picture shown, or nothing for none; a list - those"""
+    """want: tag -> (kind, picture or 0, drawn). The hint shown last (editor.c EDP_HINT: kind | frame << 8 | picture << 16;
+    none - the kind alone, the panel's flag off) and what each window drew of the hints (the pictures by the table's
+    objects, in order, no repeats in a row; one place for all): drawn None - the picture shown, or nothing for none; a
+    list - those. The frame: kind 3 with a hint, 0 without; drawn (10180) in a window that drew a hint, never in one that
+    drew none"""
     objs, seen_objs = {}, []
+    frame_obj = int.from_bytes(bytes.fromhex(reads.get(f"hpic{FRAME_PIC}") or "00000000"), "little")
     for n in (HINT_STOCK, HINT_ADD, HINT_DEL, HINT_FULL, HINT_ADDED):
         v = reads.get(f"hpic{n}")
         if v and int(v, 16):
@@ -2376,13 +2419,16 @@ def hints_check(res: dict, reads: dict, d: Path, want: dict) -> None:
             objs[seen_objs[-1]] = n
     # a number not in place shares the table's stub object with others (no module's picture there): not one of them
     objs = {o: n for o, n in objs.items() if seen_objs.count(o) == 1}
-    drawn, shown, places = {}, {}, set()
+    drawn, shown, places, frames = {}, {}, set(), {}
     for tag in want:
         f, xy, seen = d / f"draw_hint_{tag}.jsonl", None, []
+        frames[tag] = 0
         for line in (f.read_text().splitlines() if f.exists() else []):
             o = json.loads(line)
             if int(o["pc"], 16) == 0x60d4e1b8:
                 xy = (int(o["d0"], 16) & 0xffff, int(o["d1"], 16) & 0xffff)
+            elif frame_obj and int(o["d0"], 16) == frame_obj:
+                frames[tag] += 1
             elif int(o["d0"], 16) in objs:
                 n = objs[int(o["d0"], 16)]
                 places.add(xy)
@@ -2390,11 +2436,12 @@ def hints_check(res: dict, reads: dict, d: Path, want: dict) -> None:
                     seen.append(n)
         drawn[tag] = seen
         w = edp_words(reads, f"h_{tag}")
-        shown[tag] = (w[EDP_HINT] & 0xffff, w[EDP_HINT] >> 16) if len(w) > EDP_HINT else None
-    res["hint_drawn"], res["hint_shown"], res["hint_places"] = drawn, shown, sorted(places)
-    res["hints_ok"] = (HINT_STOCK in objs.values() and len(places) <= 1 and
-                       all(shown[t] == k[:2] and drawn[t] == (k[2] if k[2] is not None else [k[1]] if k[1] else [])
-                           for t, k in want.items()))
+        shown[tag] = (w[EDP_HINT] & 0xff, w[EDP_HINT] >> 16, w[EDP_HINT] >> 8 & 0xff) if len(w) > EDP_HINT else None
+    res["hint_drawn"], res["hint_shown"], res["hint_places"], res["hint_frames"] = drawn, shown, sorted(places), frames
+    res["hints_ok"] = (HINT_STOCK in objs.values() and len(places) <= 1 and frame_obj != 0 and
+                       all(shown[t] == (*k[:2], FRAME_ON if k[1] else 0) and
+                           drawn[t] == (k[2] if k[2] is not None else [k[1]] if k[1] else []) and
+                           (frames[t] > 0) == bool(drawn[t]) for t, k in want.items()))
     res["ok"] = res["ok"] and res["hints_ok"]
 
 
@@ -2435,6 +2482,128 @@ def prof_hint(ctx, d: Path) -> list[dict]:
     return s
 
 
+def film_frame(ctx, d: Path) -> list[dict]:
+    """filmframe: the touch panel off (setting 425 = 0, where the camera's Color Creator draws no frame): the frame with
+    every hint of ours all the same - the look's Add, the curve's Reset; none at the curve's reset values; then the
+    camera's Color Creator keeps its own rule - no frame with its Reset while 425 = 0, the frame once 425 = 1"""
+    h = lambda tag, moves: hint_steps(ctx, d, tag, moves)
+    s = [{"token": "SET:425=0", "max": 600}, {"token": "GET:425", "max": 600}]
+    s += press("ok", 1500) + press("ok", 1500) + turn("sub", 1, 900) + turn("sub", 1, 2500)   # the slot (Ektar)
+    s += h("add", press("down", 2000))                                             # 5029: Add, framed
+    s += goto(5375, "down")
+    s += h("curve1", turn("sub", 1, 2000))                                         # Hi +1: Reset, framed
+    s += h("curve0", turn("sub", -1, 2000))                                        # back: none, no frame
+    s += hint_pic_reads()
+    s += goto(5029, "up") + press("up", 1500) + pick(111, 21, "sub", -1, 900)       # the strip: the camera's Color Creator
+    s += goto(5029, "down")
+    s += stock_frame(ctx, d, "cc0", turn("sub", 2, 2000))                          # its Reset, 425 = 0: no frame
+    s += [{"token": "SET:425=1", "max": 600}]
+    s += stock_frame(ctx, d, "cc1", turn("main", 1, 2000))                         # 425 = 1: the frame
+    s += turn("main", -1, 1500) + turn("sub", -2, 1500) + press("ok", 2000) + [{"token": "WAIT:2000"}]
+    return s
+
+
+def stock_frame(ctx, d: Path, tag: str, moves: list[dict]) -> list[dict]:
+    """The moves on the camera's Color Creator item with the layout widgets' picture draws traced"""
+    wsl = d.resolve().as_posix()
+    return ([{"debug": {"id": f"ts_{tag}", "op": "trace", "exec": f"{wsl}/draw_stock_{tag}.jsonl", "format": "jsonl",
+                        "filter": {"exec": {"pcs": WIDGET_DRAW}}}, "max": 200}] + moves +
+            [{"debug": {"id": f"tsoff_{tag}", "op": "trace", "off": True}, "max": 200}, {"frame": f"stock_{tag}.png"}])
+
+
+def stock_frame_draws(d: Path, tag: str, obj: int) -> tuple[int, int]:
+    """(the frame's draws, every picture draw) of a stock_frame window"""
+    f, n, k = d / f"draw_stock_{tag}.jsonl", 0, 0
+    for line in (f.read_text().splitlines() if f.exists() else []):
+        o = json.loads(line)
+        if int(o["pc"], 16) == 0x60d4e1ca:
+            k += 1
+            n += int(o["d0"], 16) == obj
+    return n, k
+
+
+def film_frame_check(res: dict, reads: dict, d: Path) -> None:
+    hints_check(res, reads, d, {"add": (KIND_ADD, HINT_ADD, None), "curve1": (KIND_RESET, HINT_STOCK, None),
+                                "curve0": (KIND_NONE, 0, None)})
+    obj = int.from_bytes(bytes.fromhex(reads.get(f"hpic{FRAME_PIC}") or "00000000"), "little")
+    res["stock_frames"] = {t: stock_frame_draws(d, t, obj) for t in ("cc0", "cc1")}
+    f = res["stock_frames"]
+    res["ok"] = res["ok"] and f["cc0"][0] == 0 and f["cc0"][1] > 0 and f["cc1"][0] > 0
+
+
+# A touch on the place of the hint (the camera's Reset button: the touch handler's action 9) and what it wrote
+TOUCH_XY = (551, 401)
+
+
+def tap(ctx, d: Path, tag: str) -> list[dict]:
+    """A touch on the hint's place, the UI's writes traced (writes_<tag>.jsonl), the screen before and after, then the
+    item under the cursor, the rear and front dials' cells and editor.c's block"""
+    wsl = d.resolve().as_posix()
+    x, y = TOUCH_XY
+    return ([{"frame": f"tap_{tag}_before.png"},
+             {"debug": {"id": f"tw_{tag}", "op": "trace", "exec": f"{wsl}/writes_{tag}.jsonl", "format": "jsonl",
+                        "filter": {"exec": {"pcs": UI_WRITES}}}, "max": 200},
+             {"input": {"type": "touch", "action": "down", "x": x, "y": y}, "max": 1500}, {"token": "WAIT:150"},
+             {"input": {"type": "touch", "action": "up", "x": x, "y": y}, "max": 1500}, {"token": "WAIT:2500"},
+             {"debug": {"id": f"twoff_{tag}", "op": "trace", "off": True}, "max": 200}, {"frame": f"tap_{tag}.png"}] +
+            [{"token": f"GET:{i}", "max": 2000} for i in (ITEM, 615, 616)] + edp(ctx, f"t_{tag}"))
+
+
+def film_touch(ctx, d: Path, where: str) -> list[dict]:
+    """filmtouch, proftouch, stocktouch: two touches on the hint's place - the look's item with Add, a colour profile's
+    Color/Vivid with the camera's Reset (before the hook its second touch closed the screen, 2149 written), the camera's
+    Color Creator item edited (its Reset). No key after a touch: in the firmware (the emulator; the same on the camera's
+    Color Creator) the touch leaves the column in its touch state - the next key is lost, the one after it closes the
+    screen (event 0x972b, 2149 written) - so a case touches one item"""
+    s = press("ok", 1500) + press("ok", 1500)
+    if where == "look":
+        s += turn("sub", 1, 900) + turn("sub", 1, 2500) + goto(5029, "down")           # the look's slot (Ektar): Add
+    elif where == "prof":
+        s += [x for _ in range(8) for x in turn("sub", -1, 700)]                       # colour profile 1 (as "prof")
+        s += goto(5374, "down") + turn("main", 1, 1500)                                # Color/Vivid, a hue +1: Reset
+    else:
+        s += pick(111, 21, "sub", -1, 900) + goto(5029, "down") + turn("sub", 2, 2000) + turn("main", 1, 2000)
+    s += [{"token": f"GET:{i}", "max": 2000} for i in (ITEM, 615, 616)] + edp(ctx, "t_start")
+    s += tap(ctx, d, "1") + tap(ctx, d, "2")
+    return s + [{"token": "WAIT:1500"}]
+
+
+def film_touch_check(ctx, res: dict, where: str, log: str, card, reads: dict, d: Path) -> None:
+    """The touches: no UI write on our items and the screen open, the item and the dials' cells as before (the camera's
+    Color Creator: its Reset, 615 = 616 = 0, written), editor.c's count of the touches swallowed and the debug log's
+    lines"""
+    gets = [(int(a), int(b)) for a, b in re.findall(r'"get":\{"id":(\d+),"value":(-?\d+)\}', log)]
+    states = re.findall(r'"token":"GET:2148".*?"state_after":"([^"]*)"', log)
+    seq = [v for i, v in gets if i in (ITEM, 615, 616)][-9:]
+    out = {"cells": seq, "states": [x.split("/")[-1] for x in states[-3:]]}
+    for t in ("start", "1", "2"):
+        w = edp_words(reads, f"t_{t}")
+        out[t] = [w[EDP_TOUCHES], w[EDP_TOUCH_ITEM] & 0xffff] if len(w) > EDP_TOUCH_ITEM else None
+    for t in ("1", "2"):
+        f = d / f"writes_{t}.jsonl"
+        out[f"writes_{t}"] = sorted({int(json.loads(x)["d0"], 16) & 0xffff
+                                     for x in (f.read_text().splitlines() if f.exists() else [])})
+    text = (card.get("OMKIT/LOG", "CORE.LOG") or b"").split(b"======== OMKit core")[-1]
+    out["logged"] = text.count(b"editor: touch on the hint swallowed")
+    res["touch"] = out
+    item = {"look": 5029, "prof": 5374, "stock": 5029}[where]
+    open_ = len(states) >= 3 and all("DIRECT_PICTUREMODE_ART" in x for x in states[-3:])
+    if len(seq) != 9 or None in (out["start"], out["1"], out["2"]):
+        ok = False
+    elif where == "stock":                  # the firmware's Reset: the dials' cells written back to 0, nothing counted
+        ok = (open_ and seq[0] == item and seq[1:3] != [0, 0] and seq[3:6] == [item, 0, 0] and
+              {615, 616} <= set(out["writes_1"]) and out["1"][0] == out["start"][0] == out["2"][0] and out["logged"] == 0)
+    else:                                   # ours: nothing written, the cells as before, each touch counted
+        n0, n1, n2 = out["start"][0], out["1"][0], out["2"][0]
+        ok = (open_ and seq[0:3] == seq[3:6] == seq[6:9] and seq[0] == item and
+              out["writes_1"] == out["writes_2"] == [] and n0 < n1 < n2 and out["1"][1] == out["2"][1] == item and
+              out["logged"] == (n2 - n0 if ctx.kind == "debug" else 0))
+    res["touch_ok"] = ok
+    res["ok"] = res["ok"] and ok
+
+
+EDP_WORDS = 48                                             # editor.c's block: its words
+EDP_TOUCHES, EDP_TOUCH_ITEM = 32, 33                       # ... the touches on our hints swallowed, the last one's item
 EDP_FSUM = 25                                              # ... the slot's summary (6 words with its zero)
 EDP_MODE, EDP_VALUE, EDP_INDEX, EDP_FAV = 4, 5, 14, 24    # editor.c's drv_edp_shared words: the mode, the editor's
 EDP_LOOK, EDP_LOOK_LEVEL, EDP_LOOK_CURVE, EDP_LOOK_FAV = 4, 5, 7, 10   # value, the entry | count << 16, the favourites row
@@ -2442,7 +2611,7 @@ EDP_LOOK, EDP_LOOK_LEVEL, EDP_LOOK_CURVE, EDP_LOOK_FAV = 4, 5, 7, 10   # value, 
 
 def edp(ctx, tag: str) -> list[dict]:
     """What the screen draws now: editor.c's block (the mode, the values the item handler last put there)"""
-    return [read(f"edp_{tag}", ctx.symbol("drv_edp_shared"), 128)]
+    return [read(f"edp_{tag}", ctx.symbol("drv_edp_shared"), 4 * EDP_WORDS)]
 
 
 def edp_words(reads: dict, tag: str) -> list[int]:
@@ -2641,7 +2810,7 @@ def film_fav_draw_check(res: dict, log: str, reads: dict, d: Path) -> None:
         x = edp_words(reads, f"w_{t}")
         hint = int.from_bytes(bytes.fromhex(reads.get(f"hint_{t}") or "00000000"), "little")
         win[t] = {"items": items, "pics": pics, "cell": cell, "hint": hint, "row": cursor_row(d / f"win_{t}.png"),
-                  "edp": [x[EDP_MODE], hex(x[EDP_INDEX]), hex(x[EDP_FAV]), x[EDP_HINT] & 0xffff]
+                  "edp": [x[EDP_MODE], hex(x[EDP_INDEX]), hex(x[EDP_FAV]), x[EDP_HINT] & 0xff]
                   if len(x) > EDP_FAV else None}
     res["windows"] = win
     ok = len(cells) == 4 and all(win[t]["edp"] and win[t]["pics"] for t in tags)
@@ -3114,6 +3283,10 @@ def scenario(ctx, case: dict) -> dict:
         steps += film_fav_strip(ctx, case["_dir"])
     if case.get("filmhint"):
         steps += film_hint(ctx, case["_dir"])
+    if case.get("filmframe"):
+        steps += film_frame(ctx, case["_dir"])
+    if case.get("filmtouch"):
+        steps += film_touch(ctx, case["_dir"], case["filmtouch"])
     if case.get("filmfavdraw"):
         steps += film_fav_draw(ctx, case["_dir"])
     if case.get("filmfavover"):
@@ -3303,6 +3476,10 @@ def check(ctx, case: dict, res: dict, reads: dict, log: str, card: Card, d: Path
                                     "full": (KIND_FULL, HINT_FULL, None), "del": (KIND_DEL, HINT_DEL, None),
                                     "bloom0": (KIND_NONE, 0, None), "bloom1": (KIND_RESET, HINT_STOCK, []),
                                     "curve1": (KIND_RESET, HINT_STOCK, None), "curve0": (KIND_NONE, 0, None)})
+    if case.get("filmframe"):
+        film_frame_check(res, reads, d)
+    if case.get("filmtouch"):
+        film_touch_check(ctx, res, case["filmtouch"], log, card, reads, d)
     if case.get("profhint"):
         hints_check(res, reads, d, {"vivid0": (KIND_NONE, 0, None), "vivid1": (KIND_RESET, HINT_STOCK, None),
                                     "vivid0b": (KIND_NONE, 0, None), "curve0": (KIND_NONE, 0, None),

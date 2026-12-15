@@ -20,7 +20,7 @@ FEATURES = [
     (r"debug.*|uiscript", "debugsvc"),
     (r"mod.*", "modules"),
     (r"prof.*", "creatprf"),
-    (r"film.*|presets|maskcard|stocksliders", "filmlook"),
+    (r"film.*|presets|maskcard|stocksliders|stocktouch", "filmlook"),
     (r"fx.*|lens.*", "fx"),
     (r"dsp.*", "dsp"),
     (r"isp.*", "isptest"),
@@ -31,7 +31,8 @@ TAGS = [
     (r".*(lens|pinhole|zoneplate).*", "lens"),
     (r".*optics.*", "optics"),
     (r"fxraw.*", "fxraw"),
-    (r"prof.*|film.*|uiscript", "ui"),
+    (r"prof.*|film.*|uiscript|stocktouch", "ui"),
+    (r".*touch", "touch"),
     (r"shoot.*", "shoot"),
     (r"dsp(new|gone)|mtprestart", "debugsvc"),
 ]
