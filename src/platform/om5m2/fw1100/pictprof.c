@@ -35,6 +35,7 @@
 #include "dial2.h"
 #include "favstep.h"
 #include "hint.h"
+#include "hintfont.h"
 #include "filtrow.h"
 #include "lookcol.h"
 #include "profshot.h"
@@ -1634,10 +1635,15 @@ static int build_object(u32 *objp, u32 *cap, const u8 *pal, u32 w, u32 h, const 
     return 0;
 }
 
-/* drv_prof_service: icons back if the table was loaded again */
+static void hint_font_service(void);
+
+/* drv_prof_service: icons back if the table was loaded again; the hints follow the camera's font */
 static u32 icons_service(void)
 {
-    return (installed ? put_icons() : look_installed ? put_curves() : 0) + look_icons_put();
+    u32 n = (installed ? put_icons() : look_installed ? put_curves() : 0) + look_icons_put();
+
+    hint_font_service();
+    return n;
 }
 
 /* ------------------------------------------------------------------------------------------------------------------
@@ -2092,6 +2098,29 @@ typedef char look_pictures_known[OMK_LOOK_PICTURES == 21 && OMK_LOOK_PIC_FAV == 
 
 static const look_slot_t *look_at;
 static u32 look_obj[OMK_LOOK_PICTURES], look_cap[OMK_LOOK_PICTURES], look_native[OMK_LOOK_PICTURES];
+/* The favourites' hints built from the camera's font (hint_font_build): their objects, shown in place of the module's
+ * own (look_obj) while hint_cam is 1 */
+static u32 hint_obj[HF_HINTS], hint_cap[HF_HINTS], hint_cam;
+typedef char hint_pics_in_order[OMK_LOOK_PIC_HINT_ADDED - OMK_LOOK_PIC_HINT_ADD + 1 == HF_HINTS ? 1 : -1];
+
+/* The object picture k shows: the camera's font's hint, else the module's (look_obj); and the other one of ours (0 - none) */
+static u32 look_want(u32 k)
+{
+    u32 h = k - OMK_LOOK_PIC_HINT_ADD;
+
+    return k >= OMK_LOOK_PIC_HINT_ADD && h < HF_HINTS && hint_cam && hint_obj[h] ? hint_obj[h] : look_obj[k];
+}
+
+static void hint_heart(u32 k, u32 w, u32 h, const u8 *pixels);
+
+static u32 look_alt(u32 k)
+{
+    u32 h = k - OMK_LOOK_PIC_HINT_ADD;
+
+    if (k < OMK_LOOK_PIC_HINT_ADD || h >= HF_HINTS)
+        return 0;
+    return look_want(k) == hint_obj[h] ? look_obj[k] : hint_obj[h];
+}
 static u16 *look_text;                      /* the slot's name, UTF-16LE in the arena; 0 - the firmware's own */
 
 /* The slot's name into the loaded language's string table: 1 put, 0 in place or none, -1 not the table we know */
@@ -2217,15 +2246,17 @@ static u32 look_icons_put(void)
 {
     volatile u32 *t = (volatile u32 *)IMG_TABLE;
     volatile shared_t *sh = shared();
-    u32 k, n = 0, num, before;
+    u32 k, n = 0, num, before, now;
 
     if (!look_at || !table_ok())
         return 0;
     for (k = 0; k < OMK_LOOK_PICTURES; k++) {
         num = look_number(k);
-        if (k != LOOK_PIC_ITEM && look_obj[k] && t[num] == look_native[k]) {
-            t[num] = look_obj[k];
-            n++;
+        now = t[num];
+        if (k != LOOK_PIC_ITEM && look_obj[k] && now != look_want(k) &&
+            (now == look_native[k] || (look_alt(k) && now == look_alt(k)))) {
+            t[num] = look_want(k);          /* ours where the firmware's is; a hint's other picture of ours: the one in use */
+            n += now == look_native[k];
         }
     }
     before = t[IMG_CC_ITEM];
@@ -2303,15 +2334,176 @@ int drv_look_picture(u32 pic, u32 w, u32 h, const u8 *pixels)
             return -3;
         look_native[pic] = now;
     }
-    if (now != look_native[pic] && now != look_obj[pic])
+    if (now != look_native[pic] && now != look_obj[pic] && !(look_alt(pic) && now == look_alt(pic)))
         return -3;                          /* someone else's picture there */
-    if (look_obj[pic])
+    if (look_obj[pic] && now == look_obj[pic])
         t[num] = look_native[pic];          /* ours is not drawn while being rewritten */
     if (build_object(&look_obj[pic], &look_cap[pic],
                      pic == OMK_LOOK_PIC_LABEL || pic == OMK_LOOK_PIC_PANEL ? label_palette : icon_palette, w, h, pixels))
         return -2;
+    if (pic >= OMK_LOOK_PIC_HINT_ADD && pic - OMK_LOOK_PIC_HINT_ADD < HF_HINTS)
+        hint_heart(pic - OMK_LOOK_PIC_HINT_ADD, w, h, pixels);
     look_icons_put();
     return 0;
+}
+
+/* ------------------------------------------------------------------------------------------------------------------
+ * The favourites' hints in the camera's own font (hintfont.h; the rule: docs/platform/om5m2/ui.md, section 4.6.1): the
+ * driver reads the font of the menu language and the INFO key icon as data and builds the four pictures Add, Del, Full,
+ * Added at start and after a change of the language; the module's pictures (drv_look_picture) give the heart and stay as
+ * the fallback - any check failed, or a word that does not fit: all four the module's. The firmware's drawing code is
+ * never called and nothing of its data leaves the camera's RAM. Core task.
+ * The font: resource block 0x0101's record in slot 2 of the resource loader 0x60178fe3 - the loader's own record of that
+ * slot {directory entry 0xa26df210, address 0xa26df214, size 0xa26df218}; empty (the emulator loads the resources
+ * itself) - the slot's place in the loader's code, "mov 0xa3fdf540,d0" at 0x60179047, with the largest record the loader
+ * takes there (0x9fc00, its cmp at 0x60179060). The icon: record 0 of the block in slot 0 (0xa3091000, the picture
+ * table's record: IMG_RECORD0), up to slot 1 (0xa3791000) */
+#define FONT_SLOT 0xa26df210
+#define FONT_LOADER 0x60179047
+#define FONT_SPAN 0x9fc00
+#define REC0 (IMG_RECORD0 - 4)
+#define REC0_SPAN 0x700000
+#define HINT_PRINT_CHARS "RAdelDFu"         /* the glyphs the hints use: their records and first bitmap bytes */
+
+static u8 *hint_hearts;                     /* the module's hearts (arena): HF_HEART_MAX x HF_H values a hint */
+static u32 hint_hw[HF_HINTS];               /* their columns (0: none in the module's picture) */
+static u32 hint_have;                       /* bit k: the module's picture of hint k came */
+static u32 hint_seen, hint_fp, hint_done;   /* the font's print at the last service; the one built from; built once */
+
+/* The heart of hint k from the module's picture (its first run of columns, hintfont.h hf_heart); a new one is built
+ * again at the next service */
+static void hint_heart(u32 k, u32 w, u32 h, const u8 *pixels)
+{
+    if (!hint_hearts)
+        hint_hearts = mem_alloc(HF_HINTS * HF_HEART_MAX * HF_H);
+    hint_hw[k] = 0;
+    if (hint_hearts && hf_heart(pixels, w, h, hint_hearts + k * HF_HEART_MAX * HF_H, &hint_hw[k]) != HF_OK)
+        hint_hw[k] = 0;
+    hint_have |= 1u << k;
+    hint_done = 0;
+}
+
+/* The font's window: the loader's record of slot 2, or the slot's place in its code. 0, -1 none */
+static int font_window(hf_win *f)
+{
+    const volatile u8 *c = (const volatile u8 *)(FONT_LOADER + UNCACHED);
+    u32 at = *(volatile u32 *)(FONT_SLOT + 4), size = *(volatile u32 *)(FONT_SLOT + 8);
+
+    if (!at) {
+        if (c[0] != 0xfc || c[1] != 0xcc)
+            return -1;
+        at = c[2] | c[3] << 8 | c[4] << 16 | (u32)c[5] << 24;
+        size = FONT_SPAN;
+    }
+    if (at < 0xa0000000u || at >= 0xb0000000u || size < HF_HEAD + 4 * HF_PAGES || size > FONT_SPAN)
+        return -1;
+    f->p = (const volatile u8 *)at;
+    f->at = at;
+    f->size = size;
+    return 0;
+}
+
+/* The font's print: its place, header, directory entry and the records and first bitmap bytes of the glyphs the hints
+ * use - another language's font (or one being loaded) gives another. Never 0 */
+static u32 hint_print(void)
+{
+    static const char ch[] = HINT_PRINT_CHARS;
+    hf_win f;
+    u32 h = 2166136261u, k, i, pg, r, b, n = 0, v[64];
+
+    if (font_window(&f))
+        return 1;
+    v[n++] = f.at;
+    v[n++] = *(volatile u32 *)FONT_SLOT;
+    for (k = 0; k < HF_HEAD + 4; k += 4)
+        v[n++] = hf_u32(&f, f.at + k);
+    pg = hf_u32(&f, f.at + HF_HEAD);
+    for (i = 0; ch[i] && hf_in(&f, pg, 4 * 256); i++) {
+        r = hf_u32(&f, pg + 4 * (u8)ch[i]);
+        v[n++] = r;
+        if (!hf_in(&f, r, 16))
+            continue;
+        for (k = 0; k < 12; k += 4)
+            v[n++] = hf_u32(&f, r + k);
+        b = hf_u32(&f, r + 4);
+        if (hf_in(&f, b, 8)) {
+            v[n++] = hf_u32(&f, b);
+            v[n++] = hf_u32(&f, b + 4);
+        }
+    }
+    for (k = 0; k < n; k++)
+        h = (h ^ v[k]) * 16777619u;
+    return h | 1;
+}
+
+static void hint_font_build(void)
+{
+    hf_win f, r;
+    hf_scratch *s = 0;
+    u8 *out = 0;
+    const u8 *hp[HF_HINTS];
+    u32 span[HF_HINTS], line = 0, which = HF_HINTS, k;
+    int rc = HF_OK;
+
+    r.p = (const volatile u8 *)REC0;
+    r.at = REC0;
+    r.size = REC0_SPAN;
+    if (font_window(&f))
+        rc = HF_E_WINDOW;
+    else if (!table_ok() || !hint_hearts)
+        rc = !hint_hearts ? HF_E_MEMORY : HF_E_ICON;
+    if (rc == HF_OK) {
+        s = mem_alloc(sizeof(*s));
+        out = s ? mem_alloc(HF_HINTS * HF_PACKED) : 0;
+        if (!out)
+            rc = HF_E_MEMORY;
+    }
+    for (k = 0; k < HF_HINTS; k++)
+        hp[k] = hint_hearts ? hint_hearts + k * HF_HEART_MAX * HF_H : 0;
+    if (rc == HF_OK)
+        rc = hf_build_set(s, &f, &r, hp, hint_hw, out, span, &line, &which);
+    if (s)
+        mem_free(s);
+    if (rc == HF_OK) {
+        hint_cam = 0;                       /* the module's pictures while ours are rewritten */
+        look_icons_put();
+        for (k = 0; k < HF_HINTS && rc == HF_OK; k++)
+            if (build_object(&hint_obj[k], &hint_cap[k], icon_palette, HF_W, HF_H, out + k * HF_PACKED)) {
+                rc = HF_E_MEMORY;
+                which = k;
+            }
+    }
+    if (out)
+        mem_free(out);
+    hint_cam = rc == HF_OK;
+    look_icons_put();
+    if (rc == HF_OK)
+        log_printf(OMK_LOG_INFO, "look: hints in the camera's font (font at %x, line %u px): Add %u, Del %u, Full %u, "
+                   "Added %u columns", f.at, line, span[0], span[1], span[2], span[3]);
+    else
+        log_printf(rc == HF_E_WIDE || rc == HF_E_ROWS ? OMK_LOG_INFO : OMK_LOG_WARN,
+                   "look: hints from the module's pictures, the camera's font not used: %s%s%s", hf_error[rc],
+                   which < HF_HINTS ? ", hint " : "", which < HF_HINTS ? hf_words[which] : "");
+}
+
+/* drv_prof_service, about once a second: the hints built again when the font's print has changed and held still for one
+ * service (a language being loaded is left alone until it is complete) */
+static void hint_font_service(void)
+{
+    u32 fp;
+
+    if (!look_at || hint_have != (1u << HF_HINTS) - 1)
+        return;
+    fp = hint_print();
+    if (fp != hint_seen) {
+        hint_seen = fp;
+        return;
+    }
+    if (hint_done && fp == hint_fp)
+        return;
+    hint_fp = fp;
+    hint_done = 1;
+    hint_font_build();
 }
 
 /* The hue the UI is given for the front dial: half a turn from the stored one, so the two never look alike (drv_ui_swallow) */
@@ -3411,7 +3603,7 @@ u32 drv_look_hint_pic(u32 kind)
     u32 pic = OMK_LOOK_PIC_HINT_ADD + kind - HINT_ADD;
 
     return kind >= HINT_ADD && kind <= HINT_ADDED && look_at && table_ok() && look_obj[pic] &&
-           t[look_number(pic)] == look_obj[pic] ? look_number(pic) : 0;
+           t[look_number(pic)] == look_want(pic) ? look_number(pic) : 0;
 }
 
 /* editor.c, the look's item 5029 (GUI task): the hint's kind in place of "Reset OK Hold" (Add, Added, Full), none
