@@ -90,9 +90,10 @@ static const u16 cp_stock_values[CP_STOCK_VALUES] = {1, 2, 3, 4, 5, 6, 14, 15, 1
  * most (4 s and 8 s in all), 1 - 2 s and 1 s (60 s in all, as ND16), only while our merge is in. SH_NDP (debug build): the
  * merge's state (ndp) for drv_ndp_alloc. SH_NUMBER, SH_CP: the choice of ND32 or ND64 beside 1710 (5, 6) and 2228 (7, 8),
  * 0 none (ndvirt.h); written by the UI's write hook, read by its read hook, the exposure (drv_tramp_nd_number) and the
- * merge */
+ * merge. SH_MAX: max for the UI's write hook, which may run on any CPU (another CPU's cache may still hold max's line
+ * as it was before the install). thunks.s reads words 0 and 2 by address: new words go after the last */
 u32 drv_nd_long[16] __attribute__((aligned(64), section(".data.cpu_shared")));
-enum { SH_LONG, SH_NDP, SH_NUMBER, SH_CP };
+enum { SH_LONG, SH_NDP, SH_NUMBER, SH_CP, SH_MAX };
 
 static volatile u32 *shared_word(u32 i)
 {
@@ -177,11 +178,11 @@ u32 drv_nd_ui_read(u32 id, u32 stored)
 
 u32 drv_nd_ui_write(u32 id, u32 value)
 {
-    u32 cp = id != ID_ND, choice, r;
+    u32 cp = id != ID_ND, m = *shared_word(SH_MAX), choice, r;
 
-    if (!max)
+    if (!m)
         return value;
-    r = ndv_write(value, cp ? NDV_CP : NDV_NUMBER, max - ND_STOCK_MAX, &choice);
+    r = ndv_write(value, cp ? NDV_CP : NDV_NUMBER, m - ND_STOCK_MAX, &choice);
     *shared_word(cp ? SH_CP : SH_NUMBER) = choice;
     return r;
 }
@@ -288,6 +289,7 @@ int drv_nd_install(u32 m, u32 choice)
         return 2;
     }
     max = m;
+    *shared_word(SH_MAX) = m;               /* before the range records: the UI's write hook sees it on any CPU */
     *shared_word(SH_NUMBER) = ndv_valid(choice & 0xff, NDV_NUMBER, m - ND_STOCK_MAX);
     *shared_word(SH_CP) = ndv_valid(choice >> 8 & 0xff, NDV_CP, m - ND_STOCK_MAX);
     rec_put(REC_ND, nd_values, m, 1);
