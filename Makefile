@@ -340,10 +340,15 @@ HOST_TESTS := $(TEST)/test_core $(TEST)/test_mod $(TEST)/test_ispb $(TEST)/test_
               $(TEST)/test_dspimg $(TEST)/test_lens $(TEST)/test_grain $(TEST)/test_fx $(TEST)/test_fxbh $(TEST)/test_fxh2 $(TEST)/test_fxlens \
               $(TEST)/test_rowsw $(TEST)/test_dial2 $(TEST)/test_favstep $(TEST)/test_capfont $(TEST)/test_hintfont $(TEST)/test_filtrow $(TEST)/test_profshot $(TEST)/test_ndvirt $(if $(filter debug,$(BUILD)),$(TEST)/test_shoot $(TEST)/test_debug)
 
+# The host tests' groups to run (tests/host/run.sh): ONLY=<topic>[,<topic>...] those of these topics alone (the topics of
+# tests/areas.py: core, fx, filmlook ...), CHANGED=<branch> those of the topics the changes since that branch touch
+# (all of them when a host test changed); neither - every group. The rest of `make test` runs in full
+HOST_ONLY = $(if $(CHANGED),$(shell $(PYTHON) tests/areas.py --changed $(CHANGED) --host),$(ONLY))
+
 # One kind's host tests (BUILD)
 test-host: $(HOST_TESTS) test-hello
 	@echo "host tests ($(BUILD) build):"
-	@sh tests/host/run.sh $(TEST) $(HOST_CC) $(BUILD) $(if $(HAVE_TC),$(abspath $(TEST))/modules $(TC) "$(PYTHON)")
+	@ONLY="$(HOST_ONLY)" sh tests/host/run.sh $(TEST) $(HOST_CC) $(BUILD) $(if $(HAVE_TC),$(abspath $(TEST))/modules $(TC) "$(PYTHON)")
 
 # The camera image and the bundled modules of one kind (BUILD), built with the MN10300 toolchain into <OUT>/test/image and
 # checked by tools/buildcheck.py: the kind named in the image, and in a release image no symbol and no text of the debug

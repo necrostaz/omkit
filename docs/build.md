@@ -286,6 +286,12 @@ Each part prints its result; the target fails on the first failing part and ends
 parts can be run alone: `make -C OMKit test-kinds`, `test-tools`, `test-data`, `test-apps`; `make -C OMKit test-host
 BUILD=debug` and `test-image BUILD=release` run one kind.
 
+The host tests come in groups by topic, the topics of `tests/areas.py` (`core`, `ini`, `power`, `modules`, `debugsvc`,
+`filmlook`, `creatprf`, `grain`, `fx`, `dsp`). `make test ONLY=filmlook,fx` runs the groups of those topics alone and
+says which ones it skipped; `make test CHANGED=develop` runs the groups of the topics the changes since the branch
+`develop` touch (its commits, the work tree and new files; every group when a host test itself changed, none when no
+topic was touched). The other parts of `make test` run in full either way; before a merge run it without them.
+
 The emulator tests are a separate target, not part of `make test`: `make test-emu FIRMWARE=<file>` starts the loader,
 `core` and the modules of both kinds on the camera's own firmware in an emulator, om-emu, and checks their log, the
 menus and the memory they touch. They need `node`, `git` and the manufacturer's official firmware file, which OMKit does

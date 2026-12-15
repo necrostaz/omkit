@@ -69,6 +69,8 @@ and OMKit uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 - **Choosing the emulator tests.** `tests/emu/emu.py run` takes `--tag`, `--changed[=BASE]`, `--smoke`, `--failed` and
   `--dry` (`make test-emu TAGS=... CHANGED=...`): the cases of a topic, of what a branch changed, the ones that failed
   last; each run leaves `build/emu/summary.json`. Topics and areas are in `tests/emu/tags.py` and `tests/areas.py`.
+- **Choosing the host tests.** `make test ONLY=filmlook,fx` runs the host tests' groups of those topics alone, `make test
+  CHANGED=develop` those of the topics a branch changed (`tests/areas.py`, docs/build.md).
 - **Checking a newer om-emu.** `tests/emu/emu.py setup|run --other-emu <folder>` (`make test-emu OTHER_EMU=<folder>`)
   runs the cases on an om-emu folder as it is, not the pinned one, in a folder of its own; every run and its
   `summary.json` say so (docs/emulator.md 8.1).

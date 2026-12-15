@@ -9,7 +9,7 @@
 # <module dir> holds HELLO.OMM built with the MN10300 toolchain and <MN10300 prefix> is its tool prefix
 # (.../bin/mn10300-elf-); without them (empty) the module loader and the firmware symbol checks are skipped.
 # Each program runs in a fresh temporary folder (it stands for the card); prints one line per check and exits 1 when
-# any check failed.
+# any check failed. ONLY=<topics> in the environment runs the groups of those topics alone (below).
 set -u
 BIN=$1
 HOST_CC=$2
@@ -24,6 +24,22 @@ fail() { echo "  FAIL  $1"; failed=1; }
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT INT TERM
 
+# ONLY=<topic>[,<topic>...] in the environment (make test ONLY=... or CHANGED=<branch>, tests/areas.py): only the groups
+# of those topics run, each other group says it is skipped; empty or "all" - every group, "none" - no group
+ONLY=${ONLY:-}
+[ -z "$ONLY" ] || [ "$ONLY" = all ] || echo "  only the groups of the topics: $ONLY"
+want() {
+    label=$1
+    shift
+    if [ -z "$ONLY" ] || [ "$ONLY" = all ]; then return 0; fi
+    for t in "$@"; do
+        case ",$ONLY," in *",$t,"*) return 0 ;; esac
+    done
+    echo "  skip  $label ($*): not among the topics chosen"
+    return 1
+}
+
+if want "core parts" core ini power; then
 # core parts (tests/host/test_core.c): the default group, then cfg, mem, power, the lever off without a power-off, the
 # hold of card writes in a half-press and the build's kind, each on its own empty "card"
 for group in all cfg mem spare power lever uihold kind; do
@@ -34,7 +50,9 @@ for group in all cfg mem spare power lever uihold kind; do
     out=$("$BIN/test_core" "$tmp/$group" $arg 2>&1)
     if [ "$out" = ok ]; then pass "core: $group"; else fail "core: $group"; echo "$out" | sed 's/^/        /'; fi
 done
+fi
 
+if want "effects in RAW" fx core; then
 # The effects in RAW as a user sets them (core/fxphase.c), both build kinds: no [optics] section and no programs (a
 # release build: one warning, no phase), effects = off, the old keys of the optics layer (one warning), the programs
 # with lens = off and lens = on without a lens table, the DSP service not started
@@ -43,7 +61,9 @@ for phase in 1 2 3 4 5 6 7 8 9; do
     out=$("$BIN/test_core" "$tmp/effects$phase" effects $phase 2>&1)
     if [ "$out" = ok ]; then pass "core: effects in RAW, settings $phase"; else fail "core: effects in RAW, settings $phase"; echo "$out" | sed 's/^/        /'; fi
 done
+fi
 
+if want "debug parts of core" debugsvc core; then
 if [ "$KIND" = debug ]; then
 # The memory probe ([debug] mem_probe): read and sample over a part of the stand-in W1, the next run's count, refusals
 mkdir "$tmp/memprobe"
@@ -67,7 +87,9 @@ for case in full next missed stuck badstep ini; do
     if [ "$out" = ok ]; then pass "core: hands-free ($case)"; else fail "core: hands-free ($case)"; echo "$out" | sed 's/^/        /'; fi
 done
 fi
+fi
 
+if want "the SDK" modules; then
 # A module sees only src/sdk/include: the public header declares no driver, and the driver header is not there
 if printf '#include "omk_api.h"\n#ifdef OMK_DRV_H\n#error driver\n#endif\nint f(const omk_api *a) { return a->version; }\n' |
         "$HOST_CC" -x c -fsyntax-only -Werror -Isrc/sdk/include - && [ ! -e src/sdk/include/omk_drv.h ]; then
@@ -75,7 +97,9 @@ if printf '#include "omk_api.h"\n#ifdef OMK_DRV_H\n#error driver\n#endif\nint f(
 else
     fail "sdk: no driver in the module API"
 fi
+fi
 
+if want "the debug service" debugsvc; then
 # The debug service (tests/host/test_debug.c): the RAM ring over power-ons (a torn end, wrap, a damaged header), the
 # memory the computer may read, the USB operations and their jobs, long names and the removal of files (files), no card
 # writes, MTP answered after a restart over USB (usbmtp, usbmtp_off, usbmtp_scenario), and after a reset in a session
@@ -87,7 +111,9 @@ for group in ring memread proto write files nocard stuck usbmtp usbmtp_off usbmt
     if [ "$out" = ok ]; then pass "debug: $group"; else fail "debug: $group"; echo "$out" | sed 's/^/        /'; fi
 done
 fi
+fi
 
+if want "the ISP block's black and white" filmlook creatprf; then
 # The black-and-white rule of an ISP block (omk_ispb_mono) and FILMLOOK's use of it after its filter (edits_mono):
 # a line is the parts present, Cb, Cr, the nine matrix numbers, the filter 0..8 and its level; the answer is
 # "omk_ispb_mono edits_mono". Present bits: 0x1f all, 0x1 the matrix, 0x8 the gains.
@@ -129,7 +155,9 @@ else
     fail "ispb: black-and-white rule"
     diff "$tmp/ispb.want" "$tmp/ispb.out" | sed 's/^/        /'
 fi
+fi
 
+if want "FILMLOOK" filmlook; then
 # FILMLOOK's colour filter of black-and-white presets (tests/host/test_filter.c): equal rows summing to 128 within a step
 # of the real numbers, for every filter and level on the bundled black-and-white presets and the identity; the bounds
 if out=$("$BIN/test_filter" resources/modules/filmlook/presets 2>&1) && [ "$out" = ok ]; then
@@ -181,7 +209,9 @@ done
 mkdir "$tmp/filmedits"
 out=$("$BIN/test_filmlook" "$tmp/filmedits" resources/modules/filmlook/presets edits 2>&1)
 if [ "$out" = ok ]; then pass "filmlook edits: the blocks and the pace"; else fail "filmlook edits"; echo "$out" | sed 's/^/        /'; fi
+fi
 
+if want "the driver's parts" core; then
 # The driver's plain C parts (src/platform/om5m2/fw1100): the grain texture's fill by rows against the word-by-word
 # one and the definition; the editors' quarter sine table against the full one it replaced; the bus and window checks,
 # sum and stripes; the DSP service's request (post, wait, answer, given up, one caller at a time) and the setter's check
@@ -193,7 +223,9 @@ if [ "$out" = ok ]; then pass "filmlook edits: the blocks and the pace"; else fa
 for t in test_texfill test_edtrig test_optprobe test_dspwork test_fxprobe test_fxraw test_rowsw test_dial2 test_favstep test_capfont test_hintfont test_filtrow test_lookcol test_profshot test_ndvirt; do
     if out=$("$BIN/$t" 2>&1) && [ "$out" = ok ]; then pass "driver: ${t#test_}"; else fail "driver: ${t#test_}"; echo "$out" | sed 's/^/        /'; fi
 done
+fi
 
+if want "the effects' requests" fx; then
 # The effects' pipeline (src/core/include/omk_fx.h, tests/host/test_fx.c): the table, the plan of every subset, the
 # lease's layout and the heap's reserve, the executor's ways out of a failure
 if out=$("$BIN/test_fx" 2>&1) && [ "$out" = ok ]; then pass "core: effects pipeline"; else fail "core: effects pipeline"; echo "$out" | sed 's/^/        /'; fi
@@ -209,19 +241,25 @@ if out=$("$BIN/test_fxh2" 2>&1) && [ "$out" = ok ]; then pass "core: halation II
 # The lens on the mosaic (src/core/include/omk_fxlens.h, tests/host/test_fxlens.c): the requests of its two stages for the
 # fitted variants and every mix of the halo's grids against the PC's model, the refusals and their codes, the helpers
 if out=$("$BIN/test_fxlens" 2>&1) && [ "$out" = ok ]; then pass "core: lens requests"; else fail "core: lens requests"; echo "$out" | sed 's/^/        /'; fi
+fi
 
+if want "DSP images" dsp fx; then
 # The DSP image's check (tests/host/test_dspimg.c): good images, each refusal, the edges; in a debug build also its load
 # from the card and the service's start and power steps
 mkdir "$tmp/dspimg"
 out=$("$BIN/test_dspimg" "$tmp/dspimg" 2>&1)
 if [ "$out" = ok ]; then pass "core: DSP images"; else fail "core: DSP images"; echo "$out" | sed 's/^/        /'; fi
+fi
 
+if want "the lens" fx; then
 # The lens (tests/host/test_lens.c): its table's check, its records of mode raw read from a card, the types listed to
 # the look's owner and its choice
 mkdir "$tmp/lens"
 out=$("$BIN/test_lens" "$tmp/lens" 2>&1)
 if [ "$out" = ok ]; then pass "core: lens"; else fail "core: lens"; echo "$out" | sed 's/^/        /'; fi
+fi
 
+if want "the job hooks" grain fx; then
 # The look's job hooks (tests/host/test_grain.c): the effects in RAW get them whatever the grain - no grain asked, an
 # empty grain folder, a container left out, with a tile (the grain's own), the install failing, the phase off
 for c in none empty bad tile fail off; do
@@ -229,7 +267,9 @@ for c in none empty bad tile fail off; do
     out=$("$BIN/test_grain" "$tmp/grain_$c" $c 2>&1)
     if [ "$out" = ok ]; then pass "core: job hooks, $c"; else fail "core: job hooks, $c"; echo "$out" | sed 's/^/        /'; fi
 done
+fi
 
+want "the module loader" modules || exit $failed
 if [ -z "$MODS" ] || [ -z "$TC" ]; then
     echo "  skip  module loader and firmware symbol checks: no MN10300 toolchain (docs/build.md)"
     exit $failed

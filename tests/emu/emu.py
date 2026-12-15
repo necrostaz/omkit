@@ -807,18 +807,6 @@ def case_tags(cases, ext: Registry, name: str, kind: str, times: dict) -> tuple[
     return feat, t
 
 
-def changed_paths(base: str) -> list[str]:
-    """The tree's paths changed since the fork from BASE: the commits (BASE...HEAD), the work tree and new files"""
-    out = []
-    for args in (("diff", "--name-only", f"{base}...HEAD"), ("diff", "--name-only", "HEAD"),
-                 ("ls-files", "--others", "--exclude-standard")):
-        text = git(*args)
-        if text is None:
-            raise SystemExit(f"git {' '.join(args)}: no answer (is {base} a branch or commit of this repository?)")
-        out += text.splitlines()
-    return sorted(set(p for p in out if p.strip()))
-
-
 def choose(a, cases, ext: Registry, kind: str, times: dict) -> list[str]:
     """The cases of a kind the options choose, in the cases' order"""
     every = cases.names(kind)
@@ -834,7 +822,7 @@ def choose(a, cases, ext: Registry, kind: str, times: dict) -> list[str]:
     if a.smoke:
         want |= {n for n in every if "smoke" in meta[n][1]}
     if a.changed:
-        topics, all_cases = areas.topics(changed_paths(a.changed), ext.area_table)
+        topics, all_cases = areas.topics(areas.changed_paths(a.changed, ROOT), ext.area_table)
         if all_cases:
             want |= set(every)
         elif topics:
