@@ -89,7 +89,7 @@ $(OUT)/pictprof.o: src/platform/$(PLATFORM)/pictprof.c src/platform/$(PLATFORM)/
 	$(TC)gcc $(CFLAGS) -c $< -o $@
 
 # edtrig.h, texfill.h: plain C parts of the driver that the host tests run as they are (tests/host)
-$(OUT)/editor.o: src/platform/$(PLATFORM)/editor.c src/platform/$(PLATFORM)/edtrig.h src/core/include/*.h src/sdk/include/*.h
+$(OUT)/editor.o: src/platform/$(PLATFORM)/editor.c src/platform/$(PLATFORM)/edtrig.h src/platform/$(PLATFORM)/hint.h src/platform/$(PLATFORM)/capfont.h src/core/include/*.h src/sdk/include/*.h
 	@mkdir -p $(OUT)
 	$(TC)gcc $(CFLAGS) -c $< -o $@
 
@@ -303,6 +303,10 @@ $(TEST)/test_favstep: src/platform/$(PLATFORM)/favstep.h src/platform/$(PLATFORM
 	@mkdir -p $(TEST)
 	$(HOST_CC) $(HOST_CFLAGS) -Isrc/sdk/include -Isrc/platform/$(PLATFORM) tests/host/test_favstep.c -o $@
 
+$(TEST)/test_capfont: src/platform/$(PLATFORM)/capfont.h tests/host/test_capfont.c src/sdk/include/omk_types.h
+	@mkdir -p $(TEST)
+	$(HOST_CC) $(HOST_CFLAGS) -Isrc/sdk/include -Isrc/platform/$(PLATFORM) tests/host/test_capfont.c -o $@
+
 $(TEST)/test_filtrow: src/platform/$(PLATFORM)/filtrow.h tests/host/test_filtrow.c src/sdk/include/omk_types.h
 	@mkdir -p $(TEST)
 	$(HOST_CC) $(HOST_CFLAGS) -Isrc/sdk/include -Isrc/platform/$(PLATFORM) tests/host/test_filtrow.c -o $@
@@ -330,7 +334,7 @@ test-hello:
 HOST_TESTS := $(TEST)/test_core $(TEST)/test_mod $(TEST)/test_ispb $(TEST)/test_ispfile $(TEST)/test_filmlook $(TEST)/test_filter $(TEST)/test_favs $(TEST)/test_lookcol \
               $(TEST)/test_texfill $(TEST)/test_edtrig $(TEST)/test_optprobe $(TEST)/test_dspwork $(TEST)/test_fxprobe $(TEST)/test_fxraw \
               $(TEST)/test_dspimg $(TEST)/test_lens $(TEST)/test_grain $(TEST)/test_fx $(TEST)/test_fxbh $(TEST)/test_fxh2 $(TEST)/test_fxlens \
-              $(TEST)/test_rowsw $(TEST)/test_dial2 $(TEST)/test_favstep $(TEST)/test_filtrow $(TEST)/test_profshot $(TEST)/test_ndvirt $(if $(filter debug,$(BUILD)),$(TEST)/test_shoot $(TEST)/test_debug)
+              $(TEST)/test_rowsw $(TEST)/test_dial2 $(TEST)/test_favstep $(TEST)/test_capfont $(TEST)/test_filtrow $(TEST)/test_profshot $(TEST)/test_ndvirt $(if $(filter debug,$(BUILD)),$(TEST)/test_shoot $(TEST)/test_debug)
 
 # One kind's host tests (BUILD)
 test-host: $(HOST_TESTS) test-hello

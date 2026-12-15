@@ -20,6 +20,7 @@
 #include "omk_log.h"
 #include "edtrig.h"
 #include "hint.h"
+#include "capfont.h"
 
 #define UNCACHED DRV_UNCACHED
 
@@ -1490,17 +1491,6 @@ static void text(pen *p, const volatile u8 *t, u32 n, s32 cx, s32 y, s32 s, u32 
     fill(p, rgba);
 }
 
-static u32 put_number(u8 *out, u32 v)
-{
-    u32 d, k = 0;
-
-    for (d = 1; v / d >= 10; d *= 10)
-        ;
-    for (; d; d /= 10)
-        out[k++] = '0' + v / d % 10;
-    return k;
-}
-
 /* A cassette drawing (CANI v1; checked by core before it was published): records of OpenVG paths in quarter
  * pixels of a 256 x 256 surface, y up, drawn in order - fill non-zero (1), fill even-odd (2) or stroke (3) */
 #define VG_EVEN_ODD 0x1900
@@ -1556,6 +1546,7 @@ static void draw_art(pen *p, u32 art)
 }
 
 #define LOOK_LINE_ART (-58 * Q + ART_LIFT)  /* the line under a cassette: its top from the centre */
+typedef char look_line_is_cap_top[ART_SURFACE / 2 - LOOK_LINE_ART == CAP_TOP * Q ? 1 : -1];
 #define LOOK_NONE 0x7fffffff
 
 /* The preset's card: its cassette, or the rectangle with its name ("no presets" without one). The top of the line under
@@ -1592,72 +1583,100 @@ static s32 look_card(pen *p, u32 names, u32 index, u32 count, u32 arts)
     return p->cy + LOOK_LINE_ART;          /* the line under it as under a cassette (10 px under the rectangle) */
 }
 
-/* The captions under a cassette (the look's item, the favourites row) - the design rule of the look's captions: font5 at
- * two pixels a font pixel (capitals 14 px, 12 px a character), in one grey, centred, and placed on whole pixels: a
- * centred line's left edge is cx - (6n - 1) font pixels / 2, a whole pixel only at an even scale (at one pixel a font
- * pixel every 1 px stroke fell on half pixels and was drawn as two pixels at half strength). A second line 18 px under
- * the first (14 px of capitals and 4 between). At most 21 characters fit the 256 px of the surface */
+/* The captions under a cassette (the look's item, the favourites row) - the design rule of the look's captions. The
+ * counter "n / N" in its own font (capfont.h: digits 10 px, on whole pixels), its top 7 px under the cassette; the
+ * favourites row's summary under it in font5 at two pixels a font pixel (capitals 14 px, 12 px a character), its top
+ * CAP_SUM_PITCH (17) px under the counter's: 7 px between them as between the cassette and the counter. Both in one
+ * grey, centred, and placed on whole pixels: a centred line's left edge is a whole pixel (font5's only at an even scale:
+ * at one pixel a font pixel every 1 px stroke fell on half pixels and was drawn as two pixels at half strength). At most
+ * 21 characters of font5 fit the 256 px of the surface */
 #define LOOK_CAP_S 2
-#define LOOK_CAP_PITCH (18 * Q)
 #define LOOK_CAP_RGBA 0xb4b4b4ffu
+#define LOOK_HEART_RGBA 0xe8505affu         /* the favourites row's filled heart */
 
-/* The favourites row: the slot's card (nothing at "-"), under it two caption lines: the heart (filled - a slot shown, an
- * outline at "-") with "n / N" ("- / N"), and under it the slot's summary (up to OMK_FAV_SUM - 1 = 20 characters, 238 px
- * of the 256; cut to the surface's width) */
+/* A sign of n columns of the counters' font (capfont.h: bit r of a column - row r from the top) from x, its top at y
+ * (quarter pixels, y up), one pixel a font pixel: each lit run of a column one rectangle, a fill in rgba whenever the path
+ * is about full */
+static void sign10(pen *p, const volatile u16 *cols, u32 n, s32 x, s32 y, u32 rgba)
+{
+    u32 col, bits, row, r0;
+
+    for (col = 0; col < n; col++) {
+        bits = cols[col];
+        for (row = 0; row < CAP_H;) {
+            if (!(bits >> row & 1)) {
+                row++;
+                continue;
+            }
+            for (r0 = row; row < CAP_H && bits >> row & 1; row++)
+                ;
+            if (p->np + 4 > MAX_PTS || p->ns + 5 > MAX_SEG)
+                fill(p, rgba);
+            put(p, x + (s32)col * Q, y - (s32)r0 * Q);
+            put(p, x + (s32)(col + 1) * Q, y - (s32)r0 * Q);
+            put(p, x + (s32)(col + 1) * Q, y - (s32)row * Q);
+            put(p, x + (s32)col * Q, y - (s32)row * Q);
+            end_sub(p);
+        }
+    }
+}
+
+/* A counter (n characters of t: digits, "/", "-", spaces) centred on cx with its top at y (quarter pixels, y up), its left
+ * edge on a whole pixel, in the captions' grey; heart: 0 none, 1 the outline (grey), 2 filled (red) before the text */
+static void counter(pen *p, const u8 *t, u32 n, s32 cx, s32 y, u32 heart)
+{
+    const volatile u16 *g = (const volatile u16 *)((u32)cap_glyphs + UNCACHED);
+    const volatile u16 *h = (const volatile u16 *)((u32)cap_heart + UNCACHED);
+    s32 x = (cx / Q - (s32)cap_width(t, n, heart) / 2) * Q;
+    u32 i;
+    int s;
+
+    if (heart) {
+        sign10(p, h + (heart - 1) * CAP_HEART_W, CAP_HEART_W, x, y, heart == 2 ? LOOK_HEART_RGBA : LOOK_CAP_RGBA);
+        fill(p, heart == 2 ? LOOK_HEART_RGBA : LOOK_CAP_RGBA);
+        x += (CAP_HEART_W + CAP_HEART_GAP) * Q;
+    }
+    for (i = 0; i < n; i++)
+        if ((s = cap_sign(t[i])) >= 0)
+            sign10(p, g + s * CAP_W, CAP_W, x + (s32)cap_x(t, n, i, 0) * Q, y, LOOK_CAP_RGBA);
+    fill(p, LOOK_CAP_RGBA);
+}
+
+/* The favourites row: the slot's card (nothing at "-"), under it the heart (filled - a slot shown, an outline at "-") with
+ * "n / N" ("- / N"), and under it the slot's summary (up to OMK_FAV_SUM - 1 = 20 characters, 238 px of the 256; cut to
+ * the surface's width) */
 #define FAV_LINE_MAX 40
-static const u8 heart_full[7] = {0x06, 0x0f, 0x1f, 0x3e, 0x1f, 0x0f, 0x06};
-static const u8 heart_line[7] = {0x06, 0x09, 0x11, 0x22, 0x11, 0x09, 0x06};
 
 static void draw_look_fav(pen *p, u32 names, u32 count, u32 arts, u32 fav, const u32 *sumw)
 {
-    const volatile u8 *h = (const volatile u8 *)((u32)(fav >> 8 & 0xff ? heart_full : heart_line) + UNCACHED);
     u8 line[FAV_LINE_MAX];
     u32 n = fav >> 8 & 0xff, slots = fav >> 16 & 0xff, k, i, c, max;
-    s32 y = p->cy + LOOK_LINE_ART, w, x;
+    s32 y = p->cy + LOOK_LINE_ART;
 
     if (n) {
         y = look_card(p, names, fav & 0xff, count, arts);
         if (y == LOOK_NONE)
             y = p->cy + LOOK_LINE_ART;
     }
-    if (n) {
-        k = put_number(line, n);
-    } else {
-        line[0] = '-';
-        k = 1;
-    }
-    line[k++] = ' ';
-    line[k++] = '/';
-    line[k++] = ' ';
-    k += put_number(line + k, slots);
-    w = 10 + 6 * (s32)k - 1;                /* font pixels: the heart 7 and 3 apart, then the text */
-    x = p->cx - w * LOOK_CAP_S * Q / 2;     /* w * Q: a whole pixel */
-    glyph(p, h, 7, x, y - LOOK_CAP_S * Q, LOOK_CAP_S, 0xe0e0e0ffu);
-    fill(p, n ? 0xe8505aff : LOOK_CAP_RGBA);
-    text(p, line, k, x + 10 * LOOK_CAP_S * Q + ((s32)(6 * k) - 1) * LOOK_CAP_S * Q / 2, y, LOOK_CAP_S, LOOK_CAP_RGBA);
+    k = cap_text(line, n, slots);
+    counter(p, line, k, p->cx, y, n ? 2 : 1);
     max = (u32)(p->cx * 2 / Q / LOOK_CAP_S + 1) / 6;   /* characters that fit the surface's width */
     if (max > FAV_LINE_MAX)
         max = FAV_LINE_MAX;
     for (i = 0; n && i < OMK_FAV_SUM - 1 && i < max && (c = sumw[i / 4] >> (8 * (i % 4)) & 0xff) != 0; i++)
         line[i] = (u8)c;
     if (i)
-        text(p, line, i, p->cx, y - LOOK_CAP_PITCH, LOOK_CAP_S, LOOK_CAP_RGBA);
+        text(p, line, i, p->cx, y - CAP_SUM_PITCH * Q, LOOK_CAP_S, LOOK_CAP_RGBA);
 }
 
 static void draw_look(pen *p, u32 names, u32 index, u32 count, u32 arts)
 {
-    u8 num[16];
-    u32 k;
+    u8 num[24];
     s32 y = look_card(p, names, index, count, arts);
 
     if (y == LOOK_NONE)
         return;
-    k = put_number(num, index + 1);
-    num[k++] = ' ';
-    num[k++] = '/';
-    num[k++] = ' ';
-    k += put_number(num + k, count);
-    text(p, num, k, p->cx, y, LOOK_CAP_S, LOOK_CAP_RGBA);
+    counter(p, num, cap_text(num, index + 1, count), p->cx, y, 0);
 }
 
 /* ------------------------------------------------------------------------------------------------------------------
@@ -1746,8 +1765,8 @@ static void gr_off(pen *p, s32 x)
 static void gr_texts(pen *p, u32 names, u32 i, u32 count)
 {
     const volatile u8 *t;
-    u8 name[LOOK_NAME], num[16];
-    u32 n, k, c;
+    u8 name[LOOK_NAME], num[24];
+    u32 n, c;
     s32 s, x, y;
 
     if (names && i < count) {
@@ -1764,14 +1783,9 @@ static void gr_texts(pen *p, u32 names, u32 i, u32 count)
     x = 128 - ((s32)(6 * n) - 1) * s / 2;
     y = GR_Y0 + 1 + (GR_SPLIT - GR_Y0 - 1 - 7 * s) / 2;
     text_at(p, name, n, x, y, s, 0xf0f0f0ffu);
-    if (count && i < count) {               /* "n / N" under the cassette, as under the presets' */
-        k = put_number(num, i + 1);
-        num[k++] = ' ';
-        num[k++] = '/';
-        num[k++] = ' ';
-        k += put_number(num + k, count);
-        text_at(p, num, k, 128 - ((s32)(6 * k) - 1) / 2, 186, 1, 0xb4b4b4ffu);
-    }
+    if (count && i < count)                 /* "n / N" under the cassette, as under the presets' (row 186 of the
+                                               generator's 256 x 256, lifted: LOOK_LINE_ART) */
+        counter(p, num, cap_text(num, i + 1, count), p->cx, p->cy + LOOK_LINE_ART, 0);
 }
 
 static void draw_look_grain(pen *p, u32 names, u32 tile, u32 count, u32 level)
