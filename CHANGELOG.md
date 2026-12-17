@@ -6,6 +6,8 @@ and OMKit uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-17
+
 ### Added
 
 - **Color + Level for black-and-white film looks.** A black-and-white preset gets a row right after the look's item with
@@ -94,6 +96,8 @@ and OMKit uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **Versions: core 1.48 (module API 23), CREATPRF 1.7, FILMLOOK 1.15, LIVEND 1.0 (new).** The modules need the
+  `core` of this release: update `CORE.BIN`, the files of `MODULES` and `OMKIT.INI` (it turns LIVEND on) together.
 - **Sharper captions under the film look's cassette.** "n / N" under the cassette, and under the grain and lens items'
   drawings, is set in a digit face of its own (10 px high, its strokes whole pixels, 7 px under the cassette) on whole
   pixels, sharp where the small one was blurred; a preset without a cassette picture has it under its rectangle now,
