@@ -1400,6 +1400,45 @@ static void test_lever(void)
     CHECK(t && strstr(t, "power: rescue: the power-off job posted (0), try 2 of 2"));
     CHECK(t && strstr(t, "power: rescue: the power-off job did not run: reset by the watchdog (cause 4f4d4b50)"));
     free(t);
+
+    /* stuck in a state that is not a passing one (the shooting screen frozen): the rescue after 20 s */
+    host_power_pending = 0;
+    power_service(now = now_after(250));
+    host_ui_state = 0;
+    host_app = 0x5100;
+    host_keys = 0x17;
+    host_power_pending = 1;
+    posts = host_hfw_posts;
+    for (i = 0; i < 76; i++)                                /* 19 s: not yet */
+        power_service(now = now_after(250));
+    CHECK(host_hfw_posts == posts);
+    for (i = 0; i < 8 && host_hfw_posts == posts; i++)
+        power_service(now = now_after(250));
+    CHECK(host_hfw_posts == posts + 1);
+    for (i = 0; i < 12; i++)
+        power_service(now = now_after(250));
+    CHECK(host_resets == 2);
+
+    /* a picture's write stuck: the watchdog at once after 45 s, no card writes of ours */
+    host_power_pending = 0;
+    power_service(now = now_after(250));
+    host_card_busy = 1;
+    host_power_pending = 1;
+    posts = host_hfw_posts;
+    for (i = 0; i < 176; i++)                               /* 44 s: not yet */
+        power_service(now = now_after(250));
+    CHECK(host_resets == 2);
+    for (i = 0; i < 8 && host_resets == 2; i++)
+        power_service(now = now_after(250));
+    CHECK(host_resets == 3 && host_hfw_posts == posts);
+    host_card_busy = 0;
+    host_power_pending = 0;
+    power_service(now = now_after(250));
+    log_flush();
+    t = read_file("LOG/CORE.LOG", &len1);
+    CHECK(t && strstr(t, "the application in state 5100 (no power-off begun): the camera is stuck"));
+    CHECK(t && strstr(t, "power: rescue: a stuck card write: reset by the watchdog"));
+    free(t);
 #else
     (void)posts;
     for (i = 0; i < 80; i++)                                /* 20 s more: the hold stays, nothing else happens */
