@@ -383,6 +383,7 @@ static const omk_api api = {
     nd_steps,
     svc_offer, svc_find,
     api_on_named,
+    isp_camera_gamma, isp_camera_tone, isp_mode_base,
 };
 
 const omk_api *omk_api_get(void)

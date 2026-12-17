@@ -5,6 +5,7 @@
 	.text
 	.global	_drv_findfirst, _drv_findnext, _drv_findclose
 	.global	_drv_fopen_long
+	.global	_drv_fw_mode_tone, _drv_fw_mode_k
 	.global	_start, _drv_fopen, _drv_fread, _drv_fwrite, _drv_fclose, _drv_sleep, _drv_ticks, _drv_setting_read
 	.global	_drv_ev_create, _drv_ev_wait, _drv_ev_set, _drv_ev_clear
 	.global	_drv_key_api, _drv_app_event
@@ -65,6 +66,29 @@ _drv_fread:
 	mov	(16,sp),a1
 	add	-4,sp
 	call	f_fread,[d2,d3,a2,a3],24
+	add	4,sp
+	rets
+
+# The firmware's tone choice for a job block (0x603e7f72, as e148 at 0x603e85e4): d0 the block, d1 a flag byte out.
+# Returns the tone table (256 u16) or 0. It only reads the block and ROM tables
+_drv_fw_mode_tone:
+	mov	d0,a0
+	mov	d1,a1
+	mov	d1,d0
+	add	-4,sp
+	call	fw_mode_tone,[d2,d3,a2,a3],24
+	add	4,sp
+	mov	a0,d0
+	rets
+
+# The firmware's Cb/Cr gain choice for a job block (0x603e6f79, as at 0x603e73d3): d0 the block, d1 Cb out (u16),
+# (12,sp) Cr out (u16). It only reads the block and ROM tables
+_drv_fw_mode_k:
+	mov	d0,a0
+	mov	d1,a1
+	mov	(12,sp),d0
+	add	-4,sp
+	call	fw_mode_k,[d2,d3,a2,a3],24
 	add	4,sp
 	rets
 

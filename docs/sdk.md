@@ -336,6 +336,9 @@ ND16 and works as it always did ([modules/livend/README.md](modules/livend/READM
 | `int isp_scope(omk_mod *m, u32 scope)` | 13 | which jobs get the tables: `OMK_ISP_LIVE` (live view, also what the camera meters and focuses on) and/or `OMK_ISP_STILLS` (the default). Call before `isp_override` |
 | `int isp_override(omk_mod *m, const void *block, u32 size)` | 13 | publishes the platform's ISP block (the `ISPB` section of an `.isp` file, [formats/isp.md](formats/isp.md), layout in `omk_ispb.h`); copied, may be freed after the call. `block` 0 - back to the camera's own tables |
 | `int isp_census(omk_mod *m, int on)` | 13 | 1 - log the jobs of the colour path at debug level; 0 - stop. A debug build of `core` only: a release build returns -1 |
+| `int isp_camera_gamma(omk_mod *m, u32 kind, u16 *gamma, u32 *id)` | 25 | the camera's own gamma R, G, B (3 x 256, 0..4095) of the last live view or still job, before any override; `*id` names the tables |
+| `int isp_camera_tone(omk_mod *m, u32 kind, u16 *tone, u32 *id)` | 25 | the camera's own tone on Y (256, 0..1023, the ISPB tone form) of that job; the linear tone when its tone is off |
+| `int isp_mode_base(omk_mod *m, u32 kind, u32 mode, u16 *tone, u16 *gains, u32 *code)` | 25 | the tone and Cb/Cr gains the camera would choose for that job with picture mode `mode` (`OMK_BASE_*`); `gains[2]`, `[3]` the job's own Cb, Cr; -6 the job's mode is no picture mode |
 
 - The first module to call any of the three owns the service; that first call must come from `module_init` (the hooks
   go in then).
@@ -343,6 +346,11 @@ ND16 and works as it always did ([modules/livend/README.md](modules/livend/READM
   call not from `module_init`; -5 - another module owns it.
 - Rates: a change of the gamma or the sector weight tables (another preset) at most once a second; a change of only the
   matrix, the Cb/Cr gains, the sector records or the tone (an edit) every 40 ms, applied at once in live view.
+- From API 25: a block may carry only the sector records' hue shifts and luma additions (`OMK_ISPB_P_SHIFTS`) over the
+  camera's own; a matrix row may sum to 32..512 (its channel's gain, 128 keeps white); no new tables during a half-press
+  or a transition of the camera (-2: the owner tries again) - a table change there restarted the camera.
+- The camera's own gamma, tone and mode base answer -2 until the camera has developed a picture or live view since
+  start (the emulator never has one).
 
 ### 4.14a. Services between modules
 

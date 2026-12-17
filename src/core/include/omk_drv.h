@@ -296,6 +296,10 @@ int drv_isp_set(const u8 *block, u32 size);
 void drv_isp_census(int on);
 void drv_isp_scope(u32 scope);             /* OMK_ISP_LIVE | OMK_ISP_STILLS */
 void drv_isp_service(u32 now);
+int drv_isp_camera_gamma(u32 still, u16 *out, u32 *id);   /* API 25: the camera's own gamma, 0, -1 none yet, -3 */
+int drv_isp_camera_tone(u32 still, u16 *out, u32 *id);    /* API 25: the camera's own tone, 0, -1 none yet, -3 */
+/* API 25: a picture mode's tone and Cb/Cr gains on the last job's block, the camera's own gains; 0, -1 none yet, -3, -4 */
+int drv_isp_mode_base(u32 still, u32 mode, u16 *tone, u16 *gains, u32 *code);
 /* The grain mask (core 1.21): the weight table of the mask pass (stage 0x900) of jobs with key `key`, built from w - the
  * weight 0..1023 by the picture's 8-bit Y after the look's tone (256 entries) - through the published tone (no tone: the
  * identity); 0 - off. 0, -2 too soon (40 ms between tables; again later), -3 no service. drv_isp_tone_seq changes when the

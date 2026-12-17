@@ -26,7 +26,7 @@ trap 'rm -rf "$tmp"' EXIT INT TERM
 
 # core parts (tests/host/test_core.c): the default group, then cfg, mem, power, the lever off without a power-off, the
 # hold of card writes in a half-press and the build's kind, each on its own empty "card"
-for group in all cfg mem spare power lever uihold kind; do
+for group in all cfg mem spare power lever uihold ispx kind; do
     mkdir "$tmp/$group"
     arg=$group
     [ "$group" = all ] && arg=
@@ -172,7 +172,7 @@ if [ "$out" = ok ]; then pass "filmlook edits: the blocks and the pace"; else fa
 # of the record; the read-only probe's walk of a heap's list; the phase `raw`'s descriptor, requests, mark, guards and
 # dump header; the column's switches; the two-dial items' steps (the grain item, the lens item); Live ND32's and ND64's
 # virtual values
-for t in test_texfill test_edtrig test_optprobe test_dspwork test_fxprobe test_fxraw test_rowsw test_dial2 test_ndvirt; do
+for t in test_texfill test_edtrig test_optprobe test_dspwork test_fxprobe test_fxraw test_rowsw test_dial2 test_ndvirt test_ispshift; do
     if out=$("$BIN/$t" 2>&1) && [ "$out" = ok ]; then pass "driver: ${t#test_}"; else fail "driver: ${t#test_}"; echo "$out" | sed 's/^/        /'; fi
 done
 

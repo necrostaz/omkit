@@ -5,6 +5,8 @@ f_fopen = 0x606aa3bd;
  * widens the bytes to UTF-16 (up to 260) and opens through 0x606bd524 -> 0x606bd2f9, the walk findfirst uses for its mask */
 f_fopen_flags = 0x606ab771;
 f_fread = 0x606aa54e;
+fw_mode_tone = 0x603e7f72;                  /* API 25: the tone choice of a job block */
+fw_mode_k = 0x603e6f79;                     /* API 25: its Cb/Cr gain choice */
 f_fwrite = 0x606aa444;
 f_fclose = 0x606aa3c6;
 f_findfirst = 0x606ab917;                 /* a0 mask "X:\DIR\*.EXT", a1 entry (280 bytes) -> d0 handle, -1 none */

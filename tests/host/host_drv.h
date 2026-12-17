@@ -31,6 +31,9 @@ extern int host_fclose_rc;               /* drv_fclose's answer */
 extern int host_no_card;                 /* 1 - drv_fopen fails, as without a card */
 extern int host_wakes;                   /* drv_wake calls */
 extern int host_isp_ok, host_isp_busy;   /* drv_isp_install works; drv_isp_set answers -2 this many times */
+extern u32 host_isp_camt;                /* drv_isp_camera_tone: the id; 0 - no job seen yet */
+extern u32 host_isp_modeb;               /* drv_isp_mode_base: the last job's own mode; 0 - none yet; 99 - none of the modes */
+extern u32 host_isp_camg;                /* drv_isp_camera_gamma: the id; 0 - no job seen yet */
 extern u32 host_isp_stock;               /* drv_isp_set(0, 0) calls */
 
 extern int host_prev_ended;              /* what core_prev_ended returns */

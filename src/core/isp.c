@@ -5,6 +5,8 @@
 #include "omk_mod.h"
 #include "omk_isp.h"
 #include "omk_ispb.h"
+#include "omk_drv.h"
+#include "omk_power.h"
 
 static omk_mod *owner;
 static int failed;
@@ -37,12 +39,27 @@ static int take(omk_mod *m)
     return 0;
 }
 
+/* On a camera: a half-press out of a module's tool page, its
+ * look's tables put back 7 ms into the half-press, then the camera restarted 100 ms later. No new tables while the
+ * camera is in a half-press or a transition, nor UI_SETTLE_MS after (power_ui_held, as core's card writes): -2, too
+ * soon - the owner tries again at its next step */
+static u32 held_back;
+
 int isp_override(omk_mod *m, const void *block, u32 size)
 {
     int rc = take(m), k;
+    u32 app, keys;
+    int st;
 
     if (rc)
         return rc;
+    st = drv_ui_state(&app, &keys);
+    if (power_ui_held() || st == DRV_UI_HALF || st == DRV_UI_TRANSIENT) {
+        if (!held_back++)
+            log_printf(OMK_LOG_INFO, "isp: new tables wait for the half-press or transition to pass (first of them)");
+        return -2;
+    }
+    held_back = 0;
     rc = drv_isp_set(block, size);
     if (rc >= 0) {
         k = mono;
@@ -85,6 +102,40 @@ int isp_scope(omk_mod *m, u32 scope)
     log_printf(OMK_LOG_INFO, "isp: tables for%s%s", scope & OMK_ISP_LIVE ? " live view" : "",
                scope & OMK_ISP_STILLS ? " stills" : scope & OMK_ISP_LIVE ? "" : " no jobs");
     return 0;
+}
+
+int isp_camera_gamma(omk_mod *m, u32 kind, u16 *gamma, u32 *id)
+{
+    int rc = take(m);
+
+    if (rc)
+        return rc;
+    if (!gamma || !id || (kind != OMK_ISP_LIVE && kind != OMK_ISP_STILLS))
+        return -1;
+    return drv_isp_camera_gamma(kind == OMK_ISP_STILLS, gamma, id) ? -2 : 0;
+}
+
+int isp_camera_tone(omk_mod *m, u32 kind, u16 *tone, u32 *id)
+{
+    int rc = take(m);
+
+    if (rc)
+        return rc;
+    if (!tone || !id || (kind != OMK_ISP_LIVE && kind != OMK_ISP_STILLS))
+        return -1;
+    return drv_isp_camera_tone(kind == OMK_ISP_STILLS, tone, id) ? -2 : 0;
+}
+
+int isp_mode_base(omk_mod *m, u32 kind, u32 mode, u16 *tone, u16 *gains, u32 *code)
+{
+    int rc = take(m);
+
+    if (rc)
+        return rc;
+    if (!tone || !gains || !OMK_BASE_OK(mode) || (kind != OMK_ISP_LIVE && kind != OMK_ISP_STILLS))
+        return -1;
+    rc = drv_isp_mode_base(kind == OMK_ISP_STILLS, mode, tone, gains, code);
+    return rc == -1 ? -2 : rc == -4 ? -6 : rc;
 }
 
 int isp_mono(void)
