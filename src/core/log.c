@@ -8,6 +8,9 @@
  * card may be back). A direct log_flush (the card-off gate, a checkpoint) always tries. Meanwhile the lines wait in the
  * ring; when it is full, new ones are dropped and counted as always.
  *
+ * A warning or an error is written at the next service (SERVICE_MS) rather than after LOG_QUIET_MS of quiet, so the
+ * lines just before a reset that a fault causes are on the card more often; the retry pause still applies.
+ *
  * One file, LOG\CORE.LOG, appended to across power-ons: it is never removed or cut by core (each start writes a header
  * line, log_banner, so runs are told apart). Removing and making the file at every start, as core did before, changed the
  * card's allocation bitmap, FAT and directory entry set at every start, and a reset between those writes could break the
@@ -28,7 +31,7 @@
 #define RING_MASK (RING_SIZE - 1)
 #define LINE_MAX 192                        /* longer lines are cut, '~' at the end */
 #define LOG_QUIET_MS 500                    /* write when the log goes quiet ... */
-#define LOG_MAX_WAIT_MS 3000                /* ... but at least every 3 s during a continuous stream */
+#define LOG_MAX_WAIT_MS 1000                /* ... but at least every 1 s during a continuous stream: a reset loses less */
 #define LOG_RETRY_MIN_MS 1000               /* the pause after the first append that did not reach the card ... */
 #define LOG_RETRY_MAX_MS 60000              /* ... and the longest one: a card put back is noticed within a minute */
 #define LOG_HOLD_MS 30000                   /* the open file is closed after this long without a portion to write */
@@ -52,7 +55,7 @@ static char ring[RING_SIZE];
 static u32 head, tail, lost, lost_told, last_change, last_flush, dropped, dropped_told;
 static u32 retry_ms, retries;               /* the pause before log_service tries again (0 - the last append was taken);
                                                failed tries in a row */
-static int dirty, enabled = 1, level = OMK_LOG_INFO;
+static int dirty, urgent, enabled = 1, level = OMK_LOG_INFO;
 #ifdef OMK_DEBUG
 static int card = 1;                        /* 0 - nothing goes to the card (log_card); the tee may still keep lines */
 static log_tee_fn tee;                      /* the debug service's RAM ring: lines up to tee_level, under the lock */
@@ -212,6 +215,8 @@ void log_vprintf_from(int lvl, const char *who, const char *fmt, va_list ap)
             ring[(head + i) & RING_MASK] = text[i];
         head += n;
         dirty = 1;
+        if (lvl <= OMK_LOG_WARN)
+            urgent = 1;                     /* a warning or an error: to the card at the next service, not after quiet */
         last_change = now;
     }
     drv_unlock(st);
@@ -350,7 +355,7 @@ int log_flush(void)
         return 0;
     st = drv_lock();
     h = head;
-    dirty = 0;
+    dirty = urgent = 0;
     drv_unlock(st);
     if (!log_path[0])
         omk_path(log_path, LOG_DIR, LOG_NAME);
@@ -433,7 +438,7 @@ void log_service(u32 now)
         log_close();
     if (!dirty || (retry_ms && now - last_flush < retry_ms))   /* nothing new, or the card did not take the last try */
         return;
-    if (now - last_change >= LOG_QUIET_MS || now - last_flush >= LOG_MAX_WAIT_MS)
+    if (urgent || now - last_change >= LOG_QUIET_MS || now - last_flush >= LOG_MAX_WAIT_MS)
         log_flush();
 }
 
