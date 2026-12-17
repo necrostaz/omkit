@@ -85,3 +85,12 @@ gain at 46 stays at most 1024); only `CINE500`, the coarsest film, stops at High
 the manifest does not list is an error). `tools/grainset.py copy DEST` checks, then copies the set to `DEST` and removes
 any other `.GRN` there; `make -C OMKit card` does this for the card bundle's `OMKIT/GRAIN/`. To use other tiles, put
 them in `OMKIT\GRAIN\` on the card next to or instead of these.
+
+## The headers' index
+
+Core keeps the headers it took at power-on in `OMKIT\STORE\GRAIN.IDX`, so a start reads one file instead of every
+container's header (15-40 ms each on the card): u32 `OMGI`, u32 the count, then per container char[16] its file name
+(zero padded), u32 its size and its 64-byte header. A container whose name and size match a record takes the header
+from it (checked as if read from the file); any other is read from its file and the index is written again. A tile's
+load reads its header again and compares it, so a container changed in the same size is refused there and the index
+removed: the next start reads every header from its file. Deleting the index is always safe.
