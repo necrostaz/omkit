@@ -6,6 +6,7 @@
  *   test_grain <dir> off | none | empty | bad | tile | fail
  */
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 #include "omk_core.h"
@@ -215,6 +216,82 @@ static u32 owner_grain(void)
     return grain_list(&m, files, OMK_GRAIN_TILES);
 }
 
+#ifdef OMK_DEBUG
+/* The grain headers' index, as power-ons in one folder: written at the first, used at the next, a changed
+ * container read again, a removed one dropped, a damaged index read past */
+extern u32 grain_heads_read, grain_idx_written;
+u32 grain_scan_test(void);
+
+static void grn_make(const char *file, u32 side, const char *name)
+{
+    char path[OMK_PATH_MAX];
+    static u8 px[192 * 192];
+    u8 h[64];
+    u32 crc, k, n = side * side;
+    void *fp;
+
+    memset(h, 0, sizeof(h));
+    memset(px, 7, n);
+#define W16(o, v) (h[o] = (u8)(v), h[(o) + 1] = (u8)((v) >> 8))
+#define W32(o, v) (W16(o, (v) & 0xffff), W16((o) + 2, (u32)(v) >> 16))
+    W32(0, 0x52474d4fu);
+    W16(4, 2);
+    W16(6, 64);
+    W32(8, 64 + n);
+    for (k = 0; name[k]; k++)
+        h[16 + k] = (u8)name[k];
+    W16(40, side);
+    W16(42, 7 * 256);
+    h[44] = 7;
+    W16(46, 100);
+    W32(56, crc32_update(0, px, n));
+    crc = crc32_update(0, h, 12);
+    crc = crc32_update(crc, "\0\0\0\0", 4);
+    crc = crc32_update(crc, h + 16, 48);
+    W32(12, crc);
+    omk_dir("GRAIN");
+    omk_path(path, "GRAIN", file);
+    drv_remove(path);
+    fp = drv_fopen(path, "wb");
+    drv_fwrite(h, 1, 64, fp);
+    drv_fwrite(px, 1, n, fp);
+    drv_fclose(fp);
+}
+
+static void index_phase(int phase)
+{
+    char path[OMK_PATH_MAX];
+    void *fp;
+
+    omk_dir(STORE_DIR);
+    if (phase == 1) {                       /* no index: every header from its file, the index written */
+        grn_make("A.GRN", 128, "ALPHA");
+        grn_make("B.GRN", 128, "BETA");
+        grn_make("C.GRN", 128, "GAMMA");
+        CHECK(grain_scan_test() == 3 && grain_heads_read == 3 && grain_idx_written == 1);
+    } else if (phase == 2) {                /* the index: no header read, nothing written */
+        CHECK(grain_scan_test() == 3 && grain_heads_read == 0 && grain_idx_written == 0);
+    } else if (phase == 3) {                /* B of another size: B alone from its file */
+        grn_make("B.GRN", 192, "BETA 2");
+        CHECK(grain_scan_test() == 3 && grain_heads_read == 1 && grain_idx_written == 1);
+        CHECK(grain_scan_test() == 3 && grain_heads_read == 0 && grain_idx_written == 0);
+    } else if (phase == 4) {                /* C gone: the index again without it */
+        omk_path(path, "GRAIN", "C.GRN");
+        drv_remove(path);
+        CHECK(grain_scan_test() == 2 && grain_heads_read == 0 && grain_idx_written == 1);
+    } else {                                /* a damaged index: every header from its file */
+        omk_path(path, STORE_DIR, "GRAIN.IDX");
+        drv_remove(path);
+        fp = drv_fopen(path, "wb");
+        drv_fwrite("OMGI", 1, 4, fp);
+        drv_fclose(fp);
+        CHECK(grain_scan_test() == 2 && grain_heads_read == 2 && grain_idx_written == 1);
+        CHECK(grain_scan_test() == 2 && grain_heads_read == 0 && grain_idx_written == 0);
+    }
+}
+
+#endif
+
 int main(int argc, char **argv)
 {
     const char *c = argc > 2 ? argv[2] : "";
@@ -227,6 +304,16 @@ int main(int argc, char **argv)
     log_setup(1, OMK_LOG_DEBUG);
     host_look_active = 1;
     host_find = 1;                          /* the folder listed (the containers) */
+    if (!strncmp(c, "index", 5)) {
+#ifdef OMK_DEBUG
+        index_phase(atoi(c + 5));
+#endif
+        if (failed)
+            fprintf(stderr, "%d checks failed\n", failed);
+        else
+            printf("ok\n");
+        return failed != 0;
+    }
     fx_on = strcmp(c, "off") != 0;
     install_rc = strcmp(c, "fail") ? 0 : 70 + 2;
     if (!strcmp(c, "off") || !strcmp(c, "none") || !strcmp(c, "fail")) {

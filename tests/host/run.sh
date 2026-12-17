@@ -207,6 +207,15 @@ for c in none empty bad tile fail off; do
     if [ "$out" = ok ]; then pass "core: job hooks, $c"; else fail "core: job hooks, $c"; echo "$out" | sed 's/^/        /'; fi
 done
 
+# The grain headers' index (tests/host/test_grain.c index<n>, a debug build's test hook): five power-ons in one folder
+if [ "$KIND" = debug ]; then
+mkdir "$tmp/grainidx"
+for phase in 1 2 3 4 5; do
+    out=$("$BIN/test_grain" "$tmp/grainidx" index$phase 2>&1)
+    if [ "$out" = ok ]; then pass "core: grain headers' index, power-on $phase"; else fail "core: grain headers' index, power-on $phase"; echo "$out" | sed 's/^/        /'; fi
+done
+fi
+
 if [ -z "$MODS" ] || [ -z "$TC" ]; then
     echo "  skip  module loader and firmware symbol checks: no MN10300 toolchain (docs/build.md)"
     exit $failed
