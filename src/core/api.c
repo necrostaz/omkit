@@ -112,6 +112,10 @@ static omk_file *api_file_open(omk_mod *m, const char *name, const char *mode)
         log_printf(OMK_LOG_INFO, "%s: file_open(%s, w): no card writes now (the power lever is off)", m->name, n);
         return 0;
     }
+    if (!drv_card_mounted()) {              /* USB Storage owns the card: nothing on it (no remove, folder or open) */
+        log_printf(OMK_LOG_INFO, "%s: file_open(%s): the card is not mounted now (USB)", m->name, n);
+        return 0;
+    }
 #ifdef OMK_DEBUG
     if (mode[0] == 'w' && !core_card_ok()) {
         log_printf(OMK_LOG_INFO, "%s: file_open(%s, w): no card writes ([debug] card_writes = off)", m->name, n);

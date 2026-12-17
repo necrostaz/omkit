@@ -472,6 +472,22 @@ static void test_store(void)
         store_service(t0 + 70000 + 3000);   /* the first pause of a failing save: 3 s */
         store_info(s, &keys, &used, &seq);
         CHECK(seq == 9);
+        /* USB Storage owns the card: nothing is opened (no remove or folder either), the save is tried again once
+         * the volume is mounted */
+        {
+            u32 opens = host_fopens;
+
+            host_unmounted = 1;
+            v = 61;
+            store_set(s, 1, &v, 4, OMK_STORE_PERSIST);
+            store_service(t0 + 80000);
+            store_info(s, &keys, &used, &seq);
+            CHECK(seq == 9 && host_fopens == opens);
+            host_unmounted = 0;
+            store_service(t0 + 80000 + 3000);
+            store_info(s, &keys, &used, &seq);
+            CHECK(seq == 10);
+        }
     }
 }
 
