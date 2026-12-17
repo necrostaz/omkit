@@ -524,6 +524,13 @@ static u32 app_state(void)
  * byte group 0) changes with the keys of group 0 (bit 1 cleared on half-press: a hypothesis) */
 #define APP_HALF_PRESS 0x5101
 #define APP_TRANSITION 0x0002
+/* Going down (camera logs: the lever off - 0x0002, 0x200c, 0x2001 and the card off; to sleep - 0x0002, 0x200c, 0x2002 and
+ * the sleep hook, a few hundred ms later): passing too. A camera log (run 6D719B4C): a module saved and applied a
+ * recipe on the core task in 0x200c, card_busy 0, and the camera slept and woke at once instead of going off; then a
+ * power-off hung with the screen on. Nothing of ours in those states */
+#define APP_DOWN 0x200c
+#define APP_OFF 0x2001
+#define APP_SLEEP 0x2002
 
 /* Both builds: core's card writes wait while the camera is in a passing state (power.c's power_ui_hold, at every pass
  * of the core task - the owner's decision 2026-11-27: a half-press is a critical operation of the camera, nothing of ours
@@ -536,7 +543,8 @@ int drv_ui_state(u32 *app, u32 *keys)
         return -1;
     *app = a;
     *keys = *(const volatile u8 *)0xa26dea7c;
-    return a == APP_HALF_PRESS ? DRV_UI_HALF : a == APP_TRANSITION ? DRV_UI_TRANSIENT : 0;
+    return a == APP_HALF_PRESS ? DRV_UI_HALF :
+           a == APP_TRANSITION || a == APP_DOWN || a == APP_OFF || a == APP_SLEEP ? DRV_UI_TRANSIENT : 0;
 }
 
 /* From here to the media busy flags: a debug build's - the probe words of the log and of the dumps, the keys and events of
