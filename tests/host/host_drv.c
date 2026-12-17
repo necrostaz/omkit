@@ -308,6 +308,11 @@ void drv_fwheap_free(void *p)
     free(b);
 }
 
+const char *drv_platform(void)
+{
+    return "host";
+}
+
 const char *drv_name(void)
 {
     return "host";

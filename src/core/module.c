@@ -10,6 +10,8 @@
 #include "omk_prof.h"
 #include "omk_look.h"
 #include "omk_isp.h"
+#include "omk_svc.h"
+#include "omk_drv.h"
 
 #define MOD_DIR "MODULES"
 #define MAX_IMAGE (2u << 20)
@@ -41,7 +43,7 @@ static int core_name(const char *name)
     for (i = 0; i < sizeof(core_names) / sizeof(core_names[0]); i++)
         if (str_ieq(name, core_names[i]))
             return 1;
-    return 0;
+    return str_ieq(name, drv_platform());   /* "om5m2.*" services are the driver's */
 }
 
 static int call_entry(void *entry, const omk_api *api, omk_mod *m)
@@ -231,7 +233,8 @@ static void load_one(const char *key)
         return;
     }
     if (core_name(name)) {                  /* before its file is read: nothing of it runs */
-        log_printf(OMK_LOG_WARN, "module %s: the name is core's (its folder, INI section or store), not loaded", name);
+        log_printf(OMK_LOG_WARN, "module %s: the name is core's (its folder, INI section or store) or its platform driver's, "
+                   "not loaded", name);
         return;
     }
     for (i = 0; i < nmods; i++)
@@ -289,6 +292,7 @@ static void load_one(const char *key)
         m->state = MOD_FAILED;
         log_printf(OMK_LOG_ERROR, "module %s: module_init returned %d, unloaded", name, rc);
         ev_drop_module(m);
+        svc_drop_module(m);
         m->power_fn = 0;
         m->tick_fn = 0;
         prof_drop_module(m);
@@ -398,6 +402,7 @@ int modules_load(void)
     }
     log_printf(OMK_LOG_INFO, "modules: %u running, %u failed", loaded, failed);
     log_versions();
+    svc_log();
     log_checkpoint("modules: activating event hooks");
     ev_activate();
     log_checkpoint("modules: event hooks active");

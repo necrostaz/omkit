@@ -12,6 +12,7 @@
 #include "omk_mod.h"
 #include "omk_nd.h"
 #include "omk_store.h"
+#include "omk_svc.h"
 
 static void api_log(omk_mod *m, int level, const char *fmt, ...)
 {
@@ -369,6 +370,7 @@ static const omk_api api = {
     lens_list,
     look_lens,
     nd_steps,
+    svc_offer, svc_find,
 };
 
 const omk_api *omk_api_get(void)

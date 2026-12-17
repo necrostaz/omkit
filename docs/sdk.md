@@ -343,6 +343,28 @@ ND16 and works as it always did ([modules/livend/README.md](modules/livend/READM
 - Rates: a change of the gamma or the sector weight tables (another preset) at most once a second; a change of only the
   matrix, the Cb/Cr gains, the sector records or the tone (an edit) every 40 ms, applied at once in live view.
 
+### 4.14a. Services between modules
+
+A module can offer a table of functions to the other modules under a name, and find the tables the others offer
+(`core/svc.c`).
+
+| Function | L | Meaning |
+|---|---|---|
+| `int svc_offer(omk_mod *m, const char *name, u32 version, const void *table, u32 size)` | 23 | **init only**. `name`: `"<module>.<service>"`, the module's own name in lower case, a dot, then a-z 0-9 `_` `.`, at most 23 characters. `version`: the table's, chosen by the provider (a newer table keeps every older entry in place). The table must stay valid while the module runs. 0; -1 - bad, or not the module's own name; -2 - offered already; -3 - not from `module_init`; -4 - the registry is full (32) |
+| `int svc_find(omk_mod *m, const char *name, u32 min_version, const void **table, u32 *size)` | 23 | the table of a running provider: from `module_init` a provider loaded before the caller (`[modules]` order), afterwards any. `*size` - the provider's size, to check before using an entry added after `min_version`. 0; -1 - none (no such name, its provider failed or is off, or older than `min_version`); -3 - bad |
+
+- Calls through a table are plain calls in the caller's task, under the rules of section 2; a service says in its own
+  header which tasks may call each entry.
+- Names, not numbers: independent modules never collide, and a new service needs no new API level.
+- Core keeps a copy of each table (at most 256 bytes, in core's memory) and finders get the copy. A table holds functions
+  and values, never pointers into the provider's data.
+- A provider whose `module_init` fails withdraws its offers (`services: NAME withdrawn` in the log). A finder that kept
+  the table keeps working memory: every function of the failed provider in the copy now returns -3, so nothing calls
+  into an image that is gone. After the modules load, `CORE.LOG` lists every service with its version, provider and
+  size (`services: hello.greet 2 (HELLO, 12 bytes)`).
+- `core.*` and `<platform>.*` (for example `om5m2.*`) are core's and its platform driver's own names: no module may
+  take the platform's name, and core's own tables are offered at its start, before any module.
+
 ### 4.15. Other
 
 | Function | L | Meaning |

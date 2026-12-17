@@ -15,6 +15,7 @@
 #include "omk_ev.h"
 #include "omk_isp.h"
 #include "omk_nd.h"
+#include "omk_svc.h"
 #include "host_drv.h"
 
 static int failed;
@@ -34,6 +35,8 @@ static int failed;
 #else
 #define CHECK_DEBUG(x) ((void)0)
 #endif
+
+static const u32 svc_tab[3] = {1, 2, 3};
 
 static char trace[64];
 static u32 ntrace, orig_calls, deferred, after_allowed;
@@ -143,7 +146,9 @@ static void orig_pm(void *data, void *ctx)
 
 static unsigned char *orig;
 static long orig_len;
+#define SVC_COPY(n) (((n) + 15) / 16 * 16 + 16) /* core's copy of an offered table: a block of the arena */
 static int calls, fail_rc;
+static const uptr *kept_fn;             /* a finder's kept copy of hello.fn (test_fail) */
 static int off_in_init;                 /* fake_init: a power-off begins while the module starts */
 static u32 power_seen[8], power_ctx_ok;
 static u32 prof_seen, prof_calls;
@@ -295,6 +300,34 @@ static int fake_init(void *entry, const omk_api *api, omk_mod *m)
     CHECK(api->nd_steps(m, 9) == 6 && host_nd_installs == 1 && host_nd_max == 6);
     CHECK(host_nd_merge == 1);              /* the merge of every frame, by default, no log */
     CHECK(api->nd_steps(m, 5) == 6 && host_nd_installs == 1);
+    {
+        /* services (API 23): the module's own names only, once each; found by version; a table and a size */
+        const void *t = 0;
+        u32 sz = 0;
+
+        CHECK(api->svc_offer(m, "hello.greet", 2, svc_tab, sizeof(svc_tab)) == 0);
+        CHECK(api->svc_offer(m, "hello.greet", 3, svc_tab, sizeof(svc_tab)) == -2);
+        CHECK(api->svc_offer(m, "other.greet", 1, svc_tab, sizeof(svc_tab)) == -1);
+        CHECK(api->svc_offer(m, "hello.", 1, svc_tab, sizeof(svc_tab)) == -1);
+        CHECK(api->svc_offer(m, "hello.Greet", 1, svc_tab, sizeof(svc_tab)) == -1);
+        CHECK(api->svc_offer(m, "helloX.greet", 1, svc_tab, sizeof(svc_tab)) == -1);
+        CHECK(api->svc_offer(m, "hello.a_very_long_name_x", 1, svc_tab, sizeof(svc_tab)) == -1);
+        CHECK(api->svc_offer(m, "hello.none", 1, 0, 4) == -1);
+        CHECK(api->svc_find(m, "hello.greet", 2, &t, &sz) == 0 && t != svc_tab && !memcmp(t, svc_tab, sizeof(svc_tab)) &&
+              sz == sizeof(svc_tab));               /* core's copy of the table */
+        CHECK(api->svc_find(m, "hello.greet", 3, &t, &sz) == -1 && !t && !sz);
+        CHECK(api->svc_find(m, "creatprf.none", 0, &t, 0) == -1);
+        CHECK(api->svc_find(m, 0, 0, &t, 0) == -3);
+        if (fail_rc) {
+            /* a table with a function in the module's image: a finder keeps core's copy (test_fail) */
+            uptr fn[1];
+
+            fn[0] = (uptr)m->exec + 16;
+            CHECK(api->svc_offer(m, "hello.fn", 1, fn, sizeof(fn)) == 0);
+            CHECK(api->svc_find(m, "hello.fn", 1, &t, 0) == 0 && ((const uptr *)t)[0] == fn[0]);
+            kept_fn = t;
+        }
+    }
     api->log(m, OMK_LOG_INFO, "fake init, greeting %s", api->cfg_str(m, "greeting", "?"));
     CHECK(api->cfg_int(m, "number", 0) == 42);
     st = api->store_open(m, 64);
@@ -535,6 +568,17 @@ static void test_load(void)
     CHECK(calls == 1);
     CHECK(modules_count() == 1 && module_at(0)->state == MOD_RUNNING);
     CHECK(!strcmp(nd_owner(), "HELLO"));
+    {
+        /* after the modules: a running provider is found by anyone, an offer is refused */
+        const void *t = 0;
+
+        CHECK(svc_count() == 1 && svc_find(module_at(0), "hello.greet", 1, &t, 0) == 0 && !memcmp(t, svc_tab, sizeof(svc_tab)));
+        CHECK(svc_offer(module_at(0), "hello.late", 1, svc_tab, sizeof(svc_tab)) == -3);
+        log_flush();
+        t = read_text("LOG/CORE.LOG");
+        CHECK(t && strstr(t, "services: hello.greet 2 (HELLO, 12 bytes)"));
+        free((void *)t);
+    }
     host_nd_unpacked = 1;                   /* the firmware unpacked its GUI data again: put back by the core loop, once */
     nd_service(5000);
     nd_service(5100);
@@ -587,7 +631,7 @@ static void test_load(void)
     /* rejected modules have their memory freed: only HELLO is left in the arena */
     mem_arena(&total, &used, &largest);
     mem_info(module_at(0)->owner, &mi);
-    CHECK(mi.used && used == mi.used);
+    CHECK(mi.used && used == mi.used + SVC_COPY(sizeof(svc_tab)));   /* + core's copy of its service table */
     {
         /* after module_init the copy of the on-demand data is gone (the arena check above): the same bytes come from
          * the module file, opened for the read */
@@ -660,13 +704,17 @@ static void test_fail(void)
     CHECK(t && strstr(t, "module HELLO: module_init returned 5, unloaded"));
     CHECK(t && strstr(t, "isp: HELLO failed to start, the service is free"));
     CHECK(t && strstr(t, "modules: 0 running, 1 failed"));
+    CHECK(t && strstr(t, "services: hello.greet withdrawn (HELLO)") && !svc_count());   /* API 23 */
+    CHECK(t && strstr(t, "services: hello.fn withdrawn (HELLO): 1 functions refuse from now on"));
+    /* the kept copy: the function in the failed module's image now refuses */
+    CHECK(kept_fn && ((int (*)(void))kept_fn[0])() == -3);
     free(t);
     t = read_text("STORE/HELLO.STA");
     CHECK(!t);
     free(t);
     image = (get32(orig + 20) + get32(orig + 24) + 63) / 64 * 64 + 16;    /* whole 64-byte lines and the block header */
     mem_arena(&total, &used, &largest);
-    CHECK(used == image);
+    CHECK(used == image + SVC_COPY(sizeof(svc_tab)) + SVC_COPY(sizeof(uptr)));   /* the withdrawn copies stay */
 }
 
 /* The names core keeps for itself (module.c core_names): refused before the file is read, the others load */
@@ -675,19 +723,39 @@ static void test_names(void)
     char *t;
 
     write_bin("MODULES/GRAIN.OMM", orig, orig_len);         /* on the card: the name alone refuses it */
-    write_ini("[modules]\nGRAIN = on\nHELLO = on\nDsp = on\nLOG = on\nCORE = on\n[HELLO]\nnumber = 42\nmemory = 64K\n");
+    write_bin("MODULES/HOST.OMM", orig, orig_len);          /* the platform driver's name ("host"): refused too */
+    write_ini("[modules]\nGRAIN = on\nHELLO = on\nDsp = on\nLOG = on\nCORE = on\nHost = on\n[HELLO]\nnumber = 42\nmemory = 64K\n");
     CHECK(cfg_load() == 1);
     CHECK(modules_load() == 1);
     CHECK(calls == 1 && modules_count() == 1 && module_at(0)->state == MOD_RUNNING);
     log_flush();
     t = read_text("LOG/CORE.LOG");
-    CHECK(t && strstr(t, "module GRAIN: the name is core's (its folder, INI section or store), not loaded"));
+    CHECK(t && strstr(t, "module GRAIN: the name is core's (its folder, INI section or store) or its platform driver's, "
+                      "not loaded"));
+    CHECK(t && strstr(t, "module HOST: the name is core's"));
     CHECK(t && strstr(t, "module DSP: the name is core's"));
     CHECK(t && strstr(t, "module LOG: the name is core's"));
     CHECK(t && strstr(t, "module CORE: the name is core's"));
     CHECK(t && !strstr(t, "module GRAIN 1.0") && !strstr(t, "MODULES\\GRAIN.OMM"));
     CHECK(t && strstr(t, "modules: 1 running, 0 failed"));
     free(t);
+    /* core's own services: "core." or the platform's ("host"), nothing else */
+    {
+        static const u32 tab[2] = {1, 2};
+
+        CHECK(svc_core_name_ok("core.draw") && svc_core_name_ok("host.ui_write"));
+        CHECK(!svc_core_name_ok("core.") && !svc_core_name_ok("om5m2.x") && !svc_core_name_ok("hello.x") &&
+              !svc_core_name_ok("core.Bad") && !svc_core_name_ok(0));
+        CHECK(svc_offer_core("other.x", 1, tab, sizeof(tab)) == -1);
+        CHECK(svc_offer_core("core.draw", 1, tab, sizeof(tab)) == 0);
+        CHECK(svc_offer_core("core.draw", 2, tab, sizeof(tab)) == -2);
+        CHECK(svc_offer_core("host.x", 1, tab, sizeof(tab)) == 0);
+        {
+            const void *f = 0;
+
+            CHECK(svc_find(module_at(0), "core.draw", 1, &f, 0) == 0 && f == tab);   /* core's own: not copied */
+        }
+    }
 }
 
 /* A power-off begins while the first module starts: the rest is not read until the camera runs again */
