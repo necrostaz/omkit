@@ -9,7 +9,8 @@
  * ring; when it is full, new ones are dropped and counted as always.
  *
  * A warning or an error is written at the next service (SERVICE_MS) rather than after LOG_QUIET_MS of quiet, so the
- * lines just before a reset that a fault causes are on the card more often; the retry pause still applies.
+ * lines just before a reset that a fault causes are on the card more often; a stream of them at most every
+ * LOG_URGENT_MIN_MS, and the retry pause still applies.
  *
  * One file, LOG\CORE.LOG, appended to across power-ons: it is never removed or cut by core (each start writes a header
  * line, log_banner, so runs are told apart). Removing and making the file at every start, as core did before, changed the
@@ -32,6 +33,8 @@
 #define LINE_MAX 192                        /* longer lines are cut, '~' at the end */
 #define LOG_QUIET_MS 500                    /* write when the log goes quiet ... */
 #define LOG_MAX_WAIT_MS 1000                /* ... but at least every 1 s during a continuous stream: a reset loses less */
+#define LOG_URGENT_MIN_MS 250               /* a warning or an error at the next service, but a stream of them at most
+                                               every 250 ms */
 #define LOG_RETRY_MIN_MS 1000               /* the pause after the first append that did not reach the card ... */
 #define LOG_RETRY_MAX_MS 60000              /* ... and the longest one: a card put back is noticed within a minute */
 #define LOG_HOLD_MS 30000                   /* the open file is closed after this long without a portion to write */
@@ -438,7 +441,8 @@ void log_service(u32 now)
         log_close();
     if (!dirty || (retry_ms && now - last_flush < retry_ms))   /* nothing new, or the card did not take the last try */
         return;
-    if (urgent || now - last_change >= LOG_QUIET_MS || now - last_flush >= LOG_MAX_WAIT_MS)
+    if ((urgent && now - last_flush >= LOG_URGENT_MIN_MS) || now - last_change >= LOG_QUIET_MS ||
+        now - last_flush >= LOG_MAX_WAIT_MS)
         log_flush();
 }
 

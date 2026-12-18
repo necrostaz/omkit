@@ -195,6 +195,34 @@ static void test_log(void)
     t = read_file("LOG/CORE.LOG", &m);
     CHECK(t && strstr(t, " I portion 4\r\n") && strstr(t, " I after the pause\r\n"));
     free(t);
+    /* a warning goes to the file at the next service, without the 0.5 s of quiet; a stream of them at most every 250 ms */
+    log_printf(OMK_LOG_INFO, "a written line");
+    drv_sleep(600);
+    log_service(omk_ms());                  /* quiet for 0.5 s: written */
+    drv_sleep(300);
+    log_printf(OMK_LOG_INFO, "not yet");
+    drv_sleep(100);
+    log_service(omk_ms());                  /* an info line: waits for the quiet */
+    t = read_file("LOG/CORE.LOG", &m);
+    CHECK(t && !strstr(t, "not yet"));
+    free(t);
+    log_printf(OMK_LOG_WARN, "a warning now");
+    drv_sleep(10);
+    log_service(omk_ms());
+    t = read_file("LOG/CORE.LOG", &m);
+    CHECK(t && strstr(t, " I not yet\r\n") && strstr(t, " W a warning now\r\n"));
+    free(t);
+    log_printf(OMK_LOG_WARN, "a second warning");
+    drv_sleep(100);
+    log_service(omk_ms());                  /* 110 ms after the last write: waits */
+    t = read_file("LOG/CORE.LOG", &m);
+    CHECK(t && !strstr(t, "a second warning"));
+    free(t);
+    drv_sleep(200);
+    log_service(omk_ms());
+    t = read_file("LOG/CORE.LOG", &m);
+    CHECK(t && strstr(t, " W a second warning\r\n"));
+    free(t);
     /* the camera's PC mode: the open file no longer takes anything (0x9414) - it is closed and the portion goes to a file
      * opened anew, nothing lost and nothing stopped */
     host_files_stale();
