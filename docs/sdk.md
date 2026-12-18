@@ -377,6 +377,18 @@ A module can offer a table of functions to the other modules under a name, and f
 
 Names, not numbers: a new event needs no new `core` code and no event id ([extensions.md](extensions.md), named events).
 
+### 4.14c. Drawing on a screen (`core.draw`)
+
+A platform that can draw on a screen of the camera offers the service `core.draw` (`omk_draw.h`, version 1) from core's
+start; find it with `svc_find(self, OMK_DRAW_SVC, OMK_DRAW_VERSION, ...)`. A platform that can't doesn't offer it.
+
+- A drawing is a `CANI` ([formats/isp.md](formats/isp.md)), checked whole before the renderer sees it, and drawn in core's
+  own renderer: no module code runs there.
+- One owner per screen: `begin` makes the caller the owner (once); `draw` shows a drawing, `off` gives the screen its
+  own picture back, `state` says whether a whole-screen drawing is up or still coming down.
+- om5m2 fw1100: the picture mode screen (`OMK_SCREEN_PICTMODE`), its strip (256 x 256) or the whole screen (720 x 480,
+  the camera's own full-screen kind), at most 512 records and 96 KB. `draw` runs on CPU 0.
+
 ### 4.15. Other
 
 | Function | L | Meaning |

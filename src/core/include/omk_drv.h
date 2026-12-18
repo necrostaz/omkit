@@ -499,6 +499,14 @@ int drv_safe_held(void);                    /* 1 - the platform's safe key is he
 /* The platform's named events (ev_declare_drv) and core's services for it (svc_offer_core), declared before any extension
  * loads (module.c) */
 void drv_offers(void);
+/* Drawing on a screen (the service "core.draw", omk_draw.h): the picture mode screen's strip (256 x 256) or the whole
+ * screen (720 x 480, the camera's C3D kind 7), in core's Color Creator renderer on CPU 1 (editor.c). drv_ui_draw: checked
+ * whole, then published to the renderer - 0; -1 refused (or the other size while one is up); -3 the renderer still reads
+ * the other buffer; -4 not on this firmware or no memory. drv_ui_draw_off: no drawing, the strip its own again */
+#define DRV_DRAW_RECORDS 512
+#define DRV_DRAW_BYTES 98304
+int drv_ui_draw(const void *cani, u32 size);
+void drv_ui_draw_off(void);
 
 /* The debug service (core/debug.c, core 1.40).
  * drv_keep_area: memory that outlives a reset of the camera (not a power-off or the battery taken out), outside the

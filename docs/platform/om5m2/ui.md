@@ -12,6 +12,14 @@ OMKit does not draw over the screen itself. Everything the user sees is drawn by
 reads (words of the picture table, of the item handler table, of widget state lists and rectangles, a string pointer) and
 borrows the firmware's own Color Creator drawing order for its editors.
 
+`core.draw` ([sdk.md](../../sdk.md) 4.14c) uses the same order for a module's drawing on the picture mode screen. On the
+strip (item 111) the strip's handler gives the panel the Color Creator background, so the GUI orders the drawing there
+too. For the whole screen (720 x 480), mode 1's entries of the five display tables (plane geometry, start, frame
+request, frame data, end) point at their kind-7 case while the drawing is up, so the drawing is the camera's own
+full-screen kind in every part, and the kind-7 renderer entry draws it. The entries go back only once no kind-7 drawing
+of ours runs and the camera is calm in shooting. While a full drawing is up, the panel's own controls and dial hints are
+left out of its updates.
+
 ## 1. Layers and tasks
 
 | Part | What it is | Who draws | Basis |
