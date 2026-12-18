@@ -53,6 +53,18 @@ $(OUT)/$(MOD).elf: $(SRCS) $(HDRS) module.ld ../sdk/include/*.h $(GEN)/res_strin
 # and made by hand with tools/mkicons_film.py (FILMLOOK) and tools/mkicons_creatprf.py (CREATPRF), e.g.
 #   python3 OMKit/tools/mkicons_creatprf.py OMKit/resources/modules/creatprf/icons
 RES_DISK := $(wildcard $(RESOURCES)/$(MOD)/icons)
+# Modules that unpack their pictures (CREATPRF, packbits.h): the build packs them into OUT (tools/packpics.py), about a
+# third of the bytes for core to read and check at start
+PACKED_PICTURES := creatprf
+PICS_STAMP :=
+ifneq ($(and $(RES_DISK),$(filter $(MOD),$(PACKED_PICTURES))),)
+RES_DISK_SRC := $(RES_DISK)
+RES_DISK := $(OUT)/$(MOD).pics
+PICS_STAMP := $(OUT)/$(MOD).pics.stamp
+$(PICS_STAMP): $(wildcard $(RES_DISK_SRC)/*) $(TOOLS)/packpics.py
+	$(PYTHON) $(TOOLS)/packpics.py $(RES_DISK_SRC) $(RES_DISK)
+	@touch $@
+endif
 
 # RES_OVER: a folder of resources (laid out as res/: <type>_<id>.* in memory, disk/ on demand) that replace the module's
 # own ones of the same type and id - for private experiments only (e.g. trying other pictures without changing the tree);
@@ -65,7 +77,7 @@ RES_ARGS := --res $(MODDIR)/res $(if $(RES_DISK),--res-disk $(RES_DISK)) $(if $(
 RES_STAMP := $(OUT)/$(MOD).resargs
 $(shell mkdir -p $(OUT) && (echo '$(VERSION) $(RES_ARGS)' | cmp -s - $(RES_STAMP) || echo '$(VERSION) $(RES_ARGS)' > $(RES_STAMP)))
 
-$(OUT)/$(UNAME).OMM: $(OUT)/$(MOD).elf $(TOOLS)/mkmod.py $(RES_STAMP) $(wildcard $(MODDIR)/res/* $(MODDIR)/res/disk/*) $(if $(RES_DISK),$(wildcard $(RES_DISK)/*)) $(if $(RES_OVER),$(wildcard $(RES_OVER)/* $(RES_OVER)/disk/*))
+$(OUT)/$(UNAME).OMM: $(OUT)/$(MOD).elf $(TOOLS)/mkmod.py $(RES_STAMP) $(PICS_STAMP) $(wildcard $(MODDIR)/res/* $(MODDIR)/res/disk/*) $(if $(RES_DISK),$(wildcard $(RES_DISK)/*)) $(if $(RES_OVER),$(wildcard $(RES_OVER)/* $(RES_OVER)/disk/*))
 	$(PYTHON) $(TOOLS)/mkmod.py build $(OUT)/$(MOD).elf $@ --name $(UNAME) --version $(VERSION) $(RES_ARGS)
 
 # The MN10300 toolchain (toolchain/build-toolchain.sh; another prefix: TC=<prefix>/bin/mn10300-elf-)
@@ -73,6 +85,6 @@ toolchain-check:
 	@command -v $(TC)gcc >/dev/null 2>&1 || { echo "OMKit: no MN10300 compiler $(TC)gcc: build it with toolchain/build-toolchain.sh, or pass TC=<prefix>/bin/mn10300-elf- (docs/build.md)" >&2; exit 1; }
 
 clean:
-	rm -rf $(OUT)/$(MOD).elf $(OUT)/$(MOD).map $(OUT)/$(UNAME).OMM $(RES_STAMP) $(KIND_STAMP) $(GEN)
+	rm -rf $(OUT)/$(MOD).elf $(OUT)/$(MOD).map $(OUT)/$(UNAME).OMM $(RES_STAMP) $(KIND_STAMP) $(GEN) $(OUT)/$(MOD).pics $(OUT)/$(MOD).pics.stamp
 
 .PHONY: all clean toolchain-check

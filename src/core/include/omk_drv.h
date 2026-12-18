@@ -163,6 +163,7 @@ typedef struct {
     u32 lv_mode, lv_reads, lv_applied;      /* live view: mode given to it, substitutions of the raw 111, copies */
     u32 ed_items, ed_renders, ed_cpu;       /* graphic editors: their item handler calls, renderer calls, its CPU */
     u32 ed_drawn, ed_failed;                /* frames drawn by core, left to the native code for a fault */
+    u32 first_take;                         /* drv_ticks of the first still's parameter build since power-on, | 1; 0 none */
 } drv_prof_info;
 int drv_prof_count(u32 *colors, u32 *monos);
 int drv_prof_install(int cache_inv);        /* cache_inv: drv_dcache_inv instead of the read eviction */
@@ -408,6 +409,7 @@ int drv_prof_lv_read(drv_lv_view *v);       /* 0, or -1: no valid active slot */
  * not as expected. Mode icons must have the full width */
 int drv_prof_picture_size(u32 pic, u32 *w, u32 *h);
 int drv_prof_picture(u32 pic, u32 w, u32 h, const u8 *pixels);
+int drv_prof_picture_fresh(u32 pic);        /* 1 - no picture of ours there yet (a first set, safe under a screen) */
 int drv_prof_picture_set(u32 pic);          /* 1 - the module's picture is in place */
 /* Monochrome profile filter matrix for filter 1..8, level 1..3 (9 x s16; 0 - the camera's own): 0, -1 no room, -3 table */
 int drv_prof_mono_matrix(u32 filter, u32 level, const s16 *matrix);
@@ -470,6 +472,8 @@ int drv_obj_read(u32 kind, u32 id, drv_obj *o);
 int drv_mutex_read(u32 cpu, u32 i, drv_obj *o);
 enum { DRV_UI_HALF = 1, DRV_UI_TRANSIENT = 2 };
 #define DRV_APP_SHOOTING 0x5100
+#define DRV_APP_PICTMODE 0x5704             /* the picture mode screen */
+#define DRV_APP_PANEL 0x5911                /* the control panel, the menus */
 #define DRV_KEYS_S1_UP 0x02                 /* drv_ui_probe's keys: bit 1 set while the shutter is not half-pressed (camera
                                                logs: 0x14 with the half-press state 0x5101, 0x16 after it) */
 int drv_ui_probe(u32 *app, u32 *keys);

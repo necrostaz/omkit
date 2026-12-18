@@ -595,6 +595,12 @@ int drv_prof_picture_size(u32 pic, u32 *w, u32 *h)
     return -1;
 }
 
+int drv_prof_picture_fresh(u32 pic)
+{
+    (void)pic;
+    return 0;
+}
+
 int drv_prof_picture(u32 pic, u32 w, u32 h, const u8 *pixels)
 {
     (void)pic;
@@ -1346,4 +1352,9 @@ void drv_nd_state(u32 *max, u32 *number, u32 *put)
     *max = host_nd_max;
     *number = 6;
     *put = host_nd_puts;
+}
+
+/* main.c's boot timing: main.c is not in the host tests */
+void boot_poll(void)
+{
 }

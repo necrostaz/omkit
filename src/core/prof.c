@@ -183,6 +183,19 @@ int prof_picture_size(u32 pic, u32 *w, u32 *h)
     return drv_prof_picture_size(pic, w, h);
 }
 
+/* A screen of the camera over shooting (the control panel, the picture mode screen, a menu, a passing state): the
+ * pictures it lists are not changed under it (on a camera, a fresh card restarted as the control panel opened 4.5 s
+ * after power-on, while the 40 profiles' pictures were being set) */
+static int screen_up(void)
+{
+    u32 app, keys;
+    int rc = drv_ui_state(&app, &keys);
+
+    if (rc < 0)                             /* not readable: as before */
+        return 0;
+    return rc == DRV_UI_TRANSIENT || app == DRV_APP_PICTMODE || app == DRV_APP_PANEL;
+}
+
 int prof_picture(omk_mod *m, u32 pic, u32 w, u32 h, const u8 *pixels)
 {
     u32 ww, hh;
@@ -190,6 +203,10 @@ int prof_picture(omk_mod *m, u32 pic, u32 w, u32 h, const u8 *pixels)
 
     if (!m || m != owner || !pixels || prof_picture_size(pic, &ww, &hh) || !w || w > ww || h != hh)
         return -1;
+    /* Only a picture set again waits: its object is rewritten in place. A first one does not (on a camera, the control
+     * panel opened at power-on held all 40 back for 25 s, once a whole run - no C1 icon on the panel) */
+    if (screen_up() && !drv_prof_picture_fresh(pic))
+        return -4;
     rc = drv_prof_picture(pic, w, h, pixels);
     if (rc)
         log_printf(OMK_LOG_WARN, "profiles: picture %x not set, code %d", pic, rc);
