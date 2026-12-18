@@ -29,3 +29,11 @@ and white balance - with the values their stock descriptors allow, at most 32 in
 written. The camera saves its settings to flash itself, so nothing outside the list can reach it. From CPU 0, in a
 task. `write`: 0; -1 an id or value outside the list (nothing written); -3 not CPU 0. `read`: 0; -1 an id outside the
 list.
+
+## The profile in force from the start
+
+The profiles are the driver's, in memory only: the camera itself keeps Natural. `core` keeps the profile in force in
+its store (`CORE`, key 7) and sets it at its start, before any extension or module loads, so a shot taken as soon as
+the camera is on has it. The owner takes over when it enables the service. With no owner by the end of the loading,
+the camera's own picture mode comes back (logged). A profile set before the GUI's first read of 111 is rebuilt at the
+GUI's first read of any setting, and the live view block is published right after the rebuild.

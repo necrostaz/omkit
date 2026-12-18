@@ -52,7 +52,7 @@ static char ring[RING_SIZE];
 static u32 head, tail, lost, lost_told, last_change, last_flush, dropped, dropped_told;
 static u32 retry_ms, retries;               /* the pause before log_service tries again (0 - the last append was taken);
                                                failed tries in a row */
-static int dirty, enabled = 1, level = OMK_LOG_INFO;
+static int dirty, enabled = 1, level = OMK_LOG_INFO, held;
 #ifdef OMK_DEBUG
 static int card = 1;                        /* 0 - nothing goes to the card (log_card); the tee may still keep lines */
 static log_tee_fn tee;                      /* the debug service's RAM ring: lines up to tee_level, under the lock */
@@ -68,6 +68,14 @@ static u32 log_fid;                         /* its identity at the open (drv_fil
 static void check_open(const char *path);
 static u32 fails;                           /* portions a file opened anew did not take, in a row */
 static u32 last_write;                      /* when the last portion was written to it */
+
+/* On a camera, a debug build's checkpoints wrote the log to the card one by one while the profile's hooks went in -
+ * each an append to a long CORE.LOG, waiting on the camera's own use of the card at start - and the shooting hook came
+ * 436 ms after core started, after a fast shot. Until main.c lets go the lines stay in the ring */
+void log_hold(int on)
+{
+    held = on;
+}
 
 void log_setup(int on, int lvl)
 {
@@ -346,7 +354,7 @@ int log_flush(void)
     u32 st, h, free_to;
     int ok;
 
-    if (!enabled || !card)
+    if (!enabled || !card || held)
         return 0;
     st = drv_lock();
     h = head;

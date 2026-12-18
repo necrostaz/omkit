@@ -234,6 +234,13 @@ for what in rec1 rec2 rec3 rec4 rec5 rec6; do
     if [ "$out" = ok ]; then pass "loader: start record, $what"; else fail "loader: start record, $what"; echo "$out" | sed 's/^/        /'; fi
 done
 
+# The last run's profile from core's start (tests/host/test_mod.c prof1, prof2): two power-ons, one folder
+mkdir "$tmp/mod_prof"
+for what in prof1 prof2; do
+    out=$("$BIN/test_mod" "$tmp/mod_prof" "$MODS/HELLO.OMM" "$what" 2>&1)
+    if [ "$out" = ok ]; then pass "loader: profile from the start, $what"; else fail "loader: profile from the start, $what"; echo "$out" | sed 's/^/        /'; fi
+done
+
 # Platform extensions (tests/host/test_mod.c ext): HELLOX.OMX loaded before the modules, its firmware calls relocated,
 # claims and services, refusals; then the same with ext_init failing
 for what in ext extfail; do

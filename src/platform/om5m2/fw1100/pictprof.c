@@ -441,6 +441,8 @@ static void ui_changed(volatile shared_t *sh, u32 prof)
 /* The profile changed while 111 stays Natural, so the firmware does not rebuild the picture mode by itself: call its
  * callback of 111, in the GUI task, where the firmware calls it after a real change. The allocator filter then sees the
  * profile. Not nested: the rebuild reads settings and may come back through the UI hooks */
+static int still_variant_now(void);
+static void publish_lv(volatile shared_t *sh);
 static void recalc_if_needed(volatile shared_t *sh)
 {
     u32 st;
@@ -458,9 +460,16 @@ static void recalc_if_needed(volatile shared_t *sh)
     drv_fw_mode_changed();
     sh->recalcs++;
     sh->in_recalc = 0;
-    drv_wake();                             /* the core task publishes the new live view block now, after the rebuild (the
-                                               allocator's layout of a monochrome profile is set by it), not at the end of its
-                                               250 ms wait */
+    /* The live view block now, here: the allocator's layout of a monochrome profile is set by the rebuild, and until the
+     * block says the profile's mode, live view - and the stills' request, which follows the image module's read of 111
+     * (LVR) - stay Natural. The core task's loop does not run before core is ready (about 5 s): a profile restored at
+     * core's start was rebuilt at about 2.5 s but published only by the owner's prof_set (4.7 s), and live view turned
+     * monochrome at its next context fill, about 6 s; a shot then came out in colour (a camera log: the shot at 6.9 s
+     * after a half-press while live view was still Natural). The block was prepared at core's start (prof_boot) */
+    sh->still = still_variant_now();
+    if (sh->prof && sh->blk_prof == sh->prof)
+        publish_lv(sh);
+    drv_wake();                             /* and the core task publishes again at once if it runs */
 }
 
 /* The platform's events (omk_om5m2.h) are notifications: nothing of the firmware's to call in between */
@@ -534,6 +543,11 @@ void drv_ui_read_fix(u32 id, u32 *where, u32 ret)
     }
     if (drv_cpu())
         sh->other_cpu++;
+    else if (sh->recalc && sh->prof && !sh->look && id != ID_COLORTONE)
+        recalc_if_needed(sh);               /* a profile set before the GUI's first read of 111 (core's start, about
+                                               1.9 s): rebuilt at the GUI's first read of any setting, not at its first
+                                               read of 111 (about 2.5-3 s on the camera) - until then the allocator kept
+                                               Natural's layout and a monochrome shot was made in Natural (a camera log) */
     if (sh->look) {                         /* the film look: the slot's mode and the virtual dial cells */
         if (id == ID_ITEM_NOW) {
             /* the row memory: the strip stored in place of an optics row's item (drv_ui_write_fix), the row given back
@@ -876,7 +890,7 @@ u32 drv_alloc_mode(void)
 
 /* The live view block from the published profile block: mode only for a still variant, monochrome only with the large
  * memory layout (as for a shot). Written only when it changes, under its sequence counter */
-static void publish_lv(volatile shared_t *sh)
+static void publish_lv_now(volatile shared_t *sh)
 {
     volatile u8 *l = lv();
     u8 v[LV_SAT12 + 24];
@@ -916,6 +930,16 @@ static void publish_lv(volatile shared_t *sh)
         l[i] = v[i];
     l[LV_MODE] = v[LV_MODE];
     ((volatile u32 *)l)[LV_SEQ / 4]++;
+}
+
+/* Two writers: the core task (drv_prof_prepare) and the GUI task right after a picture mode rebuild
+ * (recalc_if_needed): one at a time, the block's sequence counter is theirs together */
+static void publish_lv(volatile shared_t *sh)
+{
+    u32 st = drv_lock();
+
+    publish_lv_now(sh);
+    drv_unlock(st);
 }
 
 /* Core task, every step of its loop: read the cells of the active profile; publish them to the hooks under the sequence

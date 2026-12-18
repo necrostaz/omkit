@@ -798,6 +798,7 @@ int modules_load(void)
     log_checkpoint(next ? "modules: loading the rest" : "modules: loading");
     if (!cfg_bool("modules", "enabled", 1)) {
         log_printf(OMK_LOG_INFO, "modules: disabled in OMKIT.INI");
+        prof_loaded();
         rec_begin("*", 0);
         ev_activate();
         rec_running();
@@ -805,6 +806,7 @@ int modules_load(void)
     }
     if (rec_skip_all) {
         log_printf(OMK_LOG_WARN, "modules: none loaded this start (%s)", rec_quiet ? "safe mode" : "the start record");
+        prof_loaded();
         ev_activate();
         return 1;
     }
@@ -837,6 +839,7 @@ int modules_load(void)
     log_printf(OMK_LOG_INFO, "modules: %u running, %u failed", loaded, failed);
     log_versions();
     svc_log();
+    prof_loaded();                          /* the last run's profile without an owner: the camera's own */
     log_checkpoint("modules: activating event hooks");
     rec_begin("*", 0);                      /* a stop from here on: the culprit is not known */
     ev_activate();

@@ -1172,6 +1172,39 @@ static void test_power(void)
     CHECK(power_writes_wait(now += 600) == 0 && omk_api_get()->card_busy() == 0);
 }
 
+/* The last run's profile from core's start (prof_boot, prof_loaded): prof1 - remembered from the owner's prof_set;
+ * prof2 - the next start sets it before any module, and with no owner by the end of the loading it is dropped */
+static void test_prof(const char *mode)
+{
+    omk_store *st;
+    char *t;
+
+    omk_dir(STORE_DIR);
+    st = store_open("CORE", 256);
+    CHECK(st != 0);
+    host_prof_base = 1;
+    prof_boot(st);
+    if (!strcmp(mode, "prof1")) {
+        CHECK(host_prof_installs == 0 && prof_get() == OMK_PROF_NONE);   /* nothing remembered yet */
+        write_ini("[modules]\nHELLO = on\n[HELLO]\nnumber = 42\nmemory = 64K\n");
+        CHECK(cfg_load() == 1);
+        CHECK(modules_load() == 1 && calls == 1 && prof_get() == OMK_PROF_MONO(2));
+        prof_service(5000);
+    } else {
+        CHECK(host_prof_installs == 1 && prof_get() == OMK_PROF_MONO(2));   /* before any module */
+        write_ini("[modules]\nHELLO = off\n");
+        CHECK(cfg_load() == 1);
+        CHECK(modules_load() == 1 && calls == 0);
+        CHECK(prof_get() == OMK_PROF_NONE);
+        log_flush();
+        t = read_text("LOG/CORE.LOG");
+        CHECK(t && strstr(t, "profiles: the last run's monochrome profile 2 in force from the start"));
+        CHECK(t && strstr(t, "profiles: no module took the profiles service: the last run's monochrome profile 2 not kept"));
+        free(t);
+    }
+    store_save_now(st);
+}
+
 int main(int argc, char **argv)
 {
     FILE *f;
@@ -1200,6 +1233,8 @@ int main(int argc, char **argv)
         test_names();
     else if (!strncmp(argv[3], "rec", 3))
         test_rec(argv[3]);
+    else if (!strncmp(argv[3], "prof", 4))
+        test_prof(argv[3]);
     else if (!strcmp(argv[3], "ext") && argc > 4)
         test_ext(argv[4]);
     else

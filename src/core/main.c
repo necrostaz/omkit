@@ -357,6 +357,7 @@ void core_main(void)
     mem_init();
     make_run_id();
     cfg_state = cfg_load();
+    log_hold(1);                            /* the profile first: no log write to the card before it is in */
     dbg_setup(run_id);                      /* before the log's first line: its RAM ring gets the start too */
     dirs_ok = !core_card_ok() || (!omk_dir(LOG_DIR) & !omk_dir(STORE_DIR));   /* before the first log write and store */
     setup_log(cfg_state);
@@ -367,6 +368,8 @@ void core_main(void)
     log_diagnostics();
 #endif
     count_boot(store_open("CORE", CORE_STORE_SIZE));
+    prof_boot(core_store);                  /* the last run's profile in force at once: the first shot has it */
+    log_hold(0);
     log_checkpoint("boot: config, log and store ready");
     /* SHOOT.RUN now, not after the modules: a scenario without hands must hold USB before the firmware applies its USB
      * choice - in the start with the cable in that is the card's mount, about when core starts (handsfree.c) */

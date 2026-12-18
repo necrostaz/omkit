@@ -16,5 +16,8 @@ void prof_drop_module(omk_mod *m);          /* the owner failed module_init: rel
 const char *prof_owner(void);               /* the service's module, 0 - none (core's summary, main.c) */
 int prof_owned(void);                       /* 1 - a module owns the profiles (prof_service keeps the hooks) */
 void prof_service(u32 now);                 /* core loop while running: the user's choices to the owner, upkeep */
+struct omk_store;
+void prof_boot(struct omk_store *s);        /* main.c, before the loading: the last run's profile in force from now */
+void prof_loaded(void);                     /* module.c, every module loaded: without an owner, back to the camera's own */
 
 #endif
