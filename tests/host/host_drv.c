@@ -691,6 +691,7 @@ static int find_entry(void *entry)
             continue;
         *(u32 *)b = S_ISDIR(st.st_mode) ? 0x10 : 0x20;
         *(u32 *)(b + 4) = *(u32 *)(b + 8) = 0x5d787263;
+        *(u32 *)(b + 12) = (u32)st.st_mtime;   /* a stamp for the grain index's key (the camera's time fields lie here) */
         *(u32 *)(b + 16) = (u32)st.st_size;
         snprintf((char *)b + 24, DRV_FIND_ENTRY - 24, "%s", e->d_name);
         return 0;

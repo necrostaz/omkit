@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <utime.h>
 #include <sys/stat.h>
 #include "omk_core.h"
 #include "omk_log.h"
@@ -221,6 +222,7 @@ static u32 owner_grain(void)
  * container read again, a removed one dropped, a damaged index read past */
 extern u32 grain_heads_read, grain_idx_written;
 u32 grain_scan_test(void);
+const char *grain_name_test(u32 k);
 
 static void grn_make(const char *file, u32 side, const char *name)
 {
@@ -260,7 +262,7 @@ static void grn_make(const char *file, u32 side, const char *name)
 
 static void index_phase(int phase)
 {
-    char path[OMK_PATH_MAX];
+    char path[OMK_PATH_MAX], real[1024];
     void *fp;
 
     omk_dir(STORE_DIR);
@@ -277,6 +279,25 @@ static void index_phase(int phase)
         CHECK(grain_scan_test() == 3 && grain_heads_read == 0 && grain_idx_written == 0);
     } else if (phase == 4) {                /* C gone: the index again without it */
         omk_path(path, "GRAIN", "C.GRN");
+        drv_remove(path);
+        CHECK(grain_scan_test() == 2 && grain_heads_read == 0 && grain_idx_written == 1);
+    } else if (phase == 6) {                /* A replaced by another tile of the same size: its stamp tells */
+        struct utimbuf ut = {2000000000, 2000000000};
+
+        grn_make("A.GRN", 128, "ALPHA 2");
+        snprintf(real, sizeof(real), "%s/GRAIN/A.GRN", host_dir);
+        utime(real, &ut);
+        CHECK(grain_scan_test() == 2 && grain_heads_read == 1 && grain_idx_written == 1);
+        CHECK(!strcmp(grain_name_test(0), "ALPHA 2"));
+        CHECK(grain_scan_test() == 2 && grain_heads_read == 0 && grain_idx_written == 0);
+    } else if (phase == 7) {                /* a bad container: listed as bad, not read nor the index written again */
+        omk_path(path, "GRAIN", "D.GRN");
+        fp = drv_fopen(path, "wb");
+        drv_fwrite("not a grain container, not at all, no header here......................", 1, 70, fp);
+        drv_fclose(fp);
+        CHECK(grain_scan_test() == 2 && grain_heads_read == 1 && grain_idx_written == 1);
+        CHECK(grain_scan_test() == 2 && grain_heads_read == 0 && grain_idx_written == 0);
+        CHECK(grain_scan_test() == 2 && grain_heads_read == 0 && grain_idx_written == 0);
         drv_remove(path);
         CHECK(grain_scan_test() == 2 && grain_heads_read == 0 && grain_idx_written == 1);
     } else {                                /* a damaged index: every header from its file */

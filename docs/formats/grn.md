@@ -89,8 +89,16 @@ them in `OMKIT\GRAIN\` on the card next to or instead of these.
 ## The headers' index
 
 Core keeps the headers it took at power-on in `OMKIT\STORE\GRAIN.IDX`, so a start reads one file instead of every
-container's header (15-40 ms each on the card): u32 `OMGI`, u32 the count, then per container char[16] its file name
-(zero padded), u32 its size and its 64-byte header. A container whose name and size match a record takes the header
-from it (checked as if read from the file); any other is read from its file and the index is written again. A tile's
-load reads its header again and compares it, so a container changed in the same size is refused there and the index
-removed: the next start reads every header from its file. Deleting the index is always safe.
+container's header (15-40 ms each on the card): u32 `OMG2`, u32 the count, then per container 104 bytes: char[16] its
+file name (zero padded), u32 its size, 16 bytes of its folder listing record's stamp (bytes 2..15 of the 280-byte find
+record, where its date and time fields lie; zero padded), u32 flags (bit 0: the container failed its checks) and its
+64-byte header.
+
+- The key is name, size and stamp. The size alone is weak: every tile of one side has the same size (64 + side x side).
+- A container whose key matches a record takes the header from it (checked as if read from the file). One listed as
+  bad is left out again without a read, until its key changes. Any other is read from its file.
+- The index is written again only when its bytes change: in place (`r+b`) when the length is the same, otherwise anew.
+  As core's other writes, not with `[debug] card_writes = off`.
+- A tile's load reads its header again. If a good container was replaced under the same key, the load takes the header
+  as it is now (logged), unless the new tile is larger than the slot.
+- An index of the first layout (`OMGI`) is read past. Deleting the index is always safe.

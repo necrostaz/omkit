@@ -65,6 +65,7 @@ OMKIT/
   LOG/CORE.LOG          the log: the power-ons one after another, each from a header line; never removed by core
   STORE/NAME.STA|.STB   the stores of core (CORE), core services (GRAIN) and modules: two copies each, of a fixed
                         length, rewritten in place
+  STORE/GRAIN.IDX       the grain containers' headers, so a start reads one file (formats/grn.md)
   GRAIN/*.GRN           grain tile containers for the film look (formats/grn.md)
   NAME/                 a module's own folder: its files (presets, data); made by core at the module's first file call
 ```

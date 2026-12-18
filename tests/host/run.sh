@@ -210,7 +210,7 @@ done
 # The grain headers' index (tests/host/test_grain.c index<n>, a debug build's test hook): five power-ons in one folder
 if [ "$KIND" = debug ]; then
 mkdir "$tmp/grainidx"
-for phase in 1 2 3 4 5; do
+for phase in 1 2 3 4 5 6 7; do
     out=$("$BIN/test_grain" "$tmp/grainidx" index$phase 2>&1)
     if [ "$out" = ok ]; then pass "core: grain headers' index, power-on $phase"; else fail "core: grain headers' index, power-on $phase"; echo "$out" | sed 's/^/        /'; fi
 done
