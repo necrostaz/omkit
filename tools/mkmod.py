@@ -30,6 +30,8 @@ FORMAT = 1
 HEAD = 64
 # Names core keeps for itself (core/module.c core_names): its card folders, OMKIT.INI sections, store, the card's folder
 CORE_NAMES = ("CORE", "MODULES", "LOG", "STORE", "GRAIN", "LENS", "DSP", "FX", "OPTICS", "DEBUG", "SHOOT", "OMKIT")
+# The platforms' names: "<platform>.*" services are the platform driver's own (core/svc.c), so no module takes one
+PLATFORM_NAMES = ("OM5M2",)
 EM_MN10300 = 89
 SHT_SYMTAB, SHT_RELA, SHT_NOBITS = 2, 4, 8
 SHF_ALLOC = 2
@@ -130,6 +132,8 @@ def build(elf_bytes: bytes, name: str, version: tuple[int, int], res_dir: Path |
         raise ModError("name: 1-8 characters A-Z 0-9 _")
     if name in CORE_NAMES:
         raise ModError(f"name: {name} is core's (its folder, INI section or store): " + ", ".join(CORE_NAMES))
+    if name in PLATFORM_NAMES:
+        raise ModError(f"name: {name} is a platform driver's (its services): " + ", ".join(PLATFORM_NAMES))
     elf = Elf(elf_bytes)
     alloc = [s for s in elf.sections if s["flags"] & SHF_ALLOC and s["size"]]
     loaded = [s for s in alloc if s["type"] != SHT_NOBITS]

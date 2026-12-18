@@ -50,7 +50,8 @@ keep working data that only the module touches in static variables).
 | `defer` | yes (runs after loading) | yes | yes |
 | `next` | - | - | REPLACE phase only |
 | `file_*`, `file_list*`, `res_read`, `sleep` | yes | yes | **no** (the card is slow; `sleep` would block a firmware task) |
-| `on`, `on_power`, `store_open`, `prof_enable`, `look_enable`, first `isp_*`, first `grain_list` | **only here** | no | no |
+| `on`, `on_power`, `store_open`, `prof_enable`, `look_enable`, first `isp_*`, first `grain_list`, `svc_offer` | **only here** | no | no |
+| `svc_find` | yes | yes | yes |
 | `every`, `prof_set`, `prof_picture`, `prof_mono_matrix`, `isp_*` (owner), `look_*` (owner), `exif_comment` | yes | yes | not intended |
 
 `store_*` calls are short but wait 1 ms at a time if another task is using the same store at that moment.
@@ -358,6 +359,9 @@ A module can offer a table of functions to the other modules under a name, and f
 - Names, not numbers: independent modules never collide, and a new service needs no new API level.
 - Core keeps a copy of each table (at most 256 bytes, in core's memory) and finders get the copy. A table holds functions
   and values, never pointers into the provider's data.
+- **A table's functions return `int`, negative for a refusal.** A result that is a pointer or a larger value goes
+  through an argument (`int get(..., const void **out)`), never as the return value: a withdrawn provider's functions
+  return -3, which as a pointer would be a bad address.
 - A provider whose `module_init` fails withdraws its offers (`services: NAME withdrawn` in the log). A finder that kept
   the table keeps working memory: every function of the failed provider in the copy now returns -3, so nothing calls
   into an image that is gone. After the modules load, `CORE.LOG` lists every service with its version, provider and
@@ -437,6 +441,7 @@ not build (**inferred from the build flags**; the modules in this tree use integ
 | Log line / log ring | 192 bytes / 32 KB |
 | Path on the card | 63 characters (`OMKIT\NAME\file`) |
 | Look entries / grain tiles | 64 / 32 |
+| Services (API 23) | 32 in all, core's included; a table of at most 256 bytes |
 
 ## 9. Build tools
 

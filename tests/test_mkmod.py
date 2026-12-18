@@ -72,6 +72,9 @@ class NameTest(unittest.TestCase):
             mkmod.build(b"", "LENS", (1, 0), None, 21)
         self.assertIn("core's", str(e.exception))
         self.assertEqual(len(mkmod.CORE_NAMES), 12)
+        with self.assertRaises(mkmod.ModError) as e:     # the platform's name: its driver's services (API 23)
+            mkmod.build(b"", "OM5M2", (1, 0), None, 21)
+        self.assertIn("platform driver's", str(e.exception))
 
 
 class StringsTest(unittest.TestCase):
