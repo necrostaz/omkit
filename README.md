@@ -174,6 +174,7 @@ OMKit a great deal.
 
 - [Sebastien](https://github.com/sgirard84) - the LIVEND module (Live ND32 and ND64) and a fix of the contrast slider of
   the profiles (#4).
+- [caduceus-omkit](https://github.com/xulfr) - the services between modules (`svc_offer`, `svc_find`) (#7).
 - [om-emu](https://github.com/flatpanda/om-emu) - an emulator of OM System and Olympus camera firmware.
 - [caduceus-om3](https://github.com/androidfanman/caduceus-om3) - in-camera colour editing and firmware modifications
   for an OM System camera.

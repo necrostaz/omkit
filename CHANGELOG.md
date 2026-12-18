@@ -17,6 +17,13 @@ and OMKit uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 - **SDK, API 22:** `nd_steps` gives one module the Live ND steps above ND16
   ([docs/sdk.md](https://github.com/necrostaz/omkit/blob/main/docs/sdk.md#413b-live-nd-steps-one-owner)); LIVEND uses it.
   Contributed by Sebastien (sgirard84) in #4.
+- **SDK, API 23: services between modules.** A module offers a table of functions under a name of its own
+  (`svc_offer`, `<module>.<service>`, in its init) and other modules find it by name and version (`svc_find`), so
+  independent modules work together without a new API level. Core keeps a copy of each table, withdraws the offers of a
+  module whose init fails (its functions in the copies then return -3), refuses a module named after the platform, and
+  lists the services in `CORE.LOG`
+  ([docs/sdk.md](https://github.com/necrostaz/omkit/blob/main/docs/sdk.md#414a-services-between-modules)).
+  Contributed by caduceus-omkit (xulfr) in #7.
 
 ### Fixed
 
