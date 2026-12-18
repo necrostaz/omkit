@@ -17,13 +17,15 @@
  */
 #include "omk_api.h"
 #include "filters.h"
+#include "packbits.h"
 
 #define KEY_ACTIVE 1                        /* the active profile, OMK_PROF_* */
 #define RES_PICTURE 1                       /* id = OMK_PIC_*: u16 w, u16 h, 4-bit meaning values */
 #define ICON_MAX (4 + 64 * 60)              /* the largest picture: 80 x 60 icons, up to 128 x 39 labels */
 #define PAIRS 3                             /* kinds with a plain and an edited variant: menu label, panel, shooting screen */
 
-static u8 icon[ICON_MAX];
+static u8 icon[ICON_MAX];                   /* a picture as read */
+static u8 pixels[ICON_MAX];                 /* a packed one's pixels (packbits.h) */
 
 static const omk_api *api;
 static omk_mod *self;
@@ -53,6 +55,7 @@ static void on_choice(u32 prof, void *ctx)
 /* One picture from the module file on the card to core. 1 set, 0 no resource for it, -1 refused */
 static int load_picture(u32 pic)
 {
+    const u8 *px;
     u32 w, h, size, rw, rh;
     int rc;
 
@@ -65,11 +68,21 @@ static int load_picture(u32 pic)
         return -1;
     rw = icon[0] | icon[1] << 8;
     rh = icon[2] | icon[3] << 8;
+    px = icon + 4;
+    if (rw & PB_PACKED) {                   /* tools/packpics.py: the runs give the pixel bytes */
+        rw &= ~PB_PACKED;
+        if (rw > w || rh != h || (rw + 1) / 2 * rh > ICON_MAX || pb_unpack(icon + 4, size - 4, pixels, (rw + 1) / 2 * rh)) {
+            api->log(self, OMK_LOG_WARN, "picture %x: packed data damaged", pic);
+            return -1;
+        }
+        size = 4 + (rw + 1) / 2 * rh;
+        px = pixels;
+    }
     if (size != 4 + (rw + 1) / 2 * rh || rh != h || rw > w) {
         api->log(self, OMK_LOG_WARN, "picture %x: %u x %u in the file, the camera takes %u x %u", pic, rw, rh, w, h);
         return -1;
     }
-    rc = api->prof_picture(self, pic, rw, rh, icon + 4);
+    rc = api->prof_picture(self, pic, rw, rh, px);
     if (rc)
         api->log(self, OMK_LOG_WARN, "picture %x refused, code %d", pic, rc);
     return rc ? -1 : 1;

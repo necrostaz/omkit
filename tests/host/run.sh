@@ -207,6 +207,9 @@ for c in none empty bad tile fail off; do
     if [ "$out" = ok ]; then pass "core: job hooks, $c"; else fail "core: job hooks, $c"; echo "$out" | sed 's/^/        /'; fi
 done
 
+# CREATPRF's packed pictures (packbits.h): the runs give the bytes back, damaged runs refused
+if out=$("$BIN/test_packbits" 2>&1) && [ "$out" = ok ]; then pass "creatprf: packed pictures"; else fail "creatprf: packed pictures"; echo "$out" | sed 's/^/        /'; fi
+
 if [ -z "$MODS" ] || [ -z "$TC" ]; then
     echo "  skip  module loader and firmware symbol checks: no MN10300 toolchain (docs/build.md)"
     exit $failed
