@@ -93,6 +93,7 @@ static char run_name[9];
 static char wtarget[OMK_PATH_MAX + 8], wtmp[OMK_PATH_MAX + 8];
 static void *wfp;
 static u32 wsize, wdone, wcrc, wcrc_want, wlast;
+static int wdcim;                           /* the write is a RAW of DCIM (dcf_raw): it never replaces a file */
 static volatile u32 level_req, mark_req, mark_tag;
 static u32 restart_state, restart_t;        /* 0; 1 the request is due at restart_t; 2 posted at restart_t */
 #ifdef OMK_EMU
@@ -375,9 +376,11 @@ static void ui_check(u32 now)
 }
 
 /* ---- paths (PUT PATH) ---- */
-#define P_WRITE 1                           /* a file of the OMKit folder (not the folder itself): writes, removal */
+#define P_WRITE 1                           /* a file of the OMKit folder (not the folder itself), or a new RAW of DCIM
+                                               (dcf_raw): writes, removal */
 #define P_LONG 2                            /* the last part may be a long name: read and listed; a write and a removal
                                                refuse it in their jobs (DBG_E_LONG), with a line in the log */
+#define P_JPG 4                             /* with P_WRITE: the DCIM file may be the camera's JPEG too (a removal) */
 
 static int path_char(char c)
 {
@@ -454,11 +457,54 @@ static void path_norm(char *p)
     }
 }
 
+static int digits(const char *p, u32 n)
+{
+    while (n--)
+        if (*p < '0' || *p++ > '9')
+            return 0;
+    return 1;
+}
+
+static int same(const char *a, const char *b, u32 n)
+{
+    while (n--)
+        if (*a++ != *b++)
+            return 0;
+    return 1;
+}
+
+/* The one kind of file the service writes into DCIM: a RAW for the camera to develop in its playback (RAW Data Edit),
+ * DCIM\NNNOMSYS\PMDDnnnn.ORF in the camera's own forms - the folder 100..999 and OMSYS (the firmware's folder template
+ * "xxxOMSYS" of its file numbers, E148 1.1 0x614d3b22), the file P, the month 1-9 A B C, the day 01..31, a number
+ * 0001..9999. With jpg the camera's JPEG of the same form too: a removal takes the RAW and its developments away. The path
+ * as path_norm left it (upper case). A write never replaces such a file (job_wbegin, job_wcommit): the camera's own
+ * pictures stay as they are */
+static int dcf_raw(const char *p, int jpg)
+{
+    static const char months[] = "123456789ABC";
+    u32 i, day;
+
+    if (str_len(p) != 26 || !same(p, "DCIM\\", 5) || p[13] != '\\' || p[14] != 'P' || p[22] != '.')
+        return 0;
+    if (!digits(p + 5, 3) || p[5] == '0' || !same(p + 8, "OMSYS", 5))
+        return 0;
+    for (i = 0; months[i] && months[i] != p[15]; i++)
+        ;
+    if (!months[i] || !digits(p + 16, 6) || same(p + 18, "0000", 4))
+        return 0;
+    day = (u32)(p[16] - '0') * 10 + (u32)(p[17] - '0');
+    if (day < 1 || day > 31)
+        return 0;
+    return same(p + 23, "ORF", 3) || (jpg && same(p + 23, "JPG", 3));
+}
+
 /* A path from the card's root, '\' between the parts, every part 8.3 - the last one also a long name with P_LONG (folders
- * stay 8.3: core makes missing ones with the firmware's 8.3 mkdir). The OMKit folder and, without P_WRITE, DCIM. No drive,
- * no empty part, no "." or ".." (neither form takes them); its length is bounded by PUT PATH (DBG_PATH_MAX) */
+ * stay 8.3: core makes missing ones with the firmware's 8.3 mkdir). The OMKit folder and, without P_WRITE, DCIM; with
+ * P_WRITE also a RAW of DCIM by dcf_raw (P_JPG: its JPEG too). No drive, no empty part, no "." or ".." (neither form
+ * takes them); its length is bounded by PUT PATH (DBG_PATH_MAX) */
 static int path_ok(const char *p, u32 mode)
 {
+    const char *p0 = p;
     u32 n, parts = 0;
     int omkit = 0, dcim = 0;
 
@@ -472,7 +518,7 @@ static int path_ok(const char *p, u32 mode)
             break;
         p += n + 1;
     }
-    return mode & P_WRITE ? omkit && parts >= 2 : omkit || dcim;
+    return mode & P_WRITE ? (omkit && parts >= 2) || (dcim && dcf_raw(p0, mode & P_JPG)) : omkit || dcim;
 }
 
 /* The path's last part is a long name: the firmware's long-name walk opens it (drv_fopen_long), not its 8.3 one */
@@ -650,15 +696,19 @@ static void write_drop(void)
     wtmp[0] = 0;
 }
 
-/* Missing folders of the path under the OMKit folder are made */
+/* Missing folders of the path are made: under the OMKit folder, or DCIM and its picture folder for a RAW (dcf_raw; on a
+ * card the camera never shot to DCIM itself may be missing) */
 static int make_dirs(const char *full)
 {
     char d[OMK_PATH_MAX + 8];
-    u32 i, root = str_len(drv_root());
+    u32 i, from = str_len(drv_root());     /* the folders after the OMKit folder's path */
 
+    if (wdcim)                              /* ... or after the drive's part, as card_path made it ("C:\") */
+        for (from = 1; full[from - 1] && full[from - 1] != drv_sep(); from++)
+            ;
     for (i = 0; full[i]; i++) {
         d[i] = full[i];
-        if (full[i] == drv_sep() && i >= root) {
+        if (full[i] == drv_sep() && i >= from) {
             d[i] = 0;
             if (!drv_exists(d) && drv_mkdir(d))
                 return -1;
@@ -711,6 +761,12 @@ static void job_wbegin(void)
     /* The firmware makes, replaces and renames files by 8.3 names alone: its wide open (fopen flag 0x10) refuses w, a
      * and +, and its 8.3 parser bends a longer name without an error (KDK5222HC.ISP became KDK5222H.CIS, om-emu) */
     a = path_long(path) ? ATTR_LONG : entry_attr(wtarget);
+    wdcim = dcf_raw(path, 0);
+    if (wdcim && a >= 0) {
+        log_printf(OMK_LOG_WARN, "debug: %s NOT written: there already (a picture of DCIM is never replaced)", wtarget);
+        job_end(DBG_E_KEPT);
+        return;
+    }
     if (a >= 0 && a & (ATTR_LONG | ATTR_FOLDER)) {
         log_printf(OMK_LOG_WARN, "debug: %s NOT written: %s", wtarget,
                    a & ATTR_FOLDER ? "a folder" : "a long name (the camera writes 8.3 names only)");
@@ -790,6 +846,8 @@ static void job_wcommit(void)
         result = DBG_E_SIZE;
     else if (crc != wcrc_want)
         result = DBG_E_CRC;
+    if (!result && wdcim && entry_attr(wtarget) >= 0)
+        result = DBG_E_KEPT;                /* a picture came there while the data did: kept, ours dropped */
     if (!result) {
         drv_remove(wtarget);                /* rename does not replace a file (the firmware's own test removes first) */
         fp = drv_rename(wtmp, wtarget) ? 0 : drv_fopen(wtarget, "r");
@@ -802,7 +860,8 @@ static void job_wcommit(void)
     job.bytes = total;
     job.crc = crc;
     log_printf(result ? OMK_LOG_WARN : OMK_LOG_INFO, "debug: %s %s, %u bytes, crc %08x", wtarget,
-               result ? "NOT replaced" : "replaced", total, crc);
+               result == DBG_E_KEPT ? "NOT written (a picture came there)" : result ? "NOT replaced" :
+               wdcim ? "written" : "replaced", total, crc);
     if (result != DBG_E_RENAME)
         write_drop();                       /* a failed rename keeps the checked temporary file for a look */
     else
@@ -832,8 +891,9 @@ static int path_kept(const char *p)
     return 1;
 }
 
-/* A file of the OMKit folder removed (REMOVE, writes on): not a folder, not a file core needs (path_kept), not one of a
- * long name (the firmware's remove takes 8.3 names only), not while a write over USB is open; looked for again afterwards */
+/* A file of the OMKit folder, or a RAW of DCIM or its JPEG (dcf_raw), removed (REMOVE, writes on): not a folder, not a
+ * file core needs (path_kept), not one of a long name (the firmware's remove takes 8.3 names only), not while a write over
+ * USB is open; looked for again afterwards */
 static void job_remove(void)
 {
     char full[OMK_PATH_MAX + 8];
@@ -1223,7 +1283,7 @@ static u32 info(void)
 
 static void h_cmd(const drv_ptp_msg *q, drv_ptp_msg *r)
 {
-    u32 sub = q->p[0], kind = J_NONE, need_path = 0;    /* need_path: 1 - PUT PATH is used, | P_WRITE, P_LONG */
+    u32 sub = q->p[0], kind = J_NONE, need_path = 0;    /* need_path: 1 - PUT PATH is used, | P_* << 1 */
     int need_write = 0;
 
     reply(r, 0x2001, 0, 0, 0, 0);
@@ -1265,7 +1325,7 @@ static void h_cmd(const drv_ptp_msg *q, drv_ptp_msg *r)
         kind = J_WBEGIN, need_path = 1 | (P_WRITE | P_LONG) << 1, need_write = 1;
         break;
     case DBG_REMOVE:
-        kind = J_REMOVE, need_path = 1 | (P_WRITE | P_LONG) << 1, need_write = 1;
+        kind = J_REMOVE, need_path = 1 | (P_WRITE | P_LONG | P_JPG) << 1, need_write = 1;
         break;
     case DBG_WCOMMIT:
         kind = J_WCOMMIT, need_write = 1;

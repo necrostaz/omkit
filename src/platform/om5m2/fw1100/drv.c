@@ -729,8 +729,9 @@ int drv_ok_key(int down)
 
 /* The test scenario's ui scripts (core/shoot.c ui:<NAME>), core task only, never under drv_lock: as drv_ok_key.
  * drv_key - a key of the firmware's key names table (0x60258ec8: {code, name}, E148 1.100) by its code, application event
- * 0x02000000 | code into the API 0xD0002 as drv_key_api; only the keys of the picture mode screen and the menu, the rest
- * refused (-1): the shutter has drv_shutter, and power, card, lens and mode keys are not ours to press.
+ * 0x02000000 | code into the API 0xD0002 as drv_key_api; only the keys of the picture mode screen, the menu and the
+ * playback ("Play" 0x87: a RAW development walks the playback's menu), the rest refused (-1): the shutter has
+ * drv_shutter, and power, card, lens, erase and mode keys are not ours to press.
  * drv_dial - detents of the front (main) or rear (sub) dial, as the PC command interpreter turns them (0x60cbf76f..
  * 0x60cbf788): the dial's slot by its id (0x60130bd0), then its counters' writer (0x60130b43), which wakes the key task
  * itself; the writer does not check the slot (255 would write past the table), so it is called only after a slot was
@@ -745,10 +746,20 @@ int drv_key(u32 code, int down)
 {
     switch (code) {
     case DRV_KEY_OK: case DRV_KEY_UP: case DRV_KEY_DOWN: case DRV_KEY_LEFT: case DRV_KEY_RIGHT: case DRV_KEY_INFO:
-    case DRV_KEY_MENU:
+    case DRV_KEY_MENU: case DRV_KEY_PLAY:
         return drv_key_api(0x02000000u | code, down ? 0 : 1) & 0xffff;
     }
     return -1;
+}
+
+/* The GUI object 0x6234f838 (its pointer GUICALLER 0x61e4b270): byte 0 the screen's group, byte 1 its state, written by
+ * the GUI's task through the cache (0x60d53870); read past it, as every reader of core does (pictprof.c GUI_STATE), so a
+ * value can lag for a moment - the ui script's waits cover that */
+u32 drv_gui_state(void)
+{
+    const volatile u8 *g = (const volatile u8 *)0xa234f838;
+
+    return (u32)g[0] << 8 | g[1];
 }
 
 int drv_dial(int rear, int detents)

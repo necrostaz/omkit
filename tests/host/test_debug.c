@@ -567,6 +567,53 @@ static u32 remove_result(const char *p)
     return code == 0x2001 ? job_wait() : code;
 }
 
+/* DCIM (writes on): a new RAW in the camera's name forms only - its folders made, never a file that is there, never
+ * another name; a removal takes it and its JPEG. The host keeps C:\DCIM as host_dir/C:/DCIM (not under the OMKit root) */
+static void test_dcim(void)
+{
+    static const char *const bad[] = {
+        "DCIM\\100OMSYS\\PC180001.JPG", "DCIM\\099OMSYS\\PC180001.ORF", "DCIM\\100OLYMP\\PC180001.ORF",
+        "DCIM\\100OMSYS\\PC320001.ORF", "DCIM\\100OMSYS\\PC000001.ORF", "DCIM\\100OMSYS\\PD180001.ORF",
+        "DCIM\\100OMSYS\\PC180000.ORF", "DCIM\\100OMSYS\\XC180001.ORF", "DCIM\\100OMSYS\\PC18001.ORF",
+        "DCIM\\100OMSYS\\SUB\\PC180001.ORF", "DCIM\\PC180001.ORF", "DCIM\\100OMSYS\\PC180001.ORF1", "DCIM\\1A0OMSYS\\PC180001.ORF",
+        "DCIM\\100OMSYS\\PC1A0001.ORF", "MISC\\100OMSYS\\PC180001.ORF"};
+    static const char raw[] = "a synthetic raw";
+    u32 i;
+
+    for (i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        CHECK(put(DBG_PATH, 0, bad[i], strlen(bad[i])).code == 0x2001);
+        CHECK(call(DBG_OP_CMD, DBG_WBEGIN, 4, 0, 0).code == 0x201d);
+    }
+    CHECK(remove_result("DCIM\\100OMSYS\\PC180001.TXT") == 0x201d);
+    drv_mkdir("C:");                        /* the host's stand-in for the card's root (DCIM itself is made by core) */
+    /* new folders, the file in lower case; the temporary file in that folder, gone after the commit */
+    CHECK(put(DBG_PATH, 0, "dcim/101omsys/pc180001.orf", 26).code == 0x2001);
+    CHECK(call(DBG_OP_CMD, DBG_WBEGIN, sizeof(raw) - 1, crc_of(raw, sizeof(raw) - 1), 0).code == 0x2001 && job_wait() == 0);
+    CHECK(put(DBG_WDATA, 0, raw, sizeof(raw) - 1).code == 0x2001 && job_wait() == 0);
+    CHECK(file_size("C:/DCIM/101OMSYS/OMKDBG.TMP") >= 0);
+    CHECK(call(DBG_OP_CMD, DBG_WCOMMIT, 0, 0, 0).code == 0x2001 && job_wait() == 0);
+    CHECK(file_size("C:/DCIM/101OMSYS/PC180001.ORF") == (long)sizeof(raw) - 1);
+    CHECK(file_size("C:/DCIM/101OMSYS/OMKDBG.TMP") == -1);
+    CHECK(ram_has("I debug: C:\\DCIM\\101OMSYS\\PC180001.ORF written"));
+    /* there already: never replaced */
+    CHECK(call(DBG_OP_CMD, DBG_WBEGIN, 4, 0, 0).code == 0x2001 && job_wait() == (0x100 | DBG_E_KEPT));
+    CHECK(file_size("C:/DCIM/101OMSYS/PC180001.ORF") == (long)sizeof(raw) - 1);
+    CHECK(ram_has("debug: C:\\DCIM\\101OMSYS\\PC180001.ORF NOT written: there already"));
+    /* a picture that comes while the data does: kept, ours dropped */
+    CHECK(put(DBG_PATH, 0, "DCIM\\101OMSYS\\PC180002.ORF", 26).code == 0x2001);
+    CHECK(call(DBG_OP_CMD, DBG_WBEGIN, 3, crc_of("xyz", 3), 0).code == 0x2001 && job_wait() == 0);
+    CHECK(put(DBG_WDATA, 0, "xyz", 3).code == 0x2001 && job_wait() == 0);
+    write_file("C:/DCIM/101OMSYS/PC180002.ORF", "camera's");
+    CHECK(call(DBG_OP_CMD, DBG_WCOMMIT, 0, 0, 0).code == 0x2001 && job_wait() == (0x100 | DBG_E_KEPT));
+    CHECK(file_size("C:/DCIM/101OMSYS/PC180002.ORF") == 8 && file_size("C:/DCIM/101OMSYS/OMKDBG.TMP") == -1);
+    /* the removal: the RAWs and a JPEG of the camera's form; not the folder */
+    write_file("C:/DCIM/101OMSYS/PC180003.JPG", "jpeg");
+    CHECK(remove_result("DCIM\\101OMSYS\\PC180003.JPG") == 0 && file_size("C:/DCIM/101OMSYS/PC180003.JPG") == -1);
+    CHECK(remove_result("DCIM\\101OMSYS\\PC180001.ORF") == 0 && remove_result("DCIM\\101OMSYS\\PC180002.ORF") == 0);
+    CHECK(remove_result("DCIM\\101OMSYS\\PC180001.ORF") == (0x100 | DBG_E_OPEN));
+    CHECK(remove_result("DCIM\\101OMSYS") == 0x201d);
+}
+
 /* REMOVE (writes on): a file of the OMKit folder, never one core needs or a folder; a line in the log */
 static void test_files(void)
 {
@@ -616,6 +663,7 @@ static void test_files(void)
     /* an 8.3 target that is a folder */
     CHECK(put(DBG_PATH, 0, "OMKIT\\FILMLOOK\\SUB", 18).code == 0x2001);
     CHECK(call(DBG_OP_CMD, DBG_WBEGIN, 4, 0, 0).code == 0x2001 && job_wait() == (0x100 | DBG_E_PATH));
+    test_dcim();
 }
 
 static void test_nocard(void)

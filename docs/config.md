@@ -196,7 +196,7 @@ STAGE left out: REASON`, `fx: lens: REASON`, `fx: a stage failed (STAGES): REASO
 The debug service of `core` 1.40 for developers: a log in RAM that survives a reset, read over USB in the MTP mode,
 optionally no card writes by `core` and file updates over USB. **Off by default**, not in the sample and not in a
 release's `OMKIT.INI`. With `enabled = on`, anyone who connects the camera by USB can read its RAM and the files of the
-`OMKIT` and `DCIM` folders; with `write = on` also replace the files of `OMKIT`. The keys (`enabled`, `card_writes`,
+`OMKIT` and `DCIM` folders; with `write = on` also replace the files of `OMKIT` and add RAW files to `DCIM`. The keys (`enabled`, `card_writes`,
 `write`, `ring_level`, `tasks`, `window_ms`, `window_every`, `stuck_ms`, `stuck_mem`, `restart_mtp`, `session_mtp`), the security notes and the computer's tool:
 [debug.md](debug.md). An unknown key in `[debug]` gets the warning `config: [debug] KEY unknown`.
 
@@ -475,7 +475,7 @@ actions in a scenario.
 
 | Action | Effect |
 |---|---|
-| `press KEY [ms]` | KEY pressed for 150 ms and released, then a pause of ms (1500); KEY: `ok`, `info`, `menu`, `up`, `down`, `left`, `right` |
+| `press KEY [ms]` | KEY pressed for 150 ms and released, then a pause of ms (1500); KEY: `ok`, `info`, `menu`, `play`, `up`, `down`, `left`, `right` (`play`: the playback button) |
 | `hold KEY ms [ms2]` | KEY held for ms (a long OK: 2500), released, then ms2 (2000) |
 | `dial main\|sub N [ms]` | N detents (-8..8) of the front (`main`) or rear (`sub`) dial, 400 ms apart, then ms (1500) |
 | `wait ms` | a pause |
@@ -484,8 +484,10 @@ actions in a scenario.
 | `expect set ID V` | the setting ID's working value is V |
 | `find item ID KEY most` | KEY pressed (1.5 s apart) until the item under the cursor is ID, at most `most` presses |
 | `find set ID V DIAL most` | one detent of DIAL (`main`, `sub`; `most` below 0: backwards) at a time until the setting ID is V, at most \|most\| |
+| `expect gui V` | the camera's screen is V: its screen group times 256 plus the screen in the group, as the log line of `log` shows it (`0x0101` - say - the shooting screen; read the values off the log of a run) |
+| `await gui V ms` | the screen read every 100 ms until it is V, at most ms (100..60000): for a screen that comes when the camera has done its work, such as a picture developed in the playback |
 | `peek ADDR` | a word of the camera's memory into the log |
-| `log TAG` | a line with TAG, the item under the cursor, the entry and the picture mode (setting 111) |
+| `log TAG` | a line with TAG, the item under the cursor, the entry, the picture mode (setting 111) and the screen (`gui 0x....`) |
 | `shot` | a picture as the scenario takes them (the camera idle in its shooting screen), then the next action after 1.5 s |
 
 Each action has a line in the log (`shoot: ui NAME:LINE ...`, a key with the camera's answer, 0 - taken). A picture

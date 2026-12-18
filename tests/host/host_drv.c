@@ -1059,6 +1059,11 @@ __attribute__((weak)) u32 drv_look_item_now(void)
     return 111;
 }
 
+__attribute__((weak)) u32 drv_gui_state(void)
+{
+    return 0x0101;
+}
+
 __attribute__((weak)) u32 drv_setting_read(u32 id)
 {
     (void)id;

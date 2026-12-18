@@ -97,5 +97,18 @@ class Formats(unittest.TestCase):
         self.assertEqual(e[1]["changed"], "2026-11-24 14:19:06")
 
 
+class Paths(unittest.TestCase):
+    def test_write_problem(self):
+        wp = omkdebug.write_problem
+        self.assertIsNone(wp("OMKIT\\MODULES\\HELLO.OMM"))
+        self.assertIsNone(wp(omkdebug.card_path("dcim/101omsys/pc180001.orf")))
+        self.assertIsNone(wp("DCIM\\999OMSYS\\PA319999.JPG", remove=True))
+        for bad in ("DCIM\\100OMSYS\\PC180001.JPG", "DCIM\\099OMSYS\\PC180001.ORF", "DCIM\\100OLYMP\\PC180001.ORF",
+                    "DCIM\\100OMSYS\\PC320001.ORF", "DCIM\\100OMSYS\\PD180001.ORF", "DCIM\\100OMSYS\\PC180000.ORF",
+                    "DCIM\\100OMSYS\\SUB\\PC180001.ORF", "DCIM\\PC180001.ORF", "MISC\\A.TXT"):
+            self.assertIsNotNone(wp(bad), bad)
+        self.assertIsNotNone(wp("DCIM\\100OMSYS\\PC180001.TXT", remove=True))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -695,8 +695,10 @@ class FileCommands(unittest.TestCase):
         self.assertIn("OMKIT\\CORE.BIN", w.files)
         err = io.StringIO()
         with contextlib.redirect_stderr(err):
-            self.assertEqual(self.run_cmd(w, cmd="rm", path="DCIM/100OMSYS/P1010001.JPG")[0], 2)
+            self.assertEqual(self.run_cmd(w, cmd="rm", path="MISC/P1010001.JPG")[0], 2)
+            self.assertEqual(self.run_cmd(w, cmd="rm", path="DCIM/100OMSYS/P1010001.THM")[0], 2)
         self.assertIn("only files of the OMKit folder", err.getvalue())
+        self.assertIn("of DCIM only a new RAW", err.getvalue())
         w.files["OMKIT\\FILMLOOK\\KDK5222HCF.ISP"] = b"x"
         with contextlib.redirect_stderr(err):
             self.assertEqual(self.run_cmd(w, cmd="rm", path="OMKIT/FILMLOOK/KDK5222HCF.ISP")[0], 2)

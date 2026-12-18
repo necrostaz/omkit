@@ -124,18 +124,28 @@ void drv_prof_choose(u32 prof)
 }
 
 /* The ui scripts' screen: a column of items the up and down keys walk (on the release), the rear dial steps the entry
- * on the look's item, INFO counted; every call in ui.trace */
+ * on the look's item, INFO counted; every call in ui.trace. The GUI's screen: 0x0101 shooting, PLAY (released) to the
+ * playback 0x0601 and back; OK in the playback a development 0x0602 for `busy` reads of the screen, then 0x0601 again */
 static const u32 ui_col[] = {111, 5029, 5356, 5375};
 static struct {
-    u32 at, entry, infos, held, set111;
+    u32 at, entry, infos, held, set111, gui, busy;
     char trace[1024];
 } ui;
+
+u32 drv_gui_state(void)
+{
+    if (!ui.gui)
+        ui.gui = 0x0101;
+    if (ui.gui == 0x0602 && ui.busy && !--ui.busy)
+        ui.gui = 0x0601;
+    return ui.gui;
+}
 
 int drv_key(u32 code, int down)
 {
     char *t = ui.trace + strlen(ui.trace);
 
-    if (code != DRV_KEY_OK && code != DRV_KEY_UP && code != DRV_KEY_DOWN && code != DRV_KEY_INFO)
+    if (code != DRV_KEY_OK && code != DRV_KEY_UP && code != DRV_KEY_DOWN && code != DRV_KEY_INFO && code != DRV_KEY_PLAY)
         return -1;
     if (strlen(ui.trace) + 12 < sizeof(ui.trace))
         sprintf(t, "K%x%c ", code, down ? 'd' : 'u');
@@ -146,6 +156,12 @@ int drv_key(u32 code, int down)
         ui.at--;
     if (!down && code == DRV_KEY_INFO)
         ui.infos++;
+    if (!down && code == DRV_KEY_PLAY)
+        ui.gui = drv_gui_state() == 0x0101 ? 0x0601 : 0x0101;
+    if (!down && code == DRV_KEY_OK && drv_gui_state() == 0x0601) {
+        ui.gui = 0x0602;
+        ui.busy = 20;
+    }
     return 0;
 }
 
@@ -286,6 +302,12 @@ static void test_ui(void)
     CHECK(ui_parse("C", "peek 0x610c1868\nshot", &n) == 0 && n == 1 && shoot_ui_shots(1) == 1);
     CHECK(ui_parse("B", "find item 5029 down\n", &n) == -1);
     CHECK(ui_parse("B", "; nothing\n", &n) == -1);
+    CHECK(ui_parse("D", "press play\nexpect gui 0x0601\nawait gui 0x0601 30000\n", &n) == 0 && n == 2);
+    CHECK(ui_parse("B", "expect gui 0x10000\n", &n) == -1);
+    CHECK(ui_parse("B", "await gui 0x0601\n", &n) == -1);
+    CHECK(ui_parse("B", "await gui 0x0601 50\n", &n) == -1);      /* less than one read's period */
+    CHECK(ui_parse("B", "await gui 0x0601 60001\n", &n) == -1);
+    CHECK(ui_parse("B", "await item 5029 1000\n", &n) == -1);
     CHECK(shoot_parse("ui:NOFILE") == -1);
     CHECK(shoot_parse("ui:TOO-LONG-NAME") == -1);
 
@@ -311,6 +333,24 @@ static void test_ui(void)
     run(60000, 1);
     shoot_status(&si);
     CHECK(si.state == SHOOT_FAILED && ui.held == 0 && !strcmp(ui.trace, "K6d K6u "));
+
+    /* the development walk: the playback, a development awaited (2 s of reads), its screen expected, back to shooting;
+     * then an await that times out - the scenario fails with nothing held */
+    reset_cam();
+    memset(&ui, 0, sizeof(ui));
+    write_ui("DEV", "press play 500\nexpect gui 0x0601\nlog play\npress ok 200\nexpect gui 0x0602\n"
+                    "await gui 0x0601 5000\npress play\nexpect gui 0x0101\n");
+    CHECK(shoot_start("ui:DEV", 0) == 0);
+    run(60000, 1);
+    shoot_status(&si);
+    CHECK(si.state == SHOOT_DONE && ui.held == 0 && !strcmp(ui.trace, "K87d K87u K4d K4u K87d K87u "));
+    reset_cam();
+    memset(&ui, 0, sizeof(ui));
+    write_ui("SLOW", "press play 500\npress ok 200\nawait gui 0x0601 1000\npress play\n");
+    CHECK(shoot_start("ui:SLOW", 0) == 0);
+    run(60000, 1);
+    shoot_status(&si);
+    CHECK(si.state == SHOOT_FAILED && ui.held == 0 && !strcmp(ui.trace, "K87d K87u K4d K4u "));
 
     reset_cam();
     memset(&ui, 0, sizeof(ui));

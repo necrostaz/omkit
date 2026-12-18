@@ -197,6 +197,17 @@ UIT_SCRIPT = (b'press ok 1500\n'
               b'log fav\n'
               b'press ok 2000\n')
 
+# The ui script of the case uiplay (OMKIT\UI\UIP.TXT): to the playback and back, the screens read and checked (in the
+# emulator the shooting screen is 0x0108 after the start and 0x0104 after the playback, the playback 0x0505)
+UIP_SCRIPT = (b'log shoot\n'
+              b'expect gui 0x0108\n'
+              b'press play 3000\n'
+              b'log play\n'
+              b'expect gui 0x0505\n'
+              b'press play 200\n'
+              b'await gui 0x0104 10000\n'
+              b'log back\n')
+
 # The hints built from the camera's font (pictprof.c hint_font_build): its log line in the emulator (English, the
 # font's record at 0xa3fdf540). The fallback's case makes the INFO key icon's entry (the icon table of record 0, slot
 # 0x12) the one of icon 0xa039, 130 columns wide
@@ -806,6 +817,17 @@ CASES = {
                               b"shoot: ui UIT:18 find item 5354: after 1 presses", b"shoot: ui UIT:19 fav: item 5354",
                               b"shoot: ui UIT: done", b"shoot: done: 0 of 0 pictures made"],
                  "absent": [b", wanted ", b"not taken", b"not understood", b"the dial not there"]},
+    # The ui script's screens (debug build): a step ui:UIP presses the playback button to the playback and back, the GUI's
+    # screen (drv_gui_state) in each log line, expected, and awaited after the way back
+    "uiplay": {"kinds": ["debug"], "file": "good", "log": True, "dirs": ["OMKIT/UI"], "timeout": 200, "wait_ms": 30000,
+               "card_bytes": {"OMKIT/UI/UIP.TXT": UIP_SCRIPT},
+               "ini": ini("[core]", "log_level = debug", "[shoot]", "run = boot", "steps = ui:UIP", "start_delay = 1000"),
+               "sequence": [b"shoot: ui UIP: 8 actions, 0 pictures", b"shoot: ui UIP:1 shoot: item ",
+                            b"shoot: ui UIP:2 expect gui 0x0108: ok", b"shoot: ui UIP:3 press play down (0)",
+                            b"shoot: ui UIP:4 play: item ", b"shoot: ui UIP:5 expect gui 0x0505: ok",
+                            b"shoot: ui UIP:7 await gui 0x0104: after ", b"shoot: ui UIP:8 back: item ",
+                            b"shoot: ui UIP: done"],
+               "absent": [b", wanted ", b"not taken", b"not understood"]},
     # The memory the effects in RAW lease from the camera, with the spare memory left alone ([debug] spare = off)
     "fxleasecard": {
         "file": "good",
