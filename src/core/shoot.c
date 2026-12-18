@@ -1,7 +1,10 @@
 /* The test scenario: N pictures per step, each step with its preset, without the user ([shoot] in docs/config.md).
  * A queue of steps and a state machine with a time limit on every state. The shutter button is pressed by the button's
  * own firmware path (drv_shutter); every way out of a state that pressed a key - done, a time limit, a stop, power-off -
- * goes through release_all, which releases what this code pressed (never a press of the user's). Waits are not loops: the
+ * goes through release_all, which releases what this code pressed (never a press of the user's). A half-press of ours
+ * that the firmware drops from the key image is pressed again (half_lost), the watchdog of a half-press state nobody
+ * holds sends a press and a release (unstick), and a ui script's step begins only once the application is out of a
+ * half-press or a transition (S_CALM). Waits are not loops: the
  * core loop calls shoot_service at once, and sooner while a scenario runs.
  * Every start first waits until the camera shoots (ARMED): with USB in the MTP mode (or its dialog) it does not, so a
  * scenario started over USB, or one of a start with the cable in, runs once the cable is out (or "charge only" chosen).
@@ -15,7 +18,11 @@
 #define SEC "shoot"
 #define TICK_MIN 20                         /* ms between two passes: the key task parses each key change first */
 #define HALF_SETTLE 300                     /* ms after the half-press state was seen, before the full press */
-#define STUCK_MS 3000                       /* half-press state this long with our keys released: release sent again */
+#define STUCK_MS 3000                       /* half-press state this long with our keys released: the watchdog (unstick) */
+#define REPRESS_MAX 2                       /* our half-press lost from the key image: pressed again at most this many
+                                               times a picture (half_lost) */
+#define UI_CALM_MS 10000                    /* a ui script's step waits at most this long for the application to leave a
+                                               half-press or a transition (its keys and the play key do nothing there) */
 #define FAILS_MAX 3                         /* pictures not seen made in a row: the scenario stops */
 #define WAIT_MAX 30000                      /* the camera not ready this long at the start of a picture: it stops */
 #define NO_COUNTER_MS 1500                  /* without the picture counter: the least time a picture takes */
@@ -30,9 +37,9 @@ typedef struct {
     char name[STEP_NAME];
 } step_t;
 
-enum { S_IDLE, S_ARMED, S_WAIT, S_STEP, S_SETTLE, S_READY, S_HALF, S_FULL, S_FULL_UP, S_WRITE, S_INTERVAL, S_UI };
+enum { S_IDLE, S_ARMED, S_WAIT, S_STEP, S_SETTLE, S_READY, S_HALF, S_FULL, S_FULL_UP, S_WRITE, S_INTERVAL, S_UI, S_CALM };
 static const char *const state_names[] = {"idle", "armed", "wait", "step", "settle", "ready", "half", "full", "full_up",
-                                          "write", "interval", "ui"};
+                                          "write", "interval", "ui", "calm"};
 
 static struct {
     step_t steps[SHOOT_STEPS];
@@ -41,6 +48,7 @@ static struct {
     u32 t0, delay;                          /* entry time of the state; the start's delay */
     u32 step, shot, taken, failed, fails_row, total;
     u32 takes0, counter, half_seen, half_ms, full_at, write_t, stuck_t, stuck_sent, started;
+    u32 s1_seen, repress;                   /* our half-press seen in the key image since it was pressed; pressed again */
     u32 shooting_since, arm_told;           /* ARMED: since when the camera shoots (0 - it does not); the wait was logged */
     u32 paused, resume;                     /* ARMED after a power-off or sleep began; then to the step, not the delay */
     const char *why;                        /* how the last one ended (a constant text) */
@@ -254,6 +262,54 @@ static int app_state(u32 *app)
     return drv_ui_probe(app, &keys);
 }
 
+/* Our half-press gone from the key image: K4 (drv_ui_probe's keys, the raw input byte of group 0 that drv_shutter's
+ * keys path writes too) shows Trg1 released again (DRV_KEYS_S1_UP) after it showed it pressed, while this code holds it.
+ * Seen on a camera in the scenario without hands: the firmware rewrites that byte once from the real inputs, about 3.9 or
+ * 6.0 s after the USB choice "charge only"; the half-press of ours, a bit of that image only, is lost there, the
+ * application leaves 0x5101, and a full press after it leaves the application in 0x5101 for good (a release of Trg1 then
+ * is no change in the image). So the half-press is pressed again: a new change of the image, a new press for the
+ * application. Only after the bit was seen pressed (a press the key task has not taken yet is not a loss); the keys path
+ * only (the Wi-Fi events do not show in K4). 1 - pressed again, -1 lost again with no presses left, 0 - kept */
+static int half_lost(int ui, u32 keys, u32 app)
+{
+    if (s.path != DRV_SHUTTER_KEYS || !s.down[DRV_SHUTTER_HALF] || ui < 0)
+        return 0;
+    if (!(keys & DRV_KEYS_S1_UP)) {
+        s.s1_seen = 1;
+        return 0;
+    }
+    if (!s.s1_seen)
+        return 0;
+    if (s.repress >= REPRESS_MAX)
+        return -1;
+    s.repress++;
+    s.s1_seen = 0;
+    log_printf(OMK_LOG_WARN, "shoot: the half-press is gone from the key image (keys %02x, app %04x): pressed again "
+               "(%u of %u)", keys, app, s.repress, REPRESS_MAX);
+    s.down[DRV_SHUTTER_HALF] = 0;           /* the image has it released: press() sends the press */
+    press(DRV_SHUTTER_HALF, 1);
+    return 1;
+}
+
+/* The watchdog: the half-press state with our keys released for `ms`. With Trg1 already released in the key image (K4 bit
+ * 1 set) a release alone is no change there, so the key task makes no event of it (seen on a camera: 0x5101 stayed after
+ * such a release) - a press and a release, a pass apart (TICK_MIN, as release_all), make one. With Trg1 still pressed in
+ * the image (or by the Wi-Fi events) the release alone, as before */
+static void unstick(u32 keys, u32 ms, const char *where)
+{
+    if (s.path == DRV_SHUTTER_KEYS && (keys & DRV_KEYS_S1_UP)) {
+        log_printf(OMK_LOG_WARN, "shoot: half-press state for %u ms %s (keys %02x): a press and a release sent", ms, where,
+                   keys);
+        press(DRV_SHUTTER_HALF, 1);
+        drv_sleep(TICK_MIN);                /* the key task parses the press before the release */
+        press(DRV_SHUTTER_HALF, 0);
+        return;
+    }
+    log_printf(OMK_LOG_WARN, "shoot: half-press state for %u ms %s (keys %02x): released again", ms, where, keys);
+    s.down[DRV_SHUTTER_HALF] = 1;           /* so that press() sends it */
+    press(DRV_SHUTTER_HALF, 0);
+}
+
 static int apply_step(const step_t *st)
 {
     int rc = 0, idx;
@@ -349,8 +405,9 @@ void shoot_power_lost(void)
 
     if (s.state == S_IDLE || (s.state == S_ARMED && s.paused))
         return;
-    if (s.steps[s.step].kind == K_UI && s.state > S_WAIT) {  /* a script is not taken again from where it was: the screen
-                                                                is not where it left it */
+    if (s.steps[s.step].kind == K_UI && s.state > S_WAIT && s.state != S_CALM) {  /* a script is not taken again from
+                                                                where it was: the screen is not where it left it (one
+                                                                still waiting to begin is) */
         finish(SHOOT_FAILED, "power-off or sleep during a ui script", now);
         return;
     }
@@ -477,12 +534,12 @@ static void picture_failed(const char *why, u32 now)
 
 u32 shoot_service(u32 now, u32 most)
 {
-    u32 dt = now - s.t0, app = 0;
-    int ui;
+    u32 dt = now - s.t0, app = 0, keys = 0;
+    int ui, r;
 
     if (s.state == S_IDLE)
         return most;
-    ui = app_state(&app);
+    ui = drv_ui_probe(&app, &keys);
     switch (s.state) {
     case S_ARMED:                           /* the camera shoots for ARM_SETTLE ms: not in a mode of USB, not in a menu */
         if (ui != 0 || app != DRV_APP_SHOOTING) {
@@ -517,6 +574,13 @@ u32 shoot_service(u32 now, u32 most)
             return TICK_MIN;
         }
         if (s.steps[s.step].kind == K_UI) {
+            if (ui == DRV_UI_HALF || ui == DRV_UI_TRANSIENT) {
+                log_printf(OMK_LOG_INFO, "shoot: step %u: the application in a half-press or a transition (app %04x, keys "
+                           "%02x): the ui script waits, at most %u s", s.step + 1, app, keys, UI_CALM_MS / 1000);
+                s.stuck_sent = 0;
+                go(S_CALM, now);
+                return TICK_MIN;
+            }
             shoot_ui_begin(s.steps[s.step].num, now);
             go(S_UI, now);
             return TICK_MIN;
@@ -538,12 +602,23 @@ u32 shoot_service(u32 now, u32 most)
         s.takes0 = takes();
         s.half_seen = 0;
         s.stuck_sent = 0;
+        s.s1_seen = s.repress = 0;
         log_printf(OMK_LOG_INFO, "shoot: picture %u of step %u (%u of %u), app %04x", s.shot + 1, s.step + 1,
                    s.taken + s.failed + 1, s.total, app);
         press(DRV_SHUTTER_HALF, 1);
         go(S_HALF, now);
         return TICK_MIN;
     case S_HALF:                            /* focus: the half-press state, or the time limit - then the full press anyway */
+        r = half_lost(ui, keys, app);       /* the full press only on a half-press the key image still has */
+        if (r > 0) {
+            s.half_seen = 0;                /* its state awaited again, with a time limit of its own */
+            go(S_HALF, now);
+            return TICK_MIN;
+        }
+        if (r < 0) {
+            picture_failed("the half-press lost from the key image again", now);
+            return TICK_MIN;
+        }
         if (ui == DRV_UI_HALF && !s.half_seen) {
             s.half_seen = 1;
             s.half_ms = dt;
@@ -557,13 +632,16 @@ u32 shoot_service(u32 now, u32 most)
         press(DRV_SHUTTER_FULL, 1);
         go(S_FULL, now);
         return TICK_MIN;
-    case S_FULL:
-        if (dt < s.hold)
+    case S_FULL:                            /* the half-press lost here: pressed again, so that its release (S_FULL_UP) is a
+                                               change of the image; no more presses left - the watchdog after the release */
+        if (half_lost(ui, keys, app) > 0 || dt < s.hold)
             return TICK_MIN;
         press(DRV_SHUTTER_FULL, 0);
         go(S_FULL_UP, now);
         return TICK_MIN;
     case S_FULL_UP:
+        if (half_lost(ui, keys, app) > 0)   /* released a pass after it was pressed again */
+            return TICK_MIN;
         press(DRV_SHUTTER_HALF, 0);
         s.write_t = now;
         s.stuck_t = 0;
@@ -577,10 +655,7 @@ u32 shoot_service(u32 now, u32 most)
                 s.stuck_t = now;
             else if (now - s.stuck_t >= STUCK_MS && !s.stuck_sent) {
                 s.stuck_sent = 1;
-                log_printf(OMK_LOG_WARN, "shoot: half-press state for %u ms after the release: released again",
-                           now - s.stuck_t);
-                s.down[DRV_SHUTTER_HALF] = 1;   /* so that press() sends it */
-                press(DRV_SHUTTER_HALF, 0);
+                unstick(keys, now - s.stuck_t, "after the release");
             }
         } else
             s.stuck_t = 0;
@@ -617,6 +692,25 @@ u32 shoot_service(u32 now, u32 most)
         }
         return again < most ? again : most;
     }
+    case S_CALM:                            /* a ui script's step: the application in a half-press or a transition first */
+        if (ui != DRV_UI_HALF && ui != DRV_UI_TRANSIENT) {
+            log_printf(OMK_LOG_INFO, "shoot: step %u: the application out of it after %u ms (app %04x): the ui script "
+                       "begins", s.step + 1, dt, app);
+            shoot_ui_begin(s.steps[s.step].num, now);
+            go(S_UI, now);
+            return TICK_MIN;
+        }
+        if (ui == DRV_UI_HALF && dt >= STUCK_MS && !s.stuck_sent && !s.down[DRV_SHUTTER_HALF]) {
+            s.stuck_sent = 1;               /* the watchdog's way out of a half-press nobody holds, once */
+            unstick(keys, dt, "before a ui script");
+        }
+        if (dt >= UI_CALM_MS) {
+            log_printf(OMK_LOG_WARN, "shoot: step %u: the application still in app %04x after %u ms (keys %02x): the ui "
+                       "script not begun", s.step + 1, app, dt, keys);
+            finish(SHOOT_FAILED, "the application stayed in a half-press or a transition before a ui script", now);
+            return most;
+        }
+        return 50 < most ? 50 : most;
     case S_INTERVAL:
         if (dt < s.interval)
             return dt + most < s.interval ? most : s.interval - dt;

@@ -405,7 +405,11 @@ first waits until the camera is in its shooting state (the cable out, or the USB
 | `write` | number | `20000` | 2000..120000 | the longest wait for a picture to be made and the camera idle again; three pictures in a row not seen made stop the scenario |
 
 A number out of range is taken at the nearest end. Every press is released on every way out - the end, a time limit,
-power-off or sleep, a stop - and a half-press the camera still shows 3 s after the release is released once more. The log
+power-off or sleep, a stop. A half-press the camera still shows 3 s after the release gets one more press and release
+(`half-press state for ... a press and a release sent`). A half-press of the scenario that the camera drops while it is
+held (seen once after the USB choice "charge only") is pressed again, at most twice a picture (`the half-press is gone
+from the key image ... pressed again`); the full press follows only once the camera shows the half-press again. A `ui:`
+step begins only once the camera is out of a half-press or a transition, at most 10 s later; then the scenario fails. The log
 has a line per step and per picture and the result: `shoot: done: N of M pictures made`. A power-off or sleep does not
 end the scenario: the camera begins a power-off also when the USB cable is taken out in the MTP mode, and cancels it
 because the power lever is on. The scenario releases the keys, waits until the camera shoots again and goes on; a
@@ -445,8 +449,9 @@ With `hands_free = on`, for that one start:
   task dump, `[core] taskdump`) - `core` writes the result to `OMKIT\SHOOT.END`, lets USB go and restarts
   the camera: an ordinary power-off for a reboot (the settings saved, the card unmounted) with a wake-up alarm of one
   second, started by a task of the firmware other than the camera's application, so that it works also while the
-  application hangs. If that power-off does not begin or stops half way, the watchdog resets the camera (nothing more
-  is saved).
+  application hangs. The restart waits up to 5 s while the camera is in a half-press or a transition (the camera does
+  not begin a power-off there). If that power-off does not begin or stops half way, the watchdog resets the camera
+  (nothing more is saved).
 - **The next start** connects to the computer in the MTP mode: with the camera's USB mode set to MTP by itself; with
   the USB dialog, `core` answers it once with MTP (`SHOOT.END` asks for it, and `core` takes the request off before it
   answers).
