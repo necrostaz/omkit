@@ -134,6 +134,8 @@ The module's name gives it its `[NAME]` section in `OMKIT.INI`, its store `STORE
   `CREATPRF`, `HELLO`). The names `core` keeps for its own
   folders, stores and sections are refused by `core` and `tools/mkmod.py`: `CORE`, `MODULES`, `LOG`, `STORE`, `GRAIN`,
   `LENS`, `DSP`, `FX`, `OPTICS`, `DEBUG`, `SHOOT`, `OMKIT`.
+- A platform's name (`OM5M2`) is refused the same way, by `core` and `tools/mkmod.py`: `om5m2.*` services are its
+  driver's own ([sdk.md, section 4.14a](docs/sdk.md#414a-services-between-modules)).
 - A module stays inside its space: it does not read or write other modules' sections, stores or folders, and writes no
   files outside `OMKIT\NAME\`. Its settings go in `[NAME]`, never in `[core]` or another module's section.
 

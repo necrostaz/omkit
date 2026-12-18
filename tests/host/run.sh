@@ -35,6 +35,11 @@ for group in all cfg mem spare power lever uihold kind; do
     if [ "$out" = ok ]; then pass "core: $group"; else fail "core: $group"; echo "$out" | sed 's/^/        /'; fi
 done
 
+# The hook broker (tests/host/test_hook.c): claims all or nothing, sites held by core or another owner, release, declared sites, saved cells
+mkdir "$tmp/hook"
+out=$("$BIN/test_hook" "$tmp/hook" 2>&1)
+if [ "$out" = ok ]; then pass "core: hook broker"; else fail "core: hook broker"; echo "$out" | sed 's/^/        /'; fi
+
 # The effects in RAW as a user sets them (core/fxphase.c), both build kinds: no [optics] section and no programs (a
 # release build: one warning, no phase), effects = off, the old keys of the optics layer (one warning), the programs
 # with lens = off and lens = on without a lens table, the DSP service not started
