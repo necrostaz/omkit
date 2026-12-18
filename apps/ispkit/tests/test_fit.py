@@ -92,11 +92,24 @@ class Prior(unittest.TestCase):
 
 class Fit(unittest.TestCase):
     def test_training_set(self):
-        x, w = train.training_set(quick=True)
-        x0, w0 = train.training_set(quick=True, prior=False)
+        none = (0, 0, 0)
+        x, w = train.training_set(quick=True, weights=none)
+        x0, w0 = train.training_set(quick=True, prior=False, weights=none)
         n = len(prior.load().cells(16)[0])
         self.assertEqual(len(x), len(x0) + n)
         self.assertAlmostEqual(float(w[len(x0):].sum()), train.PRIOR_WEIGHT, places=6)
+        # the patches come last, with their weights
+        xp, wp = train.training_set(quick=True, prior=False, weights=(2, 1, 3))
+        self.assertTrue(np.array_equal(xp[:len(x0)], x0))
+        self.assertEqual(set(np.unique(wp[len(x0):]).tolist()), {1.0, 2.0, 3.0})
+        self.assertEqual(int((wp[len(x0):] == 3).sum()), len(train.edge_patches()))
+
+    def test_patches_held_apart(self):
+        """The held-out patches (to measure a fit on) are not the training ones"""
+        for f in (train.skin_patches, train.near_neutral_patches, train.edge_patches):
+            a, b = f(), f(True)
+            self.assertGreater(len(a), 20)
+            self.assertGreater(np.abs(a[:, None] - b[None]).sum(axis=2).min(), 1e-3, f.__name__)
 
     def test_quick_fit(self):
         """A quick fit of a warm look: the copy is close on ColorChecker, the tables write an .isp block"""
@@ -115,8 +128,21 @@ class Fit(unittest.TestCase):
         t = cube.CubeTarget(text=cube_text(lambda x: np.repeat((x @ np.array([0.3, 0.55, 0.15]))[:, None], 3, 1)))
         info = {}
         hw = train.fit_look(t, "full", quick=True, info=info, log=lambda s: None)
-        self.assertEqual((info["mono"], info["stages"]), ("neutral", 1))
+        self.assertEqual((info["mono"], info["stages"]), ("neutral", train.plan("full", mono="neutral")))
         self.assertEqual(hw.k_q, 0)
+
+    def test_polish(self):
+        """The refit after quantisation changes only the curves and k, and does not raise the cost"""
+        t = cube.CubeTarget(text=cube_text(warm), name="warm")
+        ctx = {}
+        st = train.fit_state(t, "full", quick=True, prior=False, log=lambda s: None, ctx=ctx)
+        hw = model.quantise(st)
+        info = {}
+        hp = train.polish(hw, st, ctx, train.use_of("full"), "curves_k", iters=5, info=info)
+        self.assertLessEqual(info["cost"], info["cost0"])
+        for n in ("matrix_q7", "a_sat", "a_hue", "a_lum", "h0", "hw", "c0", "cw", "y0", "yw", "prof"):
+            self.assertTrue(np.array_equal(getattr(hp, n), getattr(hw, n)), n)
+        self.assertIs(train.polish(hw, st, ctx, train.use_of("full"), ""), hw)
 
     def test_camera_target(self):
         """The metered grey of the camera reaches the look as the scene's 0.18"""

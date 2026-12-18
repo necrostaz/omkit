@@ -140,6 +140,20 @@ def project(st: model.State):
     return st
 
 
+class CurvesPacker(model.Packer):
+    """The vector of the refit after quantisation (train.polish): only the gamma and tone knots, with with_k - and k;
+    the rest of the State stays as it is. The forward pass runs every block of cfg, the Jacobian has only the curves'
+    columns."""
+
+    def __init__(self, cfg: model.Cfg, st: model.State, with_k=False):
+        super().__init__(model.Cfg(matrix=False, sat=with_k, sectors=False), st)
+        self.cfg = cfg
+        if cfg.sectors:
+            none = lambda *sh: -np.ones(sh, int)   # noqa: E731
+            self.cm = {"A": none(3, 12), "PC": none(3, 12, model.NP), "PH": none(3, 12, model.NP),
+                       "PY": none(12, model.NP), **{n: none(12) for n in ("H0", "HW", "C0", "CW", "Y0", "YW")}}
+
+
 def lab_jac(rgb):
     """CIELAB of sRGB-encoded rgb and d Lab / d rgb (N, 3, 3)."""
     v = np.clip(rgb, 0, 1)
@@ -154,14 +168,15 @@ def lab_jac(rgb):
 
 
 def fit(target_out, x, st0: model.State, cfg: model.Cfg, domain="lin", weights=None, metric="de2000", iters=40,
-        reg=None, windows_projected=True, tol=1e-4, log=None, info=None):
+        reg=None, windows_projected=True, tol=1e-4, log=None, info=None, packer=None):
     """Fit the quantities cfg varies, starting from st0. Returns the continuous State. info (a dict, optional) gets the
     cost at the start and at the end ("cost0", "cost", regulariser included) and the number of accepted steps ("steps"):
-    0 means the stage did not move from st0."""
+    0 means the stage did not move from st0. packer - the vector of fitted quantities (model.Packer(cfg, st0) when None;
+    CurvesPacker - only the curves, the model still run with every block of cfg)."""
     lab_t = color.lab(target_out)
     w = np.ones(len(x)) if weights is None else weights
     sw = np.sqrt(w)[:, None]
-    pk = model.Packer(cfg, st0)
+    pk = packer or model.Packer(cfg, st0)
     reg = reg or make_reg(cfg, st0)
     T = de2000_metric(lab_t) if metric == "de2000" else None
     # windows that are not fitted run with the hardware's effective width; fitted ones - continuously

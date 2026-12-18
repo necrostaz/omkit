@@ -6,6 +6,7 @@ result is the quantised table set (model.Hardware) that an .isp file carries (is
 
     fit_look(look, recipe)      a look (a function of the scene, e.g. cube.CubeTarget) -> model.Hardware
     training_set(quick, prior)  the colours and weights fitted on
+    polish(hw, st, ctx, use)    the curves refitted after quantisation (fit_look runs it)
     evaluate(look, hw, x)       what the look wants and what the tables give, for scene colours
     mono_kind(out)              whether a look is black and white (neutral or toned)
 
@@ -66,6 +67,16 @@ CC_SRGB = np.array([[115, 82, 68], [194, 150, 130], [98, 122, 157], [87, 108, 67
                     [56, 61, 150], [70, 148, 73], [175, 54, 60], [231, 199, 31], [187, 86, 149], [8, 133, 161],
                     [243, 243, 242], [200, 200, 200], [160, 160, 160], [122, 122, 121], [85, 85, 85], [52, 52, 52]]) / 255.0
 PRIOR_WEIGHT = 1000.0      # the photo prior's total weight (about the weight of the RGB cube)
+# The weight of every skin, near-neutral and gamut-edge patch (skin_patches, near_neutral_patches, edge_patches; 0 - the
+# patches are left out) and the refit after quantisation (polish: "" - none, "curves" - the gamma and tone curves,
+# "curves_k" - and k); chosen on a bench of 50 looks, held-out photographs and patches: polish "curves_k" passes; no
+# weight of the patches did (skin 2-6, near-neutrals half of it, gamut edge 0-4: the skin gains, single looks lose
+# their highlights, greens or photo p95), so the patches stay off
+SKIN_W = 0.0
+NN_W = 0.0
+EDGE_W = 0.0
+POLISH = "curves_k"
+POLISH_ITERS = 20
 
 
 def use_of(variant, matrix=MATRIX):
@@ -102,7 +113,87 @@ def _prior(prior):
     return prior_mod.load(prior)
 
 
-def training_set(quick=False, prior=True):
+def linear_of_lab(lab):
+    """CIELAB (D65) -> linear BT.709 (the scene: L* 50 ~ grey 0.18), not clipped."""
+    lab = np.asarray(lab, float).reshape(-1, 3)
+    fy = (lab[:, 0] + 16) / 116
+    fx, fz = fy + lab[:, 1] / 500, fy - lab[:, 2] / 200
+    e, k = 216 / 24389, 24389 / 27
+    inv = lambda f: np.where(f ** 3 > e, f ** 3, (116 * f - 16) / k)   # noqa: E731
+    xyz = np.stack([inv(fx), np.where(lab[:, 0] > k * e, fy ** 3, lab[:, 0] / k), inv(fz)], 1) * color.WHITE_D65
+    return xyz @ np.linalg.inv(color.M709).T
+
+
+def _lab_grid(Ls, Cs, hs):
+    L, C, h = np.meshgrid(Ls, Cs, hs, indexing="ij")
+    L, C, h = L.ravel(), C.ravel(), np.radians(h.ravel())
+    return np.stack([L, C * np.cos(h), C * np.sin(h)], 1)
+
+
+def _in_gamut(lin):
+    return lin[(lin.min(axis=1) >= 0) & (lin.max(axis=1) <= 1)]
+
+
+def skin_patches(held=False):
+    """Skin tones (the linear scene): a grid of L* 30-80, C* 12-28, h 30-60 degrees within the sRGB gamut; held - a
+    shifted grid (L* 35-75, C* 16-32, h 25-65) kept out of the training set to measure a fit on."""
+    if held:
+        lab = _lab_grid([35, 45, 55, 65, 75], [16, 24, 32], [25, 35, 45, 55, 65])
+    else:
+        lab = _lab_grid([30, 40, 50, 60, 70, 80], [12, 20, 28], [30, 40, 50, 60])
+    return _in_gamut(linear_of_lab(lab))
+
+
+def near_neutral_patches(held=False):
+    """Near-neutrals (the linear scene): C* 2, 4, 6 on eight hues 45 degrees apart; held - C* 3, 5, 7 on hues shifted
+    by 22.5 degrees, other L*."""
+    if held:
+        lab = _lab_grid([27, 42, 57, 72, 87], [3, 5, 7], np.arange(8) * 45 + 22.5)
+    else:
+        lab = _lab_grid([20, 35, 50, 65, 80, 92], [2, 4, 6], np.arange(8) * 45.0)
+    return _in_gamut(linear_of_lab(lab))
+
+
+def hsv_edge(hues_deg, s=1.0):
+    """Linear sRGB colours of HSV with the hue in degrees, saturation s and value 1."""
+    hh = (np.asarray(hues_deg, float) / 60.0) % 6
+    k = lambda n: (n + hh) % 6                                       # noqa: E731
+    f = lambda n: 1 - s * np.clip(np.minimum(k(n), 4 - k(n)), 0, 1)  # noqa: E731
+    return color.srgb_decode(np.stack([f(5), f(3), f(1)], 1))
+
+
+def edge_patches(held=False):
+    """The gamut's edge (the linear scene): 24 hues 15 degrees apart, saturation 1 and 0.8, the scene x0.35, x0.7 and
+    x1.4 (144 patches); held - the hues from 0 degrees, saturation 1, the scene x0.25, x0.5 and x1 (72)."""
+    if held:
+        rgb = hsv_edge(np.arange(24) * 15.0)
+        return np.concatenate([rgb * k for k in (0.25, 0.5, 1.0)])
+    rgb = np.concatenate([hsv_edge(np.arange(24) * 15.0 + 7.5, s) for s in (1.0, 0.8)])
+    return np.concatenate([rgb * k for k in (0.35, 0.7, 1.4)])
+
+
+def patches(skin_w=None, nn_w=None, edge_w=None):
+    """The patches of the training set in the table signal and their weights (SKIN_W, NN_W, EDGE_W when None): skin
+    and near-neutrals within 0..1 (as ColorChecker), the gamut's edge as the sensor delivers it (camera.sensor - not
+    clipped after the camera's matrix, as the prior: saturated colours leave 0..1 there)."""
+    skin_w = SKIN_W if skin_w is None else skin_w
+    nn_w = NN_W if nn_w is None else nn_w
+    edge_w = EDGE_W if edge_w is None else edge_w
+    xs, ws = [], []
+    for weight, lin in ((skin_w, skin_patches), (nn_w, near_neutral_patches)):
+        if weight:
+            p = camera.table_of_scene(lin())
+            p = p[(p.max(axis=1) <= 1) & (p.min(axis=1) >= 0)]
+            xs.append(p)
+            ws.append(np.full(len(p), float(weight)))
+    if edge_w:
+        p = camera.sensor(camera.table_of_scene(edge_patches()))
+        xs.append(p)
+        ws.append(np.full(len(p), float(edge_w)))
+    return xs, ws
+
+
+def training_set(quick=False, prior=True, weights=None):
     """The colours fitted on, in the table signal (camera.py), and their weights:
     - the RGB cube of the table signal (13^3, quick 9^3), weighted down with chroma (1 at grey, 1/2 at C*ab = 35):
       photographs hold few strongly saturated colours;
@@ -111,7 +202,9 @@ def training_set(quick=False, prior=True):
     - the neutral axis from 2^-12 to the full scale, 64 points of weight 200: it carries the look's tone and exposure;
     - the photo prior (prior.py; 24^3 cells, quick 16^3) with the total weight PRIOR_WEIGHT, its colours brought to the
       signal as metered scenes - what the sensor delivers, not clipped after the camera's matrix: saturated colours
-      leave 0..1 there, and the look's matrix gets them as the camera's does."""
+      leave 0..1 there, and the look's matrix gets them as the camera's does;
+    - then the skin, near-neutral and gamut-edge patches (patches; weights - (skin, near-neutral, edge), the defaults
+      SKIN_W, NN_W, EDGE_W when None)."""
     cube = grid(9 if quick else 13)
     lab = color.lab(color.srgb_encode(cube))
     x = [cube]
@@ -130,7 +223,8 @@ def training_set(quick=False, prior=True):
             xs = camera.sensor(camera.table_of_scene(xp))
             x.append(xs)
             w.append(wp * PRIOR_WEIGHT)
-    return np.concatenate(x), np.concatenate(w)
+    xs, ws = patches(*(weights or (None, None, None)))
+    return np.concatenate(x + xs), np.concatenate(w + ws)
 
 
 def camera_target(look):
@@ -169,26 +263,30 @@ def mono_kind(out):
 
 
 def plan(variant=DEFAULT, matrix=MATRIX, mono=""):
-    """How many fit stages a recipe runs (at least; a stuck first stage adds a rerun): for the progress shown."""
+    """How many fit stages a recipe runs (at least; a stuck first stage adds a rerun), polish included: for the progress
+    shown."""
     if mono:
-        return 1
+        return 1 + bool(POLISH)
     stages = stages_of(variant, matrix)
-    return len(stages) + (stages[0] != replace(RECIPES["curves"][3][0], matrix=matrix))
+    return len(stages) + (stages[0] != replace(RECIPES["curves"][3][0], matrix=matrix)) + bool(POLISH)
 
 
 def fit_state(target, variant=DEFAULT, domain=DOMAIN, quick=False, log=None, k_max=fit.K_MAX, prior=True, matrix=MATRIX,
-              info=None):
+              info=None, ctx=None):
     """The continuous State after the recipe's stages (with or without the look's matrix); target: a look on the scene -
     fitted through the camera (camera_target). A black-and-white look (mono_kind) gets one stage in every recipe
     (model.Cfg mono): the tone curve at the identity, with the matrix one weighted sum of the channels (like a film's
     sensitivity), k = 0 and one gamma curve for a neutral look, k = 1 and the tint from the gamma curves for a toned one.
-    info (a dict, optional) gets "mono" (mono_kind) and "stages" (plan) before the first stage starts."""
+    info (a dict, optional) gets "mono" (mono_kind) and "stages" (plan) before the first stage starts; ctx (a dict,
+    optional) - what polish needs: the training set, the target's output on it, the look's kind."""
     ct = camera_target(target)
     x, w = training_set(quick, prior)
     out = ct(x)
     st0 = fit.init_state(ct, domain)
     iters = 12 if quick else 40
     kind = mono_kind(out)
+    if ctx is not None:
+        ctx.update(x=x, w=w, out=out, kind=kind, k_max=k_max, domain=domain)
     if info is not None:
         info.update(mono=kind, stages=plan(variant, matrix, kind), iters=iters)
     if kind:
@@ -238,9 +336,41 @@ def fit_state(target, variant=DEFAULT, domain=DOMAIN, quick=False, log=None, k_m
     return st
 
 
-def fit_look(target, variant=DEFAULT, domain=DOMAIN, quick=False, log=None, matrix=MATRIX, prior=True, info=None):
-    """A look -> the quantised tables (model.Hardware)."""
-    return model.quantise(fit_state(target, variant, domain, quick, log, prior=prior, matrix=matrix, info=info))
+def polish(hw: model.Hardware, st: model.State, ctx, use, mode=POLISH, iters=POLISH_ITERS, log=None, info=None):
+    """The refit after quantisation: the curves (the gamma and tone knots of the continuous fit; mode "curves_k" - and
+    k) are fitted again with the other tables quantised and run as the camera runs them (model.hardware_state: the
+    look's matrix composed with the camera's in Q7, the windows with their effective widths), then quantised.
+    Quantisation loses about 0.05 dE on skin tones in the median of the bench's looks; the curves win part of it back.
+    Returns the new tables (only gamma12, tone10 and with k - k_q change)."""
+    if not mode:
+        return hw
+    sh, use2 = model.hardware_state(hw, use)
+    sh.gamma, sh.tone = st.gamma.copy(), st.tone.copy()
+    run_cfg = model.cfg_of_use(use2)
+    kind = ctx["kind"]
+    with_k = mode == "curves_k" and run_cfg.sat and not kind
+    if with_k:
+        sh.k = st.k
+    if kind == "neutral":
+        run_cfg = replace(run_cfg, mono="neutral")
+    pk = fit.CurvesPacker(run_cfg, sh, with_k)
+    reg_cfg = model.Cfg(matrix=False, sat=with_k, sectors=False, mono=kind)
+    sp = fit.fit(ctx["out"], ctx["x"], sh, run_cfg, ctx["domain"], ctx["w"], iters=iters,
+                 reg=fit.make_reg(reg_cfg, sh, k_max=ctx["k_max"]), log=log, info=info, packer=pk)
+    q = model.quantise(sp)
+    out = model.Hardware(**{**hw.__dict__})
+    out.gamma12, out.tone10 = q.gamma12, q.tone10
+    if with_k:
+        out.k_q = q.k_q
+    return out
+
+
+def fit_look(target, variant=DEFAULT, domain=DOMAIN, quick=False, log=None, matrix=MATRIX, prior=True, info=None,
+             polish_mode=POLISH):
+    """A look -> the quantised tables (model.Hardware): fit_state, quantisation and polish (polish_mode)."""
+    ctx = {}
+    st = fit_state(target, variant, domain, quick, log, prior=prior, matrix=matrix, info=info, ctx=ctx)
+    return polish(model.quantise(st), st, ctx, use_of(variant, matrix), polish_mode, log=log)
 
 
 # ------------------------------------------------------------------ the tables as plain data (the fit cache)
