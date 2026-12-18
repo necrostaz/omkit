@@ -338,7 +338,15 @@ static int fake_init(void *entry, const omk_api *api, omk_mod *m)
     CHECK(api->file_open(m, "A.TXT", "rw") == 0);
     host_unmounted = 1;                     /* USB Storage: no file of a module opens, the one there is untouched */
     CHECK(api->file_open(m, "out.txt", "w") == 0 && api->file_open(m, "out.txt", "r") == 0);
-    host_unmounted = 0;
+    {
+        char n13[2][13], nl[2][OMK_NAME_MAX];
+
+        host_find = 1;                      /* the same listing with the volume mounted finds the file */
+        CHECK(api->file_list(m, "*.TXT", n13, 2) == 0 && api->file_list_long(m, "*.TXT", nl, 2) == 0);
+        host_unmounted = 0;
+        CHECK(api->file_list(m, "*.TXT", n13, 2) == 1 && !strcmp(n13[0], "OUT.TXT"));
+        host_find = 0;
+    }
     f = api->file_open(m, "out.txt", "r");
     CHECK(f != 0);
     api->file_close(f);

@@ -156,8 +156,8 @@ static u32 file_list(omk_mod *m, const char *pattern, char *names, u32 stride, u
     u32 i, k, got = 0, seen = 0, skipped = 0;
     int h, rc;
 
-    if (!pattern || !names || !max || !power_running() || drv_cpu())
-        return 0;
+    if (!pattern || !names || !max || !power_running() || drv_cpu() || !drv_card_mounted())
+        return 0;                           /* USB Storage owns the card: no listing (mod_dir would make the folder) */
     for (k = 0; pattern[k]; k++) {
         char c = pattern[k];
 
