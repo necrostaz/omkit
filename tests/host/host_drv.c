@@ -377,6 +377,11 @@ int drv_saved_cells(u32 addr, u32 len)
     return addr < HOST_SAVED_LO + HOST_SAVED_LEN && addr + len > HOST_SAVED_LO;
 }
 
+u32 drv_ext_level(void)
+{
+    return HOST_EXT_LEVEL;
+}
+
 const char *drv_platform(void)
 {
     return "host";
@@ -1415,4 +1420,10 @@ void drv_nd_state(u32 *max, u32 *number, u32 *put)
     *max = host_nd_max;
     *number = 6;
     *put = host_nd_puts;
+}
+
+/* main.c's (not in the host build; test_grain has its own) */
+__attribute__((weak)) int core_prev_ended(void)
+{
+    return host_prev_ended;
 }

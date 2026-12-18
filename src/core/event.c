@@ -1,15 +1,18 @@
 /* Event manager: module handlers by phase and priority, invoked from driver hooks, deferred calls. */
 #include "omk_core.h"
+#include "omk_svc.h"
 #include "omk_ev.h"
 #include "omk_log.h"
 #include "omk_mem.h"
 #include "omk_mod.h"
+#include "omk_drv.h"
 
 #define HANDLERS_MAX 64
 #define DEFER_MAX 32
 #define PHASES 5
 #define DATA_MAX 64                         /* copy of the data for notifications */
 #define STATS_MS 10000
+#define EV_ALL (OMK_EV_COUNT + EV_NAMED_MAX)   /* the platform's events, then the named ones (API 24) */
 
 typedef struct {
     omk_mod *mod;
@@ -27,29 +30,34 @@ struct omk_ev {
     void *ctx;
 };
 
-static const struct {
+static struct {
     const char *name;
     u32 size;
-} defs[OMK_EV_COUNT] = {
-    {"", 0},
-    {"pictmode_check", sizeof(omk_ev_pictmode_check)},
-    {"s1_api", 0},
+    /* named events (ev_declare): the phases the declarer allows, its install (0 - its hook is always in), the owner */
+    u32 phases;
+    int (*install)(u32 id);
+    omk_mod *owner;
+} defs[EV_ALL] = {
+    {"", 0, 0, 0, 0},
+    {"pictmode_check", sizeof(omk_ev_pictmode_check), 0, 0, 0},
+    {"s1_api", 0, 0, 0, 0},
 };
+static u32 nnamed;
 
 static handler_t handlers[HANDLERS_MAX];
 static u32 nhandlers;
 /* after ev_activate: event handlers by phase, in call order */
-static handler_t *lists[OMK_EV_COUNT][PHASES][HANDLERS_MAX / 4];
-static u32 counts[OMK_EV_COUNT][PHASES];
-static int active, installed[OMK_EV_COUNT];
-static volatile u32 busy[OMK_EV_COUNT], fires[OMK_EV_COUNT], nested[OMK_EV_COUNT];   /* CPU 0 only */
+static handler_t *lists[EV_ALL][PHASES][HANDLERS_MAX / 4];
+static u32 counts[EV_ALL][PHASES];
+static int active, installed[EV_ALL];
+static volatile u32 busy[EV_ALL], fires[EV_ALL], nested[EV_ALL];   /* CPU 0 only */
 /* busy[e] is taken and given back under drv_lock, with the task that took it: owner[e] is the id of the task whose
  * handlers run (-1 - the driver could not tell). contended[e]: calls from another task meanwhile (see ev_dispatch) */
-static volatile int owner[OMK_EV_COUNT];
-static volatile u32 contended[OMK_EV_COUNT];
-static u32 logged_contended[OMK_EV_COUNT], next_stats;
+static volatile int owner[EV_ALL];
+static volatile u32 contended[EV_ALL];
+static u32 logged_contended[EV_ALL], next_stats;
 #ifdef OMK_DEBUG
-static u32 logged_fires[OMK_EV_COUNT], logged_skips[OMK_EV_COUNT];
+static u32 logged_fires[EV_ALL], logged_skips[EV_ALL];
 #endif
 
 static struct {
@@ -63,7 +71,7 @@ static const char *const phase_names[PHASES] = {"notify_before", "filter_before"
 
 const char *ev_name(u32 event)
 {
-    return event && event < OMK_EV_COUNT ? defs[event].name : "?";
+    return event && event < OMK_EV_COUNT + nnamed ? defs[event].name : "?";
 }
 
 static int phase_index(u32 phase)
@@ -85,8 +93,16 @@ int ev_register(omk_mod *m, u32 event, u32 phase, int priority, omk_handler fn, 
         log_printf(OMK_LOG_ERROR, "%s: event %u: register only from module_init", m ? m->name : "?", event);
         return -3;
     }
-    if (!event || event >= OMK_EV_COUNT || !drv_ev_supported(event, &allowed)) {
+    if (event >= OMK_EV_COUNT && event < OMK_EV_COUNT + nnamed)
+        allowed = !defs[event].owner || defs[event].owner->state == MOD_RUNNING ? defs[event].phases : 0;   /* a named event: its declarer's
+                                                                                          phases, none once it failed */
+    if (!event || event >= OMK_EV_COUNT + nnamed || (event < OMK_EV_COUNT && !drv_ev_supported(event, &allowed))) {
         log_printf(OMK_LOG_WARN, "%s: event %u (%s) is not supported by %s", m->name, event, ev_name(event), drv_name());
+        return -1;
+    }
+    if (event >= OMK_EV_COUNT && !allowed) {
+        log_printf(OMK_LOG_WARN, "%s: event %s: its extension %s is not running", m->name, ev_name(event),
+                   defs[event].owner->name);
         return -1;
     }
     if (phase_index(phase) < 0 || !(allowed & phase) || !fn) {
@@ -106,6 +122,92 @@ int ev_register(omk_mod *m, u32 event, u32 phase, int priority, omk_handler fn, 
     h->fn = fn;
     h->ctx = ctx;
     return 0;
+}
+
+/* API 24: named events. An extension declares an event of its own at its init: its name ("<extension>.<event>", as a
+ * service's), the phases handlers may take, the size of its data (at most DATA_MAX: the notifications get a copy) and,
+ * optionally, a function that puts its hook in once handlers exist (called by ev_activate, as the driver's events are);
+ * without one its hook is the extension's own business. The event's id is then what the extension passes to
+ * ev_dispatch from its trampoline (ev_raise), on CPU 0 as every event. 0; -1 bad; -2 the name exists; -3 not from an
+ * extension's init; -4 no room */
+int ev_declare(omk_mod *x, const char *name, u32 phases, u32 data_size, int (*install)(u32 id), u32 *id)
+{
+    u32 i, n, e;
+
+    if (!x || !x->ext || x->state != MOD_LOADING || active)
+        return -3;
+    n = str_len(x->name);
+    if (!name || !id || !phases || (phases & ~0x1fu) || data_size > DATA_MAX || str_len(name) <= n + 1 ||
+        str_len(name) > 31 || name[n] != '.')
+        return -1;
+    for (i = 0; i < n; i++)
+        if (name[i] != (x->name[i] >= 'A' && x->name[i] <= 'Z' ? x->name[i] - 'A' + 'a' : x->name[i]))
+            return -1;
+    for (e = 1; e < OMK_EV_COUNT + nnamed; e++)
+        if (str_ieq(defs[e].name, name))
+            return -2;
+    if (nnamed == EV_NAMED_MAX)
+        return -4;
+    e = OMK_EV_COUNT + nnamed++;
+    defs[e].name = name;
+    defs[e].size = data_size;
+    defs[e].phases = phases;
+    defs[e].install = install;
+    defs[e].owner = x;
+    *id = e;
+    return 0;
+}
+
+/* The platform's driver declares named events of its own the same way, before any extension loads: owner none (core),
+ * its hook always in (inside one of core's own hooks), raised with ev_dispatch on CPU 0. The name is the platform's:
+ * "<platform>.<event>". 0; -1 bad; -2 the name exists; -3 too late; -4 no room */
+int ev_declare_drv(const char *name, u32 phases, u32 data_size, u32 *id)
+{
+    u32 e;
+
+    if (active)
+        return -3;
+    if (!name || !id || !phases || (phases & ~0x1fu) || data_size > DATA_MAX || str_len(name) > 31)
+        return -1;
+    if (!svc_core_name_ok(name)) {           /* the driver's own: "core." or the platform's name */
+        log_printf(OMK_LOG_ERROR, "events: the driver's %s refused: the name must be \"core.<name>\" or \"%s.<name>\"",
+                   name, drv_platform());
+        return -1;
+    }
+    for (e = 1; e < OMK_EV_COUNT + nnamed; e++)
+        if (str_ieq(defs[e].name, name))
+            return -2;
+    if (nnamed == EV_NAMED_MAX)
+        return -4;
+    e = OMK_EV_COUNT + nnamed++;
+    defs[e].name = name;
+    defs[e].size = data_size;
+    defs[e].phases = phases;
+    defs[e].install = 0;
+    defs[e].owner = 0;
+    *id = e;
+    return 0;
+}
+
+/* The id of a named event, 0 none */
+u32 ev_find(const char *name)
+{
+    u32 e;
+
+    for (e = OMK_EV_COUNT; name && e < OMK_EV_COUNT + nnamed; e++)
+        if (str_ieq(defs[e].name, name))
+            return e;
+    return 0;
+}
+
+/* From the declarer's hook: as ev_dispatch, for its own event only */
+int ev_raise(omk_mod *x, u32 id, void *data, ev_orig_fn orig, void *ctx)
+{
+    if (id < OMK_EV_COUNT || id >= OMK_EV_COUNT + nnamed || defs[id].owner != x) {
+        orig(data, ctx);
+        return 1;
+    }
+    return ev_dispatch(id, data, orig, ctx);
 }
 
 void ev_drop_module(omk_mod *m)
@@ -155,7 +257,7 @@ void ev_activate(void)
 
     for (i = 0; i < nhandlers; i++)
         apply_config(&handlers[i]);
-    for (e = 1; e < OMK_EV_COUNT; e++) {
+    for (e = 1; e < OMK_EV_COUNT + nnamed; e++) {
         n = 0;
         for (p = 0; p < PHASES; p++) {
             counts[e][p] = 0;
@@ -184,7 +286,12 @@ void ev_activate(void)
                 log_printf(OMK_LOG_INFO, "event %s: %s handler off in OMKIT.INI", defs[e].name, handlers[i].mod->name);
         if (!n)
             continue;
-        rc = drv_ev_install(e);
+        if (e < OMK_EV_COUNT)
+            rc = drv_ev_install(e);
+        else                                /* a named event: its declarer puts its hook in, if it waits for handlers */
+            rc = !defs[e].owner ? 0 :      /* the driver's own: raised inside core's hooks, always in */
+                 defs[e].install && defs[e].owner->state == MOD_RUNNING ? defs[e].install(e) :
+                 defs[e].owner->state == MOD_RUNNING ? 0 : 4;
         installed[e] = !rc;
         if (rc)
             log_printf(OMK_LOG_ERROR, "event %s: hook not installed, code %d; handlers will not be called", defs[e].name, rc);
@@ -242,7 +349,7 @@ int ev_dispatch(u32 event, void *data, ev_orig_fn orig, void *ctx)
     u32 st;
     int me, taken;
 
-    if (!active || event >= OMK_EV_COUNT) {
+    if (!active || event >= OMK_EV_COUNT + nnamed) {
         orig(data, ctx);
         return 1;
     }
@@ -334,7 +441,7 @@ void ev_service(u32 now)
     if ((int)(now - next_stats) < 0)
         return;
     next_stats = now + STATS_MS;
-    for (e = 1; e < OMK_EV_COUNT; e++) {
+    for (e = 1; e < OMK_EV_COUNT + nnamed; e++) {
 #ifdef OMK_DEBUG
         u32 other = drv_ev_other_cpu(e);
 

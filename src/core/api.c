@@ -337,6 +337,17 @@ static int api_card_busy(void)
     return drv_card_busy() || drv_prof_take_recent() || power_ui_held() ? 1 : 0;
 }
 
+static int api_on_named(omk_mod *m, const char *name, u32 phase, int priority, omk_handler fn, void *ctx)
+{
+    u32 e = ev_find(name);
+
+    if (!e) {
+        log_printf(OMK_LOG_WARN, "%s: no event %s", m->name, name ? name : "?");
+        return -1;
+    }
+    return ev_register(m, e, phase, priority, fn, ctx);
+}
+
 static const omk_api api = {
     OMK_API_VERSION, sizeof(omk_api),
     api_log,
@@ -371,6 +382,7 @@ static const omk_api api = {
     look_lens,
     nd_steps,
     svc_offer, svc_find,
+    api_on_named,
 };
 
 const omk_api *omk_api_get(void)

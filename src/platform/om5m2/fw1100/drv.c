@@ -2,6 +2,7 @@
 #include "omk_drv.h"
 #include "omk_ev.h"
 #include "omk_hook.h"
+#include "omk_om5m2.h"
 #include "omk_power.h"
 #include "regions.h"
 
@@ -74,6 +75,16 @@ static const struct {
 const char *drv_platform(void)
 {
     return "om5m2";
+}
+
+u32 drv_ext_level(void)
+{
+    return OM5M2_EXT_LEVEL;
+}
+
+/* om5m2 fw1100 declares no named event of its own and offers no service yet (omk_om5m2.h) */
+void drv_offers(void)
+{
 }
 
 const char *drv_name(void)
@@ -649,6 +660,18 @@ int drv_ui_state(u32 *app, u32 *keys)
     *app = a;
     *keys = *(const volatile u8 *)0xa26dea7c;
     return a == APP_HALF_PRESS ? DRV_UI_HALF : a == APP_TRANSITION ? DRV_UI_TRANSIENT : 0;
+}
+
+/* Safe mode (module.c): 1 - INFO is held while core starts, the camera runs without its extensions and modules. Not the
+ * half-press: a shot taken as soon as the camera is on holds it at core's start. INFO: bit 6 of UI_IN's state byte of
+ * key group 2 (0xa26dea70, uncached: the address in the group's record of UI_IN's key matrix; 1 while pressed; MENU is
+ * bit 0, PLAY bit 5, Delete bit 7). Nothing at power-on reads INFO, and before UI_IN's first push of the group the
+ * byte is 0: no safe mode */
+#define INFO_KEYS 0xa26dea70
+#define INFO_HELD 0x40
+int drv_safe_held(void)
+{
+    return (*(const volatile u8 *)INFO_KEYS & INFO_HELD) != 0;
 }
 
 /* From here to the media busy flags: a debug build's - the probe words of the log and of the dumps, the keys and events of

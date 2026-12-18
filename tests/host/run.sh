@@ -224,6 +224,22 @@ for what in load fail power names; do
     if [ "$out" = ok ]; then pass "loader: $what"; else fail "loader: $what"; echo "$out" | sed 's/^/        /'; fi
 done
 
+# The start record OMKIT\START.REC (tests/host/test_mod.c rec1..rec6): six power-ons, one folder
+mkdir "$tmp/mod_rec"
+for what in rec1 rec2 rec3 rec4 rec5 rec6; do
+    out=$("$BIN/test_mod" "$tmp/mod_rec" "$MODS/HELLO.OMM" "$what" 2>&1)
+    if [ "$out" = ok ]; then pass "loader: start record, $what"; else fail "loader: start record, $what"; echo "$out" | sed 's/^/        /'; fi
+done
+
+# Platform extensions (tests/host/test_mod.c ext): HELLOX.OMX loaded before the modules, its firmware calls relocated,
+# claims and services, refusals; then the same with ext_init failing
+for what in ext extfail; do
+    mkdir "$tmp/mod_$what"
+    if [ "$what" = extfail ]; then f=1; name="loader: extension failing"; else f=; name="loader: extension"; fi
+    out=$(EXT_FAIL=$f "$BIN/test_mod" "$tmp/mod_$what" "$MODS/HELLO.OMM" ext "$MODS/HELLOX.OMX" 2>&1)
+    if [ "$out" = ok ]; then pass "$name"; else fail "$name"; echo "$out" | sed 's/^/        /'; fi
+done
+
 # A module cannot refer to the firmware: the link fails, and when forced, mkmod refuses the undefined symbol
 echo 'void fw(void); int module_init(void) { fw(); return 0; }' > "$tmp/bad.c"
 flags="-Os -ffreestanding -nostdlib -nostartfiles -Isrc/sdk/include -Wl,-q -Wl,-T,src/modules/module.ld"

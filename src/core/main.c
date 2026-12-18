@@ -315,12 +315,10 @@ static void count_boot(omk_store *s)
                    last[0] ? last : "?");
 }
 
-#ifdef OMK_DEBUG
 int core_prev_ended(void)
 {
     return prev_ended;
 }
-#endif
 
 #ifdef OMK_DEBUG
 const char *core_run(void)

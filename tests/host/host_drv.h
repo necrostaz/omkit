@@ -63,6 +63,7 @@ extern int host_restarts;               /* drv_restart_request calls */
 #define HOST_FW_SIZE 4096
 #define HOST_SAVED_LO (HOST_FW_BASE + 0xc00)   /* drv_saved_cells: settings "the camera saves" */
 #define HOST_SAVED_LEN 0x100
+#define HOST_EXT_LEVEL 2                        /* drv_ext_level: the host platform's driver table level */
 extern unsigned char host_fw[HOST_FW_SIZE];
 extern int host_hook_refuse;
 extern u32 host_fopen_us;               /* each drv_fopen moves the clock on by this (0: no time passes) */

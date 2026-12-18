@@ -219,7 +219,14 @@ patch bytes `core` changed. The rules:
   outlive OMKit in flash (section 4.1 of CONTRIBUTING);
 - refusals name both owners in the log, and `hook_census` logs one line per owner.
 
-Nothing outside `core` makes claims yet: the platform extensions that use the broker follow in their own change.
+**Platform extensions** ([extensions.md](extensions.md)) are the broker's users: card files of the platform layer,
+loaded after `core`'s own hooks and before the modules. Other loaders' claims are read from `OMKIT\CLAIMS.TXT`, so no
+claim patches bytes another loader changed either.
+
+**Sharing a site `core` holds** goes through events, never a second owner: the driver declares named events of its own
+inside `core`'s hook handlers (`drv_offers`, `ev_declare_drv`), an extension declares its own (`ev_declare`), and
+modules take them by name (`on_named`). Work that must run on any CPU is a service `core` offers (`svc_offer_core`), so
+no extension code runs in `core`'s hooks.
 
 Modules never install hooks. A module that needs to react to a firmware function uses an **event** (section 7.1); a
 module that needs to change what the camera does uses a **service** of `core`. A new need means a new event or service in

@@ -16,6 +16,8 @@
 #include "omk_isp.h"
 #include "omk_nd.h"
 #include "omk_svc.h"
+#include "omk_hook.h"
+#include "omk_ext.h"
 #include "host_drv.h"
 
 static int failed;
@@ -38,9 +40,62 @@ static int failed;
 
 static const u32 svc_tab[3] = {1, 2, 3};
 
+/* The platform's offers (module.c calls drv_offers before the extensions): the host declares one event and offers one
+ * service, as om5m2's driver does; its safe key */
+static const u32 host_svc[2] = {1, 8};
+static u32 host_offers, host_ev_id;
+static int host_safe;
+
+void drv_offers(void)
+{
+    host_offers++;
+    CHECK(ev_declare_drv("host.ui_write", OMK_PH_NOTIFY_AFTER, 8, &host_ev_id) == 0);
+    CHECK(ev_declare_drv("host.ui_write", OMK_PH_NOTIFY_AFTER, 8, &host_ev_id) == -2);
+    CHECK(ev_declare_drv("noplatform", OMK_PH_NOTIFY_AFTER, 8, &host_ev_id) == -1);
+    CHECK(svc_offer_core("core.draw", 1, host_svc, sizeof(host_svc)) == 0);
+}
+
+int drv_safe_held(void)
+{
+    return host_safe;
+}
+static const omk_api *the_api;
+static int ext_mode;                        /* test_ext: HELLO finds the extension's service in its init */
+static u32 named_id, named_installs, named_orig, named_seen;
+static omk_mod *named_ext;
+
+static int named_install(u32 id)
+{
+    named_installs++;
+    return id == named_id ? 0 : 9;
+}
+
+static void named_orig_fn(void *data, void *ctx)
+{
+    (void)ctx;
+    named_orig++;
+    ((u32 *)data)[1] = 77;
+}
+
+static void h_named_before(omk_ev *ev, void *data, void *ctx)
+{
+    (void)ev;
+    (void)ctx;
+    named_seen += ((u32 *)data)[0];
+    ((u32 *)data)[0] = 0;                   /* a copy */
+}
+
+static void h_named_replace(omk_ev *ev, void *data, void *ctx)
+{
+    (void)ctx;
+    if (((u32 *)data)[0] == 5)             /* taken: the firmware's function is not called */
+        return;
+    the_api->next(ev);
+}
+static u32 ext_inits, ext_seen_mod;
+
 static char trace[64];
 static u32 ntrace, orig_calls, deferred, after_allowed;
-static const omk_api *the_api;
 
 static void orig_pm(void *data, void *ctx);
 
@@ -146,7 +201,7 @@ static void orig_pm(void *data, void *ctx)
 
 static unsigned char *orig;
 static long orig_len;
-#define SVC_COPY(n) (((n) + 15) / 16 * 16 + 16) /* core's copy of an offered table: a block of the arena */
+#define SVC_COPY ((sizeof(svc_tab) + 15) / 16 * 16 + 16)   /* core's copy of hello.greet's table: a block of the arena */
 static int calls, fail_rc;
 static const uptr *kept_fn;             /* a finder's kept copy of hello.fn (test_fail) */
 static int off_in_init;                 /* fake_init: a power-off begins while the module starts */
@@ -327,6 +382,16 @@ static int fake_init(void *entry, const omk_api *api, omk_mod *m)
             CHECK(api->svc_find(m, "hello.fn", 1, &t, 0) == 0 && ((const uptr *)t)[0] == fn[0]);
             kept_fn = t;
         }
+        if (ext_mode) {                     /* the extension loaded first: its service is there for the module */
+            CHECK(api->svc_find(m, "hellox.greet", 1, &t, &sz) == (ext_mode == 1 ? 0 : -1));
+            ext_seen_mod = ext_inits;
+            the_api = api;
+            /* named events (API 24): the extension's, by name, in the phases it allows */
+            CHECK(api->on_named(m, "hellox.tick", OMK_PH_NOTIFY_BEFORE, 0, h_named_before, 0) == (ext_mode == 1 ? 0 : -1));
+            CHECK(api->on_named(m, "hellox.tick", OMK_PH_REPLACE, 0, h_named_replace, 0) == (ext_mode == 1 ? 0 : -1));
+            CHECK(api->on_named(m, "hellox.tick", OMK_PH_FILTER_AFTER, 0, h_named_replace, 0) == (ext_mode == 1 ? -2 : -1));
+            CHECK(api->on_named(m, "hellox.none", OMK_PH_REPLACE, 0, h_named_replace, 0) == -1);
+        }
     }
     api->log(m, OMK_LOG_INFO, "fake init, greeting %s", api->cfg_str(m, "greeting", "?"));
     CHECK(api->cfg_int(m, "number", 0) == 42);
@@ -420,7 +485,7 @@ static int fake_init(void *entry, const omk_api *api, omk_mod *m)
         CHECK(api->prof_picture(m, OMK_PIC_LABEL(OMK_PROF_COLOR(1), 0), 107, 40, px) == -1);     /* wrong height */
         CHECK(api->prof_picture(m, 0x777, 66, 50, px) == -1);
         CHECK(api->prof_picture(module_at(1), OMK_PIC_MODE(OMK_PROF_COLOR(1), 0), 66, 50, px) == -1 || module_at(1) == m);
-        CHECK(host_icons == before + 2);
+        CHECK(host_icons == before + 2 + (module_at(1) == m));   /* after an extension, HELLO is the second */
     }
     /* the ISP service: not available on the host unless the test says so (test_fail: taken, then released) */
     CHECK(api->isp_scope(m, OMK_ISP_STILLS) == (host_isp_ok ? 0 : -3));
@@ -572,7 +637,7 @@ static void test_load(void)
         /* after the modules: a running provider is found by anyone, an offer is refused */
         const void *t = 0;
 
-        CHECK(svc_count() == 1 && svc_find(module_at(0), "hello.greet", 1, &t, 0) == 0 && !memcmp(t, svc_tab, sizeof(svc_tab)));
+        CHECK(svc_count() == 2 && svc_find(module_at(0), "hello.greet", 1, &t, 0) == 0 && !memcmp(t, svc_tab, sizeof(svc_tab)));
         CHECK(svc_offer(module_at(0), "hello.late", 1, svc_tab, sizeof(svc_tab)) == -3);
         log_flush();
         t = read_text("LOG/CORE.LOG");
@@ -631,7 +696,7 @@ static void test_load(void)
     /* rejected modules have their memory freed: only HELLO is left in the arena */
     mem_arena(&total, &used, &largest);
     mem_info(module_at(0)->owner, &mi);
-    CHECK(mi.used && used == mi.used + SVC_COPY(sizeof(svc_tab)));   /* + core's copy of its service table */
+    CHECK(mi.used && used == mi.used + SVC_COPY);   /* + core's copy of its service table */
     {
         /* after module_init the copy of the on-demand data is gone (the arena check above): the same bytes come from
          * the module file, opened for the read */
@@ -704,7 +769,7 @@ static void test_fail(void)
     CHECK(t && strstr(t, "module HELLO: module_init returned 5, unloaded"));
     CHECK(t && strstr(t, "isp: HELLO failed to start, the service is free"));
     CHECK(t && strstr(t, "modules: 0 running, 1 failed"));
-    CHECK(t && strstr(t, "services: hello.greet withdrawn (HELLO)") && !svc_count());   /* API 23 */
+    CHECK(t && strstr(t, "services: hello.greet withdrawn (HELLO)") && svc_count() == 1);   /* API 23 */
     CHECK(t && strstr(t, "services: hello.fn withdrawn (HELLO): 1 functions refuse from now on"));
     /* the kept copy: the function in the failed module's image now refuses */
     CHECK(kept_fn && ((int (*)(void))kept_fn[0])() == -3);
@@ -714,7 +779,326 @@ static void test_fail(void)
     free(t);
     image = (get32(orig + 20) + get32(orig + 24) + 63) / 64 * 64 + 16;    /* whole 64-byte lines and the block header */
     mem_arena(&total, &used, &largest);
-    CHECK(used == image + SVC_COPY(sizeof(svc_tab)) + SVC_COPY(sizeof(uptr)));   /* the withdrawn copies stay */
+    CHECK(used == image + 2 * SVC_COPY);    /* core's copies of the withdrawn tables stay: a finder may hold them (hello.fn's
+                                               one word takes a block of the same size) */
+}
+
+/* Platform extensions (omk_ext.h): EXT\HELLOX.OMX, built for "om5m2 fw1100", retagged for the host's driver ("host").
+ * Loaded before the modules, its firmware calls relocated, its claims and services, refusals, failure */
+static unsigned char *ext_orig;
+static long ext_len;
+
+static void ext_variant(const char *name, const char *tag, u32 ext_api)
+{
+    unsigned char *b = malloc(ext_len);
+    u32 crc;
+    char rel[64];
+
+    memcpy(b, ext_orig, ext_len);
+    memset(b + 8, 0, 8);
+    memcpy(b + 8, name, strlen(name));
+    memset(b + 64, 0, 16);
+    memcpy(b + 64, tag, strlen(tag));
+    memcpy(b + 60, &ext_api, 4);
+    {                                       /* HELLOX declares only memory (om5m2's sites are not the host's): its claims
+                                               resource gets the host word fake_ext_init claims, the same size */
+        u32 image = get32(b + 20), relocs = get32(b + 32), pcrels = get32(b + 56), nres = get32(b + 36), i;
+        unsigned char *dir = b + 64 + 16 + image + 4 * (relocs + pcrels), *data = dir + 16 * nres;
+
+        for (i = 0; i < nres; i++)
+            if ((get32(dir + 16 * i) & 0xffff) == OMK_RES_CLAIMS && get32(dir + 16 * i + 12) == 4 + sizeof(omx_claim)) {
+                omx_claim c;
+
+                memset(&c, 0, sizeof(c));
+                c.kind = HOOK_DECL_WORD;
+                c.len = 4;
+                c.addr = HOST_FW_BASE + 0x40;
+                memcpy(data + get32(dir + 16 * i + 8) + 4, &c, sizeof(c));
+            }
+    }
+    memset(b + 48, 0, 4);
+    crc = crc32_update(0, b, ext_len);
+    memcpy(b + 48, &crc, 4);
+    snprintf(rel, sizeof(rel), "EXT/%s.OMX", name);
+    write_bin(rel, b, ext_len);
+    free(b);
+}
+
+static int ext_fail;
+static const void *fn_held;                 /* core's copy of hellox.fn, as a finder keeps it */
+
+static int fake_ext_init(void *entry, const omk_api *api, omk_mod *m, const void *xp)
+{
+    const omk_ext_api *x = xp;
+    u32 image = get32(ext_orig + 20), relocs = get32(ext_orig + 32), pcrels = get32(ext_orig + 56), i, off, exec;
+    const unsigned char *body = ext_orig + 64 + 16;
+    static const u32 tab[1] = {9};
+    int c;
+
+    ext_inits++;
+    exec = (u32)(uptr)m->exec;
+    CHECK(m->ext && m->state == MOD_LOADING && !strcmp(m->name, "HELLOX"));
+    CHECK((u8 *)entry == m->exec + get32(ext_orig + 28));
+    CHECK(x->version == HOST_EXT_LEVEL && x->size == sizeof(omk_ext_api));   /* the platform's level */
+    {                                       /* the platform's own offers, there before any extension */
+        const void *tb;
+
+        CHECK(host_offers == 1 && svc_find(m, "core.draw", 1, &tb, 0) == 0 && tb == host_svc);
+        CHECK(api->on_named(m, "host.ui_write", OMK_PH_NOTIFY_AFTER, 0, h_named_before, 0) == 0);
+        CHECK(api->on_named(m, "host.ui_write", OMK_PH_REPLACE, 0, h_named_replace, 0) == -2);
+    }
+    CHECK(relocs > 5 && pcrels == 1);
+    for (i = 0; i < relocs; i++) {          /* data and code addresses: + the execution address */
+        off = get32(body + image + 4 * i);
+        CHECK(get32(m->image + off) == get32(body + off) + exec);
+    }
+    for (i = 0; i < pcrels; i++) {          /* calls to the firmware: - the execution address */
+        off = get32(body + image + 4 * (relocs + i));
+        CHECK(off + 4 <= image && get32(m->image + off) == get32(body + off) - exec);
+    }
+    /* the broker through the table: a claim in its own name, released with the extension when it fails */
+    c = x->hook_begin(m);
+    CHECK(c >= 0 && x->hook_word(c, HOST_FW_BASE + 0x80, 0, 0x1234) == -1);   /* not declared */
+    CHECK(x->hook_region(c, HOST_FW_BASE + 0x60, 8) == -1);                  /* not declared */
+    CHECK(x->hook_word(c, HOST_FW_BASE + 0x40, 0, 0x1234) == 0);
+    CHECK(x->hook_commit(c) == 0);
+    CHECK(host_fw[0x40] == 0x34);
+    CHECK(x->hook_release(c) == -3);        /* committed: in until power-off */
+    CHECK(x->word_set(c, HOST_FW_BASE + 0x40, 0, 6) == -2 && host_fw[0x40] == 0x34);   /* not what it expects */
+    CHECK(x->word_set(c, HOST_FW_BASE + 0x44, 0, 6) == -1);                           /* not the claim's */
+    CHECK(x->word_set(c, HOST_FW_BASE + 0x40, 0x1234, 0x1235) == 0 && host_fw[0x40] == 0x35);
+    CHECK(x->word_set(c, HOST_FW_BASE + 0x40, 0x1235, 0x1234) == 0);
+    {
+        int d = x->hook_begin(m);           /* a claim left uncommitted: dropped when ext_init returns */
+
+        CHECK(d >= 0 && x->hook_word(d, HOST_FW_BASE + 0x40, 0x1234, 0x1234) == 0);
+    }
+    CHECK(x->hook_begin(module_at(0) == m ? 0 : module_at(0)) == -3 || module_at(0) == m);
+    CHECK(api->svc_offer(m, "hellox.greet", 1, tab, sizeof(tab)) == 0);
+    {                                       /* a table with a function of its image: finders get core's copy */
+        static uptr fn_tab[3];
+        const void *held;
+
+        fn_tab[0] = 1;
+        fn_tab[1] = sizeof(fn_tab);
+        fn_tab[2] = (uptr)(m->exec + 4);
+        CHECK(api->svc_offer(m, "hellox.fn", 1, fn_tab, sizeof(fn_tab)) == 0);
+        CHECK(api->svc_find(m, "hellox.fn", 1, &held, 0) == 0 && held != fn_tab && ((const uptr *)held)[2] == fn_tab[2]);
+        fn_held = held;
+    }
+    /* core's own names: "core." or the platform's ("host"), nothing else */
+    CHECK(svc_offer_core("other.x", 1, tab, sizeof(tab)) == -1);
+    CHECK(svc_offer_core("core.Bad", 1, tab, sizeof(tab)) == -1);
+    {
+        u32 id;
+
+        CHECK(ev_declare_drv("other.ev", OMK_PH_NOTIFY_AFTER, 0, &id) == -1);
+        CHECK(ev_declare_drv("hostx.ev", OMK_PH_NOTIFY_AFTER, 0, &id) == -1);
+    }
+    named_ext = m;
+    CHECK(x->ev_declare(m, "hellox.tick", OMK_PH_NOTIFY_BEFORE | OMK_PH_REPLACE | OMK_PH_NOTIFY_AFTER, 8, named_install,
+                        &named_id) == 0 && named_id >= OMK_EV_COUNT);
+    {
+        u32 id;
+
+        CHECK(x->ev_declare(m, "hellox.tick", OMK_PH_REPLACE, 8, 0, &id) == -2);
+        CHECK(x->ev_declare(m, "other.tick", OMK_PH_REPLACE, 8, 0, &id) == -1);
+        CHECK(x->ev_declare(m, "hellox.big", OMK_PH_REPLACE, 65, 0, &id) == -1);
+    }
+    return ext_fail;
+}
+
+static void test_ext(const char *path)
+{
+    FILE *f = fopen(path, "rb");
+    char *t;
+
+    CHECK(f != 0);
+    if (!f)
+        return;
+    fseek(f, 0, SEEK_END);
+    ext_len = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    ext_orig = malloc(ext_len);
+    CHECK(fread(ext_orig, 1, ext_len, f) == (size_t)ext_len);
+    fclose(f);
+    CHECK(get32(ext_orig) == OMX_MAGIC && !memcmp(ext_orig + 64, "om5m2 fw1100", 13));
+    {
+        char p[512];
+
+        snprintf(p, sizeof(p), "%s/EXT", host_dir);
+        mkdir(p, 0777);
+    }
+    ext_variant("HELLOX", "host", HOST_EXT_LEVEL | OMX_THIRD_PARTY);   /* built outside OMKit for this level */
+    ext_variant("OTHERP", "om5m2 fw1100", 1);                  /* the camera's tag: not this platform */
+    ext_variant("NEWX", "host", HOST_EXT_LEVEL + 1);
+    write_bin("EXT/HELLO.OMX", orig, orig_len);                 /* a module's file as an extension */
+    ext_variant("OLDX", "host", OMK_EXT_MIN - 1);
+    ext_call = fake_ext_init;
+    ext_mode = 1;
+    ext_fail = getenv("EXT_FAIL") && *getenv("EXT_FAIL") ? 7 : 0;
+    if (ext_fail)
+        ext_mode = 2;
+    write_ini("[extensions]\nOTHERP = on\nNEWX = on\nOLDX = on\nHELLOX = on\nHELLO = on\nOFFX = off\n"
+              "[modules]\nHELLO = on\nHELLOX = on\n[HELLO]\nnumber = 42\nmemory = 64K\n");
+    CHECK(cfg_load() == 1);
+    CHECK(modules_load() == 1);
+    CHECK(ext_inits == 1 && ext_seen_mod == 1 && calls == 1);   /* the extension's init before the module's */
+    CHECK(extensions_count() == 1);
+    log_flush();
+    t = read_text("LOG/CORE.LOG");
+    CHECK(t && strstr(t, "extension OTHERP: built for another platform or firmware, not loaded"));
+    CHECK(t && strstr(t, "extension NEWX: needs a newer extension API level of this platform, not loaded"));
+    CHECK(t && strstr(t, "extension OLDX: has no extension API level, not loaded"));
+    CHECK(t && strstr(t, "extension HELLOX: third-party (built outside OMKit), extension API level 2 of host"));
+    CHECK(t && strstr(t, "services: core.draw 1 (core, 8 bytes)"));
+    CHECK(t && strstr(t, "extension HELLO: not an OMKit extension or unknown format, not loaded"));
+    CHECK(t && strstr(t, "module HELLOX: the name is an extension's already, not loaded"));
+    CHECK(t && !strstr(t, "OFFX"));
+    if (!ext_fail) {
+        CHECK(module_at(0)->ext && module_at(0)->state == MOD_RUNNING);
+        CHECK(t && strstr(t, "extensions: 1 running, 0 failed") && strstr(t, "hooks: HELLOX: 1 sites"));
+        CHECK(t && strstr(t, "modules: 1 running, 0 failed"));
+        CHECK(t && strstr(t, "services: hellox.greet 1 (HELLOX, 4 bytes)"));
+        CHECK(host_fw[0x40] == 0x34);
+        CHECK(named_installs == 1);
+        {
+            u32 d[2] = {3, 0};
+            omk_ev_pictmode_check pm = {1, 1};
+
+            CHECK(ev_raise(named_ext, named_id, d, named_orig_fn, 0) == 1 && named_orig == 1 && d[1] == 77);
+            CHECK(named_seen == 3 && d[0] == 3);      /* the notification got a copy */
+            d[0] = 5;
+            d[1] = 0;
+            CHECK(ev_raise(named_ext, named_id, d, named_orig_fn, 0) == 0 && named_orig == 1 && d[1] == 0);
+            CHECK(ev_raise(module_at(1), named_id, d, named_orig_fn, 0) == 1 && named_orig == 2);   /* not its own */
+            (void)pm;
+        }
+        CHECK(t && strstr(t, "event hellox.tick: hook installed, 2 handlers"));
+    } else {                                /* failed after its commit: the claim stays in (a CPU may be inside it), with its
+                                               memory; its service is gone before the module */
+        CHECK(module_at(0)->state == MOD_FAILED);
+        CHECK(t && strstr(t, "extension HELLOX: ext_init returned 7, unloaded"));
+        CHECK(t && strstr(t, "extension HELLOX: 1 committed claim stay in until power-off, with its memory"));
+        CHECK(t && strstr(t, "extensions: 0 running, 1 failed") && strstr(t, "hooks: HELLOX: 1 sites"));
+        CHECK(t && strstr(t, "services: hellox.greet withdrawn (HELLOX)"));
+        {
+            const void *tb;
+
+            CHECK(host_fw[0x40] == 0x34 && svc_find(module_at(1), "hellox.greet", 0, &tb, 0) == -1);
+            /* the kept copy: its function refuses, version and size stay */
+            CHECK(fn_held && ((const uptr *)fn_held)[0] == 1 && ((const uptr *)fn_held)[2] != (uptr)(module_at(0)->exec + 4));
+            CHECK(fn_held && ((int (*)(void))((const uptr *)fn_held)[2])() == -3);
+            CHECK(t && strstr(t, "services: hellox.fn withdrawn (HELLOX): 1 functions refuse from now on"));
+        }
+    }
+    free(t);
+}
+
+/* The start record OMKIT\START.REC (module.c): one power-on a mode, in one folder. rec1 - the last start stopped in
+ * HELLO's init: tried again, the strike forgotten once the camera runs; rec2 - the second in a row: HELLO off, not loaded;
+ * rec3 - off at every start, said; rec4 - a new HELLO (another CRC): loaded again; rec5 - stopped while the event hooks
+ * went in: nothing loads, that start only; rec6 - a power-off cut the start short: not a stop */
+typedef struct {
+    u32 magic, state;
+    char now[8];
+    u32 now_crc;
+    char strike[8];
+    u32 strike_crc;
+    struct {
+        char name[8];
+        u32 crc;
+    } off[8];
+} rec_t;
+
+static void rec_put(const char *now, const char *strike, u32 crc)
+{
+    rec_t r;
+
+    memset(&r, 0, sizeof(r));
+    r.magic = 0x31435253;
+    r.state = 1;                            /* starting */
+    strncpy(r.now, now, 8);
+    r.now_crc = *now == '*' ? 0 : crc;
+    if (strike) {
+        strncpy(r.strike, strike, 8);
+        r.strike_crc = crc;
+    }
+    write_bin("START.REC", &r, sizeof(r));
+}
+
+static int rec_get(rec_t *r)
+{
+    char p[512];
+    FILE *f;
+    int n;
+
+    snprintf(p, sizeof(p), "%s/START.REC", host_dir);
+    f = fopen(p, "rb");
+    if (!f)
+        return 0;
+    n = (int)fread(r, 1, sizeof(*r), f);
+    fclose(f);
+    return n == (int)sizeof(*r);
+}
+
+static void test_rec(const char *mode)
+{
+    u32 crc = get32(orig + 48);
+    rec_t r;
+    char *t;
+
+    host_prev_ended = 0;                    /* the last run did not end with a power-off */
+    write_ini("[modules]\nHELLO = on\n[HELLO]\nnumber = 42\nmemory = 64K\n");
+    CHECK(cfg_load() == 1);
+    if (!strcmp(mode, "rec1"))
+        rec_put("HELLO", 0, crc);
+    else if (!strcmp(mode, "rec2"))
+        rec_put("HELLO", "HELLO", crc);
+    else if (!strcmp(mode, "rec4")) {
+        unsigned char *b = malloc(orig_len);  /* the same module, one byte of its image changed: a new version */
+
+        memcpy(b, orig, orig_len);
+        b[16] ^= 1;                         /* its minor version */
+        memset(b + 48, 0, 4);
+        crc = crc32_update(0, b, orig_len);
+        memcpy(b + 48, &crc, 4);
+        write_bin("MODULES/HELLO.OMM", b, orig_len);
+        free(b);
+    } else if (!strcmp(mode, "rec5"))
+        rec_put("*", 0, 0);
+    else if (!strcmp(mode, "rec6")) {
+        rec_put("HELLO", "HELLO", crc);
+        host_prev_ended = 1;
+    }
+    CHECK(modules_load() == 1);
+    log_flush();
+    t = read_text("LOG/CORE.LOG");
+    CHECK(rec_get(&r));
+    if (!strcmp(mode, "rec1")) {
+        CHECK(t && strstr(t, "start record: the last start stopped in HELLO's init: tried again"));
+        CHECK(calls == 1 && module_at(0)->state == MOD_RUNNING);
+        CHECK(r.state == 2 && !r.strike[0] && !r.now[0] && !r.off[0].name[0]);   /* ran: the strike forgotten */
+    } else if (!strcmp(mode, "rec2")) {
+        CHECK(t && strstr(t, "the second start in a row stopped in HELLO's init: HELLO is off from now on"));
+        CHECK(t && strstr(t, "module HELLO: off (the start record), not loaded"));
+        CHECK(calls == 0 && modules_count() == 0);
+        CHECK(r.state == 2 && !memcmp(r.off[0].name, "HELLO", 6) && r.off[0].crc == crc);
+    } else if (!strcmp(mode, "rec3")) {
+        CHECK(t && strstr(t, "start record: HELLO is off: two starts in a row stopped in its init"));
+        CHECK(calls == 0 && !memcmp(r.off[0].name, "HELLO", 6));
+    } else if (!strcmp(mode, "rec4")) {
+        CHECK(calls == 1 && module_at(0)->state == MOD_RUNNING);   /* a new file: tried again */
+        CHECK(r.state == 2);
+    } else if (!strcmp(mode, "rec5")) {
+        CHECK(t && strstr(t, "the culprit not known: no extension or module loads this start"));
+        CHECK(t && strstr(t, "modules: none loaded this start (the start record)"));
+        CHECK(calls == 0 && r.state == 0 && !r.now[0]);   /* the start after loads them again */
+    } else if (!strcmp(mode, "rec6")) {
+        CHECK(t && strstr(t, "the last start was cut short by a power-off, not a stop"));
+        CHECK(calls == 1 && r.state == 2 && !r.strike[0] && !r.off[0].name[0]);
+    }
+    free(t);
 }
 
 /* The names core keeps for itself (module.c core_names): refused before the file is read, the others load */
@@ -730,32 +1114,18 @@ static void test_names(void)
     CHECK(calls == 1 && modules_count() == 1 && module_at(0)->state == MOD_RUNNING);
     log_flush();
     t = read_text("LOG/CORE.LOG");
-    CHECK(t && strstr(t, "module GRAIN: the name is core's (its folder, INI section or store) or its platform driver's, "
-                      "not loaded"));
-    CHECK(t && strstr(t, "module HOST: the name is core's"));
+    CHECK(t && strstr(t, "module GRAIN: the name is core's (its folder, INI section or store) or its platform driver's, not loaded"));
     CHECK(t && strstr(t, "module DSP: the name is core's"));
+    CHECK(t && strstr(t, "module HOST: the name is core's"));
     CHECK(t && strstr(t, "module LOG: the name is core's"));
     CHECK(t && strstr(t, "module CORE: the name is core's"));
     CHECK(t && !strstr(t, "module GRAIN 1.0") && !strstr(t, "MODULES\\GRAIN.OMM"));
     CHECK(t && strstr(t, "modules: 1 running, 0 failed"));
     free(t);
-    /* core's own services: "core." or the platform's ("host"), nothing else */
-    {
-        static const u32 tab[2] = {1, 2};
-
-        CHECK(svc_core_name_ok("core.draw") && svc_core_name_ok("host.ui_write"));
-        CHECK(!svc_core_name_ok("core.") && !svc_core_name_ok("om5m2.x") && !svc_core_name_ok("hello.x") &&
-              !svc_core_name_ok("core.Bad") && !svc_core_name_ok(0));
-        CHECK(svc_offer_core("other.x", 1, tab, sizeof(tab)) == -1);
-        CHECK(svc_offer_core("core.draw", 1, tab, sizeof(tab)) == 0);
-        CHECK(svc_offer_core("core.draw", 2, tab, sizeof(tab)) == -2);
-        CHECK(svc_offer_core("host.x", 1, tab, sizeof(tab)) == 0);
-        {
-            const void *f = 0;
-
-            CHECK(svc_find(module_at(0), "core.draw", 1, &f, 0) == 0 && f == tab);   /* core's own: not copied */
-        }
-    }
+    /* core's own names: "core." or the platform's ("host"), nothing else */
+    CHECK(svc_core_name_ok("core.draw") && svc_core_name_ok("host.ui_write"));
+    CHECK(!svc_core_name_ok("core.") && !svc_core_name_ok("om5m2.x") && !svc_core_name_ok("hello.x") &&
+          !svc_core_name_ok("core.Bad") && !svc_core_name_ok(0));
 }
 
 /* A power-off begins while the first module starts: the rest is not read until the camera runs again */
@@ -828,6 +1198,10 @@ int main(int argc, char **argv)
         test_power();
     else if (!strcmp(argv[3], "names"))
         test_names();
+    else if (!strncmp(argv[3], "rec", 3))
+        test_rec(argv[3]);
+    else if (!strcmp(argv[3], "ext") && argc > 4)
+        test_ext(argv[4]);
     else
         test_fail();
     if (failed)
