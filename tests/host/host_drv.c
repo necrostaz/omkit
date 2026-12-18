@@ -590,6 +590,12 @@ int drv_prof_picture_size(u32 pic, u32 *w, u32 *h)
     return -1;
 }
 
+int drv_prof_picture_fresh(u32 pic)
+{
+    (void)pic;
+    return 0;
+}
+
 int drv_prof_picture(u32 pic, u32 w, u32 h, const u8 *pixels)
 {
     (void)pic;

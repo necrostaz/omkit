@@ -203,7 +203,9 @@ int prof_picture(omk_mod *m, u32 pic, u32 w, u32 h, const u8 *pixels)
 
     if (!m || m != owner || !pixels || prof_picture_size(pic, &ww, &hh) || !w || w > ww || h != hh)
         return -1;
-    if (screen_up())
+    /* Only a picture set again waits: its object is rewritten in place. A first one does not (on a camera, the control
+     * panel opened at power-on held all 40 back for 25 s, once a whole run - no C1 icon on the panel) */
+    if (screen_up() && !drv_prof_picture_fresh(pic))
         return -4;
     rc = drv_prof_picture(pic, w, h, pixels);
     if (rc)
