@@ -20,6 +20,7 @@ typedef struct {
 } omk_crash;
 
 const char *drv_name(void);
+const char *drv_platform(void);             /* the owner name of its own services ("om5m2"): "<platform>.*" */
 const char *drv_root(void);                /* OMKit folder on the card, with a trailing separator */
 char drv_sep(void);                        /* directory separator */
 int drv_check(void);                    /* 0: the firmware is the one the driver was built for */

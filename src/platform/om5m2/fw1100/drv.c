@@ -70,6 +70,11 @@ static const struct {
 #endif
 };
 
+const char *drv_platform(void)
+{
+    return "om5m2";
+}
+
 const char *drv_name(void)
 {
     return "om5m2 fw1100";

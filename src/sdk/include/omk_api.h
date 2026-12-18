@@ -8,7 +8,7 @@
 #include "omk_types.h"
 #include "omk_events.h"
 
-#define OMK_API_VERSION 22
+#define OMK_API_VERSION 23
 
 #define OMK_LOG_OFF 0
 #define OMK_LOG_ERROR 1
@@ -357,6 +357,20 @@ typedef struct {
      * module's store (key 0x4e44; opened here when the module has not opened it), so without the module the camera is at
      * ND16 and works as it always did */
     int (*nd_steps)(omk_mod *m, u32 max);
+
+    /* API 23. Services between modules: a module offers a table of functions under a name, another one finds it.
+     * svc_offer, only from module_init: name "<module>.<service>" (the module's own name in lower case, a dot, then a-z
+     * 0-9 _ .; at most 23 characters), the provider's version of the table (it only grows: a newer version keeps every
+     * entry of the older ones in place) and its size in bytes. The table must stay valid while the module runs. 0; -1 bad
+     * arguments or not the module's own name; -2 the name is offered already; -3 not from module_init; -4 no room.
+     * svc_find: the table of a provider loaded before the caller (from module_init) or of any running provider (after
+     * module_init); *size what the provider has (check it before using an entry added after min_version). 0; -1 none
+     * (no such service, its provider failed or is off, or older than min_version); -3 bad arguments.
+     * Calls through the table are plain calls in the caller's task, under the same rules as the functions of this table
+     * (sdk.md section 2): a service says in its own header which tasks may call each entry. A provider whose
+     * module_init fails withdraws its offers; core's log lists every service and its provider after the modules load */
+    int (*svc_offer)(omk_mod *m, const char *name, u32 version, const void *table, u32 size);
+    int (*svc_find)(omk_mod *m, const char *name, u32 min_version, const void **table, u32 *size);
 } omk_api;
 
 #define OMK_ND_STOCK 4                      /* API 22: ND16, the camera's own highest step */
