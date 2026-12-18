@@ -21,6 +21,7 @@ typedef struct {
 
 const char *drv_name(void);
 const char *drv_platform(void);             /* the owner name of its own services ("om5m2"): "<platform>.*" */
+int drv_saved_cells(u32 addr, u32 len);     /* 1 - the range holds settings the camera saves to flash itself */
 const char *drv_root(void);                /* OMKit folder on the card, with a trailing separator */
 char drv_sep(void);                        /* directory separator */
 int drv_check(void);                    /* 0: the firmware is the one the driver was built for */
@@ -137,8 +138,24 @@ void drv_code_sync(void *exec, u32 size);
 int drv_ev_supported(u32 event, u32 *phases);
 int drv_ev_install(u32 event);
 
-/* jmp in firmware code to target. 0 - installed; 1 - unexpected bytes in place; 2 - crosses a cache line */
+/* jmp in firmware code to target. 0 - installed; 1 - unexpected bytes in place; 2 - crosses a cache line. Core's own
+ * hooks: the site is noted with the broker as core's (omk_hook.h) */
 int drv_code_jump(u32 site, const u8 *before, void *target);
+
+/* The broker's primitives (core/hook.c): DRV_JUMP_LEN bytes of a jump; drv_hook_jump - drv_code_jump without the note
+ * (the broker keeps the claim); drv_code_unjump - the stock bytes back where our jump is (0; 1 not our jump there; 2 a
+ * line); drv_code_word - a firmware data word from stock to value, the driver's way (past the cache, under the lock;
+ * the writing CPU's line written back and dropped, never a bare invalidate: memory.md section 6), read back: 0; 1 not
+ * stock; 2 not a firmware word; drv_code_read - len bytes as they are in memory, past the cache: 0, -1 not firmware
+ * memory. Core task, or a CPU 0 task (hook_word_set) */
+#define DRV_JUMP_LEN 5
+int drv_hook_jump(u32 site, const u8 *before, void *target);
+int drv_code_unjump(u32 site, const u8 *before);
+int drv_code_word(u32 addr, u32 stock, u32 value);
+int drv_code_read(u32 addr, u8 *out, u32 len);
+
+/* drv_code_ready: 1 - the range is firmware memory in place now (no section of it still to load), 0 not */
+int drv_code_ready(u32 addr, u32 len);
 
 /* Power hooks (core/power.c): install hook i, its name in *name; the result as drv_code_jump,
  * -1 - no more hooks. The hooks call power_hook (omk_power.h) from firmware tasks.
