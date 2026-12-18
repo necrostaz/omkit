@@ -432,7 +432,7 @@ int drv_card_mounted(void);
  * (semaphore, event flag, mutex): 0, -1 kind not known to the driver, -2 no such object. drv_mutex_read: mutex slot i of
  * cpu: 1 exists, 0 empty, -1 no more.
  * drv_ui_probe: the application state and the raw input byte; DRV_UI_HALF or DRV_UI_TRANSIENT for the states that should
- * last a moment only, 0 another state, -1 not readable. DRV_APP_SHOOTING: the application state of shooting, idle (the
+ * last a moment only, DRV_UI_DOWN going to power-off or sleep, 0 another state, -1 not readable. DRV_APP_SHOOTING: the application state of shooting, idle (the
  * camera after every picture of the test scenario; in the MTP mode of USB the state is not readable) */
 #define DRV_TASK_RETS 6
 #define DRV_TASK_NAME 20
@@ -467,7 +467,9 @@ int drv_task_read(u32 cpu, u32 slot, drv_task *t);
 int drv_task_current(u32 cpu);
 int drv_obj_read(u32 kind, u32 id, drv_obj *o);
 int drv_mutex_read(u32 cpu, u32 i, drv_obj *o);
-enum { DRV_UI_HALF = 1, DRV_UI_TRANSIENT = 2 };
+/* DRV_UI_DOWN: the camera going to power-off or sleep - only the write hold takes it (power_ui_hold, card_busy); the
+ * rescue, the task dump and the debug snapshots see it as a lasting state */
+enum { DRV_UI_HALF = 1, DRV_UI_TRANSIENT = 2, DRV_UI_DOWN = 3 };
 #define DRV_APP_SHOOTING 0x5100
 #define DRV_KEYS_S1_UP 0x02                 /* drv_ui_probe's keys: bit 1 set while the shutter is not half-pressed (camera
                                                logs: 0x14 with the half-press state 0x5101, 0x16 after it) */

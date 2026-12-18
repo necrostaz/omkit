@@ -1308,6 +1308,11 @@ static void test_ui_hold(void)
     CHECK(!power_ui_hold(now += 250));
     host_ui_state = 0;
     CHECK(host_ui_reads - reads == 14 && host_probes == 0);  /* RAM words only, once a call */
+    host_ui_state = DRV_UI_DOWN;                            /* going to power-off or sleep: held as well */
+    CHECK(power_ui_hold(now += 250) && power_ui_held());
+    host_ui_state = 0;
+    CHECK(power_ui_hold(now += 250));                       /* the 0.5 s after it */
+    CHECK(!power_ui_hold(now += 600));
 
     /* The core loop's pass (power_writes_wait): the camera's state is read at every pass, while the camera writes a
      * picture too. A series: a half-press, the picture written for 7 s with the half-press left and taken again in it;
@@ -1329,7 +1334,7 @@ static void test_ui_hold(void)
     host_ui_state = 0;
     CHECK(power_writes_wait(now += 250));                   /* released: the 0.5 s after it */
     CHECK(!power_writes_wait(now += 600) && !power_ui_held());
-    CHECK(host_ui_reads - reads == 14 + 32 && host_probes == 0);   /* once a pass, busy or not */
+    CHECK(host_ui_reads - reads == 14 + 3 + 32 && host_probes == 0);   /* once a pass, busy or not */
 }
 
 /* The lever off without a power-off (the camera stuck, the firmware never powers off): no card writes while it stays off,
@@ -1394,6 +1399,20 @@ static void test_lever(void)
     CHECK(host_hfw_posts == 0 && host_resets == 0);
     host_power_pending = 0;
     power_service(now = now_after(250));
+
+    /* the lever off and the camera going down (0x2001 while it writes its settings to flash): no rescue, it is not a
+     * passing state for it (DRV_UI_DOWN holds only the writes) */
+    host_ui_state = DRV_UI_DOWN;
+    host_app = 0x2001;
+    host_keys = 0x17;
+    host_power_pending = 1;
+    for (i = 0; i < 60; i++)
+        power_service(now = now_after(250));
+    CHECK(host_hfw_posts == 0 && host_resets == 0);
+    host_power_pending = 0;
+    power_service(now = now_after(250));
+    host_ui_state = DRV_UI_HALF;
+    host_app = 0x5101;
 
     /* stuck: the shutter released, the state stays: the rescue */
     host_keys = 0x17;

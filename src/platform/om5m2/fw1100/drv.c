@@ -525,7 +525,8 @@ static u32 app_state(void)
 #define APP_HALF_PRESS 0x5101
 #define APP_TRANSITION 0x0002
 /* Going down (camera logs: the lever off - 0x0002, 0x200c, 0x2001 and the card off; to sleep - 0x0002, 0x200c, 0x2002 and
- * the sleep hook, a few hundred ms later): passing too. A camera log (run 6D719B4C): a module saved and applied a
+ * the sleep hook, a few hundred ms later): DRV_UI_DOWN, for the write hold only (not the rescue: a normal power-off may
+ * stay in 0x2001 while the camera writes its settings to flash). A camera log (run 6D719B4C): a module saved and applied a
  * recipe on the core task in 0x200c, card_busy 0, and the camera slept and woke at once instead of going off; then a
  * power-off hung with the screen on. Nothing of ours in those states */
 #define APP_DOWN 0x200c
@@ -544,7 +545,7 @@ int drv_ui_state(u32 *app, u32 *keys)
     *app = a;
     *keys = *(const volatile u8 *)0xa26dea7c;
     return a == APP_HALF_PRESS ? DRV_UI_HALF :
-           a == APP_TRANSITION || a == APP_DOWN || a == APP_OFF || a == APP_SLEEP ? DRV_UI_TRANSIENT : 0;
+           a == APP_TRANSITION ? DRV_UI_TRANSIENT : a == APP_DOWN || a == APP_OFF || a == APP_SLEEP ? DRV_UI_DOWN : 0;
 }
 
 /* From here to the media busy flags: a debug build's - the probe words of the log and of the dumps, the keys and events of
