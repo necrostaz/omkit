@@ -204,6 +204,30 @@ Who installs hooks:
 - the services, when a module takes them in `module_init` (profiles, film look, ISP colour tables, grain);
 - the event manager, after all modules are loaded, for events that have handlers.
 
+**The broker** (`core/hook.c`, `omk_hook.h`) is the one door for changes made by anything but `core`'s own services: a
+*claim* is one owner's set of sites - jumps at code sites and words of firmware tables - changed together or not at all.
+`hook_commit` checks every site first (its stock bytes, the driver's rules, that no other owner holds any of its bytes)
+and only then writes them the driver's way. A committed claim stays in until power-off; its words switch through
+`hook_word_set`. `core`'s own hooks are noted as the owner `core` when they go in (`drv_code_jump`), so no claim can
+patch bytes `core` changed. The rules:
+
+- one owner per byte: a site another owner holds is refused, never chained;
+- a committed claim is never released (a task of another CPU may be inside a displaced instruction or the owner's
+  code); an uncommitted one is dropped;
+- an owner that declared its sites (`hook_declare`) may claim only those;
+- words of the settings the camera saves to flash itself (`drv_saved_cells`) are refused, so nothing of ours can
+  outlive OMKit in flash (section 4.1 of CONTRIBUTING);
+- refusals name both owners in the log, and `hook_census` logs one line per owner.
+
+**Platform extensions** ([extensions.md](extensions.md)) are the broker's users: card files of the platform layer,
+loaded after `core`'s own hooks and before the modules. Other loaders' claims are read from `OMKIT\CLAIMS.TXT`, so no
+claim patches bytes another loader changed either.
+
+**Sharing a site `core` holds** goes through events, never a second owner: the driver declares named events of its own
+inside `core`'s hook handlers (`drv_offers`, `ev_declare_drv`), an extension declares its own (`ev_declare`), and
+modules take them by name (`on_named`). Work that must run on any CPU is a service `core` offers (`svc_offer_core`), so
+no extension code runs in `core`'s hooks.
+
 Modules never install hooks. A module that needs to react to a firmware function uses an **event** (section 7.1); a
 module that needs to change what the camera does uses a **service** of `core`. A new need means a new event or service in
 `core` and the driver.

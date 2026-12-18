@@ -308,6 +308,85 @@ void drv_fwheap_free(void *p)
     free(b);
 }
 
+unsigned char host_fw[HOST_FW_SIZE];
+int host_hook_refuse;
+
+static unsigned char *host_fw_at(u32 addr, u32 len)
+{
+    if (addr < HOST_FW_BASE || addr + len > HOST_FW_BASE + HOST_FW_SIZE)
+        return 0;
+    return host_fw + (addr - HOST_FW_BASE);
+}
+
+int drv_code_read(u32 addr, u8 *out, u32 len)
+{
+    unsigned char *p = host_fw_at(addr, len);
+
+    if (!p)
+        return -1;
+    memcpy(out, p, len);
+    return 0;
+}
+
+int drv_hook_jump(u32 site, const u8 *before, void *target)
+{
+    unsigned char *p = host_fw_at(site, 5);
+    u32 rel = (u32)(uptr)target - site;
+
+    if (host_hook_refuse)
+        return host_hook_refuse;
+    if (!p || memcmp(p, before, 5))
+        return 1;
+    p[0] = 0xdc;
+    memcpy(p + 1, &rel, 4);
+    return 0;
+}
+
+int drv_code_unjump(u32 site, const u8 *before)
+{
+    unsigned char *p = host_fw_at(site, 5);
+
+    if (!p || p[0] != 0xdc)
+        return 1;
+    memcpy(p, before, 5);
+    return 0;
+}
+
+int drv_code_word(u32 addr, u32 stock, u32 value)
+{
+    unsigned char *p = host_fw_at(addr, 4);
+    u32 now;
+
+    if (!p || (addr & 3))
+        return 2;
+    memcpy(&now, p, 4);
+    if (now != stock)
+        return 1;
+    memcpy(p, &value, 4);
+    return 0;
+}
+
+int drv_code_ready(u32 addr, u32 len)
+{
+    return host_fw_at(addr, len) != 0;
+}
+
+/* The host's "settings the camera saves": HOST_SAVED_LO..+HOST_SAVED_LEN of the broker's firmware */
+int drv_saved_cells(u32 addr, u32 len)
+{
+    return addr < HOST_SAVED_LO + HOST_SAVED_LEN && addr + len > HOST_SAVED_LO;
+}
+
+u32 drv_ext_level(void)
+{
+    return HOST_EXT_LEVEL;
+}
+
+const char *drv_platform(void)
+{
+    return "host";
+}
+
 const char *drv_name(void)
 {
     return "host";
@@ -1341,4 +1420,10 @@ void drv_nd_state(u32 *max, u32 *number, u32 *put)
     *max = host_nd_max;
     *number = 6;
     *put = host_nd_puts;
+}
+
+/* main.c's (not in the host build; test_grain has its own) */
+__attribute__((weak)) int core_prev_ended(void)
+{
+    return host_prev_ended;
 }

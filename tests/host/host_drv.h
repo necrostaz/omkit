@@ -57,6 +57,15 @@ extern u32 host_keys;
 extern int host_in_task;
 extern int host_find;                   /* 1 - drv_findfirst lists the host folder */
 extern int host_restarts;               /* drv_restart_request calls */
+/* The broker's firmware (core/hook.c): HOST_FW_SIZE bytes standing for firmware at HOST_FW_BASE; the jump the driver
+ * writes is 0xdc and the target's offset from the site; host_hook_refuse - drv_hook_jump answers this (0 - writes) */
+#define HOST_FW_BASE 0x60100000u
+#define HOST_FW_SIZE 4096
+#define HOST_SAVED_LO (HOST_FW_BASE + 0xc00)   /* drv_saved_cells: settings "the camera saves" */
+#define HOST_SAVED_LEN 0x100
+#define HOST_EXT_LEVEL 2                        /* drv_ext_level: the host platform's driver table level */
+extern unsigned char host_fw[HOST_FW_SIZE];
+extern int host_hook_refuse;
 extern u32 host_fopen_us;               /* each drv_fopen moves the clock on by this (0: no time passes) */
 
 /* The test scenario without hands */

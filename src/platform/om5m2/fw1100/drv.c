@@ -1,6 +1,8 @@
 /* OM-5 Mark II driver, firmware 1.1. Firmware addresses live only here, in thunks.s and in fw.ld. */
 #include "omk_drv.h"
 #include "omk_ev.h"
+#include "omk_hook.h"
+#include "omk_om5m2.h"
 #include "omk_power.h"
 #include "regions.h"
 
@@ -70,9 +72,43 @@ static const struct {
 #endif
 };
 
+const char *drv_platform(void)
+{
+    return "om5m2";
+}
+
+u32 drv_ext_level(void)
+{
+    return OM5M2_EXT_LEVEL;
+}
+
+/* om5m2 fw1100 declares no named event of its own and offers no service yet (omk_om5m2.h) */
+void drv_offers(void)
+{
+}
+
 const char *drv_name(void)
 {
     return "om5m2 fw1100";
+}
+
+/* The camera's settings as it saves them to flash itself (storage.md section 5): the settings store M's RAM image, every
+ * layer (the working values at 0x62455de4, s32 per setting id, and the user layer, Myset and slots around it), and the
+ * byte copies of the settings at 0x6346b22a..0x6347e97c. Found in an emulator on stock 1.1 by the WB shifts 1592
+ * and 1605 written through the editors' setter; either alias. The broker refuses words and
+ * regions there (OM Kit rule 4.1): a value put there could outlive OMKit in flash */
+static const struct {
+    u32 lo, hi;
+} saved[] = {{0x62420000u, 0x62460000u}, {0x63460000u, 0x63480000u}};
+
+int drv_saved_cells(u32 addr, u32 len)
+{
+    u32 i, a = addr & ~DRV_UNCACHED;
+
+    for (i = 0; i < sizeof(saved) / sizeof(saved[0]); i++)
+        if (a < saved[i].hi && a + len > saved[i].lo)
+            return 1;
+    return 0;
 }
 
 const char *drv_root(void)
@@ -223,7 +259,7 @@ u32 drv_restart_cause(void)
 /* Under the firmware lock: no task of CPU 0 can run the site while bytes 1..4 are new and byte 0 is still the old opcode.
  * Byte 0 goes last, so until then the old instruction's first byte stays. CPUs 1 and 2 are not stopped: sites they run
  * (live view) are a known residual risk of the order */
-int drv_code_jump(u32 site, const u8 *before, void *target)
+int drv_hook_jump(u32 site, const u8 *before, void *target)
 {
     volatile u8 *p = (volatile u8 *)(site + UNCACHED);
     u32 rel = (u32)target - site, st;
@@ -242,6 +278,93 @@ int drv_code_jump(u32 site, const u8 *before, void *target)
     p[0] = JMP_D32;
     drv_unlock(st);
     return 0;
+}
+
+int drv_code_jump(u32 site, const u8 *before, void *target)
+{
+    int rc = drv_hook_jump(site, before, target);
+
+    if (!rc)
+        hook_note("core", site, JMP_LEN);
+    return rc;
+}
+
+/* Our jump at site back to the stock bytes: the opcode first, so the old bytes after it never run as a jump's */
+int drv_code_unjump(u32 site, const u8 *before)
+{
+    volatile u8 *p = (volatile u8 *)(site + UNCACHED);
+    u32 st;
+    int k;
+
+    if (site / ICACHE_LINE != (site + JMP_LEN - 1) / ICACHE_LINE)
+        return 2;
+    st = drv_lock();
+    if (p[0] != JMP_D32) {
+        drv_unlock(st);
+        return 1;
+    }
+    p[0] = before[0];
+    for (k = 1; k < JMP_LEN; k++)
+        p[k] = before[k];
+    drv_unlock(st);
+    return 0;
+}
+
+/* Firmware memory the broker may read and write: the main program's code and data, and the RAM above it up to the end of
+ * the loaded language's string tables (their records at 0x6407f540, 512 KB: the highest RAM the firmware is known to
+ * use for anything a claim may name) */
+#define FW_LO 0x60000200u
+#define FW_HI 0x64100000u
+
+int drv_code_read(u32 addr, u8 *out, u32 len)
+{
+    u32 k;
+
+    if (addr < FW_LO || addr + len > FW_HI || addr + len < addr)
+        return -1;
+    for (k = 0; k < len; k++)
+        out[k] = *(const volatile u8 *)(addr + k + UNCACHED);
+    return 0;
+}
+
+int drv_dcache_wbinv_fw(u32 addr, u32 len);  /* thunks.s */
+
+/* A firmware data word (the broker's words: immediates in code, a table's entry, RAM): written only past the cache, under
+ * the lock, if it is stock. Outside the protected range this CPU's line is written back and dropped before (so no dirty
+ * copy of it lands on the new word later) and after (so the next cached read fetches it) with 0x60844232 - never the bare
+ * invalidate (memory.md, section 6, rule 3). In the protected range the line is never dirty: pushed out by reading.
+ * No instruction-cache drop is known on this firmware: a word of code is one aligned word, so a CPU runs either the old
+ * or the new one. 0; 1 not stock (or not read back); 2 not firmware memory */
+int drv_code_word(u32 addr, u32 stock, u32 value)
+{
+    volatile u32 *u = (volatile u32 *)(addr + UNCACHED);
+    int prot = addr >= GUARD_LO && addr < GUARD_HI;
+    u32 st;
+
+    if ((addr & 3) || addr < FW_LO || addr + 4 > FW_HI)
+        return 2;
+    if (!prot)
+        drv_dcache_wbinv_fw(addr & ~15u, 16);
+    st = drv_lock();
+    if (*u != stock) {
+        drv_unlock(st);
+        return 1;
+    }
+    *u = value;
+    drv_unlock(st);
+    if (prot)
+        drv_dcache_evict();
+    else
+        drv_dcache_wbinv_fw(addr & ~15u, 16);
+    return *u == value ? 0 : 1;
+}
+
+/* Every section is in place when core starts (the loader waits for the ten bits, 0x3ff; firmware.md, section 2); the
+ * firmware unpacks sections 6/7 again at a sleep or a language change, which only puts their stock bytes back (a claim's
+ * words then read as stock: hook_word_set says -2). 1 - the range may be claimed */
+int drv_code_ready(u32 addr, u32 len)
+{
+    return addr >= FW_LO && addr + len <= FW_HI && addr + len >= addr;
 }
 
 int drv_dcache_inv_fw(u32 addr, u32 len);    /* thunks.s */
@@ -537,6 +660,18 @@ int drv_ui_state(u32 *app, u32 *keys)
     *app = a;
     *keys = *(const volatile u8 *)0xa26dea7c;
     return a == APP_HALF_PRESS ? DRV_UI_HALF : a == APP_TRANSITION ? DRV_UI_TRANSIENT : 0;
+}
+
+/* Safe mode (module.c): 1 - INFO is held while core starts, the camera runs without its extensions and modules. Not the
+ * half-press: a shot taken as soon as the camera is on holds it at core's start. INFO: bit 6 of UI_IN's state byte of
+ * key group 2 (0xa26dea70, uncached: the address in the group's record of UI_IN's key matrix; 1 while pressed; MENU is
+ * bit 0, PLAY bit 5, Delete bit 7). Nothing at power-on reads INFO, and before UI_IN's first push of the group the
+ * byte is 0: no safe mode */
+#define INFO_KEYS 0xa26dea70
+#define INFO_HELD 0x40
+int drv_safe_held(void)
+{
+    return (*(const volatile u8 *)INFO_KEYS & INFO_HELD) != 0;
 }
 
 /* From here to the media busy flags: a debug build's - the probe words of the log and of the dumps, the keys and events of

@@ -18,4 +18,11 @@ int ev_defer(omk_mod *m, void (*fn)(void *arg), void *arg);
 void ev_service(u32 now);                   /* service loop: deferred calls, counters to the log */
 const char *ev_name(u32 event);
 
+/* API 24: named events (event.c) */
+#define EV_NAMED_MAX 16
+int ev_declare(omk_mod *x, const char *name, u32 phases, u32 data_size, int (*install)(u32 id), u32 *id);
+int ev_declare_drv(const char *name, u32 phases, u32 data_size, u32 *id);   /* the driver's own, before extensions */
+u32 ev_find(const char *name);
+int ev_raise(omk_mod *x, u32 id, void *data, ev_orig_fn orig, void *ctx);
+
 #endif
