@@ -6,6 +6,27 @@ and OMKit uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- **Live ND32 and ND64 (the module LIVEND, experimental).** The camera's Live ND goes past ND16: ND32 (5 EV) and ND64
+  (6 EV) join ND2 to ND16 in the ND Number menu, the CP Button Settings and the CP button's cycle, with their own signs
+  on the shooting screen; OMKit merges all 32 or 64 frames itself, with shutter speeds up to 60 s as at ND16. ND2 to
+  ND16 stay the camera's own; without the card the camera is at ND16 in place of ND32 or ND64
+  ([docs/modules/livend/README.md](https://github.com/necrostaz/omkit/blob/main/docs/modules/livend/README.md)).
+  Contributed by Sebastien (sgirard84) in #4.
+- **SDK, API 22:** `nd_steps` gives one module the Live ND steps above ND16
+  ([docs/sdk.md](https://github.com/necrostaz/omkit/blob/main/docs/sdk.md#413b-live-nd-steps-one-owner)); LIVEND uses it.
+  Contributed by Sebastien (sgirard84) in #4.
+
+### Fixed
+
+- **Contrast of the picture profiles.** A colour or monochrome profile's **Contrast** row had no effect, neither in the
+  picture nor in live view: OMKit gave the profile's shot the gradation High Key, whose fixed tone curve the camera takes
+  whatever the contrast is (the JPEG's MakerNote also named it High Key). The profile's shot now has the gradation
+  Normal, as Natural does, so the contrast chooses the tone curve again. Profile pictures at contrast 0 are a little darker
+  than before in the midtones and highlights: that High Key curve no longer lifts them. Found and fixed by Sebastien
+  (sgirard84) in #4.
+
 ## [0.3.0] - 2026-12-10
 
 ### Added
