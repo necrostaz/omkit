@@ -73,13 +73,15 @@ def stats(de):
     return {"mean": round(float(de.mean()), 2), "p95": round(float(np.percentile(de, 95)), 2), "max": round(float(de.max()), 2)}
 
 
-def signal(rec: dict, ev: float):
+def signal(rec: dict, ev: float, frame=False):
     """The picture at this exposure: the linear scene x and the table signal s, per distinct colour (a RAW straight from
-    its sensor values clipped at the sensor's white; a developed picture as a metered scene)."""
+    its sensor values clipped at the sensor's white; a developed picture as a metered scene). frame - a RAW's s through
+    the shot's own S+80 (rec["m80"]: what the tables get, run_tables(..., base=rec["m80"])); otherwise through S80 (the
+    scene's signal, on which a look is defined)."""
     gain = 2.0 ** ev
     x = np.maximum(rec["lin"] * gain, 0)          # a RAW keeps its headroom above the scene's 1
     if rec.get("raw") is not None:
-        s = camera.table_of_raw(np.minimum(rec["raw"] * gain, 1.0))
+        s = camera.table_of_raw(np.minimum(rec["raw"] * gain, 1.0), rec.get("m80") if frame else None)
     else:
         s = camera.sensor(camera.table_of_scene(x))
     return x, s
@@ -89,13 +91,14 @@ def backend_name() -> str:
     return "gpu" if gpu.available() else "cpu"
 
 
-def run_tables(s, hw: model.Hardware, domain, use, use_gpu=True):
+def run_tables(s, hw: model.Hardware, domain, use, use_gpu=True, base=None):
     """The tables on the table signal s: the GPU copy when it is there and checked, else model.run_hardware in row chunks
-    on the pool. Returns (display RGB with 8-bit values, "gpu" or "cpu")."""
-    mm = gpu.run_hardware(s, hw, domain, use) if use_gpu and gpu.available() else None
+    on the pool; base - the shot's S+80 that s was made with (signal(..., frame=True)). Returns (display RGB with 8-bit
+    values, "gpu" or "cpu")."""
+    mm = gpu.run_hardware(s, hw, domain, use, base) if use_gpu and gpu.available() else None
     if mm is not None:
         return mm, "gpu"
-    return rows(lambda a: model.run_hardware(a, hw, domain, use), s), "cpu"
+    return rows(lambda a: model.run_hardware(a, hw, domain, use, base), s), "cpu"
 
 
 def plain(x):

@@ -10,7 +10,9 @@ The tables (gamma R/G/B first) get the camera's linear signal after its own matr
   colour cast of dE 8.5);
 - the look's matrix F does not come after S+80: core writes one matrix round(F * S+80) (model.run_hardware), so the
   table signal is not clipped before F - only the gamma's input is (sensor() gives what the sensor can deliver);
-- S+80 is one fixed matrix for still jobs in Natural, whatever the white balance (core's log on the camera);
+- S+80 of a shot follows its white balance preset (core's log on the camera; the MakerNote's ColorMatrix is 2 x S+80 of
+  the job): auto WB and 5300 K give S80 below, 3000 K another one. A shot is run with its own S+80 from its MakerNote
+  (frame_matrix); a look is fitted, with no shot, on S80;
 - FULL_SCALE: the gamma's last node is 1.06 of the RAW white (camera experiment);
 - GREY: a correctly metered middle grey lands at 0.075 of the RAW white (stock Natural renders it L* 50: five stock
   shots at ISO 200-400, 0.0742-0.0758);
@@ -21,11 +23,15 @@ A scene is linear BT.709 with middle grey at 0.18; table_of_scene() puts it wher
 CameraTarget runs a look defined on the scene on the table signal (what a fitter copies)."""
 from __future__ import annotations
 
+import struct
+
 import numpy as np
 
 from . import color
 
 S80 = np.array([[183, -40, -15], [-25, 180, -27], [1, -32, 159]]) / 128.0
+# A shot's own S+80 from its MakerNote (frame_matrix); False - S80 for every shot
+FRAME_MATRIX = True
 FULL_SCALE = 1.06
 GREY = 0.075
 # The camera's colour matrix as raw readers report it (rgb_xyz_matrix x 10000; the same in every ORF of the camera)
@@ -74,15 +80,65 @@ def raw_of_orf(data: bytes):
     return np.rot90(out, {3: 2, 5: 1, 6: 3}.get(flip, 0)).copy()
 
 
+def matrix_of_orf(data: bytes):
+    """S+80 of the shot's job (3x3, rows summing to 1) from the MakerNote of an ORF or a JPEG of the camera: tag 0x0200
+    ColorMatrix of ImageProcessing (0x2040), nine int16 = 2 x S+80 in Q7 - the camera's matrix without a look's F. None
+    when the file has no such tag (another camera, a file without the MakerNote) or its rows do not sum to 1."""
+    tiff = data
+    if data[:2] == b"\xff\xd8":                 # a JPEG: the TIFF of its APP1 Exif
+        at = data.find(b"Exif\0\0", 0, 65536)
+        if at < 0:
+            return None
+        tiff = data[at + 6:]
+    if tiff[:2] != b"II":
+        return None
+
+    def u16(b, o):
+        return struct.unpack_from("<H", b, o)[0]
+
+    def u32(b, o):
+        return struct.unpack_from("<I", b, o)[0]
+
+    def entries(b, off):                        # (tag, type, count, where the value or its offset is)
+        for k in range(u16(b, off)):
+            e = off + 2 + 12 * k
+            yield u16(b, e), u16(b, e + 2), u32(b, e + 4), e + 8
+
+    try:
+        exif = next(u32(tiff, at) for tag, _, _, at in entries(tiff, u32(tiff, 4)) if tag == 0x8769)
+        cnt, off = next((c, u32(tiff, at)) for tag, _, c, at in entries(tiff, exif) if tag == 0x927C)
+        mn = tiff[off:off + cnt]                # the MakerNote; its offsets count from its own start
+        base = 12 if mn[:8] == b"OLYMPUS\0" else 16 if mn[:10] == b"OM SYSTEM\0" else None
+        if base is None:
+            return None
+        ip = next(u32(mn, at) for tag, _, _, at in entries(mn, base) if tag == 0x2040)
+        typ, cnt, at = next((t, c, at) for tag, t, c, at in entries(mn, ip) if tag == 0x0200)
+        if typ not in (3, 8) or cnt != 9:
+            return None
+        m = np.array(struct.unpack_from("<9h", mn, u32(mn, at)), float).reshape(3, 3) / 256.0
+    except (StopIteration, struct.error):
+        return None
+    return m if np.allclose(m.sum(axis=1), 1.0, atol=1 / 128) else None
+
+
+def frame_matrix(data: bytes):
+    """The S+80 a shot was developed with: its MakerNote's (matrix_of_orf), S80 when the file has none or FRAME_MATRIX
+    is off."""
+    m = matrix_of_orf(data) if FRAME_MATRIX else None
+    return S80 if m is None else m
+
+
 def scene_of_raw(raw):
     """White-balanced RAW -> the scene it stands for (linear BT.709, the metered grey 0.18; the camera's headroom above 1
-    kept): table_of_scene of it gives back the table signal."""
+    kept): table_of_scene of it gives back the table signal. The scene does not depend on the shot's S+80 (it is
+    M_DNG @ raw): S80 here, whatever frame_matrix says."""
     return signal709_of_table(table_of_raw(raw)) * (0.18 / GREY)
 
 
-def table_of_raw(raw):
-    """White-balanced RAW (1 = the sensor's white) -> the table signal."""
-    return np.asarray(raw, float) @ S80.T / FULL_SCALE
+def table_of_raw(raw, m80=None):
+    """White-balanced RAW (1 = the sensor's white) -> the table signal; m80 - the shot's S+80 (frame_matrix), S80 when
+    None. With a shot's own m80, model.run_hardware gets the same m80 as base."""
+    return np.asarray(raw, float) @ (S80 if m80 is None else np.asarray(m80, float)).T / FULL_SCALE
 
 
 def raw_of_table(s):

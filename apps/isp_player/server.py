@@ -217,13 +217,13 @@ def do_render(req: dict) -> dict:
     im = _image(image)
     inv, shape = im["inv"], im["shape"]
     t0 = time.time()
-    x, s = render.signal(im, ev)
+    x, s = render.signal(im, ev, frame=True)       # a RAW through the shot's own S+80
     plain = render.plain(x)
     out = {"plain": render.png_url(plain, inv, shape), "w": shape[1], "h": shape[0], "ev": ev,
            "version": ispkit.__version__}
     rec = _isp(isp) if isp else None
     if rec is not None and rec["hw"] is not None:
-        mm, backend = render.run_tables(s, rec["hw"], rec["domain"], rec["use"])
+        mm, backend = render.run_tables(s, rec["hw"], rec["domain"], rec["use"], base=im.get("m80"))
         de = render.strength(plain, mm)
         out.update(isp=render.png_url(mm, inv, shape), backend=backend, strength=render.stats(de[inv]))
     out["ms"] = round((time.time() - t0) * 1000)

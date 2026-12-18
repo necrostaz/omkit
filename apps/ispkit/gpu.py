@@ -131,9 +131,9 @@ def forward(x, st: model.State, cfg: model.Cfg, domain="lin", eff=()):
     return torch.clamp(torch.stack([r, gg, b], dim=1), 0, 1)
 
 
-def _state(h: model.Hardware, use):
-    """model.run_hardware's state and blocks (model.hardware_state)."""
-    st, use = model.hardware_state(h, use)
+def _state(h: model.Hardware, use, base=None):
+    """model.run_hardware's state and blocks (model.hardware_state; base - the frame's S+80)."""
+    st, use = model.hardware_state(h, use, base)
     return st, model.cfg_of_use(use)
 
 
@@ -145,25 +145,27 @@ def _gpu(x, st, cfg, domain, chunk=1 << 20):
     return np.concatenate(out) if out else np.zeros((0, 3))
 
 
-def _key(h: model.Hardware, domain, use):
+def _key(h: model.Hardware, domain, use, base=None):
     d = hashlib.sha256(repr((domain, tuple(use))).encode())
+    if base is not None:
+        d.update(np.round(np.asarray(base, float) * 256).astype(np.int64).tobytes())
     for v in (h.matrix_q7, h.gamma12, h.tone10, [h.k_q], h.a_sat, h.a_hue, h.a_lum, h.h0, h.hw, h.c0, h.cw, h.y0, h.yw,
               h.prof, [getattr(h, "mask", model.MASK_ALL)]):
         d.update(np.asarray(v, np.int64).tobytes())
     return d.hexdigest()
 
 
-def check(x, h: model.Hardware, domain, use):
+def check(x, h: model.Hardware, domain, use, base=None):
     """Whether the GPU renders this table set as model.run_hardware: the colours of a grid of the table signal (inside and
     beyond 0..1) and PROBE of the picture's, at most one 8-bit code apart. Kept per table set."""
-    k = _key(h, domain, use)
+    k = _key(h, domain, use, base)
     if k not in _checked:
         v = np.linspace(-0.1, 1.2, 15)
         grid = np.stack(np.meshgrid(v, v, v, indexing="ij"), -1).reshape(-1, 3)
         pick = np.random.default_rng(0).choice(len(x), min(PROBE, len(x)), replace=False)
         probe = np.concatenate([grid, x[pick]])
-        st, cfg = _state(h, use)
-        diff = np.abs(_gpu(probe, st, cfg, domain) - model.run_hardware(probe, h, domain, use)).max() * 255
+        st, cfg = _state(h, use, base)
+        diff = np.abs(_gpu(probe, st, cfg, domain) - model.run_hardware(probe, h, domain, use, base)).max() * 255
         _checked[k] = diff < 1.5
         if not _checked[k]:
             print(f"ispkit.gpu: the GPU copy of the model differs from model.run_hardware by {diff:.0f} codes - "
@@ -171,9 +173,9 @@ def check(x, h: model.Hardware, domain, use):
     return _checked[k]
 
 
-def run_hardware(x, h: model.Hardware, domain, use):
-    """model.run_hardware(x, h, domain, use) on the GPU; None when the check fails (the caller renders on the CPU)."""
-    if not check(x, h, domain, use):
+def run_hardware(x, h: model.Hardware, domain, use, base=None):
+    """model.run_hardware(x, h, domain, use, base) on the GPU; None when the check fails (the caller renders on the CPU)."""
+    if not check(x, h, domain, use, base):
         return None
-    st, cfg = _state(h, use)
+    st, cfg = _state(h, use, base)
     return _gpu(np.asarray(x, float), st, cfg, domain)

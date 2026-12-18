@@ -19,6 +19,22 @@ def _presets():
     return sorted(PRESETS.glob("*.ISP"))
 
 
+def _tiff_with_color_matrix(cm):
+    """A minimal little-endian TIFF as the camera writes its MakerNote: IFD0 -> Exif IFD -> MakerNote ("OM SYSTEM"
+    header, offsets from its own start) -> ImageProcessing (0x2040) -> ColorMatrix (0x0200, nine int16)"""
+    def ifd(entries):
+        return struct.pack("<H", len(entries)) + b"".join(struct.pack("<HHII", *e) for e in entries) + struct.pack("<I", 0)
+    mn_head = b"OM SYSTEM\0\0\0II\x04\0"
+    ip_at = len(mn_head) + 2 + 12 + 4
+    cm_at = ip_at + 2 + 12 + 4
+    mn = (mn_head + ifd([(0x2040, 13, 1, ip_at)]) + ifd([(0x0200, 3, 9, cm_at)])
+          + struct.pack("<9h", *np.asarray(cm).ravel().tolist()))
+    exif_at = 8 + 2 + 12 + 4
+    mn_at = exif_at + 2 + 12 + 4
+    return (b"II*\0" + struct.pack("<I", 8) + ifd([(0x8769, 4, 1, exif_at)])
+            + ifd([(0x927C, 7, len(mn), mn_at)]) + mn)
+
+
 def _neutral_tables():
     """A plain table set: linear gamma, a gentle tone, no sectors"""
     st = model.State(gamma=np.tile(np.linspace(0, 1, model.KG) ** 0.6, (3, 1)), tone=np.linspace(0, 1, model.KT))
@@ -111,6 +127,27 @@ class Model(unittest.TestCase):
         hw.a_hue[:] = 2731                                                         # +30 degrees in every sector
         moved = model.run_hardware(s, hw, "lin", ("sectors",))
         self.assertGreater(np.abs(moved - base).max(), 0.02)
+
+    def test_frame_matrix(self):
+        """A shot's own S+80 from its MakerNote; a look's matrix composed with it, as the camera does"""
+        m3000 = np.array([[160, -12, -20], [-40, 170, -2], [-1, -72, 201]])           # a 3000 K shot's S+80, Q7
+        data = _tiff_with_color_matrix(2 * m3000)
+        self.assertTrue(np.array_equal(camera.matrix_of_orf(data), m3000 / 128.0))
+        jpeg = b"\xff\xd8\xff\xe1" + struct.pack(">H", len(data) + 8) + b"Exif\0\0" + data
+        self.assertTrue(np.array_equal(camera.matrix_of_orf(jpeg), m3000 / 128.0))
+        self.assertIsNone(camera.matrix_of_orf(b"II*\0" + bytes(12)))
+        self.assertIs(camera.frame_matrix(b"not a shot"), camera.S80)
+        hw = _neutral_tables()
+        hw.matrix_q7 = np.array([[100, 20, 8], [10, 110, 8], [4, 24, 100]])
+        raw = np.random.default_rng(2).uniform(0, 1, (500, 3))
+        use = ("matrix", "sat", "sectors")
+        self.assertTrue(np.array_equal(model.run_hardware(camera.table_of_raw(raw), hw, "lin", use),
+                                       model.run_hardware(camera.table_of_raw(raw, camera.S80), hw, "lin", use, camera.S80)))
+        m = m3000 / 128.0
+        got = model.run_hardware(camera.table_of_raw(raw, m), hw, "lin", use, m)
+        want = model.run_hardware(raw @ (model.compose_q7(hw.matrix_q7, m3000) / 128.0).T / camera.FULL_SCALE,
+                                  hw, "lin", ("sat", "sectors"))
+        self.assertLessEqual(np.abs(got - want).max() * 255, 1.0 + 1e-9)
 
     @unittest.skipUnless(gpu.available(), "no torch with CUDA")
     def test_gpu_copy(self):

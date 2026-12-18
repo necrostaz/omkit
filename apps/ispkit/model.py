@@ -664,24 +664,26 @@ def run_state(x, st: State, domain="lin", use=("matrix", "sat", "sectors"), eff=
     return np.concatenate(out) if out else np.zeros((0, 3))
 
 
-def run_hardware(x, h: Hardware, domain, use):
+def run_hardware(x, h: Hardware, domain, use, base=None):
     """x: the table signal (N, 3; camera.py - after the frame's matrix S+80, not clipped) -> display RGB (N, 3) through
     the quantised tables as the camera runs them, 8-bit output. With the matrix: the camera's one Q7 matrix
-    round(F * S+80) on the RAW (compose_q7), here applied to the table signal as round(F * S+80) * S+80^-1. The factor k
-    is in every file: one other than 1 (a black-and-white look's 0) is applied whatever use says."""
-    st, use = hardware_state(h, use)
+    round(F * S+80) on the RAW (compose_q7), here applied to the table signal as round(F * S+80) * S+80^-1. base - the
+    frame's S+80 (camera.frame_matrix; the one x was made with), camera.S80 when None. The factor k is in every file: one
+    other than 1 (a black-and-white look's 0) is applied whatever use says."""
+    st, use = hardware_state(h, use, base)
     return run_state(x, st, domain, use, eff=("h", "c", "y"), out8=True)
 
 
-def hardware_state(h: Hardware, use):
-    """The State and the blocks run_hardware runs the quantised tables with (the matrix composed with S+80, k always
-    when it is not 1); the windows then go with the hardware's effective widths (eff = ("h", "c", "y"))."""
+def hardware_state(h: Hardware, use, base=None):
+    """The State and the blocks run_hardware runs the quantised tables with (the matrix composed with S+80 - base, the
+    frame's, or camera.S80 -, k always when it is not 1); the windows then go with the hardware's effective widths
+    (eff = ("h", "c", "y"))."""
     from . import camera
     st = state_of(h)
     use = tuple(use)
     if "matrix" in use:
-        base = np.round(camera.S80 * 128).astype(int)
-        st.off = off_of(compose_q7(h.matrix_q7, base) / 128.0 @ np.linalg.inv(camera.S80))
+        m80 = camera.S80 if base is None else np.asarray(base, float)
+        st.off = off_of(compose_q7(h.matrix_q7, np.round(m80 * 128).astype(int)) / 128.0 @ np.linalg.inv(m80))
     if h.k_q != 144 and "sat" not in use:
         use += ("sat",)
     return st, use
