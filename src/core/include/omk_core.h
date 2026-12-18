@@ -106,4 +106,8 @@ int fxphase_on(void);                       /* 1: the phase set up (its steps ne
 int fxphase_plain(void);
 void fxphase_look(void);
 
+/* main.c: boot timing (both builds). boot_poll: the camera's half-press looked for now, between the steps of the boot
+ * (module.c after each module); the service loop looks for it and for the first still after ready */
+void boot_poll(void);
+
 #endif

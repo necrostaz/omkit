@@ -162,6 +162,7 @@ typedef struct {
     u32 lv_mode, lv_reads, lv_applied;      /* live view: mode given to it, substitutions of the raw 111, copies */
     u32 ed_items, ed_renders, ed_cpu;       /* graphic editors: their item handler calls, renderer calls, its CPU */
     u32 ed_drawn, ed_failed;                /* frames drawn by core, left to the native code for a fault */
+    u32 first_take;                         /* drv_ticks of the first still's parameter build since power-on, | 1; 0 none */
 } drv_prof_info;
 int drv_prof_count(u32 *colors, u32 *monos);
 int drv_prof_install(int cache_inv);        /* cache_inv: drv_dcache_inv instead of the read eviction */

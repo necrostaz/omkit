@@ -542,6 +542,18 @@ static void test_load(void)
     CHECK(modules_load() == 1);
     CHECK(calls == 1);
     CHECK(modules_count() == 1 && module_at(0)->state == MOD_RUNNING);
+    {
+        /* boot timing: "NAME load+init" of each module, cut to the buffer */
+        char t[40], small[8];
+        omk_mod *m = module_at(0);
+
+        m->load_ms = 87;
+        m->init_ms = 283;
+        modules_boot_times(t, sizeof(t));
+        CHECK(!strcmp(t, "HELLO 87+283"));
+        modules_boot_times(small, sizeof(small));
+        CHECK(!strcmp(small, "HELLO 8"));
+    }
     CHECK(!strcmp(nd_owner(), "HELLO"));
     host_nd_unpacked = 1;                   /* the firmware unpacked its GUI data again: put back by the core loop, once */
     nd_service(5000);
