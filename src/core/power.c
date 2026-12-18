@@ -10,8 +10,7 @@
  * exposure stream to stop - the task dumps of such hangs, state 0x5101) never does: the lever flag stays set, the camera
  * stays on, and the user takes the battery out. So, while the lever is off and the camera did not go off (power_card_ok):
  *  - no card writes at all (log, stores, the modules' files): the battery may go at any moment - the lines wait in RAM;
- *  - the rescue (a debug build only, on unless [core] power_rescue = off): the lever off RESCUE_ANY_MS whatever the state
- *    (RESCUE_CARD_MS with a picture being written: then the watchdog alone), or RESCUE_MS and the application in one passing state
+ *  - the rescue (a debug build only, on unless [core] power_rescue = off): the lever off RESCUE_MS and the application in one passing state
  *    (drv_ui_probe) all that time, the shutter released and no picture being written - the last save (as at the card-off
  *    gate), then the firmware's own power-off job with a restart (drv_restart_hfw, as at the test scenario's end); the
  *    camera starts again with the lever off, and the firmware turns it off at once. The watchdog is the last resort.
@@ -51,10 +50,6 @@ static u32 cancels;                         /* power-offs and sleeps that did no
 #define RESCUE_POSTS 2                      /* ... posted at most this many times */
 #define RESCUE_DONE_WAIT_MS 20000           /* the power-off begun: the power goes within this (a settings write takes up
                                                to 10 s) */
-#define RESCUE_ANY_MS 20000                 /* a camera frozen in another state, the battery taken out: the lever
-                                               off this long and no power-off begun - the rescue whatever the state, ... */
-#define RESCUE_CARD_MS 45000                /* ... with a picture being written: this long (a stuck write, seen on
-                                               a long still), and then the watchdog at once: no card writes of ours */
 #define RESCUE_CAUSE 0x4f4d4b50             /* "OMKP": the cause of the watchdog reset, in (0x8ff000b0) for the next start */
 
 enum { R_WATCH, R_POST, R_OFF, R_GOING };
@@ -297,45 +292,26 @@ static void rescue_service(u32 now)
     int r, rc;
 
     switch (rescue_stage) {
-    case R_WATCH: {
-        int card = drv_card_busy(), any;
-
+    case R_WATCH:
         r = drv_ui_probe(&app, &keys);
-        any = power_running() && (keys & DRV_KEYS_S1_UP) &&   /* a half-press held: the firmware waits by design */
-              now - lever_since >= (card ? RESCUE_CARD_MS : RESCUE_ANY_MS);
-        if (any && card) {                  /* the card's task may be the one stuck: our writes would wait for ever */
-            log_printf(OMK_LOG_WARN, "power: the lever off %u ms, a picture being written all that time (state %x): the "
-                       "camera is stuck", now - lever_since, app);
-            rescue_reset("a stuck card write");
+        if ((r != DRV_UI_HALF && r != DRV_UI_TRANSIENT) || !(keys & DRV_KEYS_S1_UP) || drv_card_busy() ||
+            (stuck && app != stuck_app)) {
+            stuck = 0;
             return;
         }
-        if (!any) {
-            if ((r != DRV_UI_HALF && r != DRV_UI_TRANSIENT) || !(keys & DRV_KEYS_S1_UP) || card ||
-                (stuck && app != stuck_app)) {
-                stuck = 0;
-                return;
-            }
-            if (!stuck) {
-                stuck = 1;
-                stuck_since = now;
-                stuck_app = app;
-            }
-            if (now - lever_since < RESCUE_MS || now - stuck_since < RESCUE_MS)
-                return;
+        if (!stuck) {
+            stuck = 1;
+            stuck_since = now;
+            stuck_app = app;
         }
-        if (any)
-            log_printf(OMK_LOG_WARN, "power: the lever off %u ms, the application in state %x (no power-off begun): the "
-                       "camera is stuck; rescue - the firmware's power-off with a restart", now - lever_since, app);
-        else
-            log_printf(OMK_LOG_WARN, "power: the lever off %u ms, the application in state %x for %u ms: the camera is "
-                       "stuck; rescue - the last save, then the firmware's power-off with a restart", now - lever_since,
-                       app, now - stuck_since);
-        if (!any) {                         /* else the card's task may be stuck too: the RAM log keeps the lines */
-            store_save_all();               /* as at the card-off gate: the camera is still and the card idle */
-            log_flush();
-        }
+        if (now - lever_since < RESCUE_MS || now - stuck_since < RESCUE_MS)
+            return;
+        log_printf(OMK_LOG_WARN, "power: the lever off %u ms, the application in state %x for %u ms: the camera is stuck; "
+                   "rescue - the last save, then the firmware's power-off with a restart", now - lever_since, app,
+                   now - stuck_since);
+        store_save_all();                   /* as at the card-off gate: the camera is still and the card idle */
+        log_flush();
         log_close();
-        }
         rescue_posts = 0;
         rescue_stage = R_POST;
         /* fall through */
@@ -381,7 +357,7 @@ static void lever_service(u32 now)
         lever_hold = 0;
 #ifdef OMK_DEBUG
         lever_off = stuck = 0;
-        if (rescue_stage == R_POST || (rescue_stage == R_GOING && !rescue_t))   /* (after a reset: the host's tests) */
+        if (rescue_stage == R_POST)
             rescue_stage = R_WATCH;
 #endif
         return;
