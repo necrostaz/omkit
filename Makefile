@@ -159,7 +159,7 @@ $(OUT)/CORE.BIN: $(OUT)/core.body
 # checked the same way by tools/dspset.py), and OMKIT.INI: core's own sample (src/core/cfg.c) with the bundled modules on, made by
 # tools/cardini.py, so that the modules run from the first start (core writes its sample, which loads no module,
 # only when the card has no OMKIT.INI). RELEASE_MODULES: name:version, in load order
-RELEASE_MODULES := creatprf:1.6 filmlook:1.14 livend:1.0
+RELEASE_MODULES := creatprf:1.7 filmlook:1.14 livend:1.0
 CARD := $(OUT)/card/OMKIT
 
 card: $(OUT)/CORE.BIN
