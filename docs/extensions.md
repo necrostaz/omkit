@@ -42,7 +42,8 @@ HELLOX = on          ; OMKIT\EXT\HELLOX.OMX
   `OMKIT\NAME`, a memory owner (`[NAME] memory`), like a module's. A module of the same name is refused.
 - Before the first extension the platform's driver may declare **named events of its own** (`ev_declare_drv`, names
   `<platform>.<event>`) and `core` may offer **services for the platform** (`svc_offer_core`, `core.*` or
-  `<platform>.*`); extensions and modules find them by name. om5m2 declares none yet (`omk_om5m2.h`).
+  `<platform>.*`); extensions and modules find them by name. om5m2's are in
+  [platform/om5m2/events.md](platform/om5m2/events.md) (`omk_om5m2.h`).
 - The log: `extension NAME 1.0: image ...`, then `extensions: N running, M failed` and the broker's census (one line
   per owner of hook sites, one per other loader's claim).
 

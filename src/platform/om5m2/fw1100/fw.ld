@@ -32,6 +32,8 @@ f_ftell = 0x606aa5dc;
 f_sleep = 0x60051a2b;
 f_setting_read = 0x602f4c5b;
 f_setting_write = 0x602cfd76;             /* the settings server: d0 id, d1 value; stores and runs the setting's followers */
+f_setting_edit = 0x60855cdc;              /* the setter the camera's own editors call: d0 id, d1 value (signed), a0 1 (om5m2.settings) */
+f_setting_get = 0x602d000d;               /* the settings getter (the WB shifts too; om5m2.settings) */
 /* the test scenario (drv.c drv_shutter): API 0xD0002, a key of the key task's image (d0 the key's event, d1 state 0 pressed,
  * 1 released; the shell's "ui key skey" -> 0x601310b8); posting an event to the application's queue (d0 event, d1 0) */
 f_key_api = 0x6032b57f;

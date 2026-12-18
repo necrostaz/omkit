@@ -212,6 +212,9 @@ for c in none empty bad tile fail off; do
     if [ "$out" = ok ]; then pass "core: job hooks, $c"; else fail "core: job hooks, $c"; echo "$out" | sed 's/^/        /'; fi
 done
 
+# om5m2.settings' list (setlist.h): listed ids only, stock values only
+if out=$("$BIN/test_setlist" 2>&1) && [ "$out" = ok ]; then pass "om5m2: settings list"; else fail "om5m2: settings list"; echo "$out" | sed 's/^/        /'; fi
+
 if [ -z "$MODS" ] || [ -z "$TC" ]; then
     echo "  skip  module loader and firmware symbol checks: no MN10300 toolchain (docs/build.md)"
     exit $failed

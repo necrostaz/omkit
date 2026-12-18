@@ -503,6 +503,7 @@ int drv_safe_held(void);                    /* 1 - the platform's safe key is he
 /* The platform's named events (ev_declare_drv) and core's services for it (svc_offer_core), declared before any extension
  * loads (module.c) */
 void drv_offers(void);
+extern u32 drv_ev_ui_write_id, drv_ev_ui_after_write_id, drv_ev_ui_read_id;   /* om5m2's events: 0 - not declared */
 
 /* The debug service (core/debug.c, core 1.40).
  * drv_keep_area: memory that outlives a reset of the camera (not a power-off or the battery taken out), outside the

@@ -290,6 +290,22 @@ _drv_setting_write:
 	add	4,sp
 	rets
 
+# om5m2.settings (drv.c): d0 id, d1 value - the editors' setter, as the camera's own editors call it (a0 1)
+	.global	_drv_setting_edit, _drv_setting_get
+_drv_setting_edit:
+	mov	1,a0
+	add	-4,sp
+	call	f_setting_edit,[d2,d3,a2,a3],20
+	add	4,sp
+	rets
+
+# d0 id -> d0 value: the settings getter
+_drv_setting_get:
+	add	-4,sp
+	call	f_setting_get,[],4
+	add	4,sp
+	rets
+
 	.ifdef	OMK_DEBUG				# the test scenario's keys and events, the restart job, the reset, the USB hold
 # API 0xD0002 (0x6032b57f): d0 the key's application event, d1 state (0 pressed, 1 released) -> d0 the API's answer (u16).
 # Its callers use call ...,[d2,d3],16 (0x602f4b4a, 0x6085b565); it ends with ret [d2,d3],16

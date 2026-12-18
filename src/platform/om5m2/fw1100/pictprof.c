@@ -31,6 +31,8 @@
 #include "omk_drv.h"
 #include "omk_core.h"
 #include "omk_log.h"
+#include "omk_ev.h"
+#include "omk_om5m2.h"
 #include "rowsw.h"
 #include "dial2.h"
 
@@ -461,6 +463,13 @@ static void recalc_if_needed(volatile shared_t *sh)
                                                250 ms wait */
 }
 
+/* The platform's events (omk_om5m2.h) are notifications: nothing of the firmware's to call in between */
+static void ev_none(void *data, void *ctx)
+{
+    (void)data;
+    (void)ctx;
+}
+
 /* After the UI write method returned (thunks.s) */
 void drv_ui_after_write(void)
 {
@@ -468,6 +477,8 @@ void drv_ui_after_write(void)
 
     if (sh)
         recalc_if_needed(sh);
+    if (drv_ev_ui_after_write_id && !drv_cpu())     /* "om5m2.ui_after_write": after the rebuild, no data */
+        ev_dispatch(drv_ev_ui_after_write_id, 0, ev_none, 0);
 }
 
 static void look_ed_read(volatile shared_t *sh, u32 id, u32 ret, u32 *where);
@@ -505,6 +516,11 @@ void drv_ui_read_fix(u32 id, u32 *where, u32 ret)
     if (id == DRV_ND_ID_NUMBER || id == DRV_ND_ID_CP) {     /* Live ND32 and ND64 (nddrv.c): theirs alone */
         *where = drv_nd_ui_read(id, *where);
         return;
+    }
+    if (id == ID_COLORTONE && drv_ev_ui_read_id && !drv_cpu()) {  /* "om5m2.ui_read": the UI's own value of 111 */
+        om5m2_ui_read d = {id, *where};
+
+        ev_dispatch(drv_ev_ui_read_id, &d, ev_none, 0);
     }
     if (!sh)
         return;
@@ -565,9 +581,27 @@ void drv_ui_read_fix(u32 id, u32 *where, u32 ret)
 
 /* Before the UI write methods: the value to store. 111 = 54..59 - the profile, Natural stored; other 111 - profile off;
  * 2149 never gets a profile mode */
+static u32 ui_write_fix(volatile shared_t *sh, u32 id, u32 value);
+
+/* "om5m2.ui_write" (CPU 0): after the fix, a write of 111 and the profile in force before and after it */
 u32 drv_ui_write_fix(u32 id, u32 value)
 {
     volatile shared_t *sh = shared();
+    om5m2_ui_write d;
+
+    if (!drv_ev_ui_write_id || !sh || id != ID_COLORTONE || drv_cpu())
+        return ui_write_fix(sh, id, value);
+    d.id = id;
+    d.value = value;
+    d.from = sh->prof;
+    d.stored = ui_write_fix(sh, id, value);
+    d.to = sh->prof;
+    ev_dispatch(drv_ev_ui_write_id, &d, ev_none, 0);
+    return d.stored;
+}
+
+static u32 ui_write_fix(volatile shared_t *sh, u32 id, u32 value)
+{
     u32 p = prof_of_mode(value);
 
     if (id == DRV_ND_ID_NUMBER || id == DRV_ND_ID_CP)       /* Live ND32 and ND64 (nddrv.c): theirs alone */
@@ -701,6 +735,46 @@ u32 drv_exif_count(void)
 }
 #endif
 
+/* The service "om5m2.still" (omk_om5m2.h): values put into a profile's still parameters at the take. The table is read
+ * on any CPU, so it lives in a line of its own and is read and written only past the cache (as shared_slot) */
+static s32 still_val[OM5M2_STILL_PARAMS][32] __attribute__((aligned(64), section(".data.cpu_shared"))) = {{0}};
+static omk_mod *still_owner[OM5M2_STILL_PARAMS];
+
+static s32 still_read(u32 prof, u32 param)
+{
+    if (param >= OM5M2_STILL_PARAMS || prof >= 32)
+        return 0;
+    return *(volatile s32 *)((u32)&still_val[param][prof] + UNCACHED);
+}
+
+static int still_set(omk_mod *m, u32 prof, u32 param, s32 value)
+{
+    u32 i, any = 0;
+
+    if (!m || param >= OM5M2_STILL_PARAMS || prof == OMK_PROF_NONE || prof >= 32 || drv_cpu() ||
+        !OMK_PROF_NUM(prof) || value < -32768 || value > 32767)
+        return -1;
+    if (still_owner[param] && still_owner[param] != m)
+        return -3;
+    *(volatile s32 *)((u32)&still_val[param][prof] + UNCACHED) = value;
+    for (i = 0; i < 32; i++)
+        any |= still_read(i, param) != 0;
+    still_owner[param] = any ? m : 0;
+    return 0;
+}
+
+static s32 still_get(u32 prof, u32 param)
+{
+    return still_read(prof, param);
+}
+
+static const om5m2_still still_svc = {OM5M2_STILL_VERSION, sizeof(om5m2_still), still_set, still_get};
+
+const om5m2_still *drv_still_svc(void)
+{
+    return &still_svc;
+}
+
 /* Shooting parameter reader, before its last two fields (any task, maybe another CPU) */
 void drv_take_filter(u8 *s)
 {
@@ -763,6 +837,12 @@ void drv_take_filter(u8 *s)
     s[S_GRAIN] = b.grain;
     s[S_SHADING] = b.shading;
     sh->applied++;
+    {                                       /* "om5m2.still": the owner's values, after core's fields (any CPU) */
+        s32 v = still_read(p, OM5M2_STILL_SHARP);
+
+        if (v)
+            put16(s, S_SHARP, (u16)v);
+    }
 }
 
 /* The raw 111 the allocator setup has just read (GUI task): the profile's type while a profile is active */
