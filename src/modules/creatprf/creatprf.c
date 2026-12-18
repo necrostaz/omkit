@@ -53,6 +53,9 @@ static void on_choice(u32 prof, void *ctx)
 }
 
 /* One picture from the module file on the card to core. 1 set, 0 no resource for it, -1 refused */
+#define LATER (-9)                          /* load_picture: a screen of the camera is up - the step again later */
+static u32 pic_waits;
+
 static int load_picture(u32 pic)
 {
     const u8 *px;
@@ -83,6 +86,8 @@ static int load_picture(u32 pic)
         return -1;
     }
     rc = api->prof_picture(self, pic, rw, rh, px);
+    if (rc == -4)
+        return LATER;
     if (rc)
         api->log(self, OMK_LOG_WARN, "picture %x refused, code %d", pic, rc);
     return rc ? -1 : 1;
@@ -118,26 +123,35 @@ static void count(int r)
 /* 1 - more steps to come */
 static int pictures_step(void)
 {
-    u32 v, prof, n = pic_step, t0 = api->ms();
+    u32 v, prof, n = pic_step, t0 = api->ms(), set = pic_set, missing = pic_missing, failed = pic_failed;
+    int r = 0;
 
     if (n < pic_colors + pic_monos) {
         prof = n < pic_colors ? OMK_PROF_COLOR(n + 1) : OMK_PROF_MONO(n - pic_colors + 1);
         /* the plain pictures only: an "edited" variant not set shows the plain one (core); the camera has no "*" */
-        for (v = 0; v < 2 + PAIRS; v++)
-            count(load_picture(v < 2 ? OMK_PIC_MODE(prof, v) : v == 2 ? OMK_PIC_LABEL(prof, 0) : v == 3 ?
-                               OMK_PIC_PANEL(prof, 0) : OMK_PIC_SHOOT(prof, 0)));
+        for (v = 0; v < 2 + PAIRS && r != LATER; v++)
+            count(r = load_picture(v < 2 ? OMK_PIC_MODE(prof, v) : v == 2 ? OMK_PIC_LABEL(prof, 0) : v == 3 ?
+                                   OMK_PIC_PANEL(prof, 0) : OMK_PIC_SHOOT(prof, 0)));
     } else {
-        for (v = 0; v < OMK_EDITOR_PICTURES; v++)  /* the editor's own pictures (the camera has the rest) */
-            count(load_picture(OMK_PIC_EDITOR(v)));
+        for (v = 0; v < OMK_EDITOR_PICTURES && r != LATER; v++)  /* the editor's own pictures (the camera has the rest) */
+            count(r = load_picture(OMK_PIC_EDITOR(v)));
     }
     pic_ms += api->ms() - t0;
+    if (r == LATER) {                       /* the whole step again once the screen is down */
+        pic_set = set;
+        pic_missing = missing;
+        pic_failed = failed;
+        if (!pic_waits++)
+            api->log(self, OMK_LOG_INFO, "pictures wait while a screen of the camera is up (profile step %u)", n);
+        return 1;
+    }
     pic_step++;
     if (pic_step <= pic_colors + pic_monos)
         return 1;
     if (pic_failed)
         api->log(self, OMK_LOG_WARN, "%u pictures set, %u not in the module file, %u failed", pic_set, pic_missing, pic_failed);
-    api->log(self, OMK_LOG_INFO, "%u pictures set in %u ms of work, %u ms after the first", pic_set, pic_ms,
-             api->ms() - pic_t0);
+    api->log(self, OMK_LOG_INFO, "%u pictures set in %u ms of work, %u ms after the first (%u waits)", pic_set, pic_ms,
+             api->ms() - pic_t0, pic_waits);
     return 0;
 }
 
@@ -145,7 +159,7 @@ static void pictures_start(u32 colors, u32 monos)
 {
     pic_colors = colors;
     pic_monos = monos;
-    pic_step = pic_set = pic_missing = pic_failed = pic_ms = 0;
+    pic_step = pic_set = pic_missing = pic_failed = pic_ms = pic_waits = 0;
     pic_t0 = api->ms();
 }
 
@@ -240,7 +254,10 @@ int module_init(const omk_api *a, omk_mod *m)
     } else {
         OMK_LOG_D(api, self, "profiles service enabled, setting the pictures");
         while (pictures_step())
-            ;
+            if (pic_waits) {                /* a screen is up: the rest from the core loop */
+                api->every(self, 250, pictures_tick, 0);
+                break;
+            }
     }
     mono_filters();
     if (active != OMK_PROF_NONE) {

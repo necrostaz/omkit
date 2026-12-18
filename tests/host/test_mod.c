@@ -386,6 +386,14 @@ static int fake_init(void *entry, const omk_api *api, omk_mod *m)
         CHECK(api->prof_picture(m, OMK_PIC_LABEL(OMK_PROF_COLOR(1), 0), 125, 39, px) == -1);     /* too wide */
         CHECK(api->prof_picture(m, OMK_PIC_LABEL(OMK_PROF_COLOR(1), 0), 107, 40, px) == -1);     /* wrong height */
         CHECK(api->prof_picture(m, 0x777, 66, 50, px) == -1);
+        {   /* not under a screen of the camera */
+            u32 was = host_app;
+            host_app = 0x5911;
+            CHECK(api->prof_picture(m, OMK_PIC_MODE(OMK_PROF_MONO(1), OMK_PROF_ICON_LARGE), 80, 60, px) == -4);
+            host_app = 0x5704;
+            CHECK(api->prof_picture(m, OMK_PIC_MODE(OMK_PROF_MONO(1), OMK_PROF_ICON_LARGE), 80, 60, px) == -4);
+            host_app = was;
+        }
         CHECK(api->prof_picture(module_at(1), OMK_PIC_MODE(OMK_PROF_COLOR(1), 0), 66, 50, px) == -1 || module_at(1) == m);
         CHECK(host_icons == before + 2);
     }

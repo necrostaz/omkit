@@ -225,7 +225,8 @@ typedef struct {
      * wide, a label may be narrower. 0; -1 no such picture here.
      * prof_picture: only from the owner; the pixels may be freed after the call. An edited variant that is not set shows the
      * plain one (the large mode icon, the not-edited label, panel and shooting sign). 0; -1 not the owner, bad id or size;
-     * -2 no memory; -3 the firmware's table is not as expected */
+     * -2 no memory; -3 the firmware's table is not as expected; -4 not now: a screen of the camera is over shooting
+     * (the control panel, the picture mode screen, a menu) - try again later */
     int (*prof_picture_size)(u32 pic, u32 *w, u32 *h);
     int (*prof_picture)(omk_mod *m, u32 pic, u32 w, u32 h, const u8 *pixels);
 
