@@ -248,6 +248,19 @@ int module_init(const omk_api *a, omk_mod *m)
         api->log(self, OMK_LOG_ERROR, "picture profiles not available, code %d", rc);
         return 3;
     }
+    /* A picture taken with a profile must have it: what a still needs first - the monochrome filters and the profile
+     * in force - then the pictures, which are the menus' alone (256-710 ms on a camera log, where a still at 2.26 s
+     * came while they were set and the profile was restored only at 2.79 s) */
+    mono_filters();
+    if (active != OMK_PROF_NONE) {
+        rc = api->prof_set(self, active);
+        if (rc) {                           /* the picture mode was changed without OMKit: the profile is off */
+            api->log(self, OMK_LOG_INFO, "%s %u not restored, code %d", kind(active), OMK_PROF_NUM(active), rc);
+            remember(OMK_PROF_NONE);
+        } else {
+            api->log(self, OMK_LOG_INFO, "%s %u restored", kind(active), OMK_PROF_NUM(active));
+        }
+    }
     pictures_start(colors, monos);
     if (pictures_later() && !api->every(self, 250, pictures_tick, 0)) {
         OMK_LOG_D(api, self, "profiles service enabled, the pictures from the core loop after ready");
@@ -258,16 +271,6 @@ int module_init(const omk_api *a, omk_mod *m)
                 api->every(self, 250, pictures_tick, 0);
                 break;
             }
-    }
-    mono_filters();
-    if (active != OMK_PROF_NONE) {
-        rc = api->prof_set(self, active);
-        if (rc) {                           /* the picture mode was changed without OMKit: the profile is off */
-            api->log(self, OMK_LOG_INFO, "%s %u not restored, code %d", kind(active), OMK_PROF_NUM(active), rc);
-            remember(OMK_PROF_NONE);
-        } else {
-            api->log(self, OMK_LOG_INFO, "%s %u restored", kind(active), OMK_PROF_NUM(active));
-        }
     }
     return 0;
 }
