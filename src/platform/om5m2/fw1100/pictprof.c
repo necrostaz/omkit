@@ -4308,8 +4308,10 @@ static const u32 row_tabs[ROW_TABS][2] = {{0x611a0618, 32}, {0x611a0718, 32}, {0
 #define TAB_REDRAW 5
 static const u32 row_vt[3][3] = {{24, 0x608ef279, (u32)drv_ui_count}, {28, 0x608ef4a1, (u32)drv_ui_byidx},
                                  {36, 0x608eee71, (u32)drv_ui_selectable}};
-/* The code hooks (each site checked: whole instructions, no relative ones, within a 16-byte line,
- * nothing jumps into them), by who needs them: bits of ITEMS_ROWS, ITEMS_LENS, ITEMS_FILTER, ITEMS_FAV */
+/* The code hooks (each site checked: whole instructions, within a 16-byte line, nothing jumps into them; no relative
+ * ones but the beq at the sign and digit sites, which the trampolines do not replay: they repeat the cmp and jump to
+ * the beq's target or past it at absolute addresses, sign_11/sign_back and digit_11/digit_back in fw.ld), by who needs
+ * them: bits of ITEMS_ROWS, ITEMS_LENS, ITEMS_FILTER, ITEMS_FAV */
 static const struct {
     u32 site;
     u8 before[5];

@@ -192,11 +192,22 @@ disappear at power-off and are installed again at the next start.
 
 | Step | How |
 |---|---|
-| Choice of the place | the driver keeps a list of hook sites; each is a 5-byte jump that does not cross a 16-byte instruction cache line and displaces only instructions without relative addresses |
+| Choice of the place | the driver keeps a list of hook sites. The 5-byte jump displaces whole instructions: a run of instructions from the site that covers at least 5 bytes; the displaced bytes past the jump (usually the tail of the last instruction) stay in place and are never executed. The jump does not cross a 16-byte instruction cache line, no branch or pointer of the firmware leads into the displaced bytes past the first, and the displaced instructions do not depend on their address (for the exception see below) |
 | Check | before writing, the bytes at the site are compared with the expected ones; a mismatch is a refusal with a code in the log, never a patch over unknown code |
 | Write | the firmware code range is guarded by the memory protection unit: a write through a cached address resets the camera. The driver writes through the uncached alias, byte by byte, the first byte last |
-| Trampoline | saves the registers and flags, calls a C function of the driver, replays the displaced instructions, jumps back |
+| Trampoline | saves the registers and flags, calls a C function of the driver, replays the displaced instructions, jumps back to the instruction right after them |
 | Instruction cache | not invalidated (the firmware has no run-time function for it); a hook never crosses a cache line, so a CPU sees either the old or the new bytes. **Measured on the camera:** hooks work on CPU 0, 1 and 2 with the protection on |
+
+**Branches among the displaced instructions.** A relative branch or call replayed in the trampoline would go to the wrong
+place, and a taken branch or a return would never reach the trampoline's jump back. Such an instruction may be displaced
+only when the trampoline does not replay it but performs it itself, with absolute addresses. The Live ND step selector at
+`0x6023c858` (`cmp 3,d0; beq 0x6023c869; cmp 4,d0`) compares `d0` itself and jumps to the stock cases and the error path
+at their addresses; the two readout lookups of the look's optics rows at `0x60e4b043` and `0x60e4b0b4` (`cmp 5376,d0;
+beq`; the jump covers the first byte of the `beq`) repeat the comparison and jump either to the stock case of 5376 or back
+past the `beq`. In the same way the trampoline of the ND number read at `0x6023dd27` displaces the instructions up to and
+including the stock `call 0x6005faa9` and makes that call to its absolute address, and the trampoline of the name lookup
+at `0x6160a7b7` ends the function with its stock `ret` itself. Such a trampoline leaves to the targets it performs, not
+only to the place right after the displaced instructions.
 
 Who installs hooks:
 

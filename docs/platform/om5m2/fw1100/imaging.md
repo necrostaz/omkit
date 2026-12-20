@@ -12,8 +12,10 @@ loader) is in [system.md](system.md) and [patch.md](patch.md).
 - Addresses are firmware 1.1 addresses. `0x60...`-`0x61...` is the main image (code, ROM data and its RAM sections) through
   the cached alias; `0xa...` is RAM through the uncached alias. A function's address is its entry; the MN10300 has
   instructions of any byte length, so addresses are often odd.
-- A "hook site" is the place where OMKit puts a 5-byte jump; "back" is where the trampoline returns, past the displaced
-  instructions. The driver checks the bytes of every site before it writes the jump.
+- A "hook site" is the place where OMKit puts a 5-byte jump over whole instructions; "back" is where the trampoline returns,
+  right after the displaced instructions. A trampoline that performs a displaced branch itself also leaves to the branch's
+  targets, given in brackets next to the site ([architecture.md](../../../architecture.md), section 6). The driver checks the
+  bytes of every site before it writes the jump.
 - Firmware code and data in `0x60000200..0x60cbe7ff` are watched by the memory guard: OMKit writes there only through the
   uncached alias (see [system.md](system.md)). Tables at `0x611...` (section 7 data) are outside the range.
 - `S`, `B`, `ctx`, `h`, `P` are the structures of section 6; offsets are in decimal unless written in hex.

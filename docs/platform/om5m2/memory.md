@@ -121,8 +121,10 @@ before it changes a still. Details belong to the imaging side ([still-pipeline.m
 4. **What hooks read or write lives in the arena or is reached through the uncached alias.** Ordinary (cached) variables of
    `core` are not touched from hooks that can run on CPUs 1 and 2. The OMKit driver keeps per-CPU counters for such hooks
    in their own 64-byte block used only through the uncached alias.
-5. **A hook patch is 5 bytes** (`jmp` to a trampoline), does not cross a 16-byte line, and the instructions it displaces must
-   not depend on their address (no branches, calls, PC-relative forms) and must have no branch into them. The first byte is
+5. **A hook patch is 5 bytes** (`jmp` to a trampoline) over whole instructions, does not cross a 16-byte line, and the
+   instructions it displaces must not depend on their address (no branches, calls, PC-relative forms) and must have no
+   branch into them. A displaced branch, call or return is allowed only when the trampoline performs it itself with absolute
+   addresses instead of replaying it ([architecture.md](../../architecture.md), section 6). The first byte is
    written last, under the firmware lock, so CPU 0 never runs a half-written patch. CPUs 1 and 2 are not stopped: a site
    that they run at that moment is a known residual risk.
 6. **The `core` image and stack (cached) and the arena (uncached) never share memory**, see section 2.
