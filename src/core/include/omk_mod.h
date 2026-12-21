@@ -57,11 +57,14 @@ struct omk_mod {
     void *tick_ctx;
     u32 tick_ms, tick_at;
     int dir_made;                           /* its folder OMKIT/NAME is there (api.c, the first file call) */
+    u32 load_ms, init_ms;                   /* a debug build's boot timing: open, read and check of the file; module_init */
 };
 
 int modules_load(void);                     /* from [modules] in OMKIT.INI, in the core task; 0 - stopped by a power-off or
                                                a sleep: call again when the camera runs */
 u32 modules_count(void);
+/* A debug build's boot timing for the log: "NAME load+init, ..." of every module loaded, in load order, into buf (cut to cap - 1) */
+void modules_boot_times(char *buf, u32 cap);
 omk_mod *module_at(u32 i);
 
 /* Calls module_init; host tests replace it, module code cannot run there */

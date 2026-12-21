@@ -699,6 +699,14 @@ int drv_prof_picture_size(u32 pic, u32 *w, u32 *h)
     return -1;
 }
 
+int host_pic_fresh;                         /* drv_prof_picture_fresh's answer: 1 - no picture of ours there yet */
+
+int drv_prof_picture_fresh(u32 pic)
+{
+    (void)pic;
+    return host_pic_fresh;
+}
+
 int drv_prof_picture(u32 pic, u32 w, u32 h, const u8 *pixels)
 {
     (void)pic;
@@ -1452,3 +1460,10 @@ void drv_nd_state(u32 *max, u32 *number, u32 *put)
     *number = 6;
     *put = host_nd_puts;
 }
+
+/* main.c's boot timing (a debug build's): main.c is not in the host tests */
+#ifdef OMK_DEBUG
+void boot_poll(void)
+{
+}
+#endif

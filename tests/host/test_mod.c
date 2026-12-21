@@ -433,6 +433,33 @@ static int fake_init(void *entry, const omk_api *api, omk_mod *m)
         CHECK(api->prof_picture(m, OMK_PIC_LABEL(OMK_PROF_COLOR(1), 0), 125, 39, px) == -1);     /* too wide */
         CHECK(api->prof_picture(m, OMK_PIC_LABEL(OMK_PROF_COLOR(1), 0), 107, 40, px) == -1);     /* wrong height */
         CHECK(api->prof_picture(m, 0x777, 66, 50, px) == -1);
+        {   /* -4: a picture set again waits, except on the plain shooting screen and for another profile than the
+             * active one (MONO(2) here); a first set goes through under any screen */
+            extern int host_pic_fresh;
+            u32 was = host_app, mode = OMK_PIC_MODE(OMK_PROF_MONO(1), OMK_PROF_ICON_LARGE), n = host_icons;
+
+            host_app = 0x5911;              /* the control panel */
+            host_pic_fresh = 1;
+            CHECK(api->prof_picture(m, mode, 80, 60, px) == 0 && host_icons == n + 1);
+            host_pic_fresh = 0;
+            CHECK(api->prof_picture(m, mode, 80, 60, px) == -4);
+            host_app = 0x5704;              /* the picture mode screen */
+            CHECK(api->prof_picture(m, mode, 80, 60, px) == -4);
+            host_app = 0x5800;              /* a settings screen */
+            CHECK(api->prof_picture(m, mode, 80, 60, px) == -4);
+            host_app = 0x5100;
+            host_ui_state = DRV_UI_TRANSIENT;   /* a passing state */
+            CHECK(api->prof_picture(m, mode, 80, 60, px) == -4);
+            host_ui_state = -1;             /* not readable */
+            CHECK(api->prof_picture(m, mode, 80, 60, px) == -4);
+            host_ui_state = 0;              /* the plain shooting screen */
+            CHECK(api->prof_picture(m, mode, 80, 60, px) == 0 && host_icons == n + 2);
+            CHECK(api->prof_picture(m, OMK_PIC_SHOOT(OMK_PROF_MONO(2), 0), 80, 36, px) == -4);    /* the active sign */
+            CHECK(api->prof_picture(m, OMK_PIC_PANEL(OMK_PROF_MONO(2), 1), 128, 39, px) == -4);
+            CHECK(api->prof_picture(m, OMK_PIC_SHOOT(OMK_PROF_MONO(1), 0), 80, 36, px) == 0);     /* another's */
+            host_app = was;
+            host_icons = n;                 /* the count below as before */
+        }
         CHECK(api->prof_picture(module_at(1), OMK_PIC_MODE(OMK_PROF_COLOR(1), 0), 66, 50, px) == -1 || module_at(1) == m);
         CHECK(host_icons == before + 2);
     }
@@ -581,6 +608,20 @@ static void test_load(void)
     CHECK(modules_load() == 1);
     CHECK(calls == 1);
     CHECK(modules_count() == 1 && module_at(0)->state == MOD_RUNNING);
+#ifdef OMK_DEBUG
+    {
+        /* a debug build's boot timing: "NAME load+init" of each module, cut to the buffer */
+        char t[40], small[8];
+        omk_mod *m = module_at(0);
+
+        m->load_ms = 87;
+        m->init_ms = 283;
+        modules_boot_times(t, sizeof(t));
+        CHECK(!strcmp(t, "HELLO 87+283"));
+        modules_boot_times(small, sizeof(small));
+        CHECK(!strcmp(small, "HELLO 8"));
+    }
+#endif
     CHECK(!strcmp(nd_owner(), "HELLO"));
     {
         /* after the modules: a running provider is found by anyone, an offer is refused */
