@@ -312,6 +312,9 @@ def _front(x, st: State, cfg: Cfg, domain="lin"):
     fwd, _, dfwd = DOMAINS[domain]
     M = st.matrix() if cfg.matrix else np.eye(3)
     mr = x @ M.T
+    j6 = None
+    if STAGES is not None and STAGES.get("six_g"):
+        mr, j6 = six_g(mr, STAGES["six_g"])
     mmask = (mr > 0) & (mr < 1)
     m = np.clip(mr, 0, 1)
     # the tables hold 0..1 (12 and 10 bit): a node outside is clipped, as the hardware has it - no gradient through it
@@ -339,7 +342,7 @@ def _front(x, st: State, cfg: Cfg, domain="lin"):
     j = np.minimum(ty.astype(int), 254)
     u = ty - j
     y2 = tn[j] * (1 - u) + tn[j + 1] * u
-    return m, mmask, gn, gin, i, f, g, sl, y, kk, cb, cr, tn, tin, ymask, j, u, y2
+    return m, mmask, gn, gin, i, f, g, sl, y, kk, cb, cr, tn, tin, ymask, j, u, y2, j6
 
 
 def _hcy(y2, cb, cr):
@@ -380,7 +383,7 @@ def _geom(st: State, s: int, h, c, y10, eff):
 def sector_input(x, st: State, cfg: Cfg, domain="lin"):
     """The sector block's input for the table signal x (N, 3): h (32768 a turn), C (10 bit), y10 (0..1023), cb10, cr10 -
     the path of forward() up to the sectors."""
-    *_, kk, cb, cr, _tn, _tin, _ym, _j, _u, y2 = _front(x, st, cfg, domain)
+    *_, kk, cb, cr, _tn, _tin, _ym, _j, _u, y2, _j6 = _front(x, st, cfg, domain)
     return _hcy(y2, cb, cr)
 
 
@@ -431,6 +434,127 @@ def _rgb(Y, CB, CR):
     return np.stack([r, gg, b], axis=1)
 
 
+# ------------------------------------------------------------------ the camera path outside the tables
+# Stages the camera runs on every look whatever its tables (measured on synthetic RAW frames developed in the camera and
+# checked on RAW+JPEG pairs of real scenes). None - forward() without them. A dict:
+#   six_g  - the hue step of the G axis of the camera's six-axis colour stage, before the gamma: where G is the largest
+#            channel, R -= s (G - mid), B += s (G - mid) (mid - the larger of R, B); s < 0 turns saturated greens to yellow;
+#   chroma - (Y nodes, C nodes, g) - the chroma gain g(Y8, C8) after the sectors, bilinear, past the nodes - the edge: low
+#            chroma is lowered (in the shadows down to 0.2-0.5 of it), C8 = |Cb, Cr| and Y8 in 8-bit codes;
+#   ccap   - the limit of |Cb|, |Cr| in 8-bit codes (the JPEGs never exceed +-125).
+STAGES = None
+
+
+def six_g(m, s):
+    """The G axis' hue step on the matrix output m (N, 3) -> (m', d m'/d m (N, 3, 3))."""
+    m = np.asarray(m, float)
+    gmax = (m[:, 1] >= m[:, 0]) & (m[:, 1] >= m[:, 2])
+    rmid = m[:, 0] >= m[:, 2]
+    w = np.where(gmax, m[:, 1] - np.maximum(m[:, 0], m[:, 2]), 0.0)
+    out = m.copy()
+    out[:, 0] -= s * w
+    out[:, 2] += s * w
+    dw = np.zeros((len(m), 3))
+    dw[:, 1] = gmax
+    dw[:, 0] = -(gmax & rmid).astype(float)
+    dw[:, 2] = -(gmax & ~rmid).astype(float)
+    J = np.repeat(np.eye(3)[None], len(m), 0)
+    J[:, 0] -= s * dw
+    J[:, 2] += s * dw
+    return out, J
+
+
+def chroma_gain(y8, c8, table):
+    """g(Y8, C8) of a table (Y nodes, C nodes, g): bilinear, past the nodes - the edge."""
+    ys, cs, G = (np.asarray(v, float) for v in table)
+    yi = np.clip(np.interp(y8, ys, np.arange(len(ys))), 0, len(ys) - 1)
+    ci = np.clip(np.interp(c8, cs, np.arange(len(cs))), 0, len(cs) - 1)
+    y0, c0 = np.minimum(yi.astype(int), len(ys) - 2), np.minimum(ci.astype(int), len(cs) - 2)
+    fy, fc = yi - y0, ci - c0
+    return (G[y0, c0] * (1 - fy) * (1 - fc) + G[y0 + 1, c0] * fy * (1 - fc) + G[y0, c0 + 1] * (1 - fy) * fc
+            + G[y0 + 1, c0 + 1] * fy * fc)
+
+
+def post_stages(Y, CB, CR, J=None):
+    """STAGES after the sectors on the output Y, Cb, Cr (0..1, +-0.5); J (N, 3, P) - their Jacobian (backend) or None."""
+    tab = STAGES.get("chroma")
+    if tab:
+        C = np.hypot(CB, CR)
+        y8, c8 = np.clip(Y, 0, 1) * 255, C * 255
+        g = chroma_gain(y8, c8, tab)
+        if J is not None:
+            V = _B.V
+            e = 0.25
+            gy = (chroma_gain(y8 + e, c8, tab) - chroma_gain(y8 - e, c8, tab)) / (2 * e) * 255
+            lo = np.maximum(c8 - e, 0)
+            gc = (chroma_gain(y8, c8 + e, tab) - chroma_gain(y8, lo, tab)) / (c8 + e - lo) * 255
+            big = C > 1e-9
+            cs = np.where(big, C, 1.0)
+            dC = V(CB / cs * big)[:, None] * J[:, 1] + V(CR / cs * big)[:, None] * J[:, 2]
+            dg = V(gy * ((Y > 0) & (Y < 1)))[:, None] * J[:, 0] + V(gc)[:, None] * dC
+            J = _B.stack([J[:, 0], V(g)[:, None] * J[:, 1] + V(CB)[:, None] * dg,
+                          V(g)[:, None] * J[:, 2] + V(CR)[:, None] * dg], 1)
+        CB, CR = CB * g, CR * g
+    cap = STAGES.get("ccap")
+    if cap:
+        lim = cap / 255
+        if J is not None:
+            V = _B.V
+            J = _B.stack([J[:, 0], J[:, 1] * V(np.abs(CB) < lim)[:, None], J[:, 2] * V(np.abs(CR) < lim)[:, None]], 1)
+        CB, CR = np.clip(CB, -lim, lim), np.clip(CR, -lim, lim)
+    return Y, CB, CR, J
+
+
+# The common stages at gradation Normal (STAGES): fitted to half of the patches of synthetic RAW frames developed in the
+# camera, checked on the other half and on RAW+JPEG pairs of real scenes; the same at gradation Auto. Measured behaviour
+# of the camera's output, not data taken from its firmware.
+CHROMA_YS = (0, 12, 18, 24, 30, 36, 42, 50, 60, 75, 90, 120, 160, 200, 255)
+CHROMA_CS = (0, 4, 8, 12, 16, 20, 25, 30, 40, 60, 100, 140)
+CHROMA_G = (
+    (0.191, 0.337, 0.485, 0.632, 0.769, 0.888, 0.984, 1.000, 1.000, 1.000, 1.000, 1.000),
+    (0.283, 0.403, 0.524, 0.652, 0.781, 0.894, 0.984, 1.000, 1.000, 1.000, 1.000, 1.000),
+    (0.372, 0.471, 0.570, 0.674, 0.791, 0.895, 0.982, 1.000, 1.000, 1.000, 1.000, 1.000),
+    (0.452, 0.543, 0.637, 0.727, 0.827, 0.916, 0.990, 1.000, 1.000, 1.000, 1.000, 1.000),
+    (0.530, 0.618, 0.709, 0.791, 0.878, 0.960, 1.000, 1.000, 1.000, 1.000, 1.000, 1.000),
+    (0.609, 0.690, 0.775, 0.851, 0.927, 0.984, 1.000, 1.000, 1.000, 1.000, 1.000, 1.000),
+    (0.683, 0.776, 0.860, 0.930, 0.976, 1.000, 1.000, 1.000, 1.000, 1.000, 1.000, 1.000),
+    (0.741, 0.846, 0.929, 0.978, 0.989, 1.000, 1.000, 1.000, 1.000, 1.000, 1.000, 1.000),
+    (0.777, 0.872, 0.948, 0.988, 1.000, 1.000, 1.000, 1.000, 1.000, 1.000, 1.000, 1.000),
+    (0.800, 0.876, 0.946, 0.983, 0.996, 1.000, 1.000, 1.000, 1.000, 1.000, 1.000, 1.000),
+    (0.828, 0.889, 0.946, 0.976, 1.000, 1.000, 1.000, 1.000, 1.000, 1.000, 1.000, 0.980),
+    (0.863, 0.917, 0.965, 0.990, 1.000, 1.000, 1.000, 1.000, 1.000, 1.000, 0.992, 0.965),
+    (0.898, 0.951, 0.995, 1.000, 1.000, 1.000, 1.000, 1.000, 1.000, 1.000, 1.000, 0.985),
+    (0.930, 0.976, 1.000, 1.000, 1.000, 1.000, 1.000, 1.000, 1.000, 1.000, 1.000, 1.000),
+    (0.960, 0.989, 1.000, 0.992, 0.981, 0.976, 0.969, 0.958, 0.942, 0.938, 0.976, 1.000))
+SIX_G = -0.06056                    # the G axis' hue step (-0.0592 measured at gradation Normal - the same)
+CCAP = 125.0                        # the limit of |Cb|, |Cr| (measured 124.5-125.9 at 5300 and 3000 K)
+
+
+def common_stages():
+    """The common stages as STAGES (for forward)."""
+    return dict(six_g=SIX_G, chroma=(CHROMA_YS, CHROMA_CS, CHROMA_G), ccap=CCAP)
+
+
+def stage_target(rgb, stages):
+    """A target (display RGB) through the stages after the sectors, as the camera would apply them to its output if the
+    tables gave exactly the target: YCbCr as _rgb inverts, g(Y8, C8) and the |Cb|, |Cr| limit, back to RGB 0..1. The G
+    axis acts before the gamma - a display target has no place for it: the fit takes it in forward."""
+    global STAGES
+    rgb = np.asarray(rgb, float)
+    post = {k: v for k, v in (stages or {}).items() if k in ("chroma", "ccap")}
+    if not post:
+        return rgb
+    Y = rgb @ np.array([0.299, 0.587, 0.114])
+    CB, CR = (rgb[:, 2] - Y) / 1.772, (rgb[:, 0] - Y) / 1.402
+    old = STAGES
+    STAGES = post
+    try:
+        Y, CB, CR, _ = post_stages(Y, CB, CR)
+    finally:
+        STAGES = old
+    return np.clip(_rgb(Y, CB, CR), 0, 1)
+
+
 def forward(x, st: State, cfg: Cfg, pk: Packer | None = None, domain="lin", eff=()):
     """x (N, 3) the table signal - what the tables get: the camera's linear signal after its matrix S+80, 1 = the
     gamma's full scale (camera.py; a scene is brought there by camera.table_of_scene) -> display RGB (N, 3); with pk
@@ -439,7 +563,7 @@ def forward(x, st: State, cfg: Cfg, pk: Packer | None = None, domain="lin", eff=
     N = len(x)
     jac = pk is not None
     P = pk.n if jac else 0
-    m, mmask, gn, gin, i, f, g, sl, y, kk, cb, cr, tn, tin, ymask, j, u, y2 = _front(x, st, cfg, domain)
+    m, mmask, gn, gin, i, f, g, sl, y, kk, cb, cr, tn, tin, ymask, j, u, y2, j6 = _front(x, st, cfg, domain)
 
     if jac:
         V, Ix = _B.V, _B.I
@@ -455,6 +579,8 @@ def forward(x, st: State, cfg: Cfg, pk: Packer | None = None, domain="lin", eff=
             dm[:, 0, 0], dm[:, 0, 1] = x[:, 1] - x[:, 0], x[:, 2] - x[:, 0]
             dm[:, 1, 2], dm[:, 1, 3] = x[:, 0] - x[:, 1], x[:, 2] - x[:, 1]
             dm[:, 2, 4], dm[:, 2, 5] = x[:, 0] - x[:, 2], x[:, 1] - x[:, 2]
+            if j6 is not None:
+                dm = np.einsum("nij,njk->nik", j6, dm)
             Jg[:, :, pk.i_off:pk.i_off + 6] += V(sl[:, :, None] * dm)
         Jy = 0.299 * Jg[:, 0] + 0.587 * Jg[:, 1] + 0.114 * Jg[:, 2]
         Jcb = (Jg[:, 2] - Jy) / 1.772 * kk
@@ -565,6 +691,8 @@ def forward(x, st: State, cfg: Cfg, pk: Packer | None = None, domain="lin", eff=
         Y, CB, CR = y2, cb, cr
         if jac:
             Jout = _B.stack([Jy2, Jcb, Jcr], 1)
+    if STAGES is not None and (STAGES.get("chroma") or STAGES.get("ccap")):
+        Y, CB, CR, Jout = post_stages(Y, CB, CR, Jout if jac else None)
     raw = _rgb(Y, CB, CR)
     out = np.clip(raw, 0, 1)
     if not jac:

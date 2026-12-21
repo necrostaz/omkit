@@ -144,6 +144,53 @@ class Fit(unittest.TestCase):
             self.assertTrue(np.array_equal(getattr(hp, n), getattr(hw, n)), n)
         self.assertIs(train.polish(hw, st, ctx, train.use_of("full"), ""), hw)
 
+    def test_defaults(self):
+        """The fitter's defaults: the target through the camera's stages, the skin weights, three starts"""
+        self.assertEqual((train.SKIN_W, train.NN_W, train.EDGE_W, train.POLISH), (10.0, 4.0, 0.0, "curves_k"))
+        self.assertEqual((train.CAMERA_STAGES, train.G_POWER, train.STARTS), ("gc6", 0.35, "multi3"))
+        self.assertEqual(set(train.fit_stages()), {"six_g", "chroma", "ccap"})
+        self.assertIsNone(train.fit_stages(""))
+
+    def test_stage_target(self):
+        """The target through the stages: greys unchanged, low chroma in the shadows lowered (less with g^0.35), g^0 -
+        only the limit"""
+        stg = train.fit_stages("gc6")
+        grey = np.full((4, 3), [[0.05], [0.2], [0.5], [0.9]])
+        self.assertTrue(np.allclose(model.stage_target(grey, stg), grey))
+        dark = np.array([[0.12, 0.10, 0.10]])
+        c = lambda v: np.hypot(*color.lab(v)[:, 1:].T)[0]     # noqa: E731
+        full, part = (model.stage_target(dark, train.target_stages(stg, g)) for g in (1.0, 0.35))
+        self.assertLess(c(full), c(part))
+        self.assertLess(c(part), c(dark))
+        self.assertTrue(np.allclose(model.stage_target(dark, train.target_stages(stg, 0.0)), dark))
+        self.assertIsNone(model.STAGES)
+
+    def test_starts(self):
+        """Three starts, the one with the lowest cost kept; the stages are in the model only during the fit; the
+        progress plan counts every stage that runs"""
+        t = cube.CubeTarget(text=cube_text(warm), name="warm")
+        ctx, info, n = {}, {}, []
+
+        def log(s):
+            if s.strip().startswith("iter 0"):
+                n.append(1)
+        train.fit_look(t, "full", quick=True, prior=False, log=log, ctx=ctx, info=info)
+        self.assertIsNone(model.STAGES)
+        st = ctx["starts"]
+        self.assertEqual(set(st) - {"taken"}, {"first", "curves", "plain"})
+        self.assertEqual(st["taken"], min((k for k in st if k != "taken"), key=st.get))
+        self.assertEqual(info["stages"], train.plan("full"))
+        self.assertEqual(len(n), info["stages"])
+
+    def test_earlier_fitter(self):
+        """The earlier fitter (no camera stages, one start, no extra patches) is a choice of the arguments"""
+        t = cube.CubeTarget(text=cube_text(warm), name="warm")
+        ctx = {}
+        hw = train.fit_look(t, "full", quick=True, prior=False, log=lambda s: None, camera_stages="", starts="greys",
+                            weights=(0, 0, 0), ctx=ctx)
+        self.assertNotIn("starts", ctx)
+        self.assertEqual(len(ispfile.ispb_om5m2(hw)), ispfile.ISPB_SIZE)
+
     def test_camera_target(self):
         """The metered grey of the camera reaches the look as the scene's 0.18"""
         t = cube.CubeTarget(text=cube_text(lambda x: x, 33), enc_in="linear")

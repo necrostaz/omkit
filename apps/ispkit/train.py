@@ -15,6 +15,7 @@ version, prior), so a changed fitter never serves an old fit."""
 from __future__ import annotations
 
 import hashlib
+from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 
@@ -69,14 +70,37 @@ CC_SRGB = np.array([[115, 82, 68], [194, 150, 130], [98, 122, 157], [87, 108, 67
 PRIOR_WEIGHT = 1000.0      # the photo prior's total weight (about the weight of the RGB cube)
 # The weight of every skin, near-neutral and gamut-edge patch (skin_patches, near_neutral_patches, edge_patches; 0 - the
 # patches are left out) and the refit after quantisation (polish: "" - none, "curves" - the gamma and tone curves,
-# "curves_k" - and k); chosen on a bench of 50 looks, held-out photographs and patches: polish "curves_k" passes; no
-# weight of the patches did (skin 2-6, near-neutrals half of it, gamut edge 0-4: the skin gains, single looks lose
-# their highlights, greens or photo p95), so the patches stay off
-SKIN_W = 0.0
-NN_W = 0.0
+# "curves_k" - and k). Chosen on a bench of 50 looks, held-out photographs and patches, with a paired rule over the
+# corpus (a group may not get worse over the corpus beyond the noise of the fit, nor a single look by a visible amount):
+# skin 10 and near-neutrals 4 make skin tones on photographs better by about 0.14 dE over the corpus with no look
+# visibly worse; the gamut edge stays off (it trades the photographs for the edge)
+SKIN_W = 10.0
+NN_W = 4.0
 EDGE_W = 0.0
 POLISH = "curves_k"
 POLISH_ITERS = 20
+# The target through the camera's stages. The camera runs the common stages (model.common_stages: the G axis of its
+# six-axis colour stage, the chroma gain g(Y8, C8) that lowers low chroma in the shadows, the |Cb|, |Cr| limit) on every
+# look after its tables. The fit runs them in the model (model.STAGES) and asks for the target through g^G_POWER and the
+# limit (model.stage_target): the tables compensate 65 % of the suppression of low chroma (g^0.35). On the bench of 50
+# looks (with the skin weights and STARTS, against the earlier fitter): photographs -0.15 dE, shadows -0.32, greens
+# -0.29, skin -0.12 over the corpus, no look worse by more than 0.13. On the camera (half and full compensation, three
+# looks) better in every group, the shadows gaining 35-90 % of what the model predicts, skin tones not worse. CAMERA_STAGES: "" - none, the plain target (the earlier
+# fitter); "gc" - g and the limit in the model, the target through them; "gc6" - and the G axis in the model; "st" - all
+# the stages in the model, the plain target (full compensation)
+CAMERA_STAGES = "gc6"
+G_POWER = 0.35
+STAGE_SETS = {"gc": ("chroma", "ccap"), "gc6": ("six_g", "chroma", "ccap"), "st": ("six_g", "chroma", "ccap")}
+MAPPED = ("gc", "gc6")       # the target goes through the stages after the sectors
+# Starts of a recipe's stages (fit_state); the result whose last stage ends at the lowest cost (the same target, stages
+# and regulariser for all) is kept. "greys" - from the neutral axis, the curves stage only as the safeguard (STALL);
+# "multi" - and always from the curves stage; "multi3" - and from the fit without the camera stages (the plain target,
+# its last stage refitted with the stages); "plain2" - from the neutral axis and from the fit without the stages. With
+# the target through the stages a single start lands in a second, worse minimum of some looks (a look that desaturates
+# its highlights: the saturation factor a quarter lower, greens 1.4-1.75 dE instead of 0.9, in half of the fits); the
+# fit without the stages does not. On the bench "multi3" keeps the start from the plain fit at about half of the looks,
+# from curves at a sixth; that look's greens come back to 0.72 dE, no look gets worse; a fit takes about 3x the time
+STARTS = "multi3"
 
 
 def use_of(variant, matrix=MATRIX):
@@ -236,10 +260,15 @@ def camera_target(look):
     return ct
 
 
-def evaluate(look, hw, x709, domain=DOMAIN, use=None):
-    """Scene colours (linear BT.709, grey 0.18) through the camera: (what the look wants, what the tables give)."""
+def evaluate(look, hw, x709, domain=DOMAIN, use=None, camera_stages=None):
+    """Scene colours (linear BT.709, grey 0.18) through the camera: (what the look wants, what the tables give).
+    The tables run with all the camera's stages (model.common_stages) when the fitter fits with them (camera_stages,
+    CAMERA_STAGES when None), as the camera runs them; without - when it does not."""
     s = camera.table_of_scene(x709)
-    return camera_target(look)(s), model.run_hardware(s, hw, domain, use if use is not None else use_of(DEFAULT))
+    camera_stages = CAMERA_STAGES if camera_stages is None else camera_stages
+    with staged(model.common_stages() if camera_stages else None):
+        got = model.run_hardware(s, hw, domain, use if use is not None else use_of(DEFAULT))
+    return camera_target(look)(s), got
 
 
 def accuracy(look, hw, use, domain=DOMAIN):
@@ -262,33 +291,82 @@ def mono_kind(out):
     return "neutral" if np.percentile(np.hypot(lab[:, 1], lab[:, 2]), 99) < MONO_C else "toned"
 
 
-def plan(variant=DEFAULT, matrix=MATRIX, mono=""):
-    """How many fit stages a recipe runs (at least; a stuck first stage adds a rerun), polish included: for the progress
-    shown."""
+def plan(variant=DEFAULT, matrix=MATRIX, mono="", camera_stages=None, starts=None):
+    """How many fit stages a recipe runs (at least; a stuck first stage adds a rerun), the starts (STARTS) and polish
+    included: for the progress shown."""
     if mono:
         return 1 + bool(POLISH)
+    camera_stages = CAMERA_STAGES if camera_stages is None else camera_stages
+    starts = STARTS if starts is None else starts
     stages = stages_of(variant, matrix)
-    return len(stages) + (stages[0] != replace(RECIPES["curves"][3][0], matrix=matrix)) + bool(POLISH)
+    safe = stages[0] != replace(RECIPES["curves"][3][0], matrix=matrix)
+    n = len(stages) + safe
+    if safe and starts in ("multi", "multi3"):
+        n += len(stages)
+    if camera_stages and starts in ("multi3", "plain2"):
+        n += len(stages) + safe + 1
+    return n + bool(POLISH)
+
+
+def fit_stages(camera_stages=None):
+    """model.STAGES of a fit with camera_stages (CAMERA_STAGES when None) or None."""
+    camera_stages = CAMERA_STAGES if camera_stages is None else camera_stages
+    if not camera_stages:
+        return None
+    stg = model.common_stages()
+    return {k: stg[k] for k in STAGE_SETS[camera_stages]}
+
+
+def target_stages(stg, g_power):
+    """The stages the target goes through: stg with g^g_power."""
+    if g_power != 1.0:
+        ys, cs, G = stg["chroma"]
+        stg = {**stg, "chroma": (ys, cs, (np.asarray(G, float) ** g_power).tolist())}
+    return stg
+
+
+@contextmanager
+def staged(stg):
+    """model.STAGES = stg inside the block (unchanged when stg is None), the previous value after."""
+    old = model.STAGES
+    if stg is not None:
+        model.STAGES = stg
+    try:
+        yield
+    finally:
+        model.STAGES = old
 
 
 def fit_state(target, variant=DEFAULT, domain=DOMAIN, quick=False, log=None, k_max=fit.K_MAX, prior=True, matrix=MATRIX,
-              info=None, ctx=None):
+              info=None, ctx=None, camera_stages=None, g_power=None, starts=None, weights=None):
     """The continuous State after the recipe's stages (with or without the look's matrix); target: a look on the scene -
     fitted through the camera (camera_target). A black-and-white look (mono_kind) gets one stage in every recipe
     (model.Cfg mono): the tone curve at the identity, with the matrix one weighted sum of the channels (like a film's
     sensitivity), k = 0 and one gamma curve for a neutral look, k = 1 and the tint from the gamma curves for a toned one.
     info (a dict, optional) gets "mono" (mono_kind) and "stages" (plan) before the first stage starts; ctx (a dict,
-    optional) - what polish needs: the training set, the target's output on it, the look's kind."""
+    optional) - what polish needs: the training set, the target's output on it, the look's kind, the starts' costs.
+    camera_stages, g_power, starts - CAMERA_STAGES, G_POWER, STARTS when None; weights - training_set's."""
+    camera_stages = CAMERA_STAGES if camera_stages is None else camera_stages
+    with staged(fit_stages(camera_stages)):
+        return _fit_state(target, variant, domain, quick, log, k_max, prior, matrix, info, ctx, camera_stages,
+                          G_POWER if g_power is None else g_power, STARTS if starts is None else starts, weights)
+
+
+def _fit_state(target, variant, domain, quick, log, k_max, prior, matrix, info, ctx, camera_stages, g_power, starts,
+               weights):
     ct = camera_target(target)
-    x, w = training_set(quick, prior)
+    x, w = training_set(quick, prior, weights)
     out = ct(x)
+    kind = mono_kind(out)
+    if camera_stages in MAPPED:
+        # the target through the stages after the sectors; the start (the neutral axis) does not depend on them
+        out = model.stage_target(out, target_stages(fit_stages(camera_stages), g_power))
     st0 = fit.init_state(ct, domain)
     iters = 12 if quick else 40
-    kind = mono_kind(out)
     if ctx is not None:
         ctx.update(x=x, w=w, out=out, kind=kind, k_max=k_max, domain=domain)
     if info is not None:
-        info.update(mono=kind, stages=plan(variant, matrix, kind), iters=iters)
+        info.update(mono=kind, stages=plan(variant, matrix, kind, camera_stages, starts), iters=iters)
     if kind:
         cfg = model.Cfg(matrix=matrix, sat=False, sectors=False, mono=kind)
         if matrix:      # start within the constraint: every row the luma weights (the gamma's start is the neutral axis)
@@ -315,24 +393,48 @@ def fit_state(target, variant=DEFAULT, domain=DOMAIN, quick=False, log=None, k_m
     info1 = {}
     st1 = fit.fit(out, x, st0, cfg1, domain, w, iters=iters, reg=fit.make_reg(cfg1, st0, k_max=k_max), log=log, info=info1)
     st, cost = run(st0, stages, first=(st1, info1))
+    costs = {"first": float(cost)}
     if cfg1 != curves:
         # Safeguard for the first stage, which starts from the identity: a look that swaps the colour channels can
         # stop the first stage far from the answer while "curves" alone gets close. The "curves" stage is fitted from
         # the same start; when the first stage - though it varies more - ends STALL times higher than it (stuck: 40 to
         # 120 times; working looks 1.0-1.4), or takes no step, the stages are run again from the curves result and the
-        # result whose last stage ends lower is kept. Where the first stage works nothing changes
+        # result whose last stage ends lower is kept. Where the first stage works nothing changes. STARTS "multi",
+        # "multi3": always
         infoc = {}
         stc = fit.fit(out, x, st0, curves, domain, w, iters=iters, reg=fit.make_reg(curves, st0, k_max=k_max), log=log,
                       info=infoc)
-        if info1["steps"] == 0 or info1["cost"] > STALL * infoc["cost"]:
-            if info is not None:
-                info["stages"] += len(stages) - 1
+        multi = starts in ("multi", "multi3")
+        if multi or info1["steps"] == 0 or info1["cost"] > STALL * infoc["cost"]:
+            if info is not None and not multi:
+                info["stages"] += len(stages)
             st2, cost2 = run(stc, stages)
-            (log or print)(f"fit_state: {variant}: stage 1 ended at {info1['cost']:.1f} ({info1['steps']} steps), the "
-                           f"curves stage at {infoc['cost']:.1f}; last stage {cost:.1f}, from the curves result "
-                           f"{cost2:.1f} - {'taken' if cost2 < cost else 'the first kept'}")
+            costs["curves"] = float(cost2)
+            if not multi:
+                (log or print)(f"fit_state: {variant}: stage 1 ended at {info1['cost']:.1f} ({info1['steps']} steps), "
+                               f"the curves stage at {infoc['cost']:.1f}; last stage {cost:.1f}, from the curves result "
+                               f"{cost2:.1f} - {'taken' if cost2 < cost else 'the first kept'}")
             if cost2 < cost:
-                st = st2
+                st, cost = st2, cost2
+    if starts in ("multi3", "plain2") and camera_stages:
+        # The start from the fit without the camera stages (the plain target, model.STAGES None, the same weights): its
+        # last stage is refitted with this fit's target and stages, so its cost compares with the other starts'
+        old = model.STAGES
+        model.STAGES = None
+        try:
+            stp = _fit_state(target, variant, domain, quick, log, k_max, prior, matrix, None, None, "", 1.0, "greys",
+                             weights)
+        finally:
+            model.STAGES = old
+        cfg = stages[-1]
+        info3 = {}
+        st3 = fit.fit(out, x, stp, cfg, domain, w, iters=iters, reg=fit.make_reg(cfg, stp, k_max=k_max), log=log,
+                      info=info3)
+        costs["plain"] = float(info3["cost"])
+        if info3["cost"] < cost:
+            st, cost = st3, float(info3["cost"])
+    if ctx is not None and len(costs) > 1:
+        ctx["starts"] = dict(costs, taken=min(costs, key=costs.get))
     return st
 
 
@@ -366,11 +468,16 @@ def polish(hw: model.Hardware, st: model.State, ctx, use, mode=POLISH, iters=POL
 
 
 def fit_look(target, variant=DEFAULT, domain=DOMAIN, quick=False, log=None, matrix=MATRIX, prior=True, info=None,
-             polish_mode=POLISH):
-    """A look -> the quantised tables (model.Hardware): fit_state, quantisation and polish (polish_mode)."""
-    ctx = {}
-    st = fit_state(target, variant, domain, quick, log, prior=prior, matrix=matrix, info=info, ctx=ctx)
-    return polish(model.quantise(st), st, ctx, use_of(variant, matrix), polish_mode, log=log)
+             polish_mode=POLISH, camera_stages=None, g_power=None, starts=None, weights=None, ctx=None):
+    """A look -> the quantised tables (model.Hardware): fit_state, quantisation and polish (polish_mode), both with the
+    camera stages of camera_stages in the model. The earlier fitter: camera_stages="", starts="greys",
+    weights=(0, 0, 0). ctx (a dict, optional) gets fit_state's."""
+    ctx = {} if ctx is None else ctx
+    camera_stages = CAMERA_STAGES if camera_stages is None else camera_stages
+    with staged(fit_stages(camera_stages)):
+        st = fit_state(target, variant, domain, quick, log, prior=prior, matrix=matrix, info=info, ctx=ctx,
+                       camera_stages=camera_stages, g_power=g_power, starts=starts, weights=weights)
+        return polish(model.quantise(st), st, ctx, use_of(variant, matrix), polish_mode, log=log)
 
 
 # ------------------------------------------------------------------ the tables as plain data (the fit cache)
