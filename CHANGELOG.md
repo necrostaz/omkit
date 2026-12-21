@@ -20,6 +20,10 @@ and OMKit uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
   tones 0.12, no look worse by more than 0.13. A fit takes about three times as long as one start would; the fit's own
   arithmetic is about twice as fast, with the same tables to the bit
   ([docs/apps/isp_fitter.md](https://github.com/necrostaz/omkit/blob/main/docs/apps/isp_fitter.md#75-the-cost-and-the-optimiser)).
+- **31 of the 32 bundled FILMLOOK presets are refitted with that fitter** from the same sources, names and cassettes;
+  the black-and-white ones keep their black level as before. On nine real frames the median dE to each look falls from
+  0.96 to 0.78 (greens 1.13 to 0.89, skin tones 1.08 to 0.89), and developments of a synthetic frame in the camera
+  confirm the gain in every group. Psychedelic Solarisation is unchanged.
 
 ## [0.4.0] - 2026-12-17
 
