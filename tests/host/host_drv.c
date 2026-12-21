@@ -308,6 +308,110 @@ void drv_fwheap_free(void *p)
     free(b);
 }
 
+unsigned char host_fw[HOST_FW_SIZE];
+int host_hook_refuse;
+
+static unsigned char *host_fw_at(u32 addr, u32 len)
+{
+    if (addr < HOST_FW_BASE || addr + len > HOST_FW_BASE + HOST_FW_SIZE)
+        return 0;
+    return host_fw + (addr - HOST_FW_BASE);
+}
+
+int drv_code_read(u32 addr, u8 *out, u32 len)
+{
+    unsigned char *p = host_fw_at(addr, len);
+
+    if (!p)
+        return -1;
+    memcpy(out, p, len);
+    return 0;
+}
+
+int drv_hook_jump(u32 site, const u8 *before, void *target)
+{
+    unsigned char *p = host_fw_at(site, 5);
+    u32 rel = (u32)(uptr)target - site;
+
+    if (host_hook_refuse)
+        return host_hook_refuse;
+    if (!p || memcmp(p, before, 5))
+        return 1;
+    p[0] = 0xdc;
+    memcpy(p + 1, &rel, 4);
+    return 0;
+}
+
+int drv_code_word(u32 addr, u32 stock, u32 value)
+{
+    unsigned char *p = host_fw_at(addr, 4);
+    u32 now;
+
+    if (!p || (addr & 3))
+        return 2;
+    memcpy(&now, p, 4);
+    if (now != stock)
+        return 1;
+    memcpy(p, &value, 4);
+    return 0;
+}
+
+/* The driver's rules, as om5m2's: a jump within a 16-byte line, words aligned, inside host_fw */
+int drv_code_may(u32 kind, u32 addr, u32 len)
+{
+    if (kind == DRV_OP_JUMP && (len < DRV_JUMP_LEN || addr / 16 != (addr + DRV_JUMP_LEN - 1) / 16))
+        return 2;
+    if ((kind == DRV_OP_WORD && ((addr & 3) || len != 4)) || (kind == DRV_OP_REGION && ((addr & 3) || !len)))
+        return 2;
+    return host_fw_at(addr, len) ? 0 : 3;
+}
+
+/* As the driver's: every op's stock compared first, then the words, then the jumps. host_commit_fail = k + 1: op k does
+ * not read back (code 2, everything stays written). host_commit_order: the ops' kinds in the order written */
+u8 host_commit_order[64];
+u32 host_commits;
+u32 host_commit_fail;
+
+int drv_code_commit(const drv_code_op *ops, u32 n, u32 *bad)
+{
+    u32 i, k, w = 0;
+
+    host_commits++;
+    for (i = 0; i < n; i++)
+        if (drv_code_may(ops[i].kind, ops[i].addr, ops[i].len) ||
+            memcmp(host_fw_at(ops[i].addr, ops[i].len), ops[i].stock, ops[i].len)) {
+            *bad = i;
+            return 1;
+        }
+    for (k = DRV_OP_WORD; k; k = k == DRV_OP_WORD ? DRV_OP_JUMP : 0)
+        for (i = 0; i < n; i++) {
+            unsigned char *p = host_fw_at(ops[i].addr, ops[i].len);
+            u32 rel = ops[i].value - ops[i].addr;
+
+            if (ops[i].kind != k)
+                continue;
+            if (w < sizeof(host_commit_order))
+                host_commit_order[w++] = (u8)k;
+            if (k == DRV_OP_WORD) {
+                memcpy(p, &ops[i].value, 4);
+            } else {
+                memcpy(p + 1, &rel, 4);
+                p[0] = 0xdc;
+            }
+        }
+    if (host_commit_fail && host_commit_fail <= n) {
+        *bad = host_commit_fail - 1;
+        return 2;
+    }
+    return 0;
+}
+
+/* The host's "settings the camera saves": HOST_SAVED_LO..+HOST_SAVED_LEN of the broker's firmware */
+int drv_saved_cells(u32 addr, u32 len)
+{
+    return addr < HOST_SAVED_LO + HOST_SAVED_LEN && addr + len > HOST_SAVED_LO;
+}
+
 const char *drv_platform(void)
 {
     return "host";
