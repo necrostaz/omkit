@@ -1520,6 +1520,7 @@ static void test_isp_extras(void)
 {
     static omk_mod mono_mod;
     static u8 block[OMK_ISPB_SIZE];
+    u32 now = 100000;
     int i;
 
     host_isp_ok = 1;
@@ -1573,14 +1574,23 @@ static void test_isp_extras(void)
             host_isp_modeb = 0;
         }
     }
-    /* a half-press or a transition: the new tables wait (-2, the owner's retry), none written */
+    /* a half-press or a transition: new tables wait, but for a run's first (-2, the owner's retry), none written */
     memset(block, 0, sizeof(block));
     host_ui_state = DRV_UI_HALF;
+    CHECK(isp_override(&mono_mod, block, sizeof(block)) == 0);
     for (i = 0; i < 3; i++)
         CHECK(isp_override(&mono_mod, block, sizeof(block)) == -2);
     host_ui_state = DRV_UI_TRANSIENT;
     CHECK(isp_override(&mono_mod, block, sizeof(block)) == -2);
+    /* one that lasts past the hold's limit (6 s, a stuck camera): the tables go in again */
+    for (i = 0; i < 25; i++)
+        power_ui_hold(now += 250);
+    CHECK(!power_ui_held() && isp_override(&mono_mod, block, sizeof(block)) != -2);
     host_ui_state = 0;
+    power_ui_hold(now += 250);
+    CHECK(isp_override(&mono_mod, block, sizeof(block)) == -2);     /* the 0.5 s after it */
+    power_ui_hold(now += 600);
+    CHECK(isp_override(&mono_mod, block, sizeof(block)) != -2);
 }
 
 int main(int argc, char **argv)

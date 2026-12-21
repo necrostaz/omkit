@@ -968,7 +968,10 @@ static int fake_ext_init(void *entry, const omk_api *api, omk_mod *m, const void
         CHECK(x->ev_declare(m, nm, OMK_PH_NOTIFY_AFTER, 0, 0, &id) == 0);
         memcpy(nm, "hellox.gone", 12);
         CHECK(x->ev_declare(m, "hellox.copy", OMK_PH_NOTIFY_AFTER, 0, 0, &id) == -2);
+        CHECK(api->on_named(m, "hellox.copy", OMK_PH_NOTIFY_AFTER, 0, h_named_before, 0) == 0);  /* its own, in its init */
     }
+    if (off_in_init)
+        power_hook(POWER_HOOK_OFF, 1);      /* the lever, while the extension was starting */
     return ext_fail;
 }
 
@@ -1019,6 +1022,35 @@ static void test_ext(const char *path)
         log_flush();
         t = read_text("LOG/CORE.LOG");
         CHECK(t && strstr(t, "extensions: none loaded ([modules] enabled = off)"));
+        free(t);
+        return;
+    }
+    if (getenv("EXT_POWER") && *getenv("EXT_POWER")) {   /* a power-off while HELLOX starts: the next extension and the
+                                               modules are not read until the camera runs again, HELLOX is not started twice */
+        u32 now = 1000;
+
+        write_ini("[extensions]\nHELLOX = on\nOTHERP = on\n[modules]\nHELLO = on\n[HELLO]\nnumber = 42\nmemory = 64K\n");
+        CHECK(cfg_load() == 1);
+        CHECK(power_service(now) == 1);
+        off_in_init = 1;
+        CHECK(modules_load() == 0);
+        off_in_init = 0;
+        CHECK(ext_inits == 1 && calls == 0 && extensions_count() == 1 && modules_load() == 0);
+        log_flush();
+        t = read_text("LOG/CORE.LOG");
+        CHECK(t && strstr(t, "extensions: a power-off or a sleep began, the rest loads when the camera runs again"));
+        CHECK(t && !strstr(t, "extension OTHERP") && !strstr(t, "extensions: 1 running") && !strstr(t, "module HELLO"));
+        free(t);
+        CHECK(power_service(now) == 0);
+        now += POWER_CANCEL_MS + 1;
+        power_service(now);                 /* the power-off does not happen */
+        CHECK(power_service(now) == 1);
+        CHECK(modules_load() == 1 && ext_inits == 1 && calls == 1 && extensions_count() == 1);
+        log_flush();
+        t = read_text("LOG/CORE.LOG");
+        CHECK(t && count(t, "extension OTHERP: built for another platform or firmware, not loaded") == 1);
+        CHECK(t && count(t, "extension HELLOX 1.0:") == 1 && strstr(t, "extensions: 1 running, 0 failed"));
+        CHECK(t && strstr(t, "modules: 1 running, 0 failed"));
         free(t);
         return;
     }
@@ -1163,36 +1195,59 @@ static void test_power(void)
     CHECK(power_writes_wait(now += 600) == 0 && omk_api_get()->card_busy() == 0);
 }
 
-/* The last run's profile from core's start (prof_boot, prof_loaded): prof1 - remembered from the owner's prof_set;
- * prof2 - the next start sets it before any module, and with no owner by the end of the loading it is dropped */
+/* The last run's profile from core's start (prof_boot, prof_loaded), one power-on each: prof1 - remembered from the owner's
+ * prof_set, with its name; prof2 - its owner off in OMKIT.INI, then every module off: not set, kept; prof3 - the lever off
+ * again already: not set, kept; prof4 - the owner on: set before any module; its file is gone: back to the camera's own
+ * at the end of the loading, forgotten, the hooks kept; prof5 - nothing left to set */
 static void test_prof(const char *mode)
 {
+    static const char on[] = "[modules]\nHELLO = on\n[HELLO]\nnumber = 42\nmemory = 64K\n";
     omk_store *st;
-    char *t;
+    char *t, p[512];
+    u32 n;
 
     omk_dir(STORE_DIR);
     st = store_open("CORE", 256);
     CHECK(st != 0);
     host_prof_base = 1;
+    write_ini(strcmp(mode, "prof2") ? on : "[modules]\nHELLO = off\n");
+    CHECK(cfg_load() == 1);
+    host_power_pending = !strcmp(mode, "prof3");
     prof_boot(st);
     if (!strcmp(mode, "prof1")) {
-        CHECK(host_prof_installs == 0 && prof_get() == OMK_PROF_NONE);   /* nothing remembered yet */
-        write_ini("[modules]\nHELLO = on\n[HELLO]\nnumber = 42\nmemory = 64K\n");
-        CHECK(cfg_load() == 1);
+        CHECK(host_prof_installs == 0 && prof_get() == OMK_PROF_NONE && !prof_keeps());   /* nothing remembered yet */
         CHECK(modules_load() == 1 && calls == 1 && prof_get() == OMK_PROF_MONO(2));
         prof_service(5000);
+    } else if (!strcmp(mode, "prof2")) {
+        CHECK(host_prof_installs == 0 && prof_get() == OMK_PROF_NONE && !prof_keeps());
+        write_ini("[modules]\nenabled = off\nHELLO = on\n");
+        CHECK(cfg_load() == 1);
+        prof_boot(st);
+        CHECK(host_prof_installs == 0 && prof_get() == OMK_PROF_NONE);
+        prof_service(5000);
+        CHECK(host_prof_services == 0);
+    } else if (!strcmp(mode, "prof3") || !strcmp(mode, "prof5")) {
+        CHECK(host_prof_installs == 0 && prof_get() == OMK_PROF_NONE);
     } else {
         CHECK(host_prof_installs == 1 && prof_get() == OMK_PROF_MONO(2));   /* before any module */
-        write_ini("[modules]\nHELLO = off\n");
-        CHECK(cfg_load() == 1);
+        snprintf(p, sizeof(p), "%s/MODULES/HELLO.OMM", host_dir);
+        CHECK(remove(p) == 0);
         CHECK(modules_load() == 1 && calls == 0);
-        CHECK(prof_get() == OMK_PROF_NONE);
+        CHECK(prof_get() == OMK_PROF_NONE && !prof_owned() && prof_keeps());
+        n = host_prof_services;
+        prof_service(5000);
+        prof_service(5100);
+        prof_service(6100);
+        CHECK(host_prof_services == n + 2);     /* once a second, without an owner */
         log_flush();
         t = read_text("LOG/CORE.LOG");
-        CHECK(t && strstr(t, "profiles: the last run's monochrome profile 2 in force from the start"));
-        CHECK(t && strstr(t, "profiles: no module took the profiles service: the last run's monochrome profile 2 not kept"));
+        CHECK(t && strstr(t, "profiles: HELLO is off in OMKIT.INI, the last run's monochrome profile 2 not set at the start"));
+        CHECK(t && strstr(t, "profiles: a power-off under way, the last run's profile not set at the start"));
+        CHECK(t && strstr(t, "monochrome profile 2 in force from the start, until its owner HELLO takes the service"));
+        CHECK(t && strstr(t, "profiles: no module took the profiles service: the last run's monochrome profile 2 forgotten"));
         free(t);
     }
+    log_flush();
     store_save_now(st);
 }
 

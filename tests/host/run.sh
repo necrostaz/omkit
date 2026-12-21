@@ -245,21 +245,23 @@ for what in load fail power names; do
     if [ "$out" = ok ]; then pass "loader: $what"; else fail "loader: $what"; echo "$out" | sed 's/^/        /'; fi
 done
 
-# The last run's profile from core's start (tests/host/test_mod.c prof1, prof2): two power-ons, one folder
+# The last run's profile from core's start (tests/host/test_mod.c prof1..prof5): five power-ons, one folder
 mkdir "$tmp/mod_prof"
-for what in prof1 prof2; do
+for what in prof1 prof2 prof3 prof4 prof5; do
     out=$("$BIN/test_mod" "$tmp/mod_prof" "$MODS/HELLO.OMM" "$what" 2>&1)
     if [ "$out" = ok ]; then pass "loader: profile from the start, $what"; else fail "loader: profile from the start, $what"; echo "$out" | sed 's/^/        /'; fi
 done
 
 # Platform extensions (tests/host/test_mod.c ext): HELLOX.OMX loaded before the modules, its firmware calls relocated,
-# claims and services, refusals; then the same with ext_init failing, and with [modules] enabled = off
-for what in ext extfail extoff; do
+# claims and services, refusals; then the same with ext_init failing, with [modules] enabled = off, and with a power-off
+# while the first extension starts (the rest at the next run)
+for what in ext extfail extoff extpower; do
     mkdir "$tmp/mod_$what"
-    f=; o=; name="loader: extension"
+    f=; o=; p=; name="loader: extension"
     if [ "$what" = extfail ]; then f=1; name="loader: extension failing"; fi
     if [ "$what" = extoff ]; then o=1; name="loader: extensions off with [modules] enabled = off"; fi
-    out=$(EXT_FAIL=$f EXT_OFF=$o "$BIN/test_mod" "$tmp/mod_$what" "$MODS/HELLO.OMM" ext "$MODS/HELLOX.OMX" 2>&1)
+    if [ "$what" = extpower ]; then p=1; name="loader: extensions, a power-off between two files"; fi
+    out=$(EXT_FAIL=$f EXT_OFF=$o EXT_POWER=$p "$BIN/test_mod" "$tmp/mod_$what" "$MODS/HELLO.OMM" ext "$MODS/HELLOX.OMX" 2>&1)
     if [ "$out" = ok ]; then pass "$name"; else fail "$name"; echo "$out" | sed 's/^/        /'; fi
 done
 

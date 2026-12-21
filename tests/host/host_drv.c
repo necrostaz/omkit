@@ -579,8 +579,11 @@ void drv_prof_stats(drv_prof_info *st)
     st->takes = host_prof_takes;
 }
 
+u32 host_prof_services;                     /* drv_prof_service calls */
+
 int drv_prof_service(void)
 {
+    host_prof_services++;
     return 0;
 }
 
@@ -1534,11 +1537,6 @@ void drv_nd_state(u32 *max, u32 *number, u32 *put)
     *put = host_nd_puts;
 }
 
-/* main.c's (not in the host build; test_grain has its own) */
-__attribute__((weak)) int core_prev_ended(void)
-{
-    return host_prev_ended;
-}
 /* main.c's boot timing (a debug build's): main.c is not in the host tests */
 #ifdef OMK_DEBUG
 void boot_poll(void)

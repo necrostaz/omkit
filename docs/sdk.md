@@ -340,7 +340,7 @@ ND16 and works as it always did ([modules/livend/README.md](modules/livend/READM
 | `int isp_camera_tone(omk_mod *m, u32 kind, u16 *tone, u32 *id)` | 25 | the camera's own tone on Y (256, 0..1023, the ISPB tone form) of that job; the linear tone when its tone is off |
 | `int isp_mode_base(omk_mod *m, u32 kind, u32 mode, u16 *tone, u16 *gains, u32 *code)` | 25 | the tone and Cb/Cr gains the camera would choose for that job with picture mode `mode` (`OMK_BASE_*`); `gains[2]`, `[3]` the job's own Cb, Cr; -6 the job's mode is no picture mode |
 
-- The first module to call any of the three owns the service; that first call must come from `module_init` (the hooks
+- The first module to call any of the six owns the service; that first call must come from `module_init` (the hooks
   go in then).
 - Codes: 0; -1 - a bad block; -2 - too soon; -3 - no service (another firmware, or the hooks failed); -4 - the first
   call not from `module_init`; -5 - another module owns it.

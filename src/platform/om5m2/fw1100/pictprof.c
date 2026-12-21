@@ -2192,7 +2192,7 @@ static int look_text_put(void)
         return 0;
     if (*e < STR_RECORD || *e >= STR_RECORD + STR_SPAN)
         return -1;                          /* not a string of the record: someone else's */
-    if (hook_core_word((u32)e - UNCACHED))
+    if (hook_core_word((u32)(look_at - look_slots), (u32)e - UNCACHED))
         return -1;                          /* an extension's claimed word (the broker's log names it) */
     *e = (u32)look_text;
     return 1;

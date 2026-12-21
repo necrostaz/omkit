@@ -52,7 +52,7 @@
 #define P_TONE 4
 #define P_SECTORS 16
 #define P_MATRIX 1
-#define P_SHIFTS 32                         /* API 22: the records' hue shifts and luma additions only (ispshift.h) */
+#define P_SHIFTS 32                         /* API 25: the records' hue shifts and luma additions only (ispshift.h) */
 #define P_ALL (P_MATRIX | P_SAT | P_GAMMA | P_TONE | P_SECTORS | P_SHIFTS)
 #define FULL_TURN 32767                     /* the widest hue window: the whole circle (15-bit field) */
 
@@ -148,7 +148,7 @@ typedef struct {
                                                ours: [0] live view, [1] stills (drv_isp_camera_gamma) */
     u32 camt[2];                            /* API 25: the camera's own tone (S+2608) of the last development job, before
                                                ours: [0] live view, [1] stills; 1 - the tone off (linear); 0 - none yet */
-    u32 camb_n[2];                          /* API 25: development jobs whose block went into camb; 0 - none yet */
+    u32 camb_n[2];                          /* API 25: the count of camb: odd - a job writes it, even - whole, 0 - none yet */
     u8 camb[2][CAMB];                       /* API 25: their job block's mode fields, B+0..51 and B+1792..1839 */
     u32 camk[2];                            /* API 25: the camera's own Cb | Cr << 16 (S+124, S+126) of those jobs */
 } isp_t;
@@ -329,7 +329,7 @@ void drv_isp_writer(u32 base, u8 *S, u8 *ctx, u32 mask)
     volatile track_t *e;
     volatile desc_t *d;
     u8 *B;
-    u32 cpu, ext, gen, sgen, seq, type, code, i, n, want, cur, did = 0;
+    u32 cpu, ext, gen, sgen, seq, type, code, i, n, want, cur, whole, did = 0;
     s16 mat0[9];
 
     if (!s || !S || !ctx)
@@ -396,15 +396,17 @@ void drv_isp_writer(u32 base, u8 *S, u8 *ctx, u32 mask)
         /* The job block's mode fields and the camera's own Cb/Cr gains (drv_isp_mode_base). An S the builder did not
          * rebuild may still hold the gains we gave it: those equal to the ones published are not taken */
         n = (type >> 16 & 0xff) == B_KIND_LIVE ? 0 : 1;
+        whole = (s->camb_n[n] | 1) + 1;     /* two CPUs at once: both leave an even count */
+        s->camb_n[n] = whole - 1;
         for (i = 0; i < CAMB_HEAD; i++)
             s->camb[n][i] = B[i];
         for (i = 0; i < CAMB_TAIL; i++)
             s->camb[n][CAMB_HEAD + i] = B[B_TAIL + i];
-        s->camb_n[n]++;
         d = &s->desc[s->seq & 1];
         want = (u32)*(u16 *)(S + S_CB) | (u32)*(u16 *)(S + S_CR) << 16;
         if (!s->gen || !(d->present & P_SAT) || want != ((u32)d->cb | (u32)d->cr << 16))
             s->camk[n] = want;
+        s->camb_n[n] = whole;
     }
     gen = s->gen;
     sgen = s->sgen;
@@ -866,10 +868,14 @@ int drv_isp_mode_base(u32 still, u32 mode, u16 *tone, u16 *gains, u32 *code)
 
     if (!installed || !s)
         return -3;
-    for (n = 0; n < 3; n++) {               /* a job may write it meanwhile: the copy again until it stays */
+    for (n = 0; ; n++) {                    /* a job may write it meanwhile: the copy again until it stays */
+        if (n == 3)
+            return -1;                      /* never a block half of one job, half of another: the caller tries again */
         seen = s->camb_n[w];
         if (!seen)
             return -1;
+        if (seen & 1)
+            continue;
         for (i = 0; i < sizeof(fb); i++)
             fb[i] = 0;
         for (i = 0; i < CAMB_HEAD; i++)

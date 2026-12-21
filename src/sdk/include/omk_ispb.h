@@ -12,7 +12,7 @@
 #define OMK_ISPB_P_TONE 4                   /* the tone on Y */
 #define OMK_ISPB_P_GAINS 8                  /* the Cb/Cr gains */
 #define OMK_ISPB_P_SECTORS 16               /* the sector records and profiles */
-#define OMK_ISPB_P_SHIFTS 32                /* API 22: only the hue shift and luma addition of each record, over the camera's
+#define OMK_ISPB_P_SHIFTS 32                /* API 25: only the hue shift and luma addition of each record, over the camera's
                                                own records (windows, chroma additions, profiles, mask stay); P_SECTORS wins */
 #define OMK_ISPB_MATRIX 8                   /* s16[9], Q7, rows sum to 128 */
 #define OMK_ISPB_CB 28                      /* u16 k_Cb, Q8 */

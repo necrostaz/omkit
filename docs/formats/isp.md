@@ -90,7 +90,7 @@ camera RGB after white balance and the camera's matrix -> MATRIX -> GAMMA R/G/B 
 | 2 | u16 | present parts: bit 0 matrix, 1 gamma, 2 tone, 3 Cb/Cr gains, 4 sectors, 5 (core API 25) sector shifts: only the hue shift and luma addition of each record, over the camera's own records (bit 4 wins). A part that is not present keeps the base mode's |
 | 4 | u16 | base picture mode (`MODE_COLORTONE` value; 2 = Natural): its other settings (sharpness, noise filter and so on) stay |
 | 6 | u16 | 0 |
-| 8 | s16[9] | the look's matrix F, row-major, Q7 (128 = 1.0); every row sums to 128 (white stays white; a reader refuses another sum). Applied after the camera's white balance and its own colour matrix: OM5M2 core writes S+80 = F x (the camera's matrix of the frame), so the camera keeps its matrix for the light |
+| 8 | s16[9] | the look's matrix F, row-major, Q7 (128 = 1.0); a row that sums to 128 keeps white white; from API 25 `core` takes sums of 32..512, the channel's gain (before it, and in a tool that writes looks, 128 only). Applied after the camera's white balance and its own colour matrix: OM5M2 core writes S+80 = F x (the camera's matrix of the frame), so the camera keeps its matrix for the light |
 | 26 | u16 | 0 |
 | 28 | u16 | Cb gain, Q8 (the stock Natural value is 158) |
 | 30 | u16 | Cr gain, Q8 (stock Natural 200) |

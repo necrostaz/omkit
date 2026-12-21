@@ -41,20 +41,20 @@ static int take(omk_mod *m)
 
 /* On a camera: a half-press out of a module's tool page, its
  * look's tables put back 7 ms into the half-press, then the camera restarted 100 ms later. No new tables while the
- * camera is in a half-press or a transition, nor UI_SETTLE_MS after (power_ui_held, as core's card writes): -2, too
- * soon - the owner tries again at its next step */
+ * camera is in a half-press or a transition, nor UI_SETTLE_MS after (power_ui_passing, the hold of core's card writes
+ * and its 6 s limit): -2, too soon - the owner tries again at its next step. The first tables of a run go in all the
+ * same: that restart was at a change of tables in use, and a shot with the camera switched on half-pressed must have the
+ * look (FILMLOOK gives them once in its init, then only after the presets are read) */
 static u32 held_back;
+static int given;                           /* tables were in force once in this run */
 
 int isp_override(omk_mod *m, const void *block, u32 size)
 {
     int rc = take(m), k;
-    u32 app, keys;
-    int st;
 
     if (rc)
         return rc;
-    st = drv_ui_state(&app, &keys);
-    if (power_ui_held() || st == DRV_UI_HALF || st == DRV_UI_TRANSIENT) {
+    if (given && power_ui_passing()) {
         if (!held_back++)
             log_printf(OMK_LOG_INFO, "isp: new tables wait for the half-press or transition to pass (first of them)");
         return -2;
@@ -62,6 +62,7 @@ int isp_override(omk_mod *m, const void *block, u32 size)
     held_back = 0;
     rc = drv_isp_set(block, size);
     if (rc >= 0) {
+        given |= block != 0;
         k = mono;
         mono = block ? omk_ispb_mono(block) : 0;
         if (mono != k)
