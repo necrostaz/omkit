@@ -227,6 +227,9 @@ static void load_one(const char *key)
     u32 limit = 0, i;
     int rc;
     u32 t0;
+#ifdef OMK_DEBUG
+    u32 tl = omk_ms();
+#endif
 
     if (omk_name83(name, key, 0)) {
         log_printf(OMK_LOG_WARN, "module %s: name must be 1-8 of A-Z 0-9 _", key);
@@ -277,6 +280,9 @@ static void load_one(const char *key)
     }
     nmods++;
     m->state = MOD_LOADING;
+#ifdef OMK_DEBUG
+    m->load_ms = omk_ms() - tl;
+#endif
     log_printf(OMK_LOG_INFO, "module %s %u.%u: image %u, bss %u, resources %u, at %x", name, m->version >> 16,
                m->version & 0xffff, m->image_size, m->bss, m->res_count, (u32)(uptr)m->exec);
     log_checkpoint("module %s: calling module_init", name);
@@ -284,6 +290,9 @@ static void load_one(const char *key)
     api_res_batch(1);
     rc = module_call(m->exec + m->entry, omk_api_get(), m);
     api_res_batch(0);
+#ifdef OMK_DEBUG
+    m->init_ms = omk_ms() - t0;
+#endif
     mem_free(m->disk);                      /* from now on res_read reads the module file */
     m->disk = 0;
     log_checkpoint("module %s: module_init returned %d in %u ms", name, rc, omk_ms() - t0);
@@ -391,8 +400,10 @@ int modules_load(void)
                 log_printf(OMK_LOG_WARN, "config: [modules] %s = %s, expected on or off", key, val);
             continue;
         }
-        if (on)
+        if (on) {
             load_one(key);
+            boot_poll();
+        }
     }
     for (i = 0; i < nmods; i++) {
         if (mods[i].state == MOD_RUNNING)
@@ -408,6 +419,47 @@ int modules_load(void)
     log_checkpoint("modules: event hooks active");
     return 1;
 }
+
+#ifdef OMK_DEBUG
+static u32 put_text(char *buf, u32 at, u32 cap, const char *s)
+{
+    while (*s && at + 1 < cap)
+        buf[at++] = *s++;
+    return at;
+}
+
+static u32 put_dec(char *buf, u32 at, u32 cap, u32 v)
+{
+    char tmp[11];
+    u32 n = 0;
+
+    do {
+        tmp[n++] = '0' + v % 10;
+        v /= 10;
+    } while (v);
+    while (n && at + 1 < cap)
+        buf[at++] = tmp[--n];
+    return at;
+}
+
+void modules_boot_times(char *buf, u32 cap)
+{
+    u32 i, at = 0;
+
+    if (!cap)
+        return;
+    for (i = 0; i < nmods; i++) {
+        if (i)
+            at = put_text(buf, at, cap, ", ");
+        at = put_text(buf, at, cap, mods[i].name);
+        at = put_text(buf, at, cap, " ");
+        at = put_dec(buf, at, cap, mods[i].load_ms);
+        at = put_text(buf, at, cap, "+");
+        at = put_dec(buf, at, cap, mods[i].init_ms);
+    }
+    buf[at] = 0;
+}
+#endif
 
 int module_every(omk_mod *m, u32 ms, void (*fn)(void *ctx), void *ctx)
 {
