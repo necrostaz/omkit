@@ -24,6 +24,12 @@ and OMKit uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
   lists the services in `CORE.LOG`
   ([docs/sdk.md](https://github.com/necrostaz/omkit/blob/main/docs/sdk.md#414a-services-between-modules)).
   Contributed by caduceus-omkit (xulfr) in #7.
+- **A hook broker in core.** Core changes the firmware's code and data through one place (`core/hook.c`): a claim of
+  sites (jumps, words, regions) is checked whole first, then written all at once under one lock; every byte has one
+  owner, the settings the camera saves to flash itself and OMKit's own memory are refused, and sites the firmware puts
+  back when it unpacks its code again are written again. Only core uses it so far; the platform extensions will build
+  on it ([docs/architecture.md](https://github.com/necrostaz/omkit/blob/main/docs/architecture.md#6-hooks)).
+  Contributed by caduceus-omkit (xulfr) in #14.
 
 ### Changed
 
