@@ -25,6 +25,18 @@ and OMKit uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
   ([docs/sdk.md](https://github.com/necrostaz/omkit/blob/main/docs/sdk.md#414a-services-between-modules)).
   Contributed by caduceus-omkit (xulfr) in #7.
 
+### Changed
+
+- **A faster start with many grain containers.** Core keeps the headers of the grain containers in one file,
+  `OMKIT\STORE\GRAIN.IDX`, so a start reads it instead of every container's header (15-40 ms each). A container is
+  known by its name, size and the date and time of its folder record; a changed one is read again, a bad one is skipped
+  without a read, and the index is written only when it changes. Deleting it is always safe
+  ([docs/formats/grn.md](https://github.com/necrostaz/omkit/blob/main/docs/formats/grn.md)).
+  Contributed by caduceus-omkit (xulfr) in #13.
+- **The log reaches the card sooner.** `CORE.LOG` is written at least every second instead of every 3 s, and a warning
+  or an error at the next pass of the core loop (a stream of them at most every 0.25 s), so the last lines before a
+  failure are more likely on the card. Contributed by caduceus-omkit (xulfr) in #13.
+
 ### Fixed
 
 - **Contrast of the picture profiles.** A colour or monochrome profile's **Contrast** row had no effect, neither in the
@@ -33,6 +45,13 @@ and OMKit uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
   Normal, as Natural does, so the contrast chooses the tone curve again. Profile pictures at contrast 0 are a little darker
   than before in the midtones and highlights: that High Key curve no longer lifts them. Found and fixed by Sebastien
   (sgirard84) in #4.
+- **Nothing on the card while USB Storage owns it.** With the camera connected to a computer as USB Storage, core
+  and the modules no longer open, list, create or remove anything on the card: `file_open`, `file_list`,
+  `file_list_long` give nothing and the stores wait, until the card is the camera's again.
+  Contributed by caduceus-omkit (xulfr) in #13.
+- **No writes while the camera goes to power-off or sleep.** Core's own writes and `card_busy` now also wait while the
+  camera is going down (up to 6 s). Before, a module saving its store or applying settings at that moment could make
+  the camera wake up at once instead of switching off. Contributed by caduceus-omkit (xulfr) in #13.
 
 ## [0.3.0] - 2026-12-10
 
