@@ -386,7 +386,7 @@ arithmetic, including the rounded product F x S+80. This is how far the model an
 
 | What | Camera | Model | Basis |
 |---|---|---|---|
-| shadow chroma | 0.6..0.7 of the model below JPEG Y ~30/255, 0.97 above ~50 | no such stage | camera, indirect; register not identified |
+| shadow chroma | 0.6..0.7 of the model below JPEG Y ~30/255, 0.97 above ~50 | modelled since: a chroma gain g(Y, C) after the sectors, measured on synthetic RAW frames developed in the camera, with the G axis' hue step and the Cb/Cr limit 125 (`ispkit/model.py`, `common_stages`) | camera, measured; register not identified |
 | negative sector luma | acts at 25..65 % of the model in one preset with strong negative luma additions in blues; positive luma 0.9..1.07; over all presets the sector luma strength is 0.78 | full strength | camera, indirect; cause not found (assumption: a steep chroma profile of luma with a negative amplitude and a large k) |
 | hue shift | about 96 % of the request (+60 -> +55.9, +100 -> +95.8 degrees) | 98 % (the 63/64 profile ceiling) | measured on the camera; the extra ~2 % is not modelled |
 | luma addition at high Y | +0.10 instead of +0.12 Y for Y > 0.7 | +0.12 | measured on the camera; assumption: compression after the block |

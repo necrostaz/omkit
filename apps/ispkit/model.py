@@ -307,14 +307,30 @@ def _prof(p, idx, wrap=False):
     return np.where(inside, a + (b - a) * f, 0.0), np.where(inside, b - a, 0.0), i, f, inside
 
 
-def _front(x, st: State, cfg: Cfg, domain="lin"):
+class _SetStages:
+    def __repr__(self):
+        return "SET_STAGES"
+
+
+# stages=SET_STAGES (the default of forward, run_state, run_hardware, sector_input, post_stages): the module's STAGES, as
+# the fit sets them; a dict or None given explicitly is used instead of it - a render of the camera's output passes its
+# stages so (camera_stages), whatever a fit running at the same time on another thread holds in STAGES
+SET_STAGES = _SetStages()
+
+
+def _stages(stages):
+    return STAGES if stages is SET_STAGES else stages
+
+
+def _front(x, st: State, cfg: Cfg, domain="lin", stages=SET_STAGES):
     """The path up to the sector block (matrix, gamma, YCbCr with k, tone) and what the Jacobian needs of it."""
+    stages = _stages(stages)
     fwd, _, dfwd = DOMAINS[domain]
     M = st.matrix() if cfg.matrix else np.eye(3)
     mr = x @ M.T
     j6 = None
-    if STAGES is not None and STAGES.get("six_g"):
-        mr, j6 = six_g(mr, STAGES["six_g"])
+    if stages is not None and stages.get("six_g"):
+        mr, j6 = six_g(mr, stages["six_g"])
     mmask = (mr > 0) & (mr < 1)
     m = np.clip(mr, 0, 1)
     # the tables hold 0..1 (12 and 10 bit): a node outside is clipped, as the hardware has it - no gradient through it
@@ -380,10 +396,10 @@ def _geom(st: State, s: int, h, c, y10, eff):
     return hw, cw, yw, ih, ic, iy, wy, dwy, yi, yf, yin, wrap, held
 
 
-def sector_input(x, st: State, cfg: Cfg, domain="lin"):
+def sector_input(x, st: State, cfg: Cfg, domain="lin", stages=SET_STAGES):
     """The sector block's input for the table signal x (N, 3): h (32768 a turn), C (10 bit), y10 (0..1023), cb10, cr10 -
-    the path of forward() up to the sectors."""
-    *_, kk, cb, cr, _tn, _tin, _ym, _j, _u, y2, _j6 = _front(x, st, cfg, domain)
+    the path of forward() up to the sectors (with the G axis of stages, which acts before the gamma)."""
+    *_, kk, cb, cr, _tn, _tin, _ym, _j, _u, y2, _j6 = _front(x, st, cfg, domain, stages)
     return _hcy(y2, cb, cr)
 
 
@@ -475,9 +491,11 @@ def chroma_gain(y8, c8, table):
             + G[y0 + 1, c0 + 1] * fy * fc)
 
 
-def post_stages(Y, CB, CR, J=None):
-    """STAGES after the sectors on the output Y, Cb, Cr (0..1, +-0.5); J (N, 3, P) - their Jacobian (backend) or None."""
-    tab = STAGES.get("chroma")
+def post_stages(Y, CB, CR, J=None, stages=SET_STAGES):
+    """The stages (STAGES by default) after the sectors on the output Y, Cb, Cr (0..1, +-0.5); J (N, 3, P) - their
+    Jacobian (backend) or None."""
+    stages = _stages(stages)
+    tab = stages.get("chroma")
     if tab:
         C = np.hypot(CB, CR)
         y8, c8 = np.clip(Y, 0, 1) * 255, C * 255
@@ -495,7 +513,7 @@ def post_stages(Y, CB, CR, J=None):
             J = _B.stack([J[:, 0], V(g)[:, None] * J[:, 1] + V(CB)[:, None] * dg,
                           V(g)[:, None] * J[:, 2] + V(CR)[:, None] * dg], 1)
         CB, CR = CB * g, CR * g
-    cap = STAGES.get("ccap")
+    cap = stages.get("ccap")
     if cap:
         lim = cap / 255
         if J is not None:
@@ -539,31 +557,27 @@ def stage_target(rgb, stages):
     """A target (display RGB) through the stages after the sectors, as the camera would apply them to its output if the
     tables gave exactly the target: YCbCr as _rgb inverts, g(Y8, C8) and the |Cb|, |Cr| limit, back to RGB 0..1. The G
     axis acts before the gamma - a display target has no place for it: the fit takes it in forward."""
-    global STAGES
     rgb = np.asarray(rgb, float)
     post = {k: v for k, v in (stages or {}).items() if k in ("chroma", "ccap")}
     if not post:
         return rgb
     Y = rgb @ np.array([0.299, 0.587, 0.114])
     CB, CR = (rgb[:, 2] - Y) / 1.772, (rgb[:, 0] - Y) / 1.402
-    old = STAGES
-    STAGES = post
-    try:
-        Y, CB, CR, _ = post_stages(Y, CB, CR)
-    finally:
-        STAGES = old
+    Y, CB, CR, _ = post_stages(Y, CB, CR, stages=post)
     return np.clip(_rgb(Y, CB, CR), 0, 1)
 
 
-def forward(x, st: State, cfg: Cfg, pk: Packer | None = None, domain="lin", eff=()):
+def forward(x, st: State, cfg: Cfg, pk: Packer | None = None, domain="lin", eff=(), stages=SET_STAGES):
     """x (N, 3) the table signal - what the tables get: the camera's linear signal after its matrix S+80, 1 = the
     gamma's full scale (camera.py; a scene is brought there by camera.table_of_scene) -> display RGB (N, 3); with pk
     also the Jacobian (N, 3, pk.n) - an array of the dense backend (backend.B: a torch tensor on the GPU or numpy).
-    eff: window kinds ("h", "c", "y") applied with the hardware's effective width."""
+    eff: window kinds ("h", "c", "y") applied with the hardware's effective width. stages: the camera's stages run with
+    the tables (STAGES by default, SET_STAGES; None - none)."""
+    stages = _stages(stages)
     N = len(x)
     jac = pk is not None
     P = pk.n if jac else 0
-    m, mmask, gn, gin, i, f, g, sl, y, kk, cb, cr, tn, tin, ymask, j, u, y2, j6 = _front(x, st, cfg, domain)
+    m, mmask, gn, gin, i, f, g, sl, y, kk, cb, cr, tn, tin, ymask, j, u, y2, j6 = _front(x, st, cfg, domain, stages)
 
     if jac:
         V, Ix = _B.V, _B.I
@@ -691,8 +705,8 @@ def forward(x, st: State, cfg: Cfg, pk: Packer | None = None, domain="lin", eff=
         Y, CB, CR = y2, cb, cr
         if jac:
             Jout = _B.stack([Jy2, Jcb, Jcr], 1)
-    if STAGES is not None and (STAGES.get("chroma") or STAGES.get("ccap")):
-        Y, CB, CR, Jout = post_stages(Y, CB, CR, Jout if jac else None)
+    if stages is not None and (stages.get("chroma") or stages.get("ccap")):
+        Y, CB, CR, Jout = post_stages(Y, CB, CR, Jout if jac else None, stages)
     raw = _rgb(Y, CB, CR)
     out = np.clip(raw, 0, 1)
     if not jac:
@@ -783,23 +797,42 @@ def state_of(h: Hardware) -> State:
     return st
 
 
-def run_state(x, st: State, domain="lin", use=("matrix", "sat", "sectors"), eff=(), out8=False, chunk=200000):
+def run_state(x, st: State, domain="lin", use=("matrix", "sat", "sectors"), eff=(), out8=False, chunk=200000,
+              stages=SET_STAGES):
     cfg = cfg_of_use(use)
+    stages = _stages(stages)
     out = []
     for a in range(0, len(x), chunk):
-        o = forward(x[a:a + chunk], st, cfg, domain=domain, eff=eff)
+        o = forward(x[a:a + chunk], st, cfg, domain=domain, eff=eff, stages=stages)
         out.append(np.round(o * 255) / 255 if out8 else o)
     return np.concatenate(out) if out else np.zeros((0, 3))
 
 
-def run_hardware(x, h: Hardware, domain, use, base=None):
+def run_hardware(x, h: Hardware, domain, use, base=None, stages=SET_STAGES):
     """x: the table signal (N, 3; camera.py - after the frame's matrix S+80, not clipped) -> display RGB (N, 3) through
     the quantised tables as the camera runs them, 8-bit output. With the matrix: the camera's one Q7 matrix
     round(F * S+80) on the RAW (compose_q7), here applied to the table signal as round(F * S+80) * S+80^-1. base - the
     frame's S+80 (camera.frame_matrix; the one x was made with), camera.S80 when None. The factor k is in every file: one
-    other than 1 (a black-and-white look's 0) is applied whatever use says."""
+    other than 1 (a black-and-white look's 0) is applied whatever use says. stages - as in forward (STAGES by default:
+    the tables alone unless a fit has set them); what the camera makes of the tables - run_camera."""
     st, use = hardware_state(h, use, base)
-    return run_state(x, st, domain, use, eff=("h", "c", "y"), out8=True)
+    return run_state(x, st, domain, use, eff=("h", "c", "y"), out8=True, stages=stages)
+
+
+def camera_stages(stages=True):
+    """The stages a render of the camera's output runs after the tables: True - the camera's common stages
+    (common_stages: the same at gradation Normal and Auto, the ones the fit and train.evaluate use); False or None - none
+    (the tables alone: a view of what the tables themselves do); a dict - itself."""
+    if stages is True:
+        return common_stages()
+    return stages or None
+
+
+def run_camera(x, h: Hardware, domain, use, base=None, stages=True):
+    """What the camera makes of the table signal x with the tables h: run_hardware with the camera's stages after the
+    tables (camera_stages(stages); stages=False - the tables alone). Every preview, render and report of a look's tables
+    goes through this, so it shows what train.evaluate scores and the camera's JPEG holds."""
+    return run_hardware(x, h, domain, use, base, stages=camera_stages(stages))
 
 
 def hardware_state(h: Hardware, use, base=None):

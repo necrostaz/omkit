@@ -263,11 +263,11 @@ def camera_target(look):
 def evaluate(look, hw, x709, domain=DOMAIN, use=None, camera_stages=None):
     """Scene colours (linear BT.709, grey 0.18) through the camera: (what the look wants, what the tables give).
     The tables run with all the camera's stages (model.common_stages) when the fitter fits with them (camera_stages,
-    CAMERA_STAGES when None), as the camera runs them; without - when it does not."""
+    CAMERA_STAGES when None), as the camera runs them; without - when it does not. The renders run the tables so too
+    (model.run_camera)."""
     s = camera.table_of_scene(x709)
     camera_stages = CAMERA_STAGES if camera_stages is None else camera_stages
-    with staged(model.common_stages() if camera_stages else None):
-        got = model.run_hardware(s, hw, domain, use if use is not None else use_of(DEFAULT))
+    got = model.run_camera(s, hw, domain, use if use is not None else use_of(DEFAULT), stages=bool(camera_stages))
     return camera_target(look)(s), got
 
 

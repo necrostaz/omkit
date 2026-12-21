@@ -6,6 +6,19 @@ and OMKit uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- **The ISP fitter, player and neurofit render with the camera's own stages.** The camera runs stages of its own on
+  every look after the profile's tables - a hue step of greens, a lowering of low chroma in the shadows, a limit of Cb
+  and Cr - measured on synthetic RAW frames developed in the camera. The model runs them too, so frames, previews,
+  boards and accuracy numbers show what the camera will make of a profile; `"stages": false` in a render request shows
+  the tables alone ([docs/apps/isp_fitter.md](https://github.com/necrostaz/omkit/blob/main/docs/apps/isp_fitter.md#71-what-the-cameras-colour-path-offers)).
+- **The fitter fits through those stages, weighs skin tones and tries three starts** (fitter version 1.0-03706637).
+  The tables make up 65 % of the camera's lowering of shadow chroma; skin tones and near-neutrals get their own
+  training patches; the best of three starts is kept. On a bench of 50 looks: photographs 0.15 dE better over the
+  corpus, shadows 0.32, greens 0.29, skin tones 0.12, no look worse by more than 0.13. A fit takes about three times as
+  long ([docs/apps/isp_fitter.md](https://github.com/necrostaz/omkit/blob/main/docs/apps/isp_fitter.md#75-the-cost-and-the-optimiser)).
+
 ## [0.4.0] - 2026-12-17
 
 ### Added

@@ -96,7 +96,10 @@ The frame is computed by a numerical model of the camera's colour path (describe
 [platform/om5m2/color-pipeline.md](../platform/om5m2/color-pipeline.md)): the matrix (the look's matrix combined with
 the camera's own, rounded as the camera rounds it), the gamma curves, YCbCr with the saturation factor, the tone curve
 and the 12 colour sectors, with the 8-bit output. The blocks used are the ones the file marks present, as the camera
-applies them.
+applies them. Around the tables the model runs the stages the camera applies to every look alike, measured on the
+camera: the G axis' hue step before the gamma curves, the lowering of low chroma in the shadows after the sectors, and
+the limit of Cb and Cr ([fitter, 7.1](isp_fitter.md#71-what-the-cameras-colour-path-offers)). A render request with
+`"stages": false` shows the tables alone.
 
 - **A camera RAW** gives the closest preview: the shot's own white balance and the camera's own matrix produce the signal
   the tables would receive in the camera, with highlights clipped at the sensor's white as the camera clips them. The
@@ -109,9 +112,10 @@ applies them.
 How close the model is to the camera, measured on the camera (full table: [color-pipeline.md section
 6](../platform/om5m2/color-pipeline.md#6-camera-against-the-model)): on 167 real-scene frames shot with presets, the
 camera's JPEGs differ from the model by a median CIEDE2000 of 1.30 on flat areas - 0.83 for colour looks up to ISO 800,
-1.65 at ISO 3200, 0.05 to 0.34 for neutral black and white. Known differences: the camera lowers the chroma of deep
-shadows (to 0.6..0.7 of the model below JPEG luma ~30/255), negative sector luma additions act weaker than modelled, and
-saturated colours come out 2..3 % less saturated. Colours outside the sRGB gamut were not checked.
+1.65 at ISO 3200, 0.05 to 0.34 for neutral black and white; these numbers were taken before the model ran the
+camera's own stages, and the lowering of shadow chroma they showed is now in the model. Known differences: negative
+sector luma additions act weaker than modelled, and saturated colours come out 2..3 % less saturated. Colours outside
+the sRGB gamut were not checked.
 
 Not modelled - the frame is the colour path only:
 

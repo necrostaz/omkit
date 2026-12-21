@@ -213,11 +213,22 @@ The camera renders a JPEG from the white-balanced RAW in fixed stages; a profile
    chroma and luma windows, weighted by profiles over each window
    ([3.5](../platform/om5m2/color-pipeline.md#35-the-12-hue-sectors)).
 
+Around these tables the camera runs stages of its own that no profile changes, on every look alike. They were measured
+on synthetic RAW frames developed in the camera and checked on RAW+JPEG pairs of real scenes; they are a measured
+behaviour of the camera's output, not data taken from its firmware (`model.common_stages`):
+
+- before the gamma curves, a hue step of the G axis of the camera's six-axis colour stage: saturated greens turn
+  slightly towards yellow;
+- after the sectors, **a chroma gain g(Y, C)** that lowers low chroma, most in the shadows (down to 0.2..0.5 of it in
+  the deepest ones);
+- a limit of |Cb| and |Cr| at 125 of the 8-bit codes.
+
 The fitter works with a numerical model of these stages (`ispkit/model.py`), the same one the
-[ISP player](isp_player.md) renders with. A look is defined on the scene (linear light, middle grey at 0.18); the
-model's input is what the camera's tables receive: the camera meters middle grey to 0.075 of the sensor's white, so the
-scene reaches the look scaled by 0.18 / 0.075, and the camera's highlights above the scene's 1 (up to 2.4 times it, the
-sensor's white) render as the look's white.
+[ISP player](isp_player.md) renders with; the model runs the camera's own stages too, so every frame, preview and
+accuracy number shows the tables as the camera will render them (section 7.5 says how the fit uses them). A look is
+defined on the scene (linear light, middle grey at 0.18); the model's input is what the camera's tables receive: the
+camera meters middle grey to 0.075 of the sensor's white, so the scene reaches the look scaled by 0.18 / 0.075, and the
+camera's highlights above the scene's 1 (up to 2.4 times it, the sensor's white) render as the look's white.
 
 ### 7.2. The recipes: what each stage fits
 
@@ -274,6 +285,18 @@ FILMLOOK recognises such a profile as black and white (no colour grain).
 | ColorChecker's 24 patches at exposures -4 to +3 stops around the metered one (those inside the signal's range) | 165 | 4 each, 660 in all | everyday colours over the whole tonal range |
 | the RGB cube of the signal | 13^3 = 2197 / 9^3 = 729 | 1 at grey down to 1/2 at chroma 35 (C*ab): 720 / 232 in all | every colour the camera can deliver, saturated ones less |
 | the photo colour prior (section 8) | 4141 / 1569 cells | 1000 in all | where real photographs' colours are, and how often |
+| skin tones: L* 30-80, C*ab 12-28, hue 30-60 degrees, inside sRGB | up to 72 | 10 each | skin on photographs: about 0.14 dE better over a bench of 50 looks, no look visibly worse |
+| near-neutrals: C*ab 2, 4 and 6 on eight hues, L* 20-92 | up to 144 | 4 each | keeps greys from picking up a tint next to the skin's weight |
+
+**The target through the camera's stages.** The model runs the camera's own stages (section 7.1) after the tables, so
+the fit sees what the camera will make of them. The chroma gain g(Y, C) lowers low chroma in the shadows whatever the
+tables do; asked for the plain target, the tables would fight it everywhere and give up skin tones for it. The fit
+asks for a target taken partly through the same stages instead, through g^0.35 and the limit: the tables make up 65 %
+of the camera's lowering of low chroma. On a bench of 50 looks (photographs and patches held out of the fit), against
+the fit without the stages, both judged with the stages: photographs 0.15 dE better over the corpus, shadows 0.32,
+greens 0.29, skin tones 0.12, no look worse by more than 0.13. On the camera (synthetic RAW frames developed with three
+looks at half and full compensation) every group came out better, the shadows gaining 35-90 % of what the model
+predicts, skin tones no worse.
 
 **The cost** is the weighted sum over the training colours of the squared CIEDE2000 difference between what the look
 gives and what the model gives (the CIEDE2000 metric linearised at the look's colour, so the difference is a weighted
@@ -288,8 +311,16 @@ lowers the cost. After each step every value is brought within what the hardware
 of chroma, +-100 degrees of hue, +-0.125 of luma; windows within their fields; profile values within -1 .. 63/64). A
 stage stops after 40 iterations (12 in a quick fit) or when the cost improves by less than 0.01 %. The continuous result
 is then rounded to the camera's formats: the matrix to Q7 with rows summing to 128, gamma to 12 bits, tone to 10 bits,
-the sector records and profiles to their fields. The accuracy numbers and the frames are computed from these rounded
-tables, as the camera would use them.
+the sector records and profiles to their fields. The gamma and tone curves and k are then refitted for up to 20
+iterations with everything else held as rounded, so they take up what the rounding lost. The accuracy numbers and the
+frames are computed from these rounded tables, as the camera would use them, with the camera's own stages.
+
+**Starts.** With the target through the camera's stages, some looks have a second, worse minimum (a look that
+desaturates its highlights, for one, lands in it in about half of the fits: its saturation factor a quarter lower, its
+greens 1.4..1.75 dE instead of 0.7). A recipe is therefore fitted from three starts - the neutral axis, the "Curves"
+stage, and the fit without the camera's stages (its last stage then refitted with them) - and the result whose last
+stage ends at the lowest cost is kept. A fit takes about three times as long: about 16 s per look on average on a
+desktop GPU (RTX 5070 Ti; black-and-white looks well under a second), 4..5 s with a single start.
 
 With a GPU, the Jacobian products run in float32; the normal equations are then solved on the CPU in float64. The
 GPU's tables can differ from the CPU's in the last rounding, so the fit cache keeps them apart.
@@ -297,7 +328,8 @@ GPU's tables can differ from the CPU's in the last rounding, so the fit cache ke
 ### 7.6. What the accuracy numbers mean, typical values
 
 The numbers on the page are CIEDE2000 between the look and the ISP copy (section 3, step 8). Measured with the normal
-fit on six film looks (33^3; ColorChecker mean / 95th percentile, RGB cube mean / maximum):
+fit on six film looks (33^3; ColorChecker mean / 95th percentile, RGB cube mean / maximum), before the fit and the
+numbers ran the camera's own stages (section 7.1):
 
 | Look | Curves | Full | Best | Best, no matrix | Best + all |
 |---|---|---|---|---|---|

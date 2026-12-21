@@ -139,9 +139,10 @@ def look_lab(look):
     return lambda raw: look.lab(camera.scene_of_raw(raw))
 
 
-def tables_srgb(hw, use):
-    """RAW pixels through the quantised tables (ispkit.model.run_hardware, 8-bit as the camera) -> display sRGB."""
-    return lambda raw: model.run_hardware(camera.table_of_raw(raw), hw, "lin", use)
+def tables_srgb(hw, use, stages=True):
+    """RAW pixels through the quantised tables as the camera runs them - with its stages after the tables
+    (ispkit.model.run_camera, 8-bit as the camera; stages=False - the tables alone) -> display sRGB."""
+    return lambda raw: model.run_camera(camera.table_of_raw(raw), hw, "lin", use, stages=stages)
 
 
 def box_of(a, box):
