@@ -37,7 +37,7 @@ CFLAGS := -Os -ffreestanding -fno-builtin -fno-tree-loop-distribute-patterns -fn
 # report are its debug parts)
 DEBUG_OBJS := taskdump.o dring.o debug.o shoot.o handsfree.o memprobe.o
 DEBUG_DRV_OBJS := fxprobe.o
-OBJS := $(addprefix $(OUT)/,main.o clock.o mem.o cfg.o log.o store.o util.o module.o svc.o hook.o ext.o event.o api.o power.o prof.o look.o isp.o grain.o dsp.o lens.o nd.o fxphase.o $(if $(filter debug,$(BUILD)),$(DEBUG_OBJS)) drv.o pictprof.o editor.o import.o ptp.o ispdrv.o graindrv.o nddrv.o fxlease.o fxraw.o $(if $(filter debug,$(BUILD)),$(DEBUG_DRV_OBJS)) dspdrv.o kernel.o thunks.o)
+OBJS := $(addprefix $(OUT)/,main.o clock.o mem.o cfg.o log.o store.o util.o module.o svc.o hook.o ext.o event.o api.o power.o prof.o look.o isp.o grain.o dsp.o lens.o nd.o fxphase.o $(if $(filter debug,$(BUILD)),$(DEBUG_OBJS)) drv.o sites.o pictprof.o editor.o import.o ptp.o ispdrv.o graindrv.o nddrv.o fxlease.o fxraw.o $(if $(filter debug,$(BUILD)),$(DEBUG_DRV_OBJS)) dspdrv.o kernel.o thunks.o)
 LD_SCRIPTS := src/core/core.ld src/platform/$(PLATFORM)/fw.ld
 
 all: $(OUT)/CORE.BIN
@@ -90,6 +90,10 @@ $(OUT)/pictprof.o: src/platform/$(PLATFORM)/pictprof.c src/platform/$(PLATFORM)/
 
 # edtrig.h, texfill.h: plain C parts of the driver that the host tests run as they are (tests/host)
 $(OUT)/editor.o: src/platform/$(PLATFORM)/editor.c src/platform/$(PLATFORM)/edtrig.h src/core/include/*.h src/sdk/include/*.h
+	@mkdir -p $(OUT)
+	$(TC)gcc $(CFLAGS) -c $< -o $@
+
+$(OUT)/sites.o: src/platform/$(PLATFORM)/sites.c src/core/include/*.h src/sdk/include/*.h
 	@mkdir -p $(OUT)
 	$(TC)gcc $(CFLAGS) -c $< -o $@
 
@@ -314,7 +318,7 @@ $(TEST)/test_ispshift: src/platform/$(PLATFORM)/ispshift.h tests/host/test_ispsh
 # HELLO.OMM and hello.elf for the loader and mkmod tests, when the MN10300 toolchain is there
 test-hello:
 	$(if $(HAVE_TC),@$(MAKE) -s -C src/modules MOD=hello BUILD=$(BUILD) OUT=$(abspath $(TEST))/modules >/dev/null)
-	$(if $(HAVE_TC),@$(MAKE) -s -C src/ext EXT=hellox BUILD=$(BUILD) OUT=$(abspath $(TEST))/modules >/dev/null 2>&1)
+	$(if $(HAVE_TC),@$(MAKE) -s -C src/ext EXT=hellox BUILD=$(BUILD) OUT=$(abspath $(TEST))/modules >/dev/null)
 
 HOST_TESTS := $(TEST)/test_core $(TEST)/test_setlist $(TEST)/test_hook $(TEST)/test_mod $(TEST)/test_ispb $(TEST)/test_ispfile $(TEST)/test_filmlook \
               $(TEST)/test_texfill $(TEST)/test_edtrig $(TEST)/test_optprobe $(TEST)/test_dspwork $(TEST)/test_fxprobe $(TEST)/test_fxraw \

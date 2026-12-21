@@ -1,0 +1,38 @@
+# The firmware symbols of fw.ld that an extension may not use: core keeps them to itself (CONTRIBUTING 5.5). tools/mkmod.py
+# --ext refuses an extension that links one. One name a line; * and ? match as in a shell; # comments.
+
+# the settings: the settings server writes and runs its followers (the camera saves the cells to flash itself)
+f_setting_write
+# a restart, a power-off, the flash
+f_reset_request
+f_shutdown
+f_flash_read
+# the bare cache invalidate drops this CPU's writes on their way to memory (docs/platform/om5m2/memory.md, section 6)
+f_dcache_inv
+# the card and files: core's log, store and module files go through these, under core's card rules (busy, USB, power)
+f_fopen
+f_fopen_flags
+f_fread
+f_fwrite
+f_fclose
+f_fflush
+f_fseek
+f_ftell
+f_findfirst
+f_findnext
+f_findclose
+f_remove
+f_rename
+f_mkdir
+f_exists
+# memory: the arena and the firmware heaps are core's (mem_*, the module API's alloc)
+f_phyalloc
+f_phyfree
+f_scheap_alloc
+# the image engine: its jobs and registers are core's DSP service
+f_dsp_submit
+# where core's own hooks go back to the firmware, and the firmware's originals they replace
+*_back
+*_ret
+*_after
+orig_*

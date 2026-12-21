@@ -139,6 +139,7 @@ static u8 crc_chunk[4096];
 static const char *ext_declare(omk_mod *m)
 {
     const omx_claim *c;
+    omk_mem_info mi;
     u32 i, n = 0, total, used, largest, len;
     const u8 *at = 0;
     int rc;
@@ -149,18 +150,26 @@ static const char *ext_declare(omk_mod *m)
             if (m->dir[i].size < 4)
                 return "its claims resource is damaged";
             mem_copy(&n, at, 4);
-            if (m->dir[i].size != 4 + n * sizeof(omx_claim))
-                return "its claims resource is damaged";
+            if (n > (m->dir[i].size - 4) / sizeof(omx_claim) || m->dir[i].size != 4 + n * sizeof(omx_claim))
+                return "its claims resource is damaged";        /* n checked first: n * size could wrap */
             break;
         }
     if (!at)
         return "its file declares no claims (res/claims.txt)";
     c = (const omx_claim *)(at + 4);
     for (i = 0; i < n; i++, c++) {
-        if (c->kind == OMX_CLAIM_MEMORY) {
+        if (c->kind != OMX_CLAIM_MEMORY && c->kind != HOOK_DECL_JUMP && c->kind != HOOK_DECL_WORD &&
+            c->kind != HOOK_DECL_REGION)
+            return "its claims resource has a kind this core does not know";
+        if (c->kind == OMX_CLAIM_MEMORY) {  /* its limit, unless [NAME] memory sets a smaller one */
+            mem_info(m->owner, &mi);
             mem_arena(&total, &used, &largest);
-            if (c->addr > largest)
+            if (c->addr > largest + mi.used)
                 return "the memory it declares is not free in the arena";
+            if (!mi.limit || mi.limit > c->addr) {
+                if (mem_owner_limit(m->owner, c->addr))
+                    return "its image alone is larger than the memory it declares";
+            }
             continue;
         }
         mem_copy(&len, c->stock, 4);
@@ -175,179 +184,6 @@ static const char *ext_declare(omk_mod *m)
             return "a declared site is not firmware memory, or not loaded, or no room";
     }
     return 0;
-}
-
-/* The start record OMKIT\START.REC (safe mode; docs/extensions.md): one record for the extensions and the modules. Core
- * writes the name of the one whose init runs before calling it ("*" while the event hooks go in) and "running" once the
- * camera runs with them all. Found unfinished at the next start, after a run that did not end with a power-off:
- *  - a name: its first strike, tried again (said); the second start in a row that stops in it turns it off for good -
- *    the record keeps it off, by its file's CRC, until a new version of the file is copied or the record is deleted
- *    (said at every start, with the reason);
- *  - "*" (the event hooks, after every init): the culprit is not known - nothing loads, that start only.
- *  A stop between two inits is put on the one begun last (one card write an init, none between).
- * A run that ended with a power-off during the loading is not a stop. The safe key (drv_safe_held: om5m2's INFO) skips
- * every extension and module for that start and leaves the record as it is */
-#define REC_MAGIC 0x31435253                /* "SRC1" */
-#define REC_OFF_MAX 8
-enum { REC_IDLE = 0, REC_STARTING = 1, REC_RUNNING = 2 };
-typedef struct {
-    u32 magic, state;
-    char now[OMM_NAME];                     /* whose init runs; "*" the event hooks; zero - between two */
-    u32 now_crc;
-    char strike[OMM_NAME];                  /* one unfinished start in it so far */
-    u32 strike_crc;
-    struct {
-        char name[OMM_NAME];
-        u32 crc;
-    } off[REC_OFF_MAX];                     /* off for good, by the file's CRC */
-} start_rec;
-static start_rec rec;
-static int rec_skip_all;                    /* the culprit not known, or the safe key: nothing loads this start */
-static int rec_quiet;                       /* the safe key: the record not written */
-
-static void rec_path(char *path)
-{
-    omk_path(path, 0, "START.REC");
-}
-
-static void rec_write(void)
-{
-    char path[OMK_PATH_MAX];
-    void *fp;
-
-    if (rec_quiet)
-        return;
-    rec_path(path);
-    fp = drv_fopen(path, "w");
-    if (!fp) {
-        log_printf(OMK_LOG_WARN, "start record: cannot write OMKIT\\START.REC");
-        return;
-    }
-    if (drv_fwrite(&rec, 1, sizeof(rec), fp) != sizeof(rec))
-        log_printf(OMK_LOG_WARN, "start record: OMKIT\\START.REC not written whole");
-    drv_fclose(fp);
-}
-
-static void rec_name(char *dst, const char *name)
-{
-    u32 i;
-
-    for (i = 0; i < OMM_NAME; i++)
-        dst[i] = name && *name ? *name++ : 0;
-}
-
-static int rec_is(const char *field, const char *name)
-{
-    u32 i;
-
-    for (i = 0; i < OMM_NAME; i++) {
-        if (field[i] != (name ? *name : 0))
-            return 0;
-        if (name && *name)
-            name++;
-    }
-    return !name || !*name;
-}
-
-static const char *rec_str(const char *field, char *buf)
-{
-    mem_copy(buf, field, OMM_NAME);
-    buf[OMM_NAME] = 0;
-    return buf;
-}
-
-/* At the start, before anything loads: the record read and judged */
-static void rec_start(void)
-{
-    char path[OMK_PATH_MAX], n[OMM_NAME + 1];
-    void *fp;
-    u32 i, got = 0;
-
-    rec_path(path);
-    fp = drv_fopen(path, "r");
-    if (fp) {
-        got = drv_fread(&rec, 1, sizeof(rec), fp);
-        drv_fclose(fp);
-    }
-    if (got != sizeof(rec) || rec.magic != REC_MAGIC) {
-        if (fp)
-            log_printf(OMK_LOG_WARN, "start record: OMKIT\\START.REC is not one of this core's, started again");
-        mem_set(&rec, 0, sizeof(rec));
-        rec.magic = REC_MAGIC;
-        return;
-    }
-    for (i = 0; i < REC_OFF_MAX; i++)
-        if (rec.off[i].name[0])
-            log_printf(OMK_LOG_ERROR, "start record: %s is off: two starts in a row stopped in its init (copy a new "
-                       "version of it, or delete OMKIT\\START.REC, to try it again)", rec_str(rec.off[i].name, n));
-    if (rec.state != REC_STARTING)
-        return;
-    if (core_prev_ended()) {                /* a power-off while loading: not a stop */
-        log_printf(OMK_LOG_INFO, "start record: the last start was cut short by a power-off, not a stop");
-        return;
-    }
-    if (!rec.now[0] || rec.now[0] == '*') {
-        rec_skip_all = 1;
-        log_printf(OMK_LOG_ERROR, "start record: the last start stopped while the event hooks went in, the culprit "
-                   "not known: no extension or module loads this start");
-        rec.state = REC_IDLE;               /* the start after this one loads them again */
-        rec_name(rec.now, 0);
-        rec_write();
-        return;
-    }
-    rec_str(rec.now, n);
-    if (rec.strike[0] && rec_is(rec.strike, n) && rec.strike_crc == rec.now_crc) {
-        for (i = 0; i < REC_OFF_MAX && rec.off[i].name[0] && !rec_is(rec.off[i].name, n); i++)
-            ;
-        if (i == REC_OFF_MAX)
-            i = REC_OFF_MAX - 1;            /* full: the last entry gives way */
-        mem_copy(rec.off[i].name, rec.now, OMM_NAME);
-        rec.off[i].crc = rec.now_crc;
-        rec_name(rec.strike, 0);
-        rec.strike_crc = 0;
-        log_printf(OMK_LOG_ERROR, "start record: the second start in a row stopped in %s's init: %s is off from now on "
-                   "(copy a new version of it, or delete OMKIT\\START.REC, to try it again)", n, n);
-    } else {
-        mem_copy(rec.strike, rec.now, OMM_NAME);
-        rec.strike_crc = rec.now_crc;
-        log_printf(OMK_LOG_WARN, "start record: the last start stopped in %s's init: tried again (a second time turns "
-                   "it off)", n);
-    }
-    rec_name(rec.now, 0);
-    rec.now_crc = 0;
-    rec.state = REC_IDLE;
-    rec_write();
-}
-
-/* 1 - name (its file's CRC) is off for good */
-static int rec_off(const char *name, u32 crc)
-{
-    u32 i;
-
-    for (i = 0; i < REC_OFF_MAX; i++)
-        if (rec.off[i].name[0] && rec_is(rec.off[i].name, name) && rec.off[i].crc == crc)
-            return 1;
-    return 0;
-}
-
-/* Before an init (name, its CRC), before the event hooks ("*") */
-static void rec_begin(const char *name, u32 crc)
-{
-    rec.state = REC_STARTING;
-    rec_name(rec.now, name);
-    rec.now_crc = crc;
-    rec_write();
-}
-
-/* The camera runs with them all: the strike of a start that went through is forgotten */
-static void rec_running(void)
-{
-    rec.state = REC_RUNNING;
-    rec_name(rec.now, 0);
-    rec.now_crc = 0;
-    rec_name(rec.strike, 0);
-    rec.strike_crc = 0;
-    rec_write();
 }
 
 /* OMKIT\CLAIMS.TXT: other loaders' claims, "OWNER ADDRESS LENGTH" a line (hex address, decimal length; # comments), so a
@@ -629,16 +465,6 @@ static void load_one(const char *key, int ext)
         mem_free_owner(m->owner, 0);
         return;
     }
-    if (rec_off(m->name, m->crc)) {        /* the start record turned it off: none of its code runs */
-        log_printf(OMK_LOG_ERROR, "%s %s: off (the start record), not loaded", kind, name);
-        if (ext)
-            hook_undeclare(m->name);
-        mem_free(m->disk);
-        m->disk = 0;
-        mem_free_owner(m->owner, 0);
-        return;
-    }
-    rec_begin(m->name, m->crc);
     nmods++;
     nexts += ext ? 1 : 0;
     m->state = MOD_LOADING;
@@ -737,9 +563,9 @@ static void log_versions(void)
 }
 
 /* [extensions]: NAME = on | off, line order is load order, OMKIT\EXT\NAME.OMX each (omk_ext.h). Once, from the first
- * modules_load, before any module: after core's own hooks (power, the services' at their owners' start come later), so
- * an extension's claims can see every site core holds at start, and its services and events exist before the modules
- * look for them */
+ * modules_load, before any module. Core's whole site list is noted first (hook_core_sites: the sites of the services
+ * whose hooks go in later, at their owners' module_init, too), so an extension's claims see every site core holds or
+ * will hold, and its services and events exist before the modules look for them */
 static void extensions_load(void)
 {
     static int done;
@@ -750,16 +576,13 @@ static void extensions_load(void)
     if (done)
         return;
     done = 1;
+    hook_core_sites();
     drv_offers();                           /* the platform's events and core's services for it, before anyone looks */
     foreign_claims();
-    if (drv_safe_held()) {                  /* the record left as it is */
-        log_printf(OMK_LOG_WARN, "safe mode (the platform's safe key held at start): no extension or module loads");
-        rec_skip_all = rec_quiet = 1;
+    if (!cfg_bool("modules", "enabled", 1)) {  /* OMKit's own switch: no extension either */
+        log_printf(OMK_LOG_INFO, "extensions: none loaded ([modules] enabled = off)");
         return;
     }
-    rec_start();
-    if (rec_skip_all)
-        return;
     for (i = 0; i < cfg_count(); i++) {
         cfg_entry(i, &sec, &key, &val);
         if (!str_ieq(sec, "extensions"))
@@ -799,14 +622,6 @@ int modules_load(void)
     if (!cfg_bool("modules", "enabled", 1)) {
         log_printf(OMK_LOG_INFO, "modules: disabled in OMKIT.INI");
         prof_loaded();
-        rec_begin("*", 0);
-        ev_activate();
-        rec_running();
-        return 1;
-    }
-    if (rec_skip_all) {
-        log_printf(OMK_LOG_WARN, "modules: none loaded this start (%s)", rec_quiet ? "safe mode" : "the start record");
-        prof_loaded();
         ev_activate();
         return 1;
     }
@@ -841,10 +656,8 @@ int modules_load(void)
     svc_log();
     prof_loaded();                          /* the last run's profile without an owner: the camera's own */
     log_checkpoint("modules: activating event hooks");
-    rec_begin("*", 0);                      /* a stop from here on: the culprit is not known */
     ev_activate();
     log_checkpoint("modules: event hooks active");
-    rec_running();                          /* the camera runs with them all */
     return 1;
 }
 

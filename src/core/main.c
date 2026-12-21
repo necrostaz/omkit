@@ -8,6 +8,7 @@
 #include "omk_look.h"
 #include "omk_nd.h"
 #include "omk_taskdump.h"
+#include "omk_hook.h"
 #include "omk_log.h"
 #include "omk_store.h"
 #include "omk_mod.h"
@@ -451,6 +452,7 @@ void core_main(void)
         dbg_where(DBG_W_PROF);
         prof_service(now);                  /* first: a new profile's live view block is published right after a wake-up by
                                                the profile change, before the store's writes */
+        hook_service(now);                  /* claimed sites the firmware put back to stock (sections unpacked again) */
         dbg_where(DBG_W_SHOOT);
         tick = shoot_service(now, SERVICE_MS);   /* sooner while a test scenario runs */
         hf_service(now);
