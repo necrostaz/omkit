@@ -42,6 +42,7 @@ On Debian and Ubuntu the commands of this guide and of the apps' pages are writt
 | What | Python | Packages |
 |---|---|---|
 | build tools: `tools/pack.py`, `mkmod.py`, `grainset.py`, `presetset.py`, `dspset.py`, `cardini.py`, `mkicons_film.py`, `dial_label.py`; `tests/test_mkmod.py`, `tests/test_dspset.py` | 3.9 or newer | standard library only |
+| `tools/hookcheck.py`, `tests/test_hookcheck.py` | 3.9 or newer | standard library only |
 | `tools/mkicons_creatprf.py` (CREATPRF's pictures; run by hand, and by `make test` as a check) | 3.9 or newer | numpy |
 | `release/build_release.py` (release ZIP) | 3.10 or newer | standard library only |
 | `release/user/omkit_firmware.py` (the camera owner's firmware tool) | 3.9 or newer | standard library only |
@@ -291,6 +292,32 @@ The emulator tests are a separate target, not part of `make test`: `make test-em
 menus and the memory they touch. They need `node`, `git` and the manufacturer's official firmware file, which OMKit does
 not include: [emulator.md](emulator.md).
 
+**Checking a hook site.** A five-byte jump can displace more than five bytes. `hookcheck.py` reports the length
+of the displaced instructions and the return address ([architecture.md](architecture.md#6-hooks)). This example
+puts the first byte of a code sample at `0x100` and checks the site at `0x120`. Start the sample on an instruction
+boundary. This command assumes the MN10300 tools are on your `PATH`. Keep `-z` so that `objdump` prints runs of
+zeros instead of folding them into `...`.
+
+```sh
+mn10300-elf-objdump -D -z -b binary -m am33-2 --insn-width=16 \
+    --adjust-vma=0x100 window.raw > window.txt
+python3 OMKit/tools/hookcheck.py window.txt --site 0x120
+```
+
+Repeat `--site` to check several sites together. In order of precedence the exit codes are 2 for incomplete or
+invalid input, 1 for a conflict, 3 for manual review and 0 for no finding.
+
+To look for references from outside the listing, add `--image program.raw --base 0x100` if the flat image starts
+at `0x100`. It must contain every byte in the listing at the listed address. The checker looks at every byte offset
+for PC-relative `call`, `calls` and `jmp` with 16- or 32-bit displacements, and for little-endian 32-bit words.
+It checks addresses strictly between the site and the return address, including their uncached aliases
+(`+0x40000000`).
+
+A byte match can be data. The checker skips apparent transfers starting partway through a listed instruction.
+Other possible references need review (first 12 shown per site). Disassemble around each source from a known
+instruction boundary and check how the code uses any matching word. Short branches outside the listing and
+computed jumps can still go undetected. Exit 0 does not prove the site is safe.
+
 ## 6. Release and apps
 
 - A release ZIP for camera owners: `python3 OMKit/release/build_release.py --version <x.y.z> [--test]` builds the card
@@ -328,6 +355,7 @@ not include: [emulator.md](emulator.md).
 | `resources/modules/<name>/` | Files the modules need, kept in git: `creatprf/icons/` and `filmlook/icons/` (the modules' pictures), `filmlook/grain/` (the bundled grain tiles), `filmlook/presets/` (the bundled FILMLOOK presets) |
 | `apps/` | Programs for the computer ([apps/README.md](apps/README.md)): `isp_player/`, `isp_fitter/`, `isp_neurofit/` and their shared library `ispkit/`; `requirements.txt` |
 | `tools/` | Packing of `CORE.BIN` (`pack.py`), module builder `mkmod.py`, picture generators `mkicons_creatprf.py` and `mkicons_film.py` (with `dial_label.py`, the dial labels' face), grain tile set, preset set, raw phase programs and lens tables check and copy `grainset.py`, `presetset.py`, `dspset.py`, the card's `OMKIT.INI` `cardini.py` |
+| `tools/hookcheck.py` | Checks proposed hook sites in an MN10300 disassembly listing (section 5) |
 | `release/` | Release build ([release.md](release.md)): `build_release.py` makes the ZIP for camera owners; `user/` the firmware tool `omkit_firmware.py` and its launchers for Windows, macOS and Linux; `platforms/<platform>/<firmware>/` the platform data and the patch as data (`platform.json`, `patch.json`) |
 | `tests/` | Tests run by `make test`: `host/` tests of core and module parts on the host, with a stub driver (`run.sh` runs them); `test_mkmod.py` tests of the module builder |
 | `toolchain/` | `build-toolchain.sh`: the MN10300 toolchain (binutils and GCC), section 2 |

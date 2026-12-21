@@ -17,10 +17,10 @@ class HookCheckTests(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.path = Path(directory.name) / "sample.txt"
 
-    def check(self, listing, status, *sites):
+    def check(self, listing, status, *sites, image_args=()):
         if listing is not None:
             self.path.write_text(listing, encoding="ascii")
-        args = [sys.executable, str(CHECKER), str(self.path)]
+        args = [sys.executable, str(CHECKER), str(self.path), *image_args]
         for site in sites:
             args.extend(["--site", site])
         result = subprocess.run(args, capture_output=True, text=True)
@@ -39,7 +39,7 @@ class HookCheckTests(unittest.TestCase):
             with self.subTest(listing=listing):
                 report = self.check(listing, 0, "100")
                 self.assertIn("No finding in supplied listing", report)
-                self.assertIn("5/5", report)
+                self.assertIn("5 bytes, 1 instruction, return 0x105", report)
 
     def test_split_instruction(self):
         report = self.check("100: 11 22 33  mov d0,d1\n103: 44 55\n", 0, "100")
@@ -56,8 +56,7 @@ class HookCheckTests(unittest.TestCase):
     def test_missing_evidence(self):
         for listing in (None, "", " \n", "100: 11 22\n102: 33 44 55  nop",
                         "100: 11  nop\n102: 22 33 44  nop",
-                        "100: 11 22 33 44  nop", "ff: 11 22 33 44 55 66  nop",
-                        "100: 11 22 33 44 55 66  mov d0,d1"):
+                        "100: 11 22 33 44  nop", "ff: 11 22 33 44 55 66  nop"):
             with self.subTest(listing=listing):
                 self.check(listing, 2, "100")
 
@@ -66,6 +65,43 @@ class HookCheckTests(unittest.TestCase):
                       ("100", "104")):
             with self.subTest(sites=sites):
                 self.check(SPAN, 2, *sites)
+
+    def test_whole_instructions(self):
+        for size in (6, 7, 8):
+            start = "100: aa bb cc  nop\n103: " + "dd " * (size - 3) + " mov d0,d1\n"
+            with self.subTest(size=size):
+                report = self.check(start, 0, "100")
+                self.assertIn(f"{size} bytes, 2 instructions, return {0x100 + size:#x}", report)
+                self.check(start + f"200: aa  bra {0x100 + size:x}", 0, "100")
+                self.check(start + f"200: aa  bra {0x100 + size - 1:x}", 1, "100")
+        self.check("100: aa bb cc dd  nop\n104: ee ff  rets", 3, "100")
+
+    def test_displaced_overlap(self):
+        listing = "100: aa bb cc dd  nop\n104: ee ff\n106: 00 00 00 00 00  nop"
+        self.assertIn("overlaps site 0x105", self.check(listing, 2, "105", "100"))
+        self.check(listing, 0, "100", "106")
+
+    def test_cache_line(self):
+        # The jump ends at 0x10f inclusive. The last displaced byte is on the next line.
+        self.check("10b: aa bb cc dd ee ff  mov d0,d1", 0, "10b")
+        for offset in range(12, 16):
+            site = f"{0x100 + offset:x}"
+            report = self.check(f"{site}: aa bb cc dd ee  rets", 1, site)
+            self.assertIn("Conflict: jump crosses a 16-byte instruction cache line", report)
+            self.assertIn("Review", report)
+        report = self.check("10c: aa  nop", 2, "10c")
+        self.assertIn("Conflict", report)
+
+    def test_return_address_limit(self):
+        report = self.check("fffffffa: aa bb cc dd ee ff  nop", 2, "fffffffa")
+        self.assertIn("return address out of range", report)
+        self.check("fffffffa: aa bb cc dd ee  nop", 0, "fffffffa")
+
+    def test_mov_reads_pc(self):
+        for arg in ("pc,a0", "pc , a3"):
+            report = self.check(f"100: aa bb  mov {arg}\n102: cc dd ee  nop", 3, "100")
+            self.assertIn("Review: displaced mov reads pc", report)
+        self.check(SPAN + "105: aa bb  mov pc,a0", 0, "100")
 
     def test_direct_targets(self):
         for target, status in (("100", 0), ("101", 1), ("0x104", 1), ("105", 0)):
@@ -116,6 +152,59 @@ class HookCheckTests(unittest.TestCase):
                 self.assertIn("assembly at line 3", report)
                 self.assertNotIn(assembly, report)
 
+    def test_possible_data(self):
+        rows = ("break", "unknown", "unknown 0x0080", "udf00 d1,d0", "udf01 -12,d1",
+                "udf15 1000,d3", "udf20 d2,d3", "udf35 d0,d0", "udfu01 60000,d3")
+        listing = "".join(f"{i:x}: aa  {op}\n" for i, op in enumerate(rows, 0x200))
+        self.assertIn(f"possible data rows: {len(rows)}", self.check(SPAN + listing, 0, "100"))
+        self.assertIn("Conflict", self.check(SPAN + listing + "300: bb  bra 101", 1, "100"))
+        for assembly in rows:
+            with self.subTest(assembly=assembly):
+                inside = f"100: aa bb cc dd  nop\n104: ee  {assembly}\n"
+                self.assertIn("Incomplete: possible data", self.check(inside, 2, "100"))
+        for op in ("break d1", "unknown target", "udf", "udf99 d1,d0", "udfu00 d1,d0",
+                   "udf00 d1", "udf20 1,d0", "udf01 d2,a0", "udfu16 2,d1"):
+            with self.subTest(op=op):
+                self.check(SPAN + "200: aa  " + op, 2, "100")
+
+    def test_cut_off_end(self):
+        for tail in ("105:\tAddress 0x105 is out of bounds.\n\n",
+                     "105: aa bb cc  call 300,[],0\n108:\t\n"):
+            with self.subTest(tail=tail):
+                self.assertIn("cut-off rows: 1", self.check(SPAN + tail, 0, "100"))
+                self.assertIn("Incomplete: cut-off row", self.check(SPAN + tail, 2, "105"))
+                self.check(SPAN + tail + "200: aa  nop", 2, "100")
+        # A clipped row cannot complete the displaced instructions or erase a visible branch.
+        self.check(SPAN + "105:\t", 2, "100")
+        self.check(SPAN + "200: aa bb cc  call 102,[],0\n203:\t", 1, "100")
+        for tail in ("200:\t", "105: Address 0x106 is out of bounds.",
+                     "104: Address 0x104 is out of bounds.", "105: Address private"):
+            with self.subTest(tail=tail):
+                self.check(SPAN + tail, 2, "100")
+
+    def test_short_final_column(self):
+        for data in ("aa bb", "aa bb cc"):
+            tail = f"105: {data}  mov d0,d1\n109:\t\n"
+            with self.subTest(data=data):
+                self.assertIn("cut-off rows: 1", self.check(SPAN + tail, 0, "100"))
+                self.assertIn("Incomplete: cut-off row", self.check(SPAN + tail, 2, "105"))
+        self.check(SPAN + "105: aa bb  mov d0,d1\n10a:\t", 2, "100")
+        self.check(SPAN + "105: aa bb  call 102,[],0\n109:\t", 1, "100")
+
+    def test_wrapped_out_of_bounds(self):
+        tail = "105:\taa bb cc dd \tAddress 0x105 is out of bounds.\n\n"
+        for data in ("", "ee", "ee ff"):
+            listing = SPAN + tail + f"109:\t{data} \n"
+            with self.subTest(data=data):
+                self.assertIn("cut-off rows: 1", self.check(listing, 0, "100"))
+                self.assertIn("Incomplete: cut-off row", self.check(listing, 2, "105"))
+        for suffix in ("10a: ee", "109: ee  nop", "109: ee\n10a: ff", "109:\n200: aa  nop"):
+            with self.subTest(suffix=suffix):
+                self.check(SPAN + tail + suffix, 2, "100")
+        self.check(SPAN + tail.replace("0x105", "0x106"), 2, "100")
+        self.check(SPAN + "fffffffc: aa bb cc dd Address 0xfffffffc is out of bounds.\n", 0, "100")
+        self.check(SPAN + "fffffffd: aa bb cc dd Address 0xfffffffd is out of bounds.\n", 2, "100")
+
     def test_cli(self):
         for args, status in (([], 2), (["--unknown"], 2), (["--help"], 0)):
             result = subprocess.run([sys.executable, str(CHECKER)] + args,
@@ -159,7 +248,7 @@ class HookCheckTests(unittest.TestCase):
         self.assertEqual(report, "0x100 | 1/5 bytes, 1 instruction | "
                          f"Incomplete: missing instruction at 0x101 | {review}\n")
         report = self.check(start + "101: bb cc dd ee  nop\n200: aa  bra 102", 1, "100")
-        self.assertEqual(report, "0x100 | 5/5 bytes, 2 instructions | "
+        self.assertEqual(report, "0x100 | 5 bytes, 2 instructions, return 0x105 | "
                          f"Conflict: direct reference 0x200 -> 0x102 | {review}\n")
 
     def test_sorted_mixed_results(self):
@@ -177,7 +266,7 @@ class HookCheckTests(unittest.TestCase):
             with self.subTest(header=header):
                 listing = "100: aa bb  nop\n" + header + "\n102: cc dd ee  nop\n"
                 report = self.check(listing, 2, "100")
-                self.assertNotIn("5/5", report)
+                self.assertNotIn("return 0x105", report)
                 self.assertNotIn("private", report)
                 self.assertIn("line 2", report)
         listing = ("Disassembly of section .text:\n" + SPAN +
@@ -262,10 +351,10 @@ class HookCheckTests(unittest.TestCase):
                 self.assertIn("line 1", report)
 
     def test_incomplete_with_findings(self):
-        listing = ("100: aa  setlb\n101: bb cc dd ee ff  nop\n"
+        listing = ("100: aa  setlb\n102: bb cc dd ee ff  nop\n"
                    "200: aa  bra 102\n")
         report = self.check(listing, 2, "100")
-        for text in ("1/5", "Review", "Conflict", "Incomplete", "line 2"):
+        for text in ("1/5", "Review", "Conflict", "Incomplete", "missing instruction"):
             self.assertIn(text, report)
 
     def test_invalid_frame_and_system_numbers(self):
@@ -280,7 +369,7 @@ class HookCheckTests(unittest.TestCase):
                       "swhw r1,a3", "bsch d0,r3", "mcste 1,r0", "mul d1,r3,r4,d2",
                       "mulu r2,d0,d1,a3", "mov (r1+,8),d3")
         self.check_operations(operations)
-        for op in ("udf00 d0,d1", "macunknown r0,r1", "swap 4,d2", "mul r0,r1,r2",
+        for op in ("udf00 d0,r1", "macunknown r0,r1", "swap 4,d2", "mul r0,r1,r2",
                    "mulu r0,r1,2,r3", "getclx 3"):
             with self.subTest(op=op):
                 self.check(SPAN + "200: aa  " + op, 2, "100")
@@ -324,3 +413,88 @@ class HookCheckTests(unittest.TestCase):
         self.assertEqual(report.count("Conflict"), 1)
         self.assertIn("0x200 -> 0x104", report)
         self.assertNotIn("private", report)
+
+    def image(self, data, status, listing=SPAN, base="100", sites=("100",)):
+        path = self.path.with_suffix(".raw")
+        path.write_bytes(data)
+        result = self.check(listing, status, *sites, image_args=("--image", str(path), "--base", base))
+        self.assertEqual(path.read_bytes(), data)
+        return result
+
+    def test_image_transfer_forms(self):
+        # All six PC-relative forms as printed by GNU objdump. Both
+        # directions, signed offsets from the first byte, unaligned start.
+        for op, opcode, width, tail in (
+            ("jmp", "cc", 2, b""), ("jmp", "dc", 4, b""),
+            ("call", "cd", 2, b"\0\0"), ("call", "dd", 4, b"\0\0"),
+            ("calls", "fa ff", 2, b""), ("calls", "fc ff", 4, b""),
+        ):
+            for source in (0xe1, 0x111):
+                with self.subTest(op=op, width=width, source=source):
+                    data = bytearray(64)
+                    data[32:37] = bytes.fromhex("11 22 33 44 55")
+                    enc = bytes.fromhex(opcode) + (0x104 - source).to_bytes(width, "little", signed=True) + tail
+                    data[source - 0xe0:source - 0xe0 + len(enc)] = enc
+                    report = self.image(data, 3, base="e0")
+                    self.assertIn(f"possible {op} at {source:#x} -> 0x104", report)
+
+    def test_image_targets(self):
+        data = bytes.fromhex("11 22 33 44 55 66")
+        listing = "100: 11 22 33 44 mov d0,d1\n104: 55 66 nop"
+        words = bytes.fromhex("05 01 00 00 05 01 00 40")
+        report = self.image(data + b"\0" + words, 3, listing)
+        self.assertIn("literal at 0x107 -> 0x105", report)
+        self.assertIn("literal at 0x10b -> 0x40000105 (uncached alias)", report)
+        self.image(data + bytes.fromhex("00 01 00 00 06 01 00 00 06 01 00 40 cc f4 ff"), 0, listing)
+
+    def test_image_overlapping_words(self):
+        data = bytes.fromhex("11 22 33 44 55 01 01 01 01 01")
+        listing = SPAN.replace("100:", "1010100:")
+        report = self.image(data, 3, listing, "0x1010100", ("1010100",))
+        for source in ("1010105", "1010106"):
+            self.assertIn(f"literal at 0x{source} -> 0x1010101", report)
+        # A high address has no representable +0x40000000 alias.
+        self.image(data[:5] + bytes.fromhex("f1 ff ff 3f"), 0,
+                   SPAN.replace("100:", "fffffff0:"), "fffffff0", ("fffffff0",))
+
+    def test_image_context(self):
+        data = bytes.fromhex("11 22 33 44 55 00 cc fd ff")
+        self.assertIn("possible jmp", self.image(data, 3))
+        self.image(data, 0, SPAN + "105: 00 cc fd ff  mov d0,d1")
+        self.image(data, 3, SPAN + "105: 00 cc fd ff  unknown")
+        self.image(data[:6] + bytes.fromhex("fa 00 fd ff"), 0)
+        report = self.image(data, 1, SPAN + "106: cc fd ff  jmp 103")
+        self.assertIn("Conflict: direct reference", report)
+        self.assertNotIn("possible jmp", report)
+        # Incomplete trailing bytes cannot encode a complete call.
+        self.image(data[:6] + bytes.fromhex("cd fd ff 00"), 0)
+
+    def test_image_validation(self):
+        data = bytes.fromhex("11 22 33 44 55")
+        self.assertIn("listing or image", self.image(data, 0))
+        self.image(data, 2, base="101")
+        self.image(data, 2, base="fffffffC")
+        self.image(data, 2, base="-1")
+        self.image(data[:-1], 2)
+        self.image(b"", 2)
+        self.image(data, 2, "100: 11 22 mov d0,d1\n102: 33 44 56")
+        self.image(data + b"\x00", 2, SPAN + "105: ff  nop")
+        for options in (("--base", "100"), ("--image", "none"),
+                        ("--base", "100", "--image", str(self.path.with_suffix(".missing"))),
+                        ("--base", "100", "--image", str(self.path.parent))):
+            self.check(SPAN, 2, "100", image_args=options)
+
+    def test_image_multiple_sites(self):
+        data = bytes.fromhex("11 22 33 44 55 11 22 33 44 55 09 01 00 00")
+        report = self.image(data, 3, SPAN + SPAN.replace("100:", "105:"), sites=("105", "100"))
+        self.assertIn("No finding", report.splitlines()[0])
+        self.assertIn("literal at 0x10a -> 0x109", report.splitlines()[1])
+
+    def test_image_chunk_and_limit(self):
+        size = 1 << 20
+        data = bytes.fromhex("11 22 33 44 55").ljust(size - 1, b"\0")
+        far = b"\xdd" + (2 - size + 1).to_bytes(4, "little", signed=True) + b"\0\0"
+        report = self.image(data + far + bytes.fromhex("04 01 00 00") * 15, 3)
+        self.assertEqual(report.count("possible call"), 1)
+        self.assertEqual(report.count("possible literal"), 11)
+        self.assertIn("4 more image matches", report)

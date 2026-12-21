@@ -1,4 +1,4 @@
-"""Check declared five-byte spans in an existing MN10300/AM33 text listing.
+"""Check OMKit hook sites in an existing MN10300/AM33 text listing.
 
     python3 tools/hookcheck.py sample.txt --site 100
 
@@ -13,29 +13,44 @@ and assembly. A contiguous bytes-only row continues the preceding instruction.
 One optional GNU file format preamble (binary or elf32-mn10300).
 Blank lines break continuations. Section headings and address <symbol>:
 labels also separate spans. All sections must share one address space.
-Gaps outside requested spans are allowed. Both ends of a span must be
-instruction boundaries.
+Gaps outside requested spans are allowed. The five-byte jump must fit
+in one 16-byte instruction cache line. The displaced span covers whole
+instructions until they total at least five bytes. Its end is the return
+address. Check direct references into its interior, including any bytes
+past the jump. A displaced mov from pc needs Review.
+
+Optional: --image FILE --base HEX. Use a flat image with its first byte
+at the given address. All listed bytes must match. Also look for possible
+PC-relative call, calls and jmp (16/32-bit offsets) and little-endian
+32-bit literals, including the uncached alias. These raw byte matches
+need Review. Check starts against a wider listing before trusting them.
 
 Subset: common integer, bit, memory, paired and AM33-2 floating-point
 operations, setlb and loops, returns, traps, indirect jmp/calls (review
 only), and direct transfers with a hex target, optional <label> and
-optional call register list and size. Omitted rows (...), user-defined
-udf operations, other unsupported operations and malformed rows invalidate
-the listing. Checks cover text structure and supplied direct references.
+optional call register list and size. Count break, unknown, udfNN and
+udfuNN as possible data, with no known control flow. A final empty GNU
+continuation marks a clipped instruction. A final GNU out-of-bounds row
+marks missing bytes. None of these rows can establish a hook span.
+End windows at instruction boundaries: objdump can also clip a row
+without marking it. Other unsupported or malformed rows and omitted rows
+(...) invalidate the listing. Checks cover supplied direct references.
 Instruction encodings and operand semantics are outside their scope.
 No conclusion about indirect targets, runtime behavior or safety is possible.
 Exit codes in descending priority within and across sites:
   2  Incomplete or invalid input
   1  Conflict
   3  Manual Review required
-  0  No finding in supplied text
+  0  No finding in supplied text or optional image
 Exit 0 cannot establish safety or confer approval.
 """
 
 import argparse
 import re
+from bisect import bisect_right
 from dataclasses import dataclass
 from pathlib import Path
+from struct import unpack_from
 from typing import Optional
 
 
@@ -46,9 +61,13 @@ REVIEW = 3
 PRIORITY = (CLEAR, REVIEW, CONFLICT, INCOMPLETE)
 
 WIDTH = 5
+CACHE_LINE = 16
 LIMIT = 1 << 32
 HEX = r"(?:0[xX])?[0-9a-fA-F]{1,8}"
 ROW = re.compile(rf"({HEX}):\s+((?:[0-9a-fA-F]{{2}}\s+)*[0-9a-fA-F]{{2}})(?:\s+(.+))?")
+TAIL = re.compile(rf"({HEX}):(?:\s+((?:[0-9a-fA-F]{{2}}\s+){{0,7}})"
+                  r"Address (0x[0-9a-fA-F]{1,8}) is out of bounds\.)?")
+TAIL_BYTES = re.compile(rf"({HEX}):((?:\s+[0-9a-fA-F]{{2}}){{0,3}})")
 PREAMBLE = re.compile(r"(?!(?:0[xX])?[0-9a-fA-F]+\s*:)[^:<>]+:"
                       r"\s+file\s+format\s+(?:binary|elf32-mn10300)")
 HEADER = re.compile(rf"Disassembly\s+of\s+section\s+[\w.$-]+:|{HEX}\s+<[^<>]+>:")
@@ -149,18 +168,39 @@ def ordinary(op, args):
 @dataclass
 class Instruction:
     start: int
-    end: int
+    data: bytearray
     line: int
     block: int
-    flow: Optional[str] = None
+    review: Optional[str] = None
     target: Optional[int] = None
+    opaque: Optional[str] = None
+
+    @property
+    def end(self):
+        return self.start + len(self.data)
 
 
-def instruction(start, end, assembly, number, block):
+# GNU binutils 2.42, opcodes/m10300-opc.c and m10300-dis.c. These can occur
+# in data interspersed with code. Keep the operand checks narrow.
+def possible_data(op, args):
+    if op == "break":
+        return not args
+    if op == "unknown":
+        return not args or re.fullmatch(r"0x[0-9a-fA-F]{1,8}", args)
+    if re.fullmatch(r"udf(?:0[0-9]|1[0-5])", op):
+        return re.fullmatch(rf"(?:d[0-3]|{NUMBER}){COMMA}d[0-3]", args)
+    if re.fullmatch(r"udf(?:2[0-9]|3[0-5])", op):
+        return re.fullmatch(rf"d[0-3]{COMMA}d[0-3]", args)
+    if re.fullmatch(r"udfu(?:0[0-9]|1[0-5])", op):
+        return re.fullmatch(rf"{UNSIGNED}{COMMA}d[0-3]", args)
+    return False
+
+
+def instruction(start, data, assembly, number, block):
     fields = assembly.split(None, 1)
     op = fields[0]
     args = fields[1] if len(fields) == 2 else ""
-    record = Instruction(start, end, number, block, op)
+    record = Instruction(start, data, number, block, f"displaced control flow ({op})")
     if op in DIRECT:
         match = re.fullmatch(TARGET + (CALL_ARGS if op == "call" else ""), args)
         if match:
@@ -176,8 +216,10 @@ def instruction(start, end, assembly, number, block):
         return record
     elif op == "syscall" and re.fullmatch(UNSIGNED, args):
         return record
+    elif possible_data(op, args):
+        return Instruction(start, data, number, block, opaque="possible data")
     elif ordinary(op, args):
-        record.flow = None
+        record.review = "displaced mov reads pc" if op == "mov" and args.startswith("pc") else None
         return record
     raise ValueError(f"unsupported or missing assembly at line {number}")
 
@@ -186,6 +228,8 @@ def read_listing(lines):
     records = {}
     block = 0
     previous = None
+    clipped = False
+    pending = None
     for number, line in enumerate(lines, 1):
         line = line.strip(" \t\n")
         if not line.isascii() or not line.replace("\t", " ").isprintable():
@@ -193,25 +237,54 @@ def read_listing(lines):
         if not line:
             previous = None
             continue
+        if clipped:
+            # GNU can wrap the last bytes after the diagnostic and a blank line.
+            suffix = TAIL_BYTES.fullmatch(line)
+            if pending and suffix and int(suffix[1], 16) == pending.end:
+                pending.data.extend(bytearray.fromhex(suffix[2]))
+                if pending.end > LIMIT:
+                    raise ValueError(f"address overflow at line {number}")
+                pending = None
+                continue
+            raise ValueError(f"non-final cut-off row before line {number}")
         if HEADER.fullmatch(line) or (not block and not records and PREAMBLE.fullmatch(line)):
             block = number
             previous = None
             continue
         match = ROW.fullmatch(line)
-        if not match:
-            raise ValueError(f"invalid row at line {number}")
+        if not match or line.endswith(" is out of bounds."):
+            # A physical EOF and --stop-address produce different diagnostics.
+            tail = TAIL.fullmatch(line)
+            if not tail:
+                raise ValueError(f"invalid row at line {number}")
+            start = int(tail[1], 16)
+            if tail[3] and start == int(tail[3], 16) and start not in records:
+                data = bytearray.fromhex(tail[2])
+                if start + len(data) > LIMIT:
+                    raise ValueError(f"address overflow at line {number}")
+                records[start] = Instruction(start, data, number, block, opaque="cut-off row")
+                if len(data) == 4:
+                    pending = records[start]
+            elif not tail[3] and previous and (previous.end == start or
+                    (len(previous.data) in (2, 3) and previous.start + 4 == start)):
+                # --stop-address can clip a four-byte column to two or three bytes.
+                previous.opaque = "cut-off row"
+            else:
+                raise ValueError(f"invalid cut-off row at line {number}")
+            clipped = True
+            continue
         address, data, assembly = match.groups()
         start = int(address, 16)
-        end = start + len(data.split())
-        if end > LIMIT:
+        data = bytearray.fromhex(data)
+        if start + len(data) > LIMIT:
             raise ValueError(f"address overflow at line {number}")
         if assembly:
             if start in records:
                 raise ValueError(f"duplicate address at line {number}")
-            previous = instruction(start, end, assembly, number, block)
+            previous = instruction(start, data, assembly, number, block)
             records[start] = previous
         elif previous and previous.end == start:
-            previous.end = end
+            previous.data.extend(data)
         else:
             raise ValueError(f"orphan continuation at line {number}")
 
@@ -232,41 +305,150 @@ def direct_references(records):
     return references
 
 
-def check(site, records, references):
-    stop = site + WIDTH
+def displaced(site, records):
+    # drv_code_jump writes five bytes. A trampoline must displace the
+    # entire last instruction even when only its first byte is replaced.
+    jump_end = site + WIDTH
     cursor = site
     covered = []
-    problem = None
-    while cursor < stop and cursor in records:
-        record = records[cursor]
+    while cursor < jump_end:
+        record = records.get(cursor)
+        if not record:
+            return covered, f"missing instruction at {cursor:#x}"
+        if record.opaque:
+            return covered, f"{record.opaque} at line {record.line}"
         if covered and record.block != covered[0].block:
-            problem = f"header at line {max(record.block, covered[0].block)}"
-            break
-        if record.end > stop:
-            problem = f"split instruction at line {record.line}"
-            break
+            return covered, f"header at line {max(record.block, covered[0].block)} at {cursor:#x}"
         covered.append(record)
         cursor = record.end
+    if cursor == LIMIT:
+        return covered, "return address out of range"
+    return covered, None
 
+
+# GNU MN10300 objdump: opcode, signed PC displacement, then (call only)
+# the saved-register mask and stack size. calls has a two-byte opcode.
+TRANSFERS = {
+    0xcc: ("jmp", "<h", 3), 0xdc: ("jmp", "<i", 5),
+    0xcd: ("call", "<h", 5), 0xdd: ("call", "<i", 7),
+    0xfa: ("calls", "<h", 4), 0xfc: ("calls", "<i", 6),
+}
+UNCACHED = 0x40000000
+SHOW = 12
+
+
+def candidates(image, base, size, targets):
+    # Probe every byte, even on odd addresses. Keep enough overlap for
+    # the longest instruction, but scan each possible start only once.
+    low = {t & 255 for t in targets}
+    image.seek(0)
+    buf = b""
+    while size:
+        n = min(size, 1 << 20)
+        want = min(size, n + 6)
+        buf += image.read(want - len(buf))
+        if len(buf) != want:
+            raise ValueError("short image read")
+        for i, byte in enumerate(buf[:n]):
+            if byte in low and i + 4 <= want:
+                word = unpack_from("<I", buf, i)[0]
+                if word in targets or word - UNCACHED in targets:
+                    yield base + i, word, "literal"
+            if byte not in TRANSFERS:
+                continue
+            op, fmt, length = TRANSFERS[byte]
+            if i + length > want or (op == "calls" and buf[i + 1] != 0xff):
+                continue
+            disp = unpack_from(fmt, buf, i + (2 if op == "calls" else 1))[0]
+            target = (base + i + disp) % LIMIT
+            if target in targets or target - UNCACHED in targets:
+                yield base + i, target, op
+        buf = buf[n:]
+        base += n
+        size -= n
+
+
+def image_reviews(path, base, sites, records):
+    targets = {}
+    for site in sites:
+        covered, problem = displaced(site, records)
+        if not problem:
+            for target in range(site + 1, covered[-1].end):
+                targets[target] = site
+
+    starts = sorted(records)
+    reviews = {}
+    counts = {}
+    if not path.is_file():
+        raise ValueError("expected a regular image file")
+    with path.open("rb") as image:
+        size = image.seek(0, 2)
+        if not size or base + size > LIMIT:
+            raise ValueError("empty or out-of-range image")
+        for record in records.values():
+            if record.start < base or record.end > base + size:
+                raise ValueError(f"image does not cover line {record.line}")
+            image.seek(record.start - base)
+            if image.read(len(record.data)) != record.data:
+                raise ValueError(f"image differs from listing at line {record.line}")
+        for source, value, kind in candidates(image, base, size, targets):
+            if kind != "literal":
+                # Reject a start in a listed instruction. An opaque row says
+                # nothing about code boundaries. Keep unmatched hits for review.
+                pos = bisect_right(starts, source)
+                row = records[starts[pos - 1]] if pos else None
+                if row and not row.opaque and row.start < source < row.end:
+                    continue
+            for target in (value, value - UNCACHED):
+                if target not in targets:
+                    continue
+                if kind != "literal" and source in records and records[source].target == target:
+                    continue    # already reported as a direct reference
+                site = targets[target]
+                counts[site] = counts.get(site, 0) + 1
+                if counts[site] <= SHOW:
+                    alias = " (uncached alias)" if value != target else ""
+                    message = f"Review: possible {kind} at {source:#x} -> {value:#x}{alias}"
+                    reviews.setdefault(site, []).append(message)
+    for site, count in counts.items():
+        if count > SHOW:
+            reviews[site].append(f"Review: {count - SHOW} more image matches")
+    return reviews
+
+
+def check(site, records, references, next_site=None, matches=None):
+    jump_end = site + WIDTH
+    covered, problem = displaced(site, records)
+    cursor = covered[-1].end if covered else site
     reasons = []
     outcomes = {CLEAR}
-    sources = (source for target in range(site + 1, stop)
+    if site // CACHE_LINE != (jump_end - 1) // CACHE_LINE:
+        reasons.append(f"Conflict: jump crosses a {CACHE_LINE}-byte instruction cache line")
+        outcomes.add(CONFLICT)
+    sources = (source for target in range(site + 1, max(jump_end, cursor))
                for source in references.get(target, ()))
     for source in sorted(sources):
         reasons.append(f"Conflict: direct reference {source:#x} -> {records[source].target:#x}")
         outcomes.add(CONFLICT)
     for record in covered:
-        if record.flow:
+        if record.review:
             outcomes.add(REVIEW)
-            reasons.append(f"Review: displaced control flow ({record.flow}) at {record.start:#x}")
-    if cursor != stop:
-        problem = problem or "missing instruction"
-        reasons.insert(0, f"Incomplete: {problem} at {cursor:#x}")
+            reasons.append(f"Review: {record.review} at {record.start:#x}")
+    if next_site is not None and cursor > next_site:
+        problem = f"displaced span overlaps site {next_site:#x}"
+    if problem:
+        reasons.insert(0, f"Incomplete: {problem}")
         outcomes.add(INCOMPLETE)
+    if matches:
+        reasons.extend(matches)
+        outcomes.add(REVIEW)
     if not reasons:
-        reasons.append("No finding in supplied listing")
+        reasons.append("No finding in supplied listing" + (" or image" if matches is not None else ""))
     count = len(covered)
-    coverage = f"{cursor - site}/{WIDTH} bytes, {count} instruction" + ("" if count == 1 else "s")
+    size = f"{cursor - site}/{WIDTH}" if cursor < jump_end else str(cursor - site)
+    coverage = f"{size} bytes, {count} instruction" + ("" if count == 1 else "s")
+    if cursor >= jump_end and cursor < LIMIT:
+        coverage += f", return {cursor:#x}"
     print(f"{site:#x} | {coverage} | " + " | ".join(reasons))
     return max(outcomes, key=PRIORITY.index)
 
@@ -274,7 +456,7 @@ def check(site, records, references):
 class Parser(argparse.ArgumentParser):
     def error(self, message):
         # argparse can include untrusted command-line values in diagnostics.
-        super().error("expected a listing and non-overlapping five-byte sites in hexadecimal")
+        super().error("expected a listing and non-overlapping hook sites in hexadecimal")
 
 
 def main():
@@ -282,7 +464,13 @@ def main():
                     formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("listing", type=Path)
     parser.add_argument("--site", action="append", required=True, metavar="HEX")
+    parser.add_argument("--image", type=Path, metavar="FILE")
+    parser.add_argument("--base", metavar="HEX")
     args = parser.parse_args()
+    if (args.image is None) != (args.base is None):
+        parser.exit(2, "error: supply --image FILE and --base HEX together\n")
+    if args.base is not None and not re.fullmatch(HEX, args.base):
+        parser.exit(2, "error: expected a hexadecimal base address\n")
     if any(not re.fullmatch(HEX, value) for value in args.site):
         parser.exit(2, "error: expected a hexadecimal site address\n")
     sites = sorted(int(value, 16) for value in args.site)
@@ -291,13 +479,21 @@ def main():
     try:
         with args.listing.open(encoding="ascii", errors="surrogateescape") as lines:
             records = read_listing(lines)
+        matches = {}
+        if args.image is not None:
+            matches = image_reviews(args.image, int(args.base, 16), sites, records)
     except (OSError, UnicodeError):
-        reason = "cannot read ASCII listing"
+        reason = "cannot read listing or image" if args.image is not None else "cannot read ASCII listing"
     except ValueError as error:
         reason = str(error)
     else:
+        data = sum(r.opaque == "possible data" for r in records.values())
+        clipped = sum(r.opaque == "cut-off row" for r in records.values())
+        if data or clipped:
+            print(f"Listing: possible data rows: {data}, cut-off rows: {clipped}")
         references = direct_references(records)
-        outcomes = (check(site, records, references) for site in sites)
+        outcomes = (check(site, records, references, following, matches.get(site, ()) if args.image else None)
+                    for site, following in zip(sites, sites[1:] + [None]))
         return max(outcomes, key=PRIORITY.index)
 
     for site in sites:
