@@ -1355,3 +1355,10 @@ void drv_nd_state(u32 *max, u32 *number, u32 *put)
     *number = 6;
     *put = host_nd_puts;
 }
+
+/* main.c's boot timing (a debug build's): main.c is not in the host tests */
+#ifdef OMK_DEBUG
+void boot_poll(void)
+{
+}
+#endif
