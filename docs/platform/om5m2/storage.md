@@ -63,6 +63,7 @@ by OMKit on the camera except `stat`).
 | `C:\OMKIT\NAME\` | Files of module `NAME` (for example the grain tiles in `GRAIN\`) | Through the module file API |
 | `C:\OMKIT\LOG\CORE.LOG` | Log of all power-ons, each from its header line | Appended (`ab`); never removed by `core` |
 | `C:\OMKIT\STORE\NAME.STA`, `NAME.STB` | Stores of `core` and modules | Two copies written in turn, each with a version number and a CRC-32; the newest intact copy is used, so a power loss during a write damages at most one copy. Both have a fixed length and are rewritten in place (`r+b`): only the data and the modification time in the file's first directory entry change, so a reset during a save leaves the volume consistent. A copy that is missing or has another length is made once (`remove`, then `wb`) |
+| `C:\OMKIT\STORE\GRAIN.IDX` | The grain containers' headers (core) | One copy; read at start, written only when its bytes change (in place when its length is the same). Damaged or missing: every header from its container, the index made again ([formats/grn.md](../../formats/grn.md)) |
 
 `core` creates the `LOG` and `STORE` folders at start and again before writing, in case the card was formatted meanwhile
 (check that the folder exists, then `mkdir`, as the firmware itself does). The layout of the card is part of OMKit's
