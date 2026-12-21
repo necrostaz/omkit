@@ -719,6 +719,14 @@ int drv_prof_picture_size(u32 pic, u32 *w, u32 *h)
     return -1;
 }
 
+int host_pic_fresh;                         /* drv_prof_picture_fresh's answer: 1 - no picture of ours there yet */
+
+int drv_prof_picture_fresh(u32 pic)
+{
+    (void)pic;
+    return host_pic_fresh;
+}
+
 int drv_prof_picture(u32 pic, u32 w, u32 h, const u8 *pixels)
 {
     (void)pic;
@@ -873,6 +881,7 @@ static int find_entry(void *entry)
             continue;
         *(u32 *)b = S_ISDIR(st.st_mode) ? 0x10 : 0x20;
         *(u32 *)(b + 4) = *(u32 *)(b + 8) = 0x5d787263;
+        *(u32 *)(b + 12) = (u32)st.st_mtime;   /* a stamp for the grain index's key (the camera's time fields lie here) */
         *(u32 *)(b + 16) = (u32)st.st_size;
         snprintf((char *)b + 24, DRV_FIND_ENTRY - 24, "%s", e->d_name);
         return 0;
@@ -1530,3 +1539,9 @@ __attribute__((weak)) int core_prev_ended(void)
 {
     return host_prev_ended;
 }
+/* main.c's boot timing (a debug build's): main.c is not in the host tests */
+#ifdef OMK_DEBUG
+void boot_poll(void)
+{
+}
+#endif

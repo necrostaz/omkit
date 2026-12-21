@@ -338,6 +338,80 @@ void core_mark_ended(void)
     dbg_ended();
 }
 
+/* Boot timing, a debug build's measurement (CONTRIBUTING 4.2): how soon the camera can take a picture after power-on. ms since power-on, as omk_ms: the
+ * core's entry, the log open, the store, the power hooks and arena blocks, the modules; at ready one line with each
+ * step and each module's load + init. Then, once each: the first half-press (looked for between the boot's steps and
+ * at every pass after) and the first still (the profiles' shooting hook stamps it: a
+ * still before CREATPRF's hooks are in is not seen), against ready - can the camera shoot before OMKit is ready, and
+ * how soon does the user try. Watched BOOT_WATCH_MS after ready at most (the tick counter wraps at 1073 s) */
+#ifdef OMK_DEBUG
+#define LOG_MODS_MAX 160                    /* the modules' line: within the log's 192 characters */
+#define BOOT_WATCH_MS 600000
+static u32 bt_entry, bt_log, bt_store, bt_mods, bt_ready;
+static u32 bt_half;                         /* the first half-press seen, ms; 0 - none yet */
+static int bt_half_told, bt_still_told;
+
+void boot_poll(void)
+{
+    u32 app, keys;
+
+    if (!bt_half && drv_ui_state(&app, &keys) == DRV_UI_HALF)
+        bt_half = omk_ms() | 1;
+}
+
+static const char *before_after(u32 t)
+{
+    return (s32)(t - bt_ready) < 0 ? "before" : "after";
+}
+
+static u32 apart(u32 t)
+{
+    return (s32)(t - bt_ready) < 0 ? bt_ready - t : t - bt_ready;
+}
+
+static void boot_report(void)
+{
+    char mods[LOG_MODS_MAX], name[21];
+    u32 i, t, fast = 0;
+
+    for (i = 0; drv_boot_event(i, name, &t); i++)
+        if (str_ieq(name, "FastEndCb"))
+            fast = t / 1000;
+    modules_boot_times(mods, sizeof(mods));
+    log_printf(OMK_LOG_INFO, "boot: ready at %u ms; the camera's own start ended at %u ms; core from %u: log %u, store %u, "
+               "hooks %u, modules %u ms", bt_ready, fast, bt_entry, bt_log - bt_entry, bt_store - bt_log,
+               bt_mods - bt_store, bt_ready - bt_mods);
+    log_printf(OMK_LOG_INFO, "boot: modules (load+init ms): %s", mods);    /* its own line: the log's lines end at 192 */
+}
+
+/* The service loop, after ready: the first half-press and the first still, each logged once */
+static void boot_watch(u32 now)
+{
+    drv_prof_info s;
+
+    if ((bt_half_told && bt_still_told) || now - bt_ready > BOOT_WATCH_MS)
+        return;
+    boot_poll();
+    if (bt_half && !bt_half_told) {
+        bt_half_told = 1;
+        log_printf(OMK_LOG_INFO, "boot: first half-press seen at %u ms, %u ms %s ready", bt_half, apart(bt_half),
+                   before_after(bt_half));
+    }
+    if (!bt_still_told) {
+        drv_prof_stats(&s);
+        if (s.first_take) {
+            u32 t = s.first_take / 1000;
+
+            bt_still_told = 1;
+            log_printf(OMK_LOG_INFO, "boot: first still at %u ms, %u ms %s ready", t, apart(t), before_after(t));
+        }
+    }
+}
+#else
+#define boot_report() ((void)0)
+#define boot_watch(now) ((void)(now))
+#endif
+
 /* Entry from the loader, in the OMK_LOAD task. Does not return: continues as the low-priority service loop */
 void core_main(void)
 {
@@ -354,7 +428,11 @@ void core_main(void)
 #ifdef OMK_DEBUG
     restart_cause = drv_restart_cause();    /* before core does anything else */
 #endif
+#ifdef OMK_DEBUG
+    bt_entry = omk_ms();
+#else
     omk_ms();
+#endif
     mem_init();
     make_run_id();
     cfg_state = cfg_load();
@@ -362,6 +440,10 @@ void core_main(void)
     dbg_setup(run_id);                      /* before the log's first line: its RAM ring gets the start too */
     dirs_ok = !core_card_ok() || (!omk_dir(LOG_DIR) & !omk_dir(STORE_DIR));   /* before the first log write and store */
     setup_log(cfg_state);
+#ifdef OMK_DEBUG
+    bt_log = omk_ms();
+#endif
+    boot_poll();
     if (!dirs_ok)
         log_printf(OMK_LOG_WARN, "cannot make the folders %s and %s", LOG_DIR, STORE_DIR);
     setup_memory();
@@ -369,6 +451,10 @@ void core_main(void)
     log_diagnostics();
 #endif
     count_boot(store_open("CORE", CORE_STORE_SIZE));
+#ifdef OMK_DEBUG
+    bt_store = omk_ms();
+#endif
+    boot_poll();
     prof_boot(core_store);                  /* the last run's profile in force at once: the first shot has it */
     log_hold(0);
     log_checkpoint("boot: config, log and store ready");
@@ -409,11 +495,19 @@ void core_main(void)
         log_printf(OMK_LOG_INFO, "emu: firmware heap %u: block %x, free %u -> %u -> %u", block, (u32)(uptr)p, before, after, back);
     }
 #endif
+#ifdef OMK_DEBUG
+    bt_mods = omk_ms();
+#endif
+    boot_poll();
     if (power_running())
         loaded = modules_load();            /* 0 - a power-off began meanwhile: the rest as below */
     else
         loaded = 0;                         /* power-off already under way: load only if it does not happen */
     log_printf(OMK_LOG_INFO, "ready, api %u", omk_api_get()->version);
+#ifdef OMK_DEBUG
+    bt_ready = omk_ms();
+#endif
+    boot_report();
     if (loaded) {
         grain_fx();                         /* the effects' hooks when the modules took no grain */
         fxphase_modules();
@@ -449,6 +543,7 @@ void core_main(void)
                 shoot_setup(now);
             }
         }
+        boot_watch(now);
         dbg_where(DBG_W_PROF);
         prof_service(now);                  /* first: a new profile's live view block is published right after a wake-up by
                                                the profile change, before the store's writes */

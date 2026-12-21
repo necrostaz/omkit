@@ -195,6 +195,34 @@ static void test_log(void)
     t = read_file("LOG/CORE.LOG", &m);
     CHECK(t && strstr(t, " I portion 4\r\n") && strstr(t, " I after the pause\r\n"));
     free(t);
+    /* a warning goes to the file at the next service, without the 0.5 s of quiet; a stream of them at most every 250 ms */
+    log_printf(OMK_LOG_INFO, "a written line");
+    drv_sleep(600);
+    log_service(omk_ms());                  /* quiet for 0.5 s: written */
+    drv_sleep(300);
+    log_printf(OMK_LOG_INFO, "not yet");
+    drv_sleep(100);
+    log_service(omk_ms());                  /* an info line: waits for the quiet */
+    t = read_file("LOG/CORE.LOG", &m);
+    CHECK(t && !strstr(t, "not yet"));
+    free(t);
+    log_printf(OMK_LOG_WARN, "a warning now");
+    drv_sleep(10);
+    log_service(omk_ms());
+    t = read_file("LOG/CORE.LOG", &m);
+    CHECK(t && strstr(t, " I not yet\r\n") && strstr(t, " W a warning now\r\n"));
+    free(t);
+    log_printf(OMK_LOG_WARN, "a second warning");
+    drv_sleep(100);
+    log_service(omk_ms());                  /* 110 ms after the last write: waits */
+    t = read_file("LOG/CORE.LOG", &m);
+    CHECK(t && !strstr(t, "a second warning"));
+    free(t);
+    drv_sleep(200);
+    log_service(omk_ms());
+    t = read_file("LOG/CORE.LOG", &m);
+    CHECK(t && strstr(t, " W a second warning\r\n"));
+    free(t);
     /* the camera's PC mode: the open file no longer takes anything (0x9414) - it is closed and the portion goes to a file
      * opened anew, nothing lost and nothing stopped */
     host_files_stale();
@@ -472,6 +500,22 @@ static void test_store(void)
         store_service(t0 + 70000 + 3000);   /* the first pause of a failing save: 3 s */
         store_info(s, &keys, &used, &seq);
         CHECK(seq == 9);
+        /* USB Storage owns the card: nothing is opened (no remove or folder either), the save is tried again once
+         * the volume is mounted */
+        {
+            u32 opens = host_fopens;
+
+            host_unmounted = 1;
+            v = 61;
+            store_set(s, 1, &v, 4, OMK_STORE_PERSIST);
+            store_service(t0 + 80000);
+            store_info(s, &keys, &used, &seq);
+            CHECK(seq == 9 && host_fopens == opens);
+            host_unmounted = 0;
+            store_service(t0 + 80000 + 3000);
+            store_info(s, &keys, &used, &seq);
+            CHECK(seq == 10);
+        }
     }
 }
 
@@ -1292,6 +1336,11 @@ static void test_ui_hold(void)
     CHECK(!power_ui_hold(now += 250));
     host_ui_state = 0;
     CHECK(host_ui_reads - reads == 14 && host_probes == 0);  /* RAM words only, once a call */
+    host_ui_state = DRV_UI_DOWN;                            /* going to power-off or sleep: held as well */
+    CHECK(power_ui_hold(now += 250) && power_ui_held());
+    host_ui_state = 0;
+    CHECK(power_ui_hold(now += 250));                       /* the 0.5 s after it */
+    CHECK(!power_ui_hold(now += 600));
 
     /* The core loop's pass (power_writes_wait): the camera's state is read at every pass, while the camera writes a
      * picture too. A series: a half-press, the picture written for 7 s with the half-press left and taken again in it;
@@ -1313,7 +1362,7 @@ static void test_ui_hold(void)
     host_ui_state = 0;
     CHECK(power_writes_wait(now += 250));                   /* released: the 0.5 s after it */
     CHECK(!power_writes_wait(now += 600) && !power_ui_held());
-    CHECK(host_ui_reads - reads == 14 + 32 && host_probes == 0);   /* once a pass, busy or not */
+    CHECK(host_ui_reads - reads == 14 + 3 + 32 && host_probes == 0);   /* once a pass, busy or not */
 }
 
 /* The lever off without a power-off (the camera stuck, the firmware never powers off): no card writes while it stays off,
@@ -1378,6 +1427,20 @@ static void test_lever(void)
     CHECK(host_hfw_posts == 0 && host_resets == 0);
     host_power_pending = 0;
     power_service(now = now_after(250));
+
+    /* the lever off and the camera going down (0x2001 while it writes its settings to flash): no rescue, it is not a
+     * passing state for it (DRV_UI_DOWN holds only the writes) */
+    host_ui_state = DRV_UI_DOWN;
+    host_app = 0x2001;
+    host_keys = 0x17;
+    host_power_pending = 1;
+    for (i = 0; i < 60; i++)
+        power_service(now = now_after(250));
+    CHECK(host_hfw_posts == 0 && host_resets == 0);
+    host_power_pending = 0;
+    power_service(now = now_after(250));
+    host_ui_state = DRV_UI_HALF;
+    host_app = 0x5101;
 
     /* stuck: the shutter released, the state stays: the rescue */
     host_keys = 0x17;

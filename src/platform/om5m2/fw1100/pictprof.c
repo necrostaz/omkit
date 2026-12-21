@@ -259,6 +259,7 @@ typedef struct {
     u32 other_cpu;                          /* hook calls on CPUs 1 and 2 */
     u32 recalc, in_recalc, recalcs;         /* the picture mode must be rebuilt for a profile change (GUI task) */
     u32 last_take;                          /* drv_ticks of the last shooting parameter build */
+    u32 first_take;                         /* drv_ticks of the first one since power-on, | 1 (0 - none yet): a debug build's boot timing */
     u32 alloc_sub, skip_alloc, skip_block;
     u32 alloc_large, alloc_large_n;         /* the grain texture: keep the large layout (mode 1); substitutions made */
     /* The profile values, prepared by the core task; the shooting hook only copies them. blk_seq is odd while the block is
@@ -803,6 +804,10 @@ void drv_take_filter(u8 *s)
         sh->other_cpu++;
     sh->takes++;
     sh->last_take = drv_ticks();
+#ifdef OMK_DEBUG
+    if (!sh->first_take)
+        sh->first_take = sh->last_take | 1;
+#endif
     exif_put(sh, s);
     p = sh->prof;
     if (!p)
@@ -1326,6 +1331,7 @@ void drv_prof_stats(drv_prof_info *st)
     st->reads = sh->reads;
     st->writes = sh->writes;
     st->takes = sh->takes;
+    st->first_take = sh->first_take;
     st->applied = sh->applied;
     st->skip_mode = sh->skip_mode;
     st->skip_cam = sh->skip_cam;
@@ -1653,6 +1659,16 @@ static void edited_follows(u32 pic, u32 i)
 }
 
 static int build_object(u32 *objp, u32 *cap, const u8 *pal, u32 w, u32 h, const u8 *pixels);
+
+int drv_prof_picture_fresh(u32 pic)
+{
+    u32 i, number, ww, hh;
+    const u8 *pal;
+
+    if (pic_slot(pic, &i, &number, &ww, &hh, &pal))
+        return 0;
+    return !icon_obj[i] || icon_alias[i];   /* an edited variant: the next set makes a new object */
+}
 
 int drv_prof_picture(u32 pic, u32 w, u32 h, const u8 *pixels)
 {

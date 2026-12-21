@@ -163,7 +163,7 @@ $(OUT)/CORE.BIN: $(OUT)/core.body
 # checked the same way by tools/dspset.py), and OMKIT.INI: core's own sample (src/core/cfg.c) with the bundled modules on, made by
 # tools/cardini.py, so that the modules run from the first start (core writes its sample, which loads no module,
 # only when the card has no OMKIT.INI). RELEASE_MODULES: name:version, in load order
-RELEASE_MODULES := creatprf:1.6 filmlook:1.14 livend:1.0
+RELEASE_MODULES := creatprf:1.7 filmlook:1.14 livend:1.0
 CARD := $(OUT)/card/OMKIT
 
 card: $(OUT)/CORE.BIN
@@ -208,6 +208,10 @@ $(TEST)/test_hook: $(HOST_CORE) tests/host/test_hook.c $(HOST_DEPS)
 $(TEST)/test_setlist: src/platform/$(PLATFORM)/setlist.h tests/host/test_setlist.c src/sdk/include/omk_types.h
 	@mkdir -p $(TEST)
 	$(HOST_CC) $(HOST_CFLAGS) -Isrc/sdk/include -Isrc/platform/$(PLATFORM) tests/host/test_setlist.c -o $@
+
+$(TEST)/test_packbits: src/modules/creatprf/packbits.h tests/host/test_packbits.c src/sdk/include/omk_types.h
+	@mkdir -p $(TEST)
+	$(HOST_CC) $(HOST_CFLAGS) -Isrc/sdk/include tests/host/test_packbits.c -o $@
 
 $(TEST)/test_shoot: $(HOST_CORE) tests/host/test_shoot.c $(HOST_DEPS)
 	@mkdir -p $(TEST)
@@ -320,7 +324,7 @@ test-hello:
 	$(if $(HAVE_TC),@$(MAKE) -s -C src/modules MOD=hello BUILD=$(BUILD) OUT=$(abspath $(TEST))/modules >/dev/null)
 	$(if $(HAVE_TC),@$(MAKE) -s -C src/ext EXT=hellox BUILD=$(BUILD) OUT=$(abspath $(TEST))/modules >/dev/null)
 
-HOST_TESTS := $(TEST)/test_core $(TEST)/test_setlist $(TEST)/test_hook $(TEST)/test_mod $(TEST)/test_ispb $(TEST)/test_ispfile $(TEST)/test_filmlook \
+HOST_TESTS := $(TEST)/test_core $(TEST)/test_setlist $(TEST)/test_hook $(TEST)/test_packbits $(TEST)/test_mod $(TEST)/test_ispb $(TEST)/test_ispfile $(TEST)/test_filmlook \
               $(TEST)/test_texfill $(TEST)/test_edtrig $(TEST)/test_optprobe $(TEST)/test_dspwork $(TEST)/test_fxprobe $(TEST)/test_fxraw \
               $(TEST)/test_dspimg $(TEST)/test_lens $(TEST)/test_grain $(TEST)/test_fx $(TEST)/test_fxbh $(TEST)/test_fxh2 $(TEST)/test_fxlens \
               $(TEST)/test_rowsw $(TEST)/test_dial2 $(TEST)/test_ndvirt $(TEST)/test_ispshift $(if $(filter debug,$(BUILD)),$(TEST)/test_shoot $(TEST)/test_debug)
