@@ -128,8 +128,11 @@ int ev_register(omk_mod *m, u32 event, u32 phase, int priority, omk_handler fn, 
  * service's), the phases handlers may take, the size of its data (at most DATA_MAX: the notifications get a copy) and,
  * optionally, a function that puts its hook in once handlers exist (called by ev_activate, as the driver's events are);
  * without one its hook is the extension's own business. The event's id is then what the extension passes to
- * ev_dispatch from its trampoline (ev_raise), on CPU 0 as every event. 0; -1 bad; -2 the name exists; -3 not from an
+ * ev_dispatch from its trampoline (ev_raise), on CPU 0 as every event (ev_raise on another CPU calls the firmware's own
+ * only). 0; -1 bad; -2 the name exists; -3 not from an
  * extension's init; -4 no room */
+static char named_text[EV_NAMED_MAX][32];  /* the extensions' event names, copied */
+
 int ev_declare(omk_mod *x, const char *name, u32 phases, u32 data_size, int (*install)(u32 id), u32 *id)
 {
     u32 i, n, e;
@@ -149,7 +152,10 @@ int ev_declare(omk_mod *x, const char *name, u32 phases, u32 data_size, int (*in
     if (nnamed == EV_NAMED_MAX)
         return -4;
     e = OMK_EV_COUNT + nnamed++;
-    defs[e].name = name;
+    for (i = 0; i < 31 && name[i]; i++)     /* a copy: the extension's string need not stay */
+        named_text[nnamed - 1][i] = name[i];
+    named_text[nnamed - 1][i] = 0;
+    defs[e].name = named_text[nnamed - 1];
     defs[e].size = data_size;
     defs[e].phases = phases;
     defs[e].install = install;
@@ -203,6 +209,12 @@ u32 ev_find(const char *name)
 /* From the declarer's hook: as ev_dispatch, for its own event only */
 int ev_raise(omk_mod *x, u32 id, void *data, ev_orig_fn orig, void *ctx)
 {
+    if (!orig)
+        return -1;
+    if (drv_cpu()) {                        /* handlers run on CPU 0 only: elsewhere the firmware's own, as if none */
+        orig(data, ctx);
+        return 1;
+    }
     if (id < OMK_EV_COUNT || id >= OMK_EV_COUNT + nnamed || defs[id].owner != x) {
         orig(data, ctx);
         return 1;

@@ -31,6 +31,7 @@
 #include "omk_drv.h"
 #include "omk_core.h"
 #include "omk_log.h"
+#include "omk_hook.h"
 #include "rowsw.h"
 #include "dial2.h"
 
@@ -2138,8 +2139,25 @@ static int look_text_put(void)
         return 0;
     if (*e < STR_RECORD || *e >= STR_RECORD + STR_SPAN)
         return -1;                          /* not a string of the record: someone else's */
+    if (hook_core_word((u32)e - UNCACHED))
+        return -1;                          /* an extension's claimed word (the broker's log names it) */
     *e = (u32)look_text;
     return 1;
+}
+
+/* drv_core_site's entries of the loaded string table: the look slots' names (cached alias), wherever the table is now.
+ * 0 *addr; 1 past the last slot; 2 the table is not the one we know (look_text_put writes nothing then) */
+int drv_look_text_site(u32 k, u32 *addr)
+{
+    volatile u32 *rec = (volatile u32 *)STR_RECORD;
+    u32 list = rec[0], end = rec[1];
+
+    if (k >= LOOK_SLOTS)
+        return 1;
+    if (end - list != 4 * STR_COUNT || list < STR_RECORD || end > STR_RECORD + STR_SPAN)
+        return 2;
+    *addr = list + 4 * look_slots[k].text - UNCACHED;
+    return 0;
 }
 
 /* The slot's name, printable ASCII (up to LOOK_TEXT - 1 characters). 0, -1 bad, -2 no memory, -3 the table */

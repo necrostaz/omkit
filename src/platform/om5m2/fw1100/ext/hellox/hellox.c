@@ -28,11 +28,13 @@ int ext_init(const omk_api *a, omk_mod *m, const omk_ext_api *t)
     int nap;
     u32 t0;
 
+    /* the rule of every extension (and module): the versions it needs, and tables at least as large as the ones it was
+     * built against - a newer core's are larger, never smaller */
+    if (!a || !t || a->version < 23 || a->size < sizeof(*a) || t->version < 1 || t->size < sizeof(*t))
+        return -1;
     api = a;
     self = m;
     x = t;
-    if (api->version < 23 || x->version < 1)
-        return -1;
     OMK_MODULE_KIND(api, self);
     nap = api->cfg_int(self, "nap", 0);
     if (nap > 0 && nap <= 100) {

@@ -91,22 +91,39 @@ const char *drv_name(void)
     return "om5m2 fw1100";
 }
 
-/* The camera's settings as it saves them to flash itself (storage.md section 5): the settings store M's RAM image, every
- * layer (the working values at 0x62455de4, s32 per setting id, and the user layer, Myset and slots around it), and the
- * byte copies of the settings at 0x6346b22a..0x6347e97c. Found in an emulator on stock 1.1 by the WB shifts 1592
- * and 1605 written through the editors' setter; either alias. The broker refuses words and
- * regions there (OM Kit rule 4.1): a value put there could outlive OMKit in flash */
-static const struct {
-    u32 lo, hi;
-} saved[] = {{0x62420000u, 0x62460000u}, {0x63460000u, 0x63480000u}};
+/* Firmware memory the broker may read and change: docs/platform/om5m2/memory.md, "What the broker may change" */
+#define FW_LO 0x60000200u
+#define FW_HI 0x64100000u
+
+/* The address in the cached alias (0x6.......): an uncached one (0xa.......) is the same memory */
+static u32 cached(u32 addr)
+{
+    return addr >= FW_LO + UNCACHED && addr < FW_HI + UNCACHED ? addr - UNCACHED : addr;
+}
+
+/* The camera's settings as it saves them to flash itself (docs/platform/om5m2/storage.md, section 5.1), taken at run time
+ * from the firmware's own handles of the large settings store: on CPU 0 a handle is the block's address. The working
+ * cells (key 35668, 2265 u32, read by 0x602f514d), the active store (key 35684, part x 2265 + id, 0x602f50f8) and the
+ * slots (key 34260, 4530 u32 a slot, 0x602f504f): each index is a u16, so a block is at most 65536 words. A handle
+ * that is not firmware RAM: every address counts as saved (refused), never as free */
+#define SAVED_HANDLES 0x620e8544u           /* the slots', the active store's, the working cells' handles, in that order */
+#define SAVED_WORDS_MAX 0x10000u
+#define SAVED_WC_WORDS 2265u
+#define SAVED_RAM_LO 0x62000000u
+#define SAVED_RAM_HI 0x64100000u
 
 int drv_saved_cells(u32 addr, u32 len)
 {
-    u32 i, a = addr & ~DRV_UNCACHED;
+    u32 i, a = cached(addr), h, words;
 
-    for (i = 0; i < sizeof(saved) / sizeof(saved[0]); i++)
-        if (a < saved[i].hi && a + len > saved[i].lo)
+    for (i = 0; i < 3; i++) {
+        h = cached(*(volatile const u32 *)(SAVED_HANDLES + 4 * i + UNCACHED));
+        words = i == 2 ? SAVED_WC_WORDS : SAVED_WORDS_MAX;
+        if (h < SAVED_RAM_LO || h + 4 * words > SAVED_RAM_HI || (h & 3))
             return 1;
+        if (a < h + 4 * words && a + len > h)
+            return 1;
+    }
     return 0;
 }
 
@@ -288,38 +305,29 @@ int drv_code_jump(u32 site, const u8 *before, void *target)
     return rc;
 }
 
-/* Our jump at site back to the stock bytes: the opcode first, so the old bytes after it never run as a jump's */
-int drv_code_unjump(u32 site, const u8 *before)
+static int fw_range(u32 addr, u32 len)
 {
-    volatile u8 *p = (volatile u8 *)(site + UNCACHED);
-    u32 st;
-    int k;
-
-    if (site / ICACHE_LINE != (site + JMP_LEN - 1) / ICACHE_LINE)
-        return 2;
-    st = drv_lock();
-    if (p[0] != JMP_D32) {
-        drv_unlock(st);
-        return 1;
-    }
-    p[0] = before[0];
-    for (k = 1; k < JMP_LEN; k++)
-        p[k] = before[k];
-    drv_unlock(st);
-    return 0;
+    return addr >= FW_LO && addr + len <= FW_HI && addr + len >= addr;
 }
 
-/* Firmware memory the broker may read and write: the main program's code and data, and the RAM above it up to the end of
- * the loaded language's string tables (their records at 0x6407f540, 512 KB: the highest RAM the firmware is known to
- * use for anything a claim may name) */
-#define FW_LO 0x60000200u
-#define FW_HI 0x64100000u
+int drv_code_may(u32 kind, u32 addr, u32 len)
+{
+    if (kind == DRV_OP_JUMP && (len < JMP_LEN || addr / ICACHE_LINE != (addr + JMP_LEN - 1) / ICACHE_LINE))
+        return 2;
+    if (kind == DRV_OP_WORD && ((addr & 3) || len != 4))
+        return 2;
+    if (kind == DRV_OP_REGION && ((addr & 3) || !len))
+        return 2;
+    if (!fw_range(addr, len))
+        return 3;
+    return 0;
+}
 
 int drv_code_read(u32 addr, u8 *out, u32 len)
 {
     u32 k;
 
-    if (addr < FW_LO || addr + len > FW_HI || addr + len < addr)
+    if (!fw_range(addr, len))
         return -1;
     for (k = 0; k < len; k++)
         out[k] = *(const volatile u8 *)(addr + k + UNCACHED);
@@ -328,42 +336,102 @@ int drv_code_read(u32 addr, u8 *out, u32 len)
 
 int drv_dcache_wbinv_fw(u32 addr, u32 len);  /* thunks.s */
 
-/* A firmware data word (the broker's words: immediates in code, a table's entry, RAM): written only past the cache, under
- * the lock, if it is stock. Outside the protected range this CPU's line is written back and dropped before (so no dirty
- * copy of it lands on the new word later) and after (so the next cached read fetches it) with 0x60844232 - never the bare
- * invalidate (memory.md, section 6, rule 3). In the protected range the line is never dirty: pushed out by reading.
- * No instruction-cache drop is known on this firmware: a word of code is one aligned word, so a CPU runs either the old
- * or the new one. 0; 1 not stock (or not read back); 2 not firmware memory */
+static int in_guard(u32 addr)
+{
+    return addr >= GUARD_LO && addr < GUARD_HI;
+}
+
+/* A word written past the cache: outside the protected range this CPU's line is written back and dropped right before
+ * (under the caller's lock, so no task of this CPU dirties it again in between) and after (so the next cached read
+ * fetches it) with 0x60844232 - never the bare invalidate (memory.md, section 6, rule 3). In the protected range the line
+ * is never dirty: pushed out by reading, once, after the lock (drv_dcache_evict) */
+static void word_put(u32 addr, u32 value)
+{
+    if (!in_guard(addr))
+        drv_dcache_wbinv_fw(addr & ~15u, 16);
+    *(volatile u32 *)(addr + UNCACHED) = value;
+    if (!in_guard(addr))
+        drv_dcache_wbinv_fw(addr & ~15u, 16);
+}
+
+/* A firmware data word (hook_word_set): written only past the cache, under the lock, if it is stock. No instruction-cache
+ * drop is known on this firmware: a word of code is one aligned word, so a CPU runs either the old or the new one.
+ * 0; 1 not stock (or not read back); 2 not firmware memory */
 int drv_code_word(u32 addr, u32 stock, u32 value)
 {
     volatile u32 *u = (volatile u32 *)(addr + UNCACHED);
-    int prot = addr >= GUARD_LO && addr < GUARD_HI;
     u32 st;
 
-    if ((addr & 3) || addr < FW_LO || addr + 4 > FW_HI)
+    if (drv_code_may(DRV_OP_WORD, addr, 4))
         return 2;
-    if (!prot)
-        drv_dcache_wbinv_fw(addr & ~15u, 16);
     st = drv_lock();
     if (*u != stock) {
         drv_unlock(st);
         return 1;
     }
-    *u = value;
+    word_put(addr, value);
     drv_unlock(st);
-    if (prot)
+    if (in_guard(addr))
         drv_dcache_evict();
-    else
-        drv_dcache_wbinv_fw(addr & ~15u, 16);
     return *u == value ? 0 : 1;
 }
 
-/* Every section is in place when core starts (the loader waits for the ten bits, 0x3ff; firmware.md, section 2); the
- * firmware unpacks sections 6/7 again at a sleep or a language change, which only puts their stock bytes back (a claim's
- * words then read as stock: hook_word_set says -2). 1 - the range may be claimed */
-int drv_code_ready(u32 addr, u32 len)
+static int op_stock(const drv_code_op *o)
 {
-    return addr >= FW_LO && addr + len <= FW_HI && addr + len >= addr;
+    volatile const u8 *p = (volatile const u8 *)(o->addr + UNCACHED);
+    u32 k;
+
+    for (k = 0; k < o->len; k++)
+        if (p[k] != o->stock[k])
+            return 0;
+    return 1;
+}
+
+/* One claim, all or nothing, under one lock: no task of CPU 0 runs between the check and the last write. Words first,
+ * then the jumps, each jump's first byte last (the old instruction's first byte stays until then). CPUs 1 and 2 are not
+ * stopped: a site they run is a known residual risk of the order, as for core's own jumps */
+int drv_code_commit(const drv_code_op *ops, u32 n, u32 *bad)
+{
+    u32 i, k, st, evict = 0;
+
+    for (i = 0; i < n; i++)
+        if (drv_code_may(ops[i].kind, ops[i].addr, ops[i].len)) {
+            *bad = i;
+            return 1;
+        }
+    st = drv_lock();
+    for (i = 0; i < n; i++)
+        if (!op_stock(&ops[i])) {
+            drv_unlock(st);
+            *bad = i;
+            return 1;
+        }
+    for (i = 0; i < n; i++)
+        if (ops[i].kind == DRV_OP_WORD) {
+            word_put(ops[i].addr, ops[i].value);
+            evict |= in_guard(ops[i].addr);
+        }
+    for (i = 0; i < n; i++)
+        if (ops[i].kind == DRV_OP_JUMP) {
+            volatile u8 *p = (volatile u8 *)(ops[i].addr + UNCACHED);
+            u32 rel = ops[i].value - ops[i].addr;
+
+            for (k = 1; k < JMP_LEN; k++)
+                p[k] = rel >> ((k - 1) * 8);
+            p[0] = JMP_D32;
+        }
+    drv_unlock(st);
+    if (evict)
+        drv_dcache_evict();
+    for (i = 0; i < n; i++) {
+        volatile const u8 *p = (volatile const u8 *)(ops[i].addr + UNCACHED);
+
+        if (ops[i].kind == DRV_OP_WORD ? *(volatile const u32 *)p != ops[i].value : p[0] != JMP_D32) {
+            *bad = i;
+            return 2;
+        }
+    }
+    return 0;
 }
 
 int drv_dcache_inv_fw(u32 addr, u32 len);    /* thunks.s */
@@ -659,18 +727,6 @@ int drv_ui_state(u32 *app, u32 *keys)
     *app = a;
     *keys = *(const volatile u8 *)0xa26dea7c;
     return a == APP_HALF_PRESS ? DRV_UI_HALF : a == APP_TRANSITION ? DRV_UI_TRANSIENT : 0;
-}
-
-/* Safe mode (module.c): 1 - INFO is held while core starts, the camera runs without its extensions and modules. Not the
- * half-press: a shot taken as soon as the camera is on holds it at core's start. INFO: bit 6 of UI_IN's state byte of
- * key group 2 (0xa26dea70, uncached: the address in the group's record of UI_IN's key matrix; 1 while pressed; MENU is
- * bit 0, PLAY bit 5, Delete bit 7). Nothing at power-on reads INFO, and before UI_IN's first push of the group the
- * byte is 0: no safe mode */
-#define INFO_KEYS 0xa26dea70
-#define INFO_HELD 0x40
-int drv_safe_held(void)
-{
-    return (*(const volatile u8 *)INFO_KEYS & INFO_HELD) != 0;
 }
 
 /* From here to the media busy flags: a debug build's - the probe words of the log and of the dumps, the keys and events of

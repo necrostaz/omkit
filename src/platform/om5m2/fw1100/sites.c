@@ -1,0 +1,95 @@
+/* Core's sites in firmware memory, one list for the hook broker (omk_drv.h drv_core_site): every code site core jumps
+ * from and every firmware table, record or pointer word core replaces, whether it is set at start, from a service's
+ * module_init or later. The broker notes them all before the first extension loads, so no claim can take one, and the
+ * census counts them.
+ *
+ * What is listed: what core patches - code, the firmware's tables and records, the pointers it replaces. What is not:
+ * RAM state core sets the way the firmware itself does (an allocator's mode, a request entry, a setting through the
+ * settings server); such memory is not the broker's to give out either (docs/platform/om5m2/memory.md, "What the broker
+ * may change").
+ *
+ * Addresses are the cached alias (an uncached one less DRV_UNCACHED). Jumps are DRV_JUMP_LEN bytes; data is a range
+ * that covers every word core may write there - a region may span it, a word in it is refused (omk_hook.h).
+ * tests/test_sites.py checks that every jump site in this platform's sources is listed here */
+#include "omk_drv.h"
+
+typedef struct {
+    u32 addr, len;
+} span_t;
+
+#define J(a) {a, DRV_JUMP_LEN}
+
+static const span_t jumps[] = {
+    /* drv.c: the event hooks (hooks[]), the power hooks (power_hooks[]), USB */
+    J(0x602d7964), J(0x60323a64),
+    J(0x6089e774), J(0x601b3267), J(0x6089e863), J(0x60325f80), J(0x60898419),
+    J(0x60d15549),
+    /* graindrv.c */
+    J(0x603ecda1), J(0x6036fc74), J(0x603a5314), J(0x6038a5d0), J(0x6038a531), J(0x6036fbbb),
+    /* import.c */
+    J(0x6160a694), J(0x6160a7b7), J(0x6160a087),
+    /* ispdrv.c */
+    J(0x603e8fba), J(0x6037c519),
+    /* nddrv.c: Live ND, then the pictures' merge */
+    J(0x6023c858), J(0x6023bcc4), J(0x6023c8c4), J(0x6023c944), J(0x6023dd27),
+    J(0x6067c8c9), J(0x6067ceea), J(0x6067cda6), J(0x6067ce45), J(0x604125b2),
+    /* pictprof.c: the shot, the allocator, live view, the Color Creator renderer, then row_hooks[] */
+    J(0x602c8ad6), J(0x60426675), J(0x6034f966), J(0x6033e131), J(0x60ccf4f7),
+    J(0x60e49d6b), J(0x60e4a1a2), J(0x60e3ca64), J(0x60e2c46a), J(0x60e2c637), J(0x60e4b043),
+    J(0x60e4b0b4), J(0x60d52edb), J(0x60e49d90), J(0x60e4a5a4), J(0x60e3caa4), J(0x60e3c4b2),
+    /* ptp.c */
+    J(0x614ba920),
+};
+
+static const span_t data[] = {
+    {0x61e3aee0, 4},                        /* dspdrv.c TABLE13: job 13's setter */
+    {0x610c1740, 0x2c0},                    /* editor.c: the Color Creator layout's states, dial labels, pictograms,
+                                               samples and the picture words after them (0x610c1740..0x610c1a00) */
+    {0x6051485c, 16},                       /* nddrv.c REC_ND, REC_CP: the range records' values and size */
+    {0x60515694, 16},
+    {0x611943a4, 12},                       /* nddrv.c CP_ENTRY: the CP Button Settings screen's list and count */
+    {0x610eaacc, 16 * (4 + 2)},             /* nddrv.c LV_LIST: the live view choices' pictures */
+    {0x60bb6ad0, 40},                       /* pictprof.c UI_VT: the UI settings object's methods (+0..+36) */
+    {0x604785a8, 4},                        /* pictprof.c AVAIL_SLOT: the handler of 111 */
+    {0x61199b58, 12},                       /* pictprof.c LISTS: the colour tone list, its count, its entries */
+    {0x611b7a60, 0x18},                     /* pictprof.c ITEM_LEVEL/VIVID/CURVE_KEY: the items' handlers */
+    {0x611b7aa0, 8},                        /* pictprof.c ITEM_CC_KEY */
+    {0x6119cee0, 8 * 32},                   /* pictprof.c COLUMN_TABLE: the item columns' jump table */
+    {0x605756d0, 8 * 32},                   /* pictprof.c MF_TABLE: the methods of the picture modes */
+    {0x610c3b64, 0x1104},                   /* pictprof.c SIGN_LIST, SHADE_VALUE, SHADE_ICON, SIGN_REC: the left column's
+                                               sign lists, rectangles and layout records (0x610c3b64..0x610c4c68) */
+    {0x611b4ce0, 4},                        /* pictprof.c REC_VIVID_PIC: item 5374's picture number */
+    {0x611a0618, 0x400},                    /* pictprof.c row_tabs[]: the item switch tables 0x611a0618..0x611a0a18 */
+    {0x611a0a98, 8 * 32},
+    {0x611b79a8, 8 * 32},
+    {0x611b7aa8, 8 * 16},
+    {0x611b7b28, 8 * 32},
+    {0x63435ccc, 4 * 17006},                /* pictprof.c, nddrv.c IMG_TABLE: the picture table's entries */
+};
+
+#define NJUMPS (sizeof(jumps) / sizeof(jumps[0]))
+#define NDATA (sizeof(data) / sizeof(data[0]))
+
+int drv_look_text_site(u32 k, u32 *addr);   /* pictprof.c: the look slots' names in the loaded string table */
+
+int drv_core_site(u32 i, u32 *addr, u32 *len, u32 *kind)
+{
+    const span_t *s;
+    int rc;
+
+    if (i < NJUMPS) {
+        s = &jumps[i];
+        *kind = DRV_OP_JUMP;
+    } else if (i - NJUMPS < NDATA) {
+        s = &data[i - NJUMPS];
+        *kind = DRV_OP_REGION;
+    } else {                                /* the look slots' name entries move with the loaded language's table */
+        rc = drv_look_text_site(i - NJUMPS - NDATA, addr);
+        *len = 4;
+        *kind = DRV_OP_REGION;
+        return rc;
+    }
+    *addr = s->addr;
+    *len = s->len;
+    return 0;
+}
