@@ -30,6 +30,13 @@ and OMKit uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
   back when it unpacks its code again are written again. Only core uses it so far; the platform extensions will build
   on it ([docs/architecture.md](https://github.com/necrostaz/omkit/blob/main/docs/architecture.md#6-hooks)).
   Contributed by caduceus-omkit (xulfr) in #14.
+- **SDK: `prof_picture` may answer -4, "not now".** A picture set again while the camera is not on its plain shooting
+  screen (or, on it, the active profile's sign or control panel cell) is refused instead of being rewritten under a
+  screen that may draw it; a first set is never refused
+  ([docs/sdk.md](https://github.com/necrostaz/omkit/blob/main/docs/sdk.md)). `prof_set` now readies the profile at
+  once. Contributed by caduceus-omkit (xulfr) in #18.
+- **The start's timing in a debug build's log:** `boot:` lines with each step, each module and the moment core is
+  ready. Contributed by caduceus-omkit (xulfr) in #18.
 
 ### Changed
 
@@ -42,6 +49,12 @@ and OMKit uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 - **The log reaches the card sooner.** `CORE.LOG` is written at least every second instead of every 3 s, and a warning
   or an error at the next pass of the core loop (a stream of them at most every 0.25 s), so the last lines before a
   failure are more likely on the card. Contributed by caduceus-omkit (xulfr) in #13.
+- **CREATPRF 1.7: a faster start.** The module's 41 pictures are packed (67408 to 22837 bytes, so core reads and checks a
+  third of the bytes at power-on), and the profile in force is set before the pictures. The new key
+  `[CREATPRF] pictures = later` (experimental) sets only the active profile's pictures at start and the others after
+  core is ready; the default `boot` sets them all at start, as before
+  ([docs/modules/creatprf/README.md](https://github.com/necrostaz/omkit/blob/main/docs/modules/creatprf/README.md)).
+  Contributed by caduceus-omkit (xulfr) in #18.
 
 ### Fixed
 
