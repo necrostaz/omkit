@@ -316,8 +316,8 @@ static void idx_write(u32 n)
     wr32(IDX_NEW + 4, n);
     if (len == idx_len && !bytes_differ(IDX_NEW, idx, len))
         return;                             /* the same bytes: nothing to write */
-    if (!core_card_ok() || omk_path(path, STORE_DIR, IDX_FILE))
-        return;
+    if (!core_card_ok() || !drv_card_mounted() || !power_card_ok() || omk_path(path, STORE_DIR, IDX_FILE))
+        return;                             /* USB Storage owns the card, or the lever is off: written next start */
     core_card_write(1, path);
     if (in_place) {
         fp = drv_fopen(path, "r+b");        /* no truncation: the same length in place, no change of the folder */
