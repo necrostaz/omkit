@@ -66,6 +66,9 @@ def make_reg(cfg: model.Cfg, st0: model.State, smooth=0.02, k_max=K_MAX):
     tone_id = tone_at.copy()
     dpos = np.diff(tone_at)
 
+    # Every term below lets a NaN through (np.minimum, np.maximum, max(nan, 0.0)): reg_jac finds which rows a column
+    # moves by a NaN in that column. A term that hides it (np.where(x > 0, ...), np.fmax, max(0.0, x)) makes the
+    # Jacobian wrong without a word - tests check it against the column-by-column loop
     def reg(st: model.State):
         out = [np.diff(st.gamma, 2, axis=1).ravel() * smooth * 30, np.diff(st.tone, 2) * smooth * 100,
                np.minimum(np.diff(st.gamma, axis=1), 0).ravel() * 300, np.minimum(np.diff(st.tone), 0) * 300,
@@ -97,7 +100,75 @@ def make_reg(cfg: model.Cfg, st0: model.State, smooth=0.02, k_max=K_MAX):
                 out += [np.diff(p, 2, axis=1).ravel() * 5, np.maximum(np.abs(p) - PMAX, 0).ravel() * 100]
         return np.concatenate(out)
 
+    reg.key = ("make_reg", cfg, len(st0.tone), smooth, k_max)    # what decides the rows (reg_jac's structure cache)
     return reg
+
+
+# The regulariser's Jacobian: forward differences (step 1e-6), but the columns whose rows do not overlap are moved in one
+# call of reg (Curtis-Powell-Reid colouring) - 3-4 calls instead of P (up to 723) a Jacobian. Each row sees the same one
+# column moved as in the column-by-column loop and is computed by the same operations, so the Jacobian is the same to
+# the bit. Which rows a column moves: a NaN in that column (reg passes it on, make_reg), found once per (reg.key, the
+# packer's layout) and kept; a reg without a key is probed once per fit
+_REG_GROUPS = {}
+
+
+def _reg_groups(reg, pk, v, st0):
+    """(rows, [(columns, row index, column index)]) - the groups of columns with disjoint rows."""
+    rk = getattr(reg, "key", None)
+    key = None if rk is None else (rk, type(pk).__name__, pk.n, pk.i_gamma, pk.ng, pk.i_tone, pk.i_off, pk.i_k,
+                                   st0.gamma.shape, st0.tone.shape,
+                                   tuple((nm, cm.tobytes()) for nm, cm in sorted(pk.cm.items())))
+    got = _REG_GROUPS.get(key) if key is not None else None
+    if got is not None:
+        return got
+    rows = []
+    with np.errstate(invalid="ignore"):
+        for jj in range(pk.n):
+            v2 = v.copy()
+            v2[jj] = np.nan
+            rows.append(np.flatnonzero(np.isnan(reg(pk.state(v2, st0)))))
+    nrow = reg(pk.state(v, st0)).size
+    groups = []                     # greedy: a column joins the first group none of whose rows it moves
+    for jj, r in enumerate(rows):
+        if not len(r):
+            continue                # the regulariser does not depend on it: a zero column, as in the loop
+        for used, cols in groups:
+            if not used[r].any():
+                used[r] = True
+                cols.append(jj)
+                break
+        else:
+            used = np.zeros(nrow, bool)
+            used[r] = True
+            groups.append((used, [jj]))
+    got = (nrow, [(np.array(cols), np.concatenate([rows[j] for j in cols]),
+                   np.concatenate([np.full(len(rows[j]), j) for j in cols])) for _, cols in groups])
+    if key is not None:
+        _REG_GROUPS[key] = got
+    return got
+
+
+def reg_jac_cols(reg, pk, v, st0, rr):
+    """d reg / d v column by column (forward differences, step 1e-6) - the reference reg_jac equals."""
+    J = np.empty((rr.size, pk.n))
+    for jj in range(pk.n):
+        v2 = v.copy()
+        v2[jj] += 1e-6
+        J[:, jj] = (reg(pk.state(v2, st0)) - rr) / 1e-6
+    return J
+
+
+def reg_jac(reg, pk, v, st0, rr):
+    """d reg / d v at v (rr = reg(pk.state(v, st0))): the numbers of reg_jac_cols, by groups of columns."""
+    nrow, groups = _reg_groups(reg, pk, v, st0)
+    if nrow != rr.size:
+        return reg_jac_cols(reg, pk, v, st0, rr)
+    J = np.zeros((rr.size, pk.n))
+    for cols, ri, ci in groups:
+        v2 = v.copy()
+        v2[cols] += 1e-6
+        J[ri, ci] = ((reg(pk.state(v2, st0)) - rr) / 1e-6)[ri]
+    return J
 
 
 PMAX = (model.Q - 1) / model.Q            # profile nodes in 1/64 steps: at most 63/64 (the hardware's range)
@@ -163,8 +234,14 @@ def lab_jac(rgb):
     fx = np.where(xyz > e, np.cbrt(xyz), (kk * xyz + 16) / 116)
     dfx = np.where(xyz > e, 1 / 3 * np.cbrt(np.maximum(xyz, 1e-12)) ** -2, kk / 116)
     lab = np.stack([116 * fx[:, 1] - 16, 500 * (fx[:, 0] - fx[:, 1]), 200 * (fx[:, 1] - fx[:, 2])], axis=1)
-    Lf = np.array([[0, 116, 0], [500, -500, 0], [0, 200, -200]], float)
-    return lab, np.einsum("ij,nj,jk,nk->nik", Lf, dfx, color.M709 / color.WHITE_D65[:, None], dlin)
+    # einsum("ij,nj,jk,nk->nik", _LF, dfx, _MW, dlin) written out: the same products in the same order and the same sum
+    # over j = 0, 1, 2 - the same numbers, 2-3x faster than numpy's einsum of four operands
+    C = (_LF[None, :, :] * dfx[:, None, :])[:, :, :, None] * _MW[None, None, :, :] * dlin[:, None, None, :]
+    return lab, C[:, :, 0] + C[:, :, 1] + C[:, :, 2]
+
+
+_LF = np.array([[0, 116, 0], [500, -500, 0], [0, 200, -200]], float)     # d Lab / d f(XYZ)
+_MW = color.M709 / color.WHITE_D65[:, None]                               # d (XYZ / white) / d linear RGB
 
 
 def fit(target_out, x, st0: model.State, cfg: model.Cfg, domain="lin", weights=None, metric="de2000", iters=40,
@@ -207,11 +284,7 @@ def fit(target_out, x, st0: model.State, cfg: model.Cfg, domain="lin", weights=N
         del Jr
         H, g = _B.normal(J, rd)
         del J
-        Jreg = np.empty((rr.size, pk.n))
-        for jj in range(pk.n):
-            v2 = v.copy()
-            v2[jj] += 1e-6
-            Jreg[:, jj] = (reg(pk.state(v2, st0)) - rr) / 1e-6
+        Jreg = reg_jac(reg, pk, v, st0, rr)
         return r, H + Jreg.T @ Jreg, g + Jreg.T @ rr
 
     t0 = time.time()

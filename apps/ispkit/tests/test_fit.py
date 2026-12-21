@@ -10,7 +10,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from ispkit import camera, color, cube, ispfile, model, prior, train
+from ispkit import camera, color, cube, fit, ispfile, model, prior, train
 
 
 def cube_text(fn, n=9, head=""):
@@ -197,6 +197,45 @@ class Fit(unittest.TestCase):
         ct = train.camera_target(t)
         got = ct(camera.table_of_scene(np.full((1, 3), 0.18)))
         self.assertLess(abs(float(got[0, 1]) - 0.18), 2e-3)
+
+
+class Speed(unittest.TestCase):
+    """The faster paths of the fit give the same numbers as the plain ones, to the bit"""
+
+    def test_reg_jac_groups(self):
+        """The regulariser's Jacobian by groups of columns = column by column, for every recipe stage, black-and-white
+        looks and the refit of the curves after quantisation"""
+        rng = np.random.default_rng(5)
+        st0 = model.State(gamma=np.tile(np.linspace(0, 1, model.KG) ** 0.6, (3, 1)), tone=np.linspace(0, 1, model.KT),
+                          k=1.6)
+        st0.A = rng.normal(0, 0.1, (3, 12))
+        cases = [(cfg, model.Packer(cfg, st0), cfg) for variant in train.RECIPES for matrix in (True, False)
+                 for cfg in train.stages_of(variant, matrix)]
+        cases += [(c, model.Packer(c, st0), c) for c in (model.Cfg(sat=False, sectors=False, mono="neutral"),
+                                                          model.Cfg(sat=False, sectors=False, mono="toned"))]
+        for with_k in (True, False):
+            run = model.Cfg()
+            cases.append((run, fit.CurvesPacker(run, st0, with_k), model.Cfg(matrix=False, sat=with_k, sectors=False)))
+        for cfg, pk, reg_cfg in cases:
+            reg = fit.make_reg(reg_cfg, st0)
+            for t in range(2):
+                v = pk.vector(st0) + (rng.normal(0, 0.02, pk.n) if t else 0)
+                rr = reg(pk.state(v, st0))
+                self.assertTrue(np.array_equal(fit.reg_jac(reg, pk, v, st0, rr), fit.reg_jac_cols(reg, pk, v, st0, rr)),
+                                (cfg, type(pk).__name__))
+
+    def test_lab_jac(self):
+        """lab_jac's Jacobian = the einsum of its four factors"""
+        rgb = np.random.default_rng(1).uniform(-0.1, 1.1, (5000, 3))
+        lab, J = fit.lab_jac(rgb)
+        v = np.clip(rgb, 0, 1)
+        dlin = np.where(v <= 0.04045, 1 / 12.92, 2.4 / 1.055 * np.power((v + 0.055) / 1.055, 1.4))
+        xyz = color.srgb_decode(v) @ color.M709.T / color.WHITE_D65
+        dfx = np.where(xyz > 216 / 24389, 1 / 3 * np.cbrt(np.maximum(xyz, 1e-12)) ** -2, 24389 / 27 / 116)
+        Lf = np.array([[0, 116, 0], [500, -500, 0], [0, 200, -200]], float)
+        self.assertTrue(np.array_equal(J, np.einsum("ij,nj,jk,nk->nik", Lf, dfx, color.M709 / color.WHITE_D65[:, None],
+                                                    dlin)))
+        self.assertTrue(np.array_equal(lab, color.lab(rgb)))
 
 
 if __name__ == "__main__":

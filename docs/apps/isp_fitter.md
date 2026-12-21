@@ -51,6 +51,10 @@ Fit times measured on a desktop (12-core CPU, a current NVIDIA GPU) with 33^3 fi
 | 5. Best (default) | 4-5 s | 25-35 s | 2 s | 6-8 s |
 | 6. Best + all | 3-15 s | 40-110 s | 3-4 s | 8-11 s |
 
+These times were measured with a single start. A fit now runs three starts (section 7.5): "Best" on the GPU takes about
+7 s per look on average (RTX 5070 Ti); the other cells were not measured again and may be up to about three times
+longer, the CPU ones especially.
+
 A black-and-white look takes under a second with any recipe (section 7.4). A fit is done once per look and options: it
 is kept and opens at once the next time (section 9).
 
@@ -319,8 +323,8 @@ frames are computed from these rounded tables, as the camera would use them, wit
 desaturates its highlights, for one, lands in it in about half of the fits: its saturation factor a quarter lower, its
 greens 1.4..1.75 dE instead of 0.7). A recipe is therefore fitted from three starts - the neutral axis, the "Curves"
 stage, and the fit without the camera's stages (its last stage then refitted with them) - and the result whose last
-stage ends at the lowest cost is kept. A fit takes about three times as long: about 16 s per look on average on a
-desktop GPU (RTX 5070 Ti; black-and-white looks well under a second), 4..5 s with a single start.
+stage ends at the lowest cost is kept. A fit takes about three times as long: about 7 s per look on average on a
+desktop GPU (RTX 5070 Ti; black-and-white looks well under a second), 2..3 s with a single start.
 
 With a GPU, the Jacobian products run in float32; the normal equations are then solved on the CPU in float64. The
 GPU's tables can differ from the CPU's in the last rounding, so the fit cache keeps them apart.

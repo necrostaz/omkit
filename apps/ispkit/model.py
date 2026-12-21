@@ -614,7 +614,6 @@ def forward(x, st: State, cfg: Cfg, pk: Packer | None = None, domain="lin", eff=
         dD = np.zeros((3, 3, N))      # d D_op / d (h, c, y10)
         if jac:
             JD = _B.zeros((3, N, P + 1))      # the last column collects the quantities not fitted
-            ar = Ix(np.arange(N))
         taken = np.zeros(N, bool)             # a sector already holds the pixel (SECTOR_MODE first_*)
         for s in range(12):
             if s == 6 and SECTOR_MODE.endswith("_bank"):
@@ -626,47 +625,78 @@ def forward(x, st: State, cfg: Cfg, pk: Packer | None = None, domain="lin", eff=
             if SECTOR_MODE != "sum":
                 fr = (~taken).astype(float)
                 taken |= held
+            # Everything a sector adds to D, dD and the Jacobian has the factor wh or dwh - zero outside its hue window
+            # (_prof's "inside", the same for the three operations). Only the pixels inside are computed: the same
+            # operations on each of them as on the whole set, and adding the zeros elsewhere changes no number
+            sub = np.flatnonzero((ih >= 0) & (ih < NP))
+            if not len(sub):
+                continue
+            n = len(sub)
+            hi = np.clip(np.floor(ih[sub]).astype(int), 0, NP - 1)
+            hf = ih[sub] - hi
+            ics = ic[sub]
+            cin = (ics >= 0) & (ics < NP)
+            ci = np.clip(np.floor(ics).astype(int), 0, NP - 1)
+            cf = np.where(cin, ics - ci, 0.0)
+            frs = fr[sub] if SECTOR_MODE != "sum" else 1.0
+            wys, dwys = wy[sub], dwy[sub]
+            if jac:
+                yis, yfs, yins = yi[sub], yf[sub], yin[sub]
+                vals, cols = [], []           # the sector's Jacobian entries: values and (operation, column) per pixel
             for o in range(3):
                 Aeff = st.A[o, s] * SA[o]
-                wh, dwh, hi, hf, hin = _prof(st.PH[o, s], ih, wrap)
-                if not hin.any():
-                    continue
-                wh, dwh = wh * fr, dwh * fr
-                wc, dwc, ci, cf, cin = _prof(st.PC[o, s], ic)
+                pp = np.append(np.asarray(st.PH[o, s], float), st.PH[o, s][0] if wrap else 0.0)
+                a, b = pp[hi], pp[hi + 1]
+                wh, dwh = (a + (b - a) * hf) * frs, (b - a) * frs
+                pp = np.append(np.asarray(st.PC[o, s], float), 0.0)
+                a, b = pp[ci], pp[ci + 1]
+                wc, dwc = np.where(cin, a + (b - a) * cf, 0.0), np.where(cin, b - a, 0.0)
                 lum = Y_OPS[o]
-                wyo = wy if lum else 1.0
-                D[o] += Aeff * wh * wc * wyo
-                dD[o, 0] += Aeff * dwh * NP / hw * wc * wyo
-                dD[o, 1] += Aeff * wh * dwc * NP / cw * wyo
+                wyo = wys if lum else 1.0
+                D[o, sub] += Aeff * wh * wc * wyo
+                dD[o, 0, sub] += Aeff * dwh * NP / hw * wc * wyo
+                dD[o, 1, sub] += Aeff * wh * dwc * NP / cw * wyo
                 if lum:
-                    dD[o, 2] += Aeff * wh * wc * dwy * NP / yw
+                    dD[o, 2, sub] += Aeff * wh * wc * dwys * NP / yw
                 if not jac:
                     continue
-                Jrow = JD[o]
-                col = pk.cm["A"][o, s]
-                if col >= 0:
-                    Jrow[:, col] += V(SA[o] * wh * wc * wyo)
-                for nm, ii, ff, inn, fac, wr in (("PH", hi, hf, hin, Aeff * wc * wyo * fr, wrap),
+
+                def add(col, val):
+                    vals.append(val)
+                    cols.append((o, col))
+
+                if pk.cm["A"][o, s] >= 0:
+                    add(int(pk.cm["A"][o, s]), SA[o] * wh * wc * wyo)
+                for nm, ii, ff, inn, fac, wr in (("PH", hi, hf, True, Aeff * wc * wyo * frs, wrap),
                                                  ("PC", ci, cf, cin, Aeff * wh * wyo, False)):
                     cm = pk.cm[nm][o, s]
                     if (cm >= 0).any():
                         cmx = np.where(cm >= 0, cm, P)
                         cmx = np.append(cmx, cmx[0] if wr else P)
-                        Jrow[ar, Ix(cmx[ii])] += V(fac * (1 - ff) * inn)
-                        Jrow[ar, Ix(cmx[np.minimum(ii + 1, NP)])] += V(fac * ff * inn)
+                        add(cmx[ii], fac * (1 - ff) * inn)
+                        add(cmx[np.minimum(ii + 1, NP)], fac * ff * inn)
                 cm = pk.cm["PY"][s]
                 if lum and (cm >= 0).any():
                     fac = Aeff * wh * wc
                     cmx = np.append(np.where(cm >= 0, cm, P), P)
-                    Jrow[ar, Ix(cmx[yi])] += V(fac * (1 - yf) * yin)
-                    Jrow[ar, Ix(cmx[np.minimum(yi + 1, NP)])] += V(fac * yf * yin)
-                for nm0, nmw, dv, idx, w_, unit, other in (("H0", "HW", dwh, ih, hw, TURN / 360, wc * wyo),
-                                                          ("C0", "CW", dwc, ic, cw, 1023.0, wh * wyo),
-                                                          ("Y0", "YW", dwy, iy, yw, 1023.0, wh * wc * lum)):
+                    add(cmx[yis], fac * (1 - yfs) * yins)
+                    add(cmx[np.minimum(yis + 1, NP)], fac * yfs * yins)
+                for nm0, nmw, dv, idx, w_, unit, other in (("H0", "HW", dwh, ih[sub], hw, TURN / 360, wc * wyo),
+                                                          ("C0", "CW", dwc, ics, cw, 1023.0, wh * wyo),
+                                                          ("Y0", "YW", dwys, iy[sub], yw, 1023.0, wh * wc * lum)):
                     if pk.cm[nm0][s] >= 0:
-                        Jrow[:, pk.cm[nm0][s]] += V(-Aeff * other * dv * NP / w_ * unit + np.zeros(N))
+                        add(int(pk.cm[nm0][s]), -Aeff * other * dv * NP / w_ * unit + np.zeros(n))
                     if pk.cm[nmw][s] >= 0:
-                        Jrow[:, pk.cm[nmw][s]] += V(-Aeff * other * dv * idx / w_ * unit + np.zeros(N))
+                        add(int(pk.cm[nmw][s]), -Aeff * other * dv * idx / w_ * unit + np.zeros(n))
+            if jac and vals:
+                # One transfer and one write a sector: its cells (operation, pixel, column) are all different - the
+                # columns of A, the profile nodes and the windows of a (sector, operation) do not repeat - but in the
+                # column P, which collects what is not fitted and is dropped; each cell gets the one addition it got
+                # one quantity at a time
+                oo = np.concatenate([np.full(n, o) for o, _ in cols])
+                cc = np.concatenate([np.full(n, col) if np.ndim(col) == 0 else col for _, col in cols])
+                ii = Ix(np.stack([oo, np.tile(sub, len(cols)), cc]))
+                JD[ii[0], ii[1], ii[2]] += V(np.concatenate(vals))
         c2r = c + D[0]
         cmask = c2r > 0
         c2 = np.maximum(c2r, 0)
