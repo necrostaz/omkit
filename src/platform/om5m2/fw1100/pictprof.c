@@ -1549,6 +1549,16 @@ static void edited_follows(u32 pic, u32 i)
 
 static int build_object(u32 *objp, u32 *cap, const u8 *pal, u32 w, u32 h, const u8 *pixels);
 
+int drv_prof_picture_fresh(u32 pic)
+{
+    u32 i, number, ww, hh;
+    const u8 *pal;
+
+    if (pic_slot(pic, &i, &number, &ww, &hh, &pal))
+        return 0;
+    return !icon_obj[i];
+}
+
 int drv_prof_picture(u32 pic, u32 w, u32 h, const u8 *pixels)
 {
     u32 i, number, ww, hh;
