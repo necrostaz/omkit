@@ -211,7 +211,13 @@ def internal_names(platform: str, path: str | None) -> set[str]:
                                  "ext/internal.txt")
     if not p.is_file():
         raise ModError(f"--ext: no list of the platform's internal symbols ({p})")
-    return {line.split("#")[0].strip() for line in p.read_text(encoding="ascii").splitlines()} - {""}
+    pats = {line.split("#")[0].strip() for line in p.read_text(encoding="ascii").splitlines()} - {""}
+    fw = p.parent.parent / "fw.ld"         # a pattern names fw.ld's symbols only: an extension's own (its trampolines'
+    if not fw.is_file():                   # returns in its linker script) are its business
+        return pats
+    names = set(re.findall(r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=", fw.read_text(encoding="ascii"), re.M))
+    return {n for n in names if any(fnmatch.fnmatchcase(n, pat) for pat in pats)} | {q for q in pats if not
+                                                                                   any(c in q for c in "*?[")}
 
 
 def build(elf_bytes: bytes, name: str, version: tuple[int, int], res_dir: Path | None, api: int,
