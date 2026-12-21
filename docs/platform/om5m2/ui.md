@@ -432,7 +432,11 @@ The height is exact; the width is exact where marked, otherwise an upper limit (
 Generators: `OMKit/tools/mkicons_creatprf.py` (the 40 CREATPRF pictures) and `OMKit/tools/mkicons_film.py` (the 12
 FILMLOOK pictures); both take their dial labels from `OMKit/tools/dial_label.py` (section 4.5.1). Both paint on a supersampled canvas and map coverage to meanings (>= 0.75 sign, >= 0.4 meaning 3, > 0.1
 meaning 4). Module resource: type 1, id = the picture id, file `1_<id>.bin` = u16 width, u16 height, then the 4-bit pixels,
-the high nibble first, each row a whole number of bytes. A profile's pictures may also come in the `ICON` section of an
+the high nibble first, each row a whole number of bytes. A packed file (`tools/packpics.py`, CREATPRF 1.7) has bit 15 of
+the width set (u16 width | 0x8000) and PackBits runs in place of the pixels: a control byte c below 128 and c + 1 bytes
+as they are, or c of 128 or more and one byte repeated c - 125 times; the runs give exactly the plain file's pixel bytes
+(`src/modules/creatprf/packbits.h`). Core does not unpack: a module that packs its pictures unpacks them before
+`prof_picture`. A profile's pictures may also come in the `ICON` section of an
 `.isp` file: [../../formats/isp.md](../../formats/isp.md), section 4.
 
 ### 5.6. Strings

@@ -441,7 +441,8 @@ int power_running(void)
 }
 
 /* Core's card writes (the log, the stores - the modules' too) wait while the camera is in a passing state of shooting -
- * a half-press, whose exposure sequence stops and starts the live view's exposure stream, or a transition -
+ * a half-press, whose exposure sequence stops and starts the live view's exposure stream, a transition, or the camera
+ * going to power-off or sleep (DRV_UI_DOWN: nothing of ours may save or apply settings then) -
  * and UI_SETTLE_MS after it: the firmware itself does no file work then, and a background writer keeps out of the
  * camera's way as it keeps out of a picture being written (drv_card_busy). Bounded: a passing state longer than
  * UI_HOLD_MAX_MS is a stuck camera, and its lines go to the card again (the core loop, main.c, asks once a pass).
@@ -462,7 +463,7 @@ int power_ui_hold(u32 now)
     u32 app, keys;
     int r = drv_ui_state(&app, &keys);
 
-    if (r == DRV_UI_HALF || r == DRV_UI_TRANSIENT) {
+    if (r == DRV_UI_HALF || r == DRV_UI_TRANSIENT || r == DRV_UI_DOWN) {
         if (!in) {
             in = 1;
             since = now;

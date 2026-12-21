@@ -41,7 +41,7 @@ On Debian and Ubuntu the commands of this guide and of the apps' pages are writt
 
 | What | Python | Packages |
 |---|---|---|
-| build tools: `tools/pack.py`, `mkmod.py`, `grainset.py`, `presetset.py`, `dspset.py`, `cardini.py`, `mkicons_film.py`, `dial_label.py`; `tests/test_mkmod.py`, `tests/test_dspset.py` | 3.9 or newer | standard library only |
+| build tools: `tools/pack.py`, `mkmod.py`, `packpics.py` (packs CREATPRF's pictures at its build), `grainset.py`, `presetset.py`, `dspset.py`, `cardini.py`, `mkicons_film.py`, `dial_label.py`; `tests/test_mkmod.py`, `tests/test_dspset.py` | 3.9 or newer | standard library only |
 | `tools/mkicons_creatprf.py` (CREATPRF's pictures; run by hand, and by `make test` as a check) | 3.9 or newer | numpy |
 | `release/build_release.py` (release ZIP) | 3.10 or newer | standard library only |
 | `release/user/omkit_firmware.py` (the camera owner's firmware tool) | 3.9 or newer | standard library only |

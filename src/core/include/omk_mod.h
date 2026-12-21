@@ -82,11 +82,14 @@ struct omk_mod {
     int ext;                                /* a platform extension (omk_ext.h), loaded before the modules */
     u32 ext_level;                          /* its header's level word (OMX_LEVEL_MASK, OMX_THIRD_PARTY) */
     u32 crc;                                /* its file's CRC (the header's): the start record keeps a file off by it */
+    u32 load_ms, init_ms;                   /* a debug build's boot timing: open, read and check of the file; module_init */
 };
 
 int modules_load(void);                     /* from [modules] in OMKIT.INI, in the core task; 0 - stopped by a power-off or
                                                a sleep: call again when the camera runs */
 u32 modules_count(void);
+/* A debug build's boot timing for the log: "NAME load+init, ..." of every module loaded, in load order, into buf (cut to cap - 1) */
+void modules_boot_times(char *buf, u32 cap);
 omk_mod *module_at(u32 i);
 
 /* Calls module_init; host tests replace it, module code cannot run there */

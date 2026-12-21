@@ -256,6 +256,13 @@ static void save(omk_store *s)
 
     if (!card)
         return;
+    if (!drv_card_mounted()) {              /* USB Storage owns the card: no remove, folder or open on it until it is
+                                               mounted again (the computer may be writing its FAT) - tried later */
+        if (!s->failing)
+            log_printf(OMK_LOG_INFO, "store %s: the card is not mounted (USB), saved later", s->name);
+        save_failed(s);
+        return;
+    }
     enter(s);
     for (r = s->mem; r < s->mem + s->used; r += rec_size(r))
         if (r[2] & OMK_STORE_PERSIST) {
