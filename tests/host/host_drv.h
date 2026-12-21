@@ -65,6 +65,8 @@ extern int host_restarts;               /* drv_restart_request calls */
 #define HOST_SAVED_LEN 0x100
 extern unsigned char host_fw[HOST_FW_SIZE];
 extern int host_hook_refuse;
+extern u8 host_commit_order[64];       /* drv_code_commit: the kinds in the order written */
+extern u32 host_commits, host_commit_fail;   /* its calls; k + 1: op k does not read back */
 extern u32 host_fopen_us;               /* each drv_fopen moves the clock on by this (0: no time passes) */
 
 /* The test scenario without hands */
