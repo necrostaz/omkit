@@ -730,6 +730,18 @@ int drv_ui_state(u32 *app, u32 *keys)
     return a == APP_HALF_PRESS ? DRV_UI_HALF : a == APP_TRANSITION ? DRV_UI_TRANSIENT : 0;
 }
 
+/* Safe mode (module.c): 1 - INFO is held while core starts, the camera runs without its extensions and modules. Not the
+ * half-press: a shot taken as soon as the camera is on holds it at core's start. INFO: bit 6 of UI_IN's state byte of
+ * key group 2 (0xa26dea70, uncached: the address in the group's record of UI_IN's key matrix; 1 while pressed; MENU is
+ * bit 0, PLAY bit 5, Delete bit 7). Nothing at power-on reads INFO, and before UI_IN's first push of the group the
+ * byte is 0: no safe mode */
+#define INFO_KEYS 0xa26dea70
+#define INFO_HELD 0x40
+int drv_safe_held(void)
+{
+    return (*(const volatile u8 *)INFO_KEYS & INFO_HELD) != 0;
+}
+
 /* From here to the media busy flags: a debug build's - the probe words of the log and of the dumps, the keys and events of
  * the test scenario, the restarts and the reset of the rescue and of the scenario without hands, the USB hold. A release
  * build reads the lever's flag above, the passing state (drv_ui_state) and nothing more of the camera's state */

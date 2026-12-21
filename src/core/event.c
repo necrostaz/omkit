@@ -298,14 +298,21 @@ void ev_activate(void)
                 log_printf(OMK_LOG_INFO, "event %s: %s handler off in OMKIT.INI", defs[e].name, handlers[i].mod->name);
         if (!n)
             continue;
-        if (e < OMK_EV_COUNT)
-            rc = drv_ev_install(e);
-        else                                /* a named event: its declarer puts its hook in, if it waits for handlers */
-            rc = !defs[e].owner ? 0 :      /* the driver's own: raised inside core's hooks, always in */
-                 defs[e].install && defs[e].owner->state == MOD_RUNNING ? defs[e].install(e) :
-                 defs[e].owner->state == MOD_RUNNING ? 0 : 4;
+        if (e < OMK_EV_COUNT)               /* core's own hooks: one step of the start record, "*" */
+            rc = mod_start_step("*", 0) ? 5 : drv_ev_install(e);
+        else if (!defs[e].owner)            /* the driver's own: raised inside core's hooks, always in */
+            rc = 0;
+        else if (defs[e].owner->state != MOD_RUNNING)
+            rc = 4;
+        else if (defs[e].install)           /* a named event: its declarer puts its hook in, its own step */
+            rc = mod_start_step(defs[e].owner->name, defs[e].owner->crc) ? 5 : defs[e].install(e);
+        else
+            rc = 0;
         installed[e] = !rc;
-        if (rc)
+        if (rc == 5)
+            log_printf(OMK_LOG_ERROR, "event %s: hook not installed (off by the start record); handlers will not be "
+                       "called", defs[e].name);
+        else if (rc)
             log_printf(OMK_LOG_ERROR, "event %s: hook not installed, code %d; handlers will not be called", defs[e].name, rc);
         else
             log_printf(OMK_LOG_INFO, "event %s: hook installed, %u handlers", defs[e].name, n);

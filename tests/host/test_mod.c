@@ -45,6 +45,13 @@ static const u32 svc_tab[3] = {1, 2, 3};
 static const u32 host_svc[2] = {1, 8};
 static u32 host_offers, host_ev_id;
 
+static int host_safe;                       /* the platform's safe key held at start */
+
+int drv_safe_held(void)
+{
+    return host_safe;
+}
+
 void drv_offers(void)
 {
     host_offers++;
@@ -1037,6 +1044,131 @@ static void test_ext(const char *path)
     free(t);
 }
 
+/* The start record (module.c, safe mode), in core's store CORE key 8: one power-on a mode, in one folder.
+ * rec1 - the last start stopped in HELLO: tried again, the strike forgotten once the camera runs; rec2 - the second in a
+ * row: HELLO off, not loaded; rec3 - off at every start, said; rec4 - a new HELLO (another CRC): loaded again; rec5 -
+ * stopped twice in core's event hooks: those off, the modules load; rec6 - a power-off cut the start short: not a stop;
+ * rec7 - a record of another core: started again; rec8 - the safe key: nothing loads, every "off" forgotten */
+typedef struct {
+    u32 core, state;
+    char now[8];
+    u32 now_crc;
+    char strike[8];
+    u32 strike_crc;
+    struct {
+        char name[8];
+        u32 crc;
+    } off[4];
+} rec_t;
+
+static u32 rec_core(void)
+{
+#ifdef OMK_DEBUG
+    static const char id[] = CORE_VERSION " debug";
+#else
+    static const char id[] = CORE_VERSION " release";
+#endif
+    return crc32_update(0, id, sizeof(id) - 1);
+}
+
+static void rec_put(const char *now, const char *strike, u32 crc)
+{
+    rec_t r;
+
+    memset(&r, 0, sizeof(r));
+    r.core = rec_core();
+    r.state = 1;                            /* starting */
+    strncpy(r.now, now, 8);
+    r.now_crc = crc;
+    if (strike) {
+        strncpy(r.strike, strike, 8);
+        r.strike_crc = crc;
+    }
+    CHECK(store_set(core_store_handle(), 8, &r, sizeof(r), OMK_STORE_PERSIST) == 0);
+}
+
+static void test_rec(const char *mode)
+{
+    u32 crc = get32(orig + 48);
+    rec_t r;
+    char *t;
+
+    host_core_store = 1;                    /* core's store open, as main.c has it */
+    host_prev_ended = 0;                    /* the last run did not end with a power-off */
+    write_ini("[modules]\nHELLO = on\n[HELLO]\nnumber = 42\nmemory = 64K\n");
+    CHECK(cfg_load() == 1);
+    if (!strcmp(mode, "rec1"))
+        rec_put("HELLO", 0, crc);
+    else if (!strcmp(mode, "rec2"))
+        rec_put("HELLO", "HELLO", crc);
+    else if (!strcmp(mode, "rec4")) {
+        unsigned char *b = malloc(orig_len);  /* the same module, one byte of its header changed: a new version */
+
+        memcpy(b, orig, orig_len);
+        b[16] ^= 1;                         /* its minor version */
+        memset(b + 48, 0, 4);
+        crc = crc32_update(0, b, orig_len);
+        memcpy(b + 48, &crc, 4);
+        write_bin("MODULES/HELLO.OMM", b, orig_len);
+        free(b);
+    } else if (!strcmp(mode, "rec5"))
+        rec_put("*", "*", 0);
+    else if (!strcmp(mode, "rec6")) {
+        rec_put("HELLO", "HELLO", crc);
+        host_prev_ended = 1;
+    } else if (!strcmp(mode, "rec7")) {
+        rec_put("HELLO", "HELLO", crc);
+        r.core = 1;
+        CHECK(store_get(core_store_handle(), 8, &r, sizeof(r)) == (int)sizeof(r));
+        r.core = 1;                         /* written by another core */
+        CHECK(store_set(core_store_handle(), 8, &r, sizeof(r), OMK_STORE_PERSIST) == 0);
+    } else if (!strcmp(mode, "rec8")) {
+        rec_put("HELLO", "HELLO", crc);
+        CHECK(store_get(core_store_handle(), 8, &r, sizeof(r)) == (int)sizeof(r));
+        memcpy(r.off[0].name, "HELLO", 6);
+        r.off[0].crc = crc;
+        CHECK(store_set(core_store_handle(), 8, &r, sizeof(r), OMK_STORE_PERSIST) == 0);
+        host_safe = 1;
+    }
+    CHECK(modules_load() == 1);
+    log_flush();
+    t = read_text("LOG/CORE.LOG");
+    memset(&r, 0, sizeof(r));
+    CHECK(store_get(core_store_handle(), 8, &r, sizeof(r)) == (int)sizeof(r));
+    if (!strcmp(mode, "rec1")) {
+        CHECK(t && strstr(t, "start record: the last start stopped in HELLO: tried again"));
+        CHECK(calls == 1 && module_at(0)->state == MOD_RUNNING);
+        CHECK(r.state == 2 && !r.strike[0] && !r.now[0] && !r.off[0].name[0]);   /* ran: the strike forgotten */
+    } else if (!strcmp(mode, "rec2")) {
+        CHECK(t && strstr(t, "the second start in a row stopped in HELLO: off from now on"));
+        CHECK(t && strstr(t, "module HELLO: off (the start record), not loaded"));
+        CHECK(calls == 0 && modules_count() == 0);
+        CHECK(!memcmp(r.off[0].name, "HELLO", 6) && r.off[0].crc == crc);
+    } else if (!strcmp(mode, "rec3")) {
+        CHECK(t && strstr(t, "start record: HELLO is off: two starts in a row stopped in it"));
+        CHECK(calls == 0 && !memcmp(r.off[0].name, "HELLO", 6));
+    } else if (!strcmp(mode, "rec4")) {
+        CHECK(calls == 1 && module_at(0)->state == MOD_RUNNING);   /* a new file: tried again */
+        CHECK(r.state == 2 && !memcmp(r.off[0].name, "HELLO", 6));  /* the old file's entry stays */
+    } else if (!strcmp(mode, "rec5")) {
+        CHECK(t && strstr(t, "the second start in a row stopped in core's event hooks: off from now on"));
+        CHECK(calls == 1 && module_at(0)->state == MOD_RUNNING);   /* the modules load, without core's hooks */
+        CHECK(r.off[0].name[0] == '*' || r.off[1].name[0] == '*');
+    } else if (!strcmp(mode, "rec6")) {
+        CHECK(t && strstr(t, "the last start was cut short by a power-off, not a stop"));
+        CHECK(calls == 1 && !r.off[0].name[0] && r.state == 2);
+    } else if (!strcmp(mode, "rec7")) {
+        CHECK(t && strstr(t, "start record: written by another core, started again"));
+        CHECK(calls == 1 && r.core == rec_core() && !r.off[0].name[0] && !r.strike[0]);
+    } else if (!strcmp(mode, "rec8")) {
+        CHECK(t && strstr(t, "safe mode (the platform's safe key held at start): no extension or module loads"));
+        CHECK(t && strstr(t, "start record: HELLO is on again (the safe key)"));
+        CHECK(t && strstr(t, "modules: none loaded this start (safe mode)"));
+        CHECK(calls == 0 && !r.off[0].name[0] && r.state == 0);
+    }
+    free(t);
+}
+
 /* The names core keeps for itself (module.c core_names): refused before the file is read, the others load */
 static void test_names(void)
 {
@@ -1132,6 +1264,8 @@ int main(int argc, char **argv)
         test_load();
     else if (!strcmp(argv[3], "power"))
         test_power();
+    else if (!strncmp(argv[3], "rec", 3))
+        test_rec(argv[3]);
     else if (!strcmp(argv[3], "names"))
         test_names();
     else if (!strcmp(argv[3], "ext") && argc > 4)

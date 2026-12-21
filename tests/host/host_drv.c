@@ -11,6 +11,8 @@
 #include <string.h>
 #include "omk_drv.h"
 #include "omk_events.h"
+#include "omk_core.h"
+#include "omk_store.h"
 #include "host_drv.h"
 #include "omk_look.h"
 #include "omk_core.h"
@@ -1473,6 +1475,21 @@ void drv_nd_state(u32 *max, u32 *number, u32 *put)
 }
 
 /* main.c's (not in the host build; test_grain has its own) */
+/* main.c's: core's store, opened at the first call as main.c opens it at start; none unless host_core_store (its memory
+ * would count in the tests' arena checks) */
+int host_core_store;
+
+__attribute__((weak)) omk_store *core_store_handle(void)
+{
+    static omk_store *s;
+
+    if (!host_core_store)
+        return 0;
+    if (!s)
+        s = store_open("CORE", 256);
+    return s;
+}
+
 __attribute__((weak)) int core_prev_ended(void)
 {
     return host_prev_ended;

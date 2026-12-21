@@ -321,6 +321,11 @@ int core_prev_ended(void)
     return prev_ended;
 }
 
+omk_store *core_store_handle(void)
+{
+    return core_store;
+}
+
 #ifdef OMK_DEBUG
 const char *core_run(void)
 {

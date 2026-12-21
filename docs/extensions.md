@@ -170,3 +170,24 @@ level).
 so its `res/claims.txt` declares only its memory. Its `ext_init` checks the tables' `version` and `size` before it
 keeps them, as every extension should.
 The host tests load it (`tests/host/test_mod.c`, `ext`).
+
+## 6. Safe mode: the start record
+
+`core` keeps one start record for the extensions and the modules, in its own store (`OMKIT\STORE\CORE.STA` and
+`.STB`: two copies with a CRC, rewritten in place). Before each one's file is read past its header, `core` writes its
+name and the file's CRC there; the step covers the rest of the file, its declarations, its init and the time until the
+next one's step. `*` is `core`'s own event hooks, and an extension's `install` is a step of that extension. Once the
+camera runs with them all the record says so. One write a file, one for the event hooks, one at the end.
+
+Found unfinished at the next start, after a run that did not end with a power-off, and written by the same `core`:
+
+- the first stop in a step: it is tried again (`start record: the last start stopped in NAME: tried again`);
+- the second start in a row that stops in it: that file is left out from then on (`module NAME: off (the start
+  record), not loaded`; for `*`, `core`'s event hooks stay out and the modules run without their events). Every start
+  says so.
+
+A file is on again when a new version of it is copied (another CRC), when a new `core` is copied (a record another
+`core` wrote starts again), or after one start with the platform's **safe key** held (om5m2: INFO, `drv_safe_held`).
+That start loads no extension or module and forgets every "off". A power-off during the loading is not a stop. With
+`[debug] card_writes = off` the record stays in memory. A stop while the camera already runs is not a start's, and
+nothing is turned off for it.

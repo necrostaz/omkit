@@ -516,6 +516,7 @@ int drv_ui_probe(u32 *app, u32 *keys);
  * the raw input byte) - no register: core's card writes wait in a passing state (power.c's power_ui_hold).
  * drv_ui_probe is the debug build's name of it */
 int drv_ui_state(u32 *app, u32 *keys);
+int drv_safe_held(void);                    /* 1 - the platform's safe key is held at core's start: nothing loads */
 /* The platform's named events (ev_declare_drv) and core's services for it (svc_offer_core), declared before any extension
  * loads (module.c) */
 void drv_offers(void);

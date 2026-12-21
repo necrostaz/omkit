@@ -224,6 +224,13 @@ for what in load fail power names; do
     if [ "$out" = ok ]; then pass "loader: $what"; else fail "loader: $what"; echo "$out" | sed 's/^/        /'; fi
 done
 
+# The start record, safe mode (tests/host/test_mod.c rec1..rec8): eight power-ons, one folder
+mkdir "$tmp/mod_rec"
+for what in rec1 rec2 rec3 rec4 rec5 rec6 rec7 rec8; do
+    out=$("$BIN/test_mod" "$tmp/mod_rec" "$MODS/HELLO.OMM" "$what" 2>&1)
+    if [ "$out" = ok ]; then pass "loader: start record, $what"; else fail "loader: start record, $what"; echo "$out" | sed 's/^/        /'; fi
+done
+
 # Platform extensions (tests/host/test_mod.c ext): HELLOX.OMX loaded before the modules, its firmware calls relocated,
 # claims and services, refusals; then the same with ext_init failing, and with [modules] enabled = off
 for what in ext extfail extoff; do
