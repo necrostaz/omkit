@@ -21,6 +21,8 @@ typedef struct {
 
 const char *drv_name(void);
 const char *drv_platform(void);             /* the owner name of its own services ("om5m2"): "<platform>.*" */
+int drv_saved_cells(u32 addr, u32 len);     /* 1 - the range holds settings the camera saves to flash itself, in
+                                               either alias (docs/platform/<platform>/storage.md) */
 const char *drv_root(void);                /* OMKit folder on the card, with a trailing separator */
 char drv_sep(void);                        /* directory separator */
 int drv_check(void);                    /* 0: the firmware is the one the driver was built for */
@@ -137,8 +139,39 @@ void drv_code_sync(void *exec, u32 size);
 int drv_ev_supported(u32 event, u32 *phases);
 int drv_ev_install(u32 event);
 
-/* jmp in firmware code to target. 0 - installed; 1 - unexpected bytes in place; 2 - crosses a cache line */
+/* jmp in firmware code to target. 0 - installed; 1 - unexpected bytes in place; 2 - crosses a cache line. Core's own
+ * hooks: the site is noted with the broker as core's (omk_hook.h) */
 int drv_code_jump(u32 site, const u8 *before, void *target);
+
+/* The broker's primitives (core/hook.c). DRV_JUMP_LEN bytes of a jump.
+ * drv_code_may: every rule of the driver for a site, before anything is written (the broker's check phase and its
+ * declarations): 0 - a jump (DRV_OP_JUMP, len its stock bytes) or a word (DRV_OP_WORD) or a region (DRV_OP_REGION) may go
+ * there; 2 - a jump across an instruction cache line, or a word not aligned; 3 - not firmware memory the broker may
+ * change (docs/platform/<platform>/memory.md), or OMKit's own memory.
+ * drv_code_commit: one claim's writes, all or nothing. Under one lock every op's stock bytes are compared; if all are
+ * stock, the words are written, then the jumps (each jump's first byte last), before the lock is let go. 0 all written;
+ * 1 op *bad was not stock - nothing written; 2 op *bad did not read back after the writes - everything stays written (a
+ * jump or word in place is never taken out: a task of another CPU may be inside it).
+ * drv_hook_jump - core's drv_code_jump without the note (the broker keeps the claim).
+ * drv_code_word - a firmware data word from stock to value, the driver's way (past the cache, under the lock, the
+ * writing CPU's line written back and dropped under the same lock, never a bare invalidate: memory.md section 6), read
+ * back: 0; 1 not stock; 2 not a firmware word. CPUs 1 and 2 are not asked: only words no task of theirs writes through
+ * its cache may be claimed (memory.md). drv_code_read - len bytes as they are in memory, past the cache: 0, -1 not
+ * firmware memory. Core task, or a CPU 0 task (drv_code_word from hook_word_set) */
+#define DRV_JUMP_LEN 5
+enum { DRV_OP_JUMP = 1, DRV_OP_WORD = 2, DRV_OP_REGION = 3 };
+typedef struct {
+    u32 addr;
+    u32 kind;                               /* DRV_OP_JUMP or DRV_OP_WORD */
+    u32 len;                                /* a jump: its stock bytes (DRV_JUMP_LEN or more); a word: 4 */
+    const u8 *stock;
+    u32 value;                              /* the jump's target, the word's new value */
+} drv_code_op;
+int drv_code_may(u32 kind, u32 addr, u32 len);
+int drv_code_commit(const drv_code_op *ops, u32 n, u32 *bad);
+int drv_hook_jump(u32 site, const u8 *before, void *target);
+int drv_code_word(u32 addr, u32 stock, u32 value);
+int drv_code_read(u32 addr, u8 *out, u32 len);
 
 /* Power hooks (core/power.c): install hook i, its name in *name; the result as drv_code_jump,
  * -1 - no more hooks. The hooks call power_hook (omk_power.h) from firmware tasks.
@@ -435,7 +468,7 @@ int drv_card_mounted(void);
  * (semaphore, event flag, mutex): 0, -1 kind not known to the driver, -2 no such object. drv_mutex_read: mutex slot i of
  * cpu: 1 exists, 0 empty, -1 no more.
  * drv_ui_probe: the application state and the raw input byte; DRV_UI_HALF or DRV_UI_TRANSIENT for the states that should
- * last a moment only, 0 another state, -1 not readable. DRV_APP_SHOOTING: the application state of shooting, idle (the
+ * last a moment only, DRV_UI_DOWN going to power-off or sleep, 0 another state, -1 not readable. DRV_APP_SHOOTING: the application state of shooting, idle (the
  * camera after every picture of the test scenario; in the MTP mode of USB the state is not readable) */
 #define DRV_TASK_RETS 6
 #define DRV_TASK_NAME 20
@@ -470,7 +503,9 @@ int drv_task_read(u32 cpu, u32 slot, drv_task *t);
 int drv_task_current(u32 cpu);
 int drv_obj_read(u32 kind, u32 id, drv_obj *o);
 int drv_mutex_read(u32 cpu, u32 i, drv_obj *o);
-enum { DRV_UI_HALF = 1, DRV_UI_TRANSIENT = 2 };
+/* DRV_UI_DOWN: the camera going to power-off or sleep - only the write hold takes it (power_ui_hold, card_busy); the
+ * rescue, the task dump and the debug snapshots see it as a lasting state */
+enum { DRV_UI_HALF = 1, DRV_UI_TRANSIENT = 2, DRV_UI_DOWN = 3 };
 #define DRV_APP_SHOOTING 0x5100
 #define DRV_KEYS_S1_UP 0x02                 /* drv_ui_probe's keys: bit 1 set while the shutter is not half-pressed (camera
                                                logs: 0x14 with the half-press state 0x5101, 0x16 after it) */

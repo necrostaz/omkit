@@ -348,7 +348,8 @@ static void stuck_mem_parse(const char *s)
     }
 }
 
-/* The application in a passing state (half-press, a transition) longer than stuck_ms: snapshots while it stays */
+/* The application in a passing state (half-press, a transition; not going down) longer than stuck_ms: snapshots while
+ * it stays */
 static void ui_check(u32 now)
 {
     u32 app, keys;
@@ -363,7 +364,8 @@ static void ui_check(u32 now)
         ui_snaps = 0;
         return;
     }
-    if (!r || !stuck_ms || now - ui_since < stuck_ms || ui_snaps >= STUCK_SNAPS || now - ui_last < STUCK_EVERY_MS)
+    if ((r != DRV_UI_HALF && r != DRV_UI_TRANSIENT) || !stuck_ms || now - ui_since < stuck_ms || ui_snaps >= STUCK_SNAPS ||
+        now - ui_last < STUCK_EVERY_MS)
         return;
     if (!ui_snaps) {
         log_printf(OMK_LOG_WARN, "debug: application state %x for %u ms, snapshots to the RAM log", app, now - ui_since);

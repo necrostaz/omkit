@@ -35,6 +35,11 @@ for group in all cfg mem spare power lever uihold kind; do
     if [ "$out" = ok ]; then pass "core: $group"; else fail "core: $group"; echo "$out" | sed 's/^/        /'; fi
 done
 
+# The hook broker (tests/host/test_hook.c): claims all or nothing, sites held by core or another owner, release, declared sites, saved cells
+mkdir "$tmp/hook"
+out=$("$BIN/test_hook" "$tmp/hook" 2>&1)
+if [ "$out" = ok ]; then pass "core: hook broker"; else fail "core: hook broker"; echo "$out" | sed 's/^/        /'; fi
+
 # The effects in RAW as a user sets them (core/fxphase.c), both build kinds: no [optics] section and no programs (a
 # release build: one warning, no phase), effects = off, the old keys of the optics layer (one warning), the programs
 # with lens = off and lens = on without a lens table, the DSP service not started
@@ -206,6 +211,15 @@ for c in none empty bad tile fail off; do
     out=$("$BIN/test_grain" "$tmp/grain_$c" $c 2>&1)
     if [ "$out" = ok ]; then pass "core: job hooks, $c"; else fail "core: job hooks, $c"; echo "$out" | sed 's/^/        /'; fi
 done
+
+# The grain headers' index (tests/host/test_grain.c index<n>, a debug build's test hook): five power-ons in one folder
+if [ "$KIND" = debug ]; then
+mkdir "$tmp/grainidx"
+for phase in 1 2 3 4 5 6 7; do
+    out=$("$BIN/test_grain" "$tmp/grainidx" index$phase 2>&1)
+    if [ "$out" = ok ]; then pass "core: grain headers' index, power-on $phase"; else fail "core: grain headers' index, power-on $phase"; echo "$out" | sed 's/^/        /'; fi
+done
+fi
 
 # CREATPRF's packed pictures (packbits.h): the runs give the bytes back, damaged runs refused; and the module's own
 # pictures packed by tools/packpics.py, as the build does, unpacked by the C as CREATPRF does

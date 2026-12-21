@@ -63,6 +63,7 @@ by OMKit on the camera except `stat`).
 | `C:\OMKIT\NAME\` | Files of module `NAME` (for example the grain tiles in `GRAIN\`) | Through the module file API |
 | `C:\OMKIT\LOG\CORE.LOG` | Log of all power-ons, each from its header line | Appended (`ab`); never removed by `core` |
 | `C:\OMKIT\STORE\NAME.STA`, `NAME.STB` | Stores of `core` and modules | Two copies written in turn, each with a version number and a CRC-32; the newest intact copy is used, so a power loss during a write damages at most one copy. Both have a fixed length and are rewritten in place (`r+b`): only the data and the modification time in the file's first directory entry change, so a reset during a save leaves the volume consistent. A copy that is missing or has another length is made once (`remove`, then `wb`) |
+| `C:\OMKIT\STORE\GRAIN.IDX` | The grain containers' headers (core) | One copy; read at start, written only when its bytes change (in place when its length is the same). Damaged or missing: every header from its container, the index made again ([formats/grn.md](../../formats/grn.md)) |
 
 `core` creates the `LOG` and `STORE` folders at start and again before writing, in case the card was formatted meanwhile
 (check that the folder exists, then `mkdir`, as the firmware itself does). The layout of the card is part of OMKit's
@@ -92,3 +93,20 @@ Rule for the card used to update the firmware: it must not hold an `OMKIT` folde
   or on the stock firmware, the camera must behave as a normal camera.
 - A user backup of the settings (the `*.set` file of the desktop application) does not contain every value; a full reset
   plus restoring the backup is the way back to a clean state.
+
+### 5.1. The settings in RAM
+
+The large store's blocks in RAM, which the camera writes to flash by itself (section 5), are named by the firmware's own
+handles; on CPU 0 a handle is the block's address. The driver reads them at every check (`drv_saved_cells`), so the
+broker refuses a word or region over any of them:
+
+| Handle | Block | Index (u16) | Read by |
+|---|---|---|---|
+| `0x620e8544` | the slots (Myset, custom modes), key 34260 | slot x 4530 + i | `0x602f504f`, `0x602f508b` |
+| `0x620e8548` | the active store, key 35684 | part x 2265 + id | `0x602f50f8` (read), `0x602f5121` (write) |
+| `0x620e854c` | the working cells, key 35668 | id < 2265 | `0x602f514d` |
+
+A u16 index of u32 values reaches at most 256 KiB from a block's start, which is what the driver keeps clear for the
+first two. A handle that is not firmware RAM makes every address count as saved. The three smaller settings stores are not
+listed here yet.
+

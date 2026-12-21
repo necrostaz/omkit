@@ -65,6 +65,7 @@ OMKIT/
   LOG/CORE.LOG          the log: the power-ons one after another, each from a header line; never removed by core
   STORE/NAME.STA|.STB   the stores of core (CORE), core services (GRAIN) and modules: two copies each, of a fixed
                         length, rewritten in place
+  STORE/GRAIN.IDX       the grain containers' headers, so a start reads one file (formats/grn.md)
   GRAIN/*.GRN           grain tile containers for the film look (formats/grn.md)
   NAME/                 a module's own folder: its files (presets, data); made by core at the module's first file call
 ```
@@ -204,6 +205,28 @@ Who installs hooks:
 - the services, when a module takes them in `module_init` (profiles, film look, ISP colour tables, grain);
 - the event manager, after all modules are loaded, for events that have handlers.
 
+**The broker** (`core/hook.c`, `omk_hook.h`) is the one door for changes made by anything but `core`'s own services: a
+*claim* is one owner's set of sites - jumps at code sites and words of firmware tables - changed together or not at all.
+`hook_commit` checks every site first (its stock bytes, the driver's rules, that no other owner holds any of its bytes)
+and only then writes them the driver's way. A committed claim stays in until power-off; its words switch through
+`hook_word_set`. `core`'s own hooks are noted as the owner `core` when they go in (`drv_code_jump`), so no claim can
+patch bytes `core` changed. The rules:
+
+- one owner per byte: a site another owner holds is refused, never chained;
+- a committed claim is never released (a task of another CPU may be inside a displaced instruction or the owner's
+  code); an uncommitted one is dropped;
+- every owner but `core` claims only the sites it declared (`hook_declare`), and one that declared nothing may claim
+  nothing;
+- a jump site's stock bytes are the whole instructions it displaces, at least 5 bytes, with no address-relative
+  instruction among them and no branch into them (the table above); the broker checks the bytes, not the
+  instructions;
+- OMKit's own memory (core's image and stack, the arena, W1) is never a site;
+- words of the settings the camera saves to flash itself (`drv_saved_cells`) are refused, so nothing of ours can
+  outlive OMKit in flash (section 4.1 of CONTRIBUTING);
+- refusals name both owners in the log, and `hook_census` logs one line per owner.
+
+Nothing outside `core` makes claims yet: the platform extensions that use the broker follow in their own change.
+
 Modules never install hooks. A module that needs to react to a firmware function uses an **event** (section 7.1); a
 module that needs to change what the camera does uses a **service** of `core`. A new need means a new event or service in
 `core` and the driver.
@@ -269,7 +292,7 @@ to the file. A line is formatted on the caller's stack; under the firmware lock 
 | Line | `  ms L who: text`, at most 192 bytes (longer lines are cut, `~` at the end) |
 | Levels | E, W, I, D (D in a debug build only); `log_level` in `[core]` (default info); `log = off` disables it. Info holds what changes state: start, modules, what the user chose, power, failures put right. Lines that repeat with use - one per picture, per dial step or per second in an editor - are debug (core 1.30) |
 | Ring | 32 KB; a line that does not fit is dropped whole and counted (`log: N lines lost`) |
-| Write | when the log has been quiet for 0.5 s, at least every 3 s; not while the camera writes the card, half-presses (up to 6 s, and 0.5 s after it) or changes state (both build kinds: the application's state is read from memory once a pass, no register), never during power-off or sleep, and not while the power lever is off but the camera did not switch off (the battery may be taken out at any moment; the lines wait in memory) |
+| Write | when the log has been quiet for 0.5 s, at least every 1 s; a warning or an error at the next pass of the core loop (a stream of them at most every 0.25 s); not while the camera writes the card, half-presses (up to 6 s, and 0.5 s after it) or changes state (both build kinds: the application's state is read from memory once a pass, no register), never during power-off or sleep, and not while the power lever is off but the camera did not switch off (the battery may be taken out at any moment; the lines wait in memory) |
 | No card or folder | the file does not open: the next try after 1 s, then 2, 4 ... up to 60 s apart, not at every pass; a write that works, or the camera running again after a sleep or a power-off that did not happen, ends the pauses (`log: the card takes the log again, after N tries without it`). The lines wait in the ring meanwhile |
 | File | `LOG\CORE.LOG`, one for all power-ons: each start appends to it, `core` never removes or cuts it (delete it on a computer when it gets too long). Each power-on begins with an empty line and a header: `======== OMKit core <version> <release|debug> (<branch>@<commit>), <platform>, run <run id>, started <date and time> ========` (the build's kind, branch and commit; the camera clock's date), then, when the modules are loaded, `modules: NAME 1.5, ...` with their versions. Older versions removed the file at each power-on, and `run_logs = on` wrote a file per power-on; that key is gone (ignored), old `XXXXXXXX.LOG` files are left as they are |
 | Open file | the file stays open between writes (each portion is written and flushed at once), because the first write after an open walks the file's cluster chain from its start - a cost that grows with the file; it is closed after 30 s without lines, at sleep and power-off, and before a file job of the debug service. When the camera mounts the card again (its PC mode over USB), it frees every open file without a write: `core` sees that by the file's identity and opens the log again (`log: ... opened again`), never closing a freed file - its slot may already be another file's. While the card is not mounted nothing is written |
