@@ -207,6 +207,16 @@ for c in none empty bad tile fail off; do
     if [ "$out" = ok ]; then pass "core: job hooks, $c"; else fail "core: job hooks, $c"; echo "$out" | sed 's/^/        /'; fi
 done
 
+# CREATPRF's packed pictures (packbits.h): the runs give the bytes back, damaged runs refused; and the module's own
+# pictures packed by tools/packpics.py, as the build does, unpacked by the C as CREATPRF does
+pics=resources/modules/creatprf/icons
+if out=$("$PYTHON" tools/packpics.py "$pics" "$tmp/pics" >/dev/null 2>&1 && "$BIN/test_packbits" "$pics" "$tmp/pics" 2>&1) &&
+    [ "$out" = ok ]; then
+    pass "creatprf: packed pictures (the module's own through tools/packpics.py)"
+else
+    fail "creatprf: packed pictures (the module's own through tools/packpics.py)"; echo "$out" | sed 's/^/        /'
+fi
+
 if [ -z "$MODS" ] || [ -z "$TC" ]; then
     echo "  skip  module loader and firmware symbol checks: no MN10300 toolchain (docs/build.md)"
     exit $failed
