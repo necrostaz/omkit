@@ -33,7 +33,7 @@ The install guide has a short table of its own for the install and the firmware 
   it on the computer now and then; the next start makes a new one.
 - A release logs the start, the modules, the presets, what the user chooses, warnings and errors - a few lines a
   session. `log_level = debug` exists in a debug build only ([config.md section 3](config.md#3-core)).
-- `core` writes the log in portions, at least every 3 s and at the power-off, but not while the camera writes the card
+- `core` writes the log in portions, at least every 1 s (a warning or an error at once) and at the power-off, but not while the camera writes the card
   ([architecture.md section 7.3](architecture.md#73-log)). Read it with the camera switched off. After a crash or a
   battery taken out, what was written stays and the next start continues the same file; the last seconds before it may
   be missing.

@@ -113,6 +113,10 @@ static omk_file *api_file_open(omk_mod *m, const char *name, const char *mode)
         log_printf(OMK_LOG_INFO, "%s: file_open(%s, w): no card writes now (the power lever is off)", m->name, n);
         return 0;
     }
+    if (!drv_card_mounted()) {              /* USB Storage owns the card: nothing on it (no remove, folder or open) */
+        log_printf(OMK_LOG_INFO, "%s: file_open(%s): the card is not mounted now (USB)", m->name, n);
+        return 0;
+    }
 #ifdef OMK_DEBUG
     if (mode[0] == 'w' && !core_card_ok()) {
         log_printf(OMK_LOG_INFO, "%s: file_open(%s, w): no card writes ([debug] card_writes = off)", m->name, n);
@@ -153,8 +157,8 @@ static u32 file_list(omk_mod *m, const char *pattern, char *names, u32 stride, u
     u32 i, k, got = 0, seen = 0, skipped = 0;
     int h, rc;
 
-    if (!pattern || !names || !max || !power_running() || drv_cpu())
-        return 0;
+    if (!pattern || !names || !max || !power_running() || drv_cpu() || !drv_card_mounted())
+        return 0;                           /* USB Storage owns the card: no listing (mod_dir would make the folder) */
     for (k = 0; pattern[k]; k++) {
         char c = pattern[k];
 
