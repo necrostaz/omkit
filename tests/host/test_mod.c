@@ -968,7 +968,10 @@ static int fake_ext_init(void *entry, const omk_api *api, omk_mod *m, const void
         CHECK(x->ev_declare(m, nm, OMK_PH_NOTIFY_AFTER, 0, 0, &id) == 0);
         memcpy(nm, "hellox.gone", 12);
         CHECK(x->ev_declare(m, "hellox.copy", OMK_PH_NOTIFY_AFTER, 0, 0, &id) == -2);
+        CHECK(api->on_named(m, "hellox.copy", OMK_PH_NOTIFY_AFTER, 0, h_named_before, 0) == 0);  /* its own, in its init */
     }
+    if (off_in_init)
+        power_hook(POWER_HOOK_OFF, 1);      /* the lever, while the extension was starting */
     return ext_fail;
 }
 
@@ -1019,6 +1022,35 @@ static void test_ext(const char *path)
         log_flush();
         t = read_text("LOG/CORE.LOG");
         CHECK(t && strstr(t, "extensions: none loaded ([modules] enabled = off)"));
+        free(t);
+        return;
+    }
+    if (getenv("EXT_POWER") && *getenv("EXT_POWER")) {   /* a power-off while HELLOX starts: the next extension and the
+                                               modules are not read until the camera runs again, HELLOX is not started twice */
+        u32 now = 1000;
+
+        write_ini("[extensions]\nHELLOX = on\nOTHERP = on\n[modules]\nHELLO = on\n[HELLO]\nnumber = 42\nmemory = 64K\n");
+        CHECK(cfg_load() == 1);
+        CHECK(power_service(now) == 1);
+        off_in_init = 1;
+        CHECK(modules_load() == 0);
+        off_in_init = 0;
+        CHECK(ext_inits == 1 && calls == 0 && extensions_count() == 1 && modules_load() == 0);
+        log_flush();
+        t = read_text("LOG/CORE.LOG");
+        CHECK(t && strstr(t, "extensions: a power-off or a sleep began, the rest loads when the camera runs again"));
+        CHECK(t && !strstr(t, "extension OTHERP") && !strstr(t, "extensions: 1 running") && !strstr(t, "module HELLO"));
+        free(t);
+        CHECK(power_service(now) == 0);
+        now += POWER_CANCEL_MS + 1;
+        power_service(now);                 /* the power-off does not happen */
+        CHECK(power_service(now) == 1);
+        CHECK(modules_load() == 1 && ext_inits == 1 && calls == 1 && extensions_count() == 1);
+        log_flush();
+        t = read_text("LOG/CORE.LOG");
+        CHECK(t && count(t, "extension OTHERP: built for another platform or firmware, not loaded") == 1);
+        CHECK(t && count(t, "extension HELLOX 1.0:") == 1 && strstr(t, "extensions: 1 running, 0 failed"));
+        CHECK(t && strstr(t, "modules: 1 running, 0 failed"));
         free(t);
         return;
     }

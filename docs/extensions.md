@@ -21,6 +21,9 @@ HELLOX = on          ; OMKIT\EXT\HELLOX.OMX
   First the broker notes `core`'s whole site list from the driver (`drv_core_site`): every code site `core` jumps from
   and every firmware table or word it replaces, also those its services set later, when their owners start. An
   extension's declaration over any of them is refused at load, not found later.
+- A power-off or a sleep that begins during the pass stops it before the next file (`extensions: a power-off or a sleep
+  began, ...`): the camera does not wait for the card. If the camera runs on, the pass goes on from there; no extension
+  is started twice.
 - `[modules] enabled = off` turns the extensions off too (`extensions: none loaded ([modules] enabled = off)`).
 - The file is checked as a module's is (header, sizes, CRC) and, first, its **platform tag** - the driver's name, for
   example `om5m2 fw1100` - and the **extension API level** it was built for: the platform's own number
@@ -68,14 +71,17 @@ Every site an extension will claim and every firmware RAM region it will write i
 memory it needs: `res/claims.txt`, compiled by `tools/mkmod.py` into the resource `0x8001` (`omk_mod.h`, `omx_claim`):
 
 ```
-jump   0x60ed5c18  cf f0 f8 fe c8      # the stock bytes the jump displaces (5..8)
+jump   0x60ed5c18  cf f0 f8 fe c8      # the stock bytes of every instruction the jump displaces (5..8)
 word   0x61234464  0x60ed6476          # an aligned word and its stock value
 region 0x620c8984  4                   # RAM the extension writes word by word
 memory 65536                           # the most arena memory it takes, its image included
 ```
 
 Before `ext_init` `core` checks each one: the stock bytes are the camera's, no other owner (`core`, another extension,
-another loader's `CLAIMS.TXT`) holds or declared any of its bytes, the memory is free. A kind `core` does not know, or
+another loader's `CLAIMS.TXT`) holds or declared any of its bytes, the memory is free. For a jump that is every byte
+declared, not the jump's own 5, and `core`'s sites are as long as what their trampolines stand in for. A jump declares
+at most 8 stock bytes (`HOOK_STOCK_MAX`): a place whose displaced instructions take more cannot be claimed; choose another
+instruction to jump from. A kind `core` does not know, or
 a resource longer than its count, is refused. A failure leaves the extension out without running any of its code.
 Afterwards the broker refuses any claim outside the declarations; an extension that declared no site may claim none.
 `memory` is a limit, as `[NAME] memory` is (the smaller of the two holds); an image larger than it is refused. The same file lets
@@ -129,7 +135,7 @@ x->ev_declare(self, "hellox.tick", OMK_PH_NOTIFY_BEFORE | OMK_PH_REPLACE | OMK_P
 x->ev_raise(self, id, &data, call_the_firmware, regs);   /* from its trampoline, CPU 0 */
 ```
 
-Modules take it by name (`api->on_named`, API 24) with the same phases, priorities, `next()` and the
+Modules, other extensions and the extension itself (after its `ev_declare`) take it by name (`api->on_named`, API 24) with the same phases, priorities, `next()` and the
 `[NAME] event_<name>` overrides as the platform's events; `core` keeps dispatching (one invocation at a time, the
 notifications on a copy). `install`, when given, is called once after the modules have loaded if any handler exists, as
 `core` installs the driver's event hooks; an extension that failed declares nothing modules can register for. By then
@@ -146,10 +152,17 @@ lists the 32-bit fields of PC-relative jumps and calls to absolute symbols in a 
 takes the image's address from each, so the call reaches the firmware wherever the image lies. An 8- or 16-bit
 PC-relative reference to the firmware is refused at build time.
 
-Some of the firmware stays `core`'s: the settings setter, the reset and power-off requests, flash reads, cache
-operations, the card's files, the firmware allocators, the DSP queue, and every trampoline return (`*_back`, `*_ret`,
-`*_after`, `orig_*`). `src/platform/<platform>/ext/internal.txt` lists them (names or `fnmatch` patterns), and
-`tools/mkmod.py --ext` refuses an extension that uses one: it goes through the extension API or a service instead.
+Some of the firmware stays `core`'s. `src/platform/<platform>/ext/internal.txt` lists the names of `fw.ld` that are closed
+to extensions (names or `fnmatch` patterns): the settings setter, the reset and power-off requests, flash reads, cache
+operations, the card's files, the firmware's allocators, the image engine's jobs, calls on another CPU, and the places
+`core`'s trampolines go back to. `tools/mkmod.py --ext` refuses an extension that links one: it goes through the extension
+API or a service instead. What the check is and is not:
+
+- it is a list of what is closed: every other name of `fw.ld` is open, and that says nothing about whether calling it is
+  safe where the extension calls it;
+- it runs when the extension is built, on the names it links. It catches a mistake; it does not isolate an extension. An
+  address written as a number, or a symbol of the extension's own linker script, passes, and `core` checks at load only
+  the declared claims (section 2.1). An extension is firmware code like the driver's, and is trusted as such.
 
 ## 4. Building
 
