@@ -531,6 +531,8 @@ void drv_offers(void);
 #define DRV_DRAW_BYTES 98304
 int drv_ui_draw(const void *cani, u32 size);
 void drv_ui_draw_off(void);
+void drv_draw_service(u32 now);             /* the core loop, while neither the profiles nor the look have an owner (their
+                                               services do it otherwise): the drawing's upkeep */
 struct omk_mod;
 void drv_draw_drop(struct omk_mod *m);      /* core.draw's owner failed to start: no callback of its own is called again */
 

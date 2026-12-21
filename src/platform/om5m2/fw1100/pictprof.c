@@ -1753,20 +1753,62 @@ static int editor_put(void)
  * owner asked for it. Core task. 1 - the editor items and the strip are ours */
 int drv_edp_items_on(void);
 
+/* The items core.draw needs: the strip's, and the Color Creator's before it (our drawing must be off for its ring). With
+ * the profiles or the look the editors' too, as put_pointers put them. 0, 1 (put), -1 */
+static int strip_put(void)
+{
+    int a, s;
+
+    if (editor_set)
+        return editor_put();
+    a = item_put(ITEM_CC_KEY, 5029, ITEM_CC_STUB, drv_item_cc);
+    if (a < 0)
+        return -1;
+    s = item_put(ITEM_STRIP_KEY, 111, ITEM_STRIP_STUB, drv_item_strip);
+    return s < 0 ? -1 : a | s;
+}
+
 int drv_edp_strip_want(void)
 {
+    int rc;
+
     if (!strip_wanted) {
         strip_wanted = 1;
+        rc = install_shared();              /* no profiles and no film look yet, or on this card at all: the renderer's */
+        if (rc) {                           /* hook and its memory are not theirs alone */
+            log_printf(OMK_LOG_WARN, "ui: no drawing on the strip: %d", rc);
+            return 0;
+        }
+        install_editor();
         install_full();
-        if (editor_set && editor_put() < 0)
-            log_printf(OMK_LOG_WARN, "profiles: editor item table not as expected, no drawing on the strip");
+        rc = editor_ok ? strip_put() : 0;
+        if (rc < 0)
+            log_printf(OMK_LOG_WARN, "ui: item table not as expected, no drawing on the strip");
+        else if (rc)
+            drv_dcache_evict();             /* the GUI reads the table through this CPU's cache */
     }
     return drv_edp_items_on();
 }
 
 int drv_edp_items_on(void)
 {
-    return editor_set && strip_wanted && *word(ITEM_STRIP_KEY + 4) == (u32)drv_item_strip;
+    return editor_ok && strip_wanted && *word(ITEM_STRIP_KEY + 4) == (u32)drv_item_strip;
+}
+
+/* Core task: core.draw's upkeep on a card where neither the profiles nor the film look have an owner (theirs does it
+ * otherwise): a drawing off outside its item, the kind tables back, the items' words after the firmware unpacked them */
+void drv_draw_service(u32 now)
+{
+    static u32 at;
+
+    if (!strip_wanted || !editor_ok)
+        return;
+    drv_edp_service();
+    if (now - at < 1000)
+        return;
+    at = now;
+    if (strip_put() > 0)
+        drv_dcache_evict();
 }
 
 /* ------------------------------------------------------------------------------------------------------------------

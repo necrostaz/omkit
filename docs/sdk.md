@@ -406,7 +406,11 @@ Keys: `core` has no key hook on this screen, the owner has. While a whole-screen
 keeps the keys that move the strip or change the item away from the screen. If one gets through nothing breaks: `core`
 takes the drawing down when the strip is no longer the current item (`state` then says so, and the owner draws again when
 the strip is back), and until the camera's display is back that item's drawing (a Color Creator ring, an editor) is
-blank. So a module without a key hook, which only an extension can have, should draw on the strip alone.
+blank. So a module without a key hook, which only an extension can have, should draw on the strip alone. The half-press is
+never one of the kept keys while the drawing is up: it leaves the screen, and `core` takes the drawing down.
+
+The service needs no other module: without `CREATPRF` and `FILMLOOK` `core` puts in the renderer's hook and the two items of
+the screen it needs at the first `begin`. A sample owner: `src/platform/om5m2/fw1100/ext/drawx/`.
 
 ### 4.15. Other
 

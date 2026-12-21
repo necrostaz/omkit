@@ -613,6 +613,16 @@ static u8 kt_ok;                            /* the tables and the kind-7 hook ar
 static u8 kt_on;                            /* entries swapped (the word EDP_FULL for CPU 1 and thunks.s _drv_tramp_hint) */
 static u8 kt_started, kt_seen;              /* a start went out swapped; our kind-7 drawing seen running */
 static u8 kt_logged;
+
+/* Now, for the stamps below, where 0 means none. Never later than now, as "| 1" is in every other millisecond: a wait
+ * checked in the millisecond that began it would look 49 days old, and over */
+static u32 kt_stamp(void)
+{
+    u32 t = omk_ms();
+
+    return t ? t : 0xffffffffu;
+}
+
 static u32 kt_off_ms;                       /* when the full drawing was taken down (0: still up) */
 /* The entries go back only after the bridge has shown no kind-7 drawing for KT_QUIET_MS on end (a change of output,
  * LCD <-> EVF, ends the drawing and starts it again: between the two the running id is 0 for a moment, and the new start
@@ -692,7 +702,7 @@ static void kt_down(void)
 {
     kt_want = 0;
     if (kt_on && !kt_off_ms)
-        kt_off_ms = omk_ms() | 1;
+        kt_off_ms = kt_stamp();
 }
 
 /* The published drawing off, whatever its size. A whole-screen one is up no more */
@@ -751,7 +761,7 @@ static int kt_core_calm(void)
         return 0;
     }
     if (!kt_calm_ms)
-        kt_calm_ms = omk_ms() | 1;
+        kt_calm_ms = kt_stamp();
     return omk_ms() - kt_calm_ms >= KT_CALM_MS;
 }
 
@@ -773,7 +783,7 @@ static void kt_settle(int gui)
     if (id == C3D_ID_FULL)
         kt_quiet_ms = 0;
     else if (!kt_quiet_ms)
-        kt_quiet_ms = omk_ms() | 1;
+        kt_quiet_ms = kt_stamp();
     if (kt_logged && !kt_off_ms && id != kt_last_id) {   /* the drawing ended and started again (the output changed) */
         if (id == C3D_ID_FULL) {
             kt_restarts++;

@@ -101,6 +101,8 @@ def fill_card(ctx, case: dict, card: Card) -> None:
     for where, data in case.get("card_bytes", {}).items():
         folder, _, fname = where.rpartition("/")
         card.put(folder, fname, data)
+    for ext_name in case.get("extensions", []):     # the build's (build/emu/<kind>/ext)
+        card.put("OMKIT/EXT", ext_name + ".OMX", (ctx.out / "ext" / f"{ext_name}.OMX").read_bytes())
     for mod_name, what in case.get("modules", {}).items():
         card.put("OMKIT/MODULES", mod_name + ".OMM", module("HELLO" if mod_name == "BAD" else mod_name, what))
     if case["file"] is not None:
@@ -126,6 +128,18 @@ SECTIONS = 0xA26E2698
 # them the look's Bloom and Halation rows) off without them; a debug build for the emulator does not need them
 FX_PROGRAMS = {f"OMKIT/DSP/{n}.DSP": f"bundle:DSP/{n}.DSP"
                for n in ("FXA", "FXB", "FXC", "FXD", "FXG", "FXGM", "FXH", "FXK", "FXL", "FXM", "FXO", "FXP", "FXU", "FXW")}
+
+# core.draw's cases: what a snapshot of the picture mode screen must show (draw_check). kind: every one of the five display
+# tables on this C3D kind for the strip; list: a drawing published; mode: the renderer's (EDP_MODE: 10 core.draw's); item:
+# the item under the cursor (-111: not the strip); state: the GUI's
+STOCK_STRIP = {"kind": 1, "list": 0, "mode": 0, "full": 0, "item": 111, "state": 0x418}
+OURS_STRIP = {"kind": 1, "list": 1, "mode": 10, "full": 0, "item": 111, "state": 0x418}
+OURS_FULL = {"kind": 7, "list": 1, "mode": 10, "full": 1, "item": 111, "state": 0x418}
+LEFT = {"kind": 1, "list": 0, "full": 0, "state": 0x108}
+
+
+def draw_ini(screen: str, *more: str) -> bytes:
+    return ini("[core]", "log_level = debug", "[extensions]", "DRAWX = on", "[DRAWX]", f"screen = {screen}", *more)
 
 
 CASES = {
@@ -276,6 +290,63 @@ CASES = {
                            b"config: [core] taskdump unknown", b"config: [core] power_rescue unknown", b"module HELLO 1.0:",
                            b"modules: 1 running, 0 failed"],
                 "files_absent": [("OMKIT", "SHOOT.END")]},
+    # An extension (HELLOX): loaded before the modules, its firmware call, its memory
+    "ext": {"file": "good", "log": True, "extensions": ["HELLOX"],
+            "ini": ini("[extensions]", "HELLOX = on", "[HELLOX]", "nap = 20"),
+            "expect": [b"extension HELLOX 1.0:", b"the firmware slept ", b"hello from a platform extension on CPU 0",
+                       b"extensions: 1 running, 0 failed"]},
+    # core.draw (DRAWX on the picture mode screen). The emulator has no CPU 1, so no C3D drawing runs: its running id
+    # (C3D_ID) stays as the case writes it, and what is checked is the side of CPU 0 - the drawing published and taken
+    # down, the renderer's mode, the five kind tables. tests/emu "draw": draw_steps(), draw_check()
+    "drawstrip": {"file": "good", "log": True, "extensions": ["DRAWX"], "ini": draw_ini("strip"),
+                  "draw": [("open",), ("snap", "before", STOCK_STRIP), ("key", "info", 800), ("snap", "on", OURS_STRIP),
+                           ("key", "right", 800), ("snap", "moved", OURS_STRIP), ("key", "info", 800),
+                           ("snap", "off", STOCK_STRIP), ("key", "info", 800), ("key", "down", 1200),
+                           ("snap", "away", {"mode": 0, "kind": 1, "item": -111}), ("key", "up", 1200),
+                           ("snap", "back", OURS_STRIP), ("key", "ok", 2500), ("snap", "left", LEFT)],
+                  "expect": [b"DRAWX: strip drawing: 0", b"DRAWX: drawing off, 0 key events kept", b"DRAWX: the screen was left"],
+                  "absent": [b"ui: full screen"]},
+    "drawfull": {"file": "good", "log": True, "extensions": ["DRAWX"], "ini": draw_ini("full"),
+                 "draw": [("open",), ("snap", "before", STOCK_STRIP), ("key", "info", 300), ("c3d", 8), ("wait", 500),
+                          ("snap", "on", OURS_FULL), ("key", "right", 500), ("key", "down", 500),
+                          ("snap", "kept", OURS_FULL), ("key", "info", 300),
+                          ("snap", "ending", {"list": 0, "kind": 7, "item": 111}),       # its kind-7 drawing still runs
+                          ("c3d", 0), ("wait", 2000), ("key", "right", 800), ("snap", "off", STOCK_STRIP),
+                          ("key", "info", 800), ("snap", "again", OURS_FULL), ("key", "info", 2500),
+                          ("key", "ok", 3000), ("snap", "left", LEFT)],
+                 "sequence": [b"DRAWX: whole-screen drawing: 0", b"DRAWX: drawing off, 4 key events kept",
+                              b"ui: full screen over: kind tables back", b"DRAWX: whole-screen drawing: 0",
+                              b"ui: full screen over: kind tables back"],
+                 "absent": [b"taken down"]},
+    # The same with the profiles on the card: their hooks go in after core.draw's (an extension starts first)
+    "drawprof": {"file": "good", "log": True, "extensions": ["DRAWX"], "modules": {"CREATPRF": "good"},
+                 "ini": draw_ini("full", "[modules]", "CREATPRF = on"),
+                 "draw": [("open",), ("snap", "before", STOCK_STRIP), ("key", "info", 300), ("c3d", 8), ("wait", 500),
+                          ("snap", "on", OURS_FULL), ("key", "info", 300), ("c3d", 0), ("wait", 2000), ("key", "right", 800),
+                          ("snap", "off", STOCK_STRIP), ("key", "ok", 2500), ("snap", "left", LEFT)],
+                 "expect": [b"module CREATPRF ", b"DRAWX: whole-screen drawing: 0", b"modules: 1 running, 0 failed"],
+                 "absent": [b"no graphic editors", b"not as expected", b"no drawing on the strip"]},
+    # Another C3D drawing runs: the whole-screen one is refused (-3) and the tables stay; later, up,
+    # it goes down at the screen's own timeout
+    "drawbusy": {"file": "good", "log": True, "extensions": ["DRAWX"], "ini": draw_ini("full"),
+                 "draw": [("open",), ("c3d", 2), ("key", "info", 800), ("snap", "refused", STOCK_STRIP), ("c3d", 0),
+                          ("key", "info", 800), ("snap", "on", OURS_FULL), ("wait", 11500), ("snap", "left", LEFT)],
+                 "sequence": [b"DRAWX: whole-screen drawing: -3", b"DRAWX: whole-screen drawing: 0",
+                              b"DRAWX: drawing off, 0 key events kept", b"ui: full screen over: kind tables back"]},
+    # The cursor leaves the strip under a whole-screen drawing (an owner that lets the keys through): core takes it down
+    "drawfocus": {"file": "good", "log": True, "extensions": ["DRAWX"], "ini": draw_ini("full", "keys = off"),
+                  "draw": [("open",), ("key", "info", 300), ("c3d", 8), ("wait", 500), ("snap", "on", OURS_FULL),
+                           ("key", "down", 1000), ("snap", "away", {"list": 0, "kind": 7, "item": -111}), ("c3d", 0),
+                           ("wait", 2000), ("key", "up", 1000), ("snap", "back", STOCK_STRIP), ("key", "info", 800),
+                           ("snap", "again", OURS_FULL), ("key", "info", 2500), ("key", "ok", 3000), ("snap", "left", LEFT)],
+                  "sequence": [b"ui: full screen: taken down, the strip is not the current item any more",
+                               b"ui: full screen over: kind tables back"]},
+    # A half-press leaves the screen under a whole-screen drawing: the tables go back in shooting (the core task)
+    "drawhalf": {"file": "good", "log": True, "extensions": ["DRAWX"], "ini": draw_ini("full"),
+                 "draw": [("open",), ("key", "info", 300), ("c3d", 8), ("wait", 500), ("snap", "on", OURS_FULL),
+                          ("hold", "s1", 1200, 200), ("c3d", 0), ("wait", 4000), ("snap", "left", LEFT), ("open",),
+                          ("snap", "reopened", STOCK_STRIP)],
+                 "sequence": [b"DRAWX: the screen was left: drawing off", b"ui: full screen over: kind tables back"]},
     # the film look (API 14, FILMLOOK): the slot i-Enhance shows the look, its column is the Color Creator's [111, 5029], the
     # dials on the item step the presets (615/616 swallowed, the stored mode stays Natural)
     "film": {"file": "good", "log": True, "modules": {"FILMLOOK": "good"}, "dirs": ["OMKIT/FILMLOOK"], "film": True,
@@ -1953,6 +2024,53 @@ def path_addr() -> int:
     return _ctx.loader_addr(b"C:\\OMKIT")
 
 
+C3D_ID = 0xA26439E8                         # the running C3D drawing's id (CPU 1's bridge): 0 none, 8 a kind-7 one
+# The strip's word of the five display tables (editor.c kt): its address, its target as kind 1 and as kind 7
+KIND_TABLES = [(0x6051CCCC, 0x6030ED92, 0x6030EDAC), (0x6051CCF8, 0x6030F19C, 0x6030F1B7), (0x6051CD24, 0x6030F3D1, 0x6030F439),
+               (0x6051CD50, 0x6030F5B2, 0x6030F627), (0x6051CD7C, 0x6030F7F3, 0x6030F80D)]
+
+
+def draw_steps(todo: list[tuple]) -> list[dict]:
+    """open: the picture mode screen; key: a press and a wait (ms); hold: a key held, then a wait; c3d: what CPU 1 would
+    say runs; snap: the words draw_check() looks at"""
+    steps = []
+    for what, *a in todo:
+        if what == "open":
+            steps += press("ok", 1500) + press("ok", 1500)
+        elif what == "key":
+            steps += press(*a)
+        elif what == "hold":
+            steps += hold(*a)
+        elif what == "wait":
+            steps += [{"token": f"WAIT:{a[0]}"}]
+        elif what == "c3d":
+            steps += [{"debug": {"id": "c3d", "op": "write", "addr": hex(C3D_ID), "hex": struct.pack("<I", a[0]).hex()}, "max": 80}]
+        else:
+            steps += [read(f"{a[0]}_edp", core_symbol("drv_edp_shared") + 0x40000000, 128), read(f"{a[0]}_state", GUI_STATE, 4)]
+            steps += [read(f"{a[0]}_kt{k}", t[0] + 0x40000000, 4) for k, t in enumerate(KIND_TABLES)]
+            steps += [{"token": "GET:2148", "max": 400}, {"frame": f"draw_{a[0]}.png"}]
+    return steps
+
+
+def draw_check(todo: list[tuple], reads: dict, log: str) -> dict:
+    """Every snapshot of draw_steps against what it must show: {snapshot: {word: (seen, wanted)}} of what differs"""
+    items = [int(m.group(1)) for m in re.finditer(r'"get":\{"id":2148,"value":(-?\d+)\}', log)]
+    wrong = {}
+    for k, (_, tag, want) in enumerate(t for t in todo if t[0] == "snap"):
+        words = struct.unpack("<32I", bytes.fromhex(reads.get(f"{tag}_edp") or "ff" * 128))
+        at = [int.from_bytes(bytes.fromhex(reads.get(f"{tag}_kt{i}") or "00" * 4), "little") for i in range(len(KIND_TABLES))]
+        state = bytes.fromhex(reads.get(f"{tag}_state") or "00" * 4)
+        item = items[k] if k < len(items) else None
+        seen = {"kind": 1 if at == [t[1] for t in KIND_TABLES] else 7 if at == [t[2] for t in KIND_TABLES] else at,
+                "list": int(words[23] != 0), "mode": words[4], "full": words[26], "state": state[0] << 8 | state[1], "item": item}
+        if want.get("item", 0) < 0:
+            seen["item"] = item if item is None or item == -want["item"] else want["item"]
+        bad = {w: (seen[w], v) for w, v in want.items() if seen[w] != v}
+        if bad:
+            wrong[tag] = bad
+    return wrong
+
+
 def scenario(ctx, case: dict) -> dict:
     global _ctx
     _ctx = ctx
@@ -2034,6 +2152,8 @@ def scenario(ctx, case: dict) -> dict:
                   read("comma", 0x610C1808, 4), read("frame", 0x610C1830, 4)]
         steps += press("ok", 2000) + [{"frame": "film_closed.png"}, {"token": "GET:111", "max": 2000}, {"token": "WAIT:1500"},
                                       read("comma_end", 0x610C1808, 4), read("frame_end", 0x610C1830, 4)]
+    if case.get("draw"):
+        steps += draw_steps(case["draw"])
     if case.get("filmcurve"):
         steps += film_curve(case["_dir"])
     if case.get("filmgrain"):
@@ -2073,6 +2193,9 @@ def check(ctx, case: dict, res: dict, reads: dict, log: str, card: Card, d: Path
         last = {int(m.group(1)): int(m.group(2)) for m in re.finditer(r'"get":\{"id":(\d+),"value":(-?\d+)\}', log)}
         res["cells_wrong"] = {i: last.get(i) for i, v in case["cells_expect"].items() if last.get(i) != v % (1 << 32)}
         res["ok"] = res["ok"] and not res["cells_wrong"]
+    if case.get("draw"):
+        res["snapshots"] = draw_check(case["draw"], reads, log)
+        res["ok"] = res["ok"] and not res["snapshots"]
     if "jpegs" in case:                     # the pictures the camera wrote; None - listed only
         try:
             files = [e for e in card.ls("DCIM/100OMSYS") if str(e[0]).rstrip().upper().endswith("JPG")]
