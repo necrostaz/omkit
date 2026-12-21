@@ -174,7 +174,7 @@ int drv_hook_jump(u32 site, const u8 *before, void *target);
 int drv_code_word(u32 addr, u32 stock, u32 value);
 int drv_code_read(u32 addr, u8 *out, u32 len);
 /* drv_core_site: core's i-th site in firmware memory (cached alias), whatever sets it and whenever: every code site it
- * jumps from (*kind DRV_OP_JUMP, DRV_JUMP_LEN bytes) and every firmware table, record or pointer word it replaces
+ * jumps from (*kind DRV_OP_JUMP, all the bytes it displaces) and every firmware table, record or pointer word it replaces
  * (*kind DRV_OP_REGION, a range covering them). 0; 1 past the last; 2 none at i now (a table that moves, not in place):
  * go on with i + 1. The broker notes them all before the first extension loads (hook_core_sites) */
 int drv_core_site(u32 i, u32 *addr, u32 *len, u32 *kind);
@@ -531,6 +531,8 @@ void drv_offers(void);
 #define DRV_DRAW_BYTES 98304
 int drv_ui_draw(const void *cani, u32 size);
 void drv_ui_draw_off(void);
+struct omk_mod;
+void drv_draw_drop(struct omk_mod *m);      /* core.draw's owner failed to start: no callback of its own is called again */
 
 /* The debug service (core/debug.c, core 1.40).
  * drv_keep_area: memory that outlives a reset of the camera (not a power-off or the battery taken out), outside the

@@ -6,14 +6,17 @@
  *   screen is drawn again after the key handlers (the owner asks for it again; GUI task); leaving - 1 while the screen is
  *   on its way to shooting after a whole-screen drawing (its own controls stay out meanwhile). Either may be 0.
  *   0; -1 bad or no such screen; -3 another owner.
- * draw(m, screen, cani, size): CPU 0. 0 shown; -1 refused (the log says why; or the other size while one is up); -3 the
- *   renderer still reads the other buffer (try again at the next repaint); -4 no memory.
+ * draw(m, screen, cani, size): CPU 0. 0 shown; -1 refused (the log says why; or the other size while one is up); -3 not
+ *   now: the renderer still reads the other buffer or a drawing of the other size is ending (again at the next repaint);
+ *   -4 no memory, or not on this firmware. The full contract, with the keys: docs/sdk.md, 4.14c.
  * off(m, screen): no drawing; the screen's own picture again.
  * state(screen): OMK_DRAW_* flags now.
  * settle(m, screen): at the screen's own timeout key while a whole-screen drawing comes down (GUI task) */
 #ifndef OMK_DRAW_H
 #define OMK_DRAW_H
 #include "omk_types.h"
+
+struct omk_mod;
 
 #define OMK_DRAW_SVC "core.draw"
 #define OMK_DRAW_VERSION 1

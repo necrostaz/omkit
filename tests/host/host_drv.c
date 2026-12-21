@@ -969,6 +969,13 @@ int look_lens(omk_mod *m, u32 entry, u32 type, u32 variant)
     return -2;
 }
 
+omk_mod *host_draw_dropped;                 /* drv_draw_drop's last */
+
+void drv_draw_drop(omk_mod *m)
+{
+    host_draw_dropped = m;
+}
+
 void look_drop_module(omk_mod *m)
 {
     (void)m;
@@ -1481,11 +1488,6 @@ void drv_nd_state(u32 *max, u32 *number, u32 *put)
     *put = host_nd_puts;
 }
 
-/* main.c's (not in the host build; test_grain has its own) */
-__attribute__((weak)) int core_prev_ended(void)
-{
-    return host_prev_ended;
-}
 /* main.c's boot timing (a debug build's): main.c is not in the host tests */
 #ifdef OMK_DEBUG
 void boot_poll(void)

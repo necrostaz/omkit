@@ -1006,7 +1006,7 @@ _drv_tramp_c3d7:
 # The panel's layout 0x60dad4eb at 0x60dad513 (GUI task, CPU 0), a1 the published block 0x115: child 6, the editor's
 # dial hints ("Color", "Vivid" at the upper right), is shown from byte 1. drv_edp_osd keeps that byte while a full
 # drawing is up (with bytes 1 and 2 both 0 the panel drops the background the drawing is on, 0x60dad4c5) and blanks the
-# rest, byte 0 (the column) included. With our full drawing up (kt_on) and the column out, the hints stay hidden too.
+# rest, byte 0 (the column) included. With our full drawing up (EDP_FULL) and the column out, the hints stay hidden too.
 # Leaves d0 and the flags as the displaced movbu and cmp would for the branch at 0x60dad518: Z - hidden
 _drv_tramp_hint:
 	movbu	(1,a1),d0
@@ -1015,7 +1015,7 @@ _drv_tramp_hint:
 	movbu	(a1),d0
 	cmp	0,d0
 	bne	2f
-	movbu	(_kt_on),d0
+	mov	(_drv_edp_shared+0x40000000+104),d0	# EDP_FULL (editor.c), past the cache
 	cmp	0,d0
 	beq	2f
 	clr	d0

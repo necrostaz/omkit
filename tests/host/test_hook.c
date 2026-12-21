@@ -227,8 +227,33 @@ int main(int argc, char **argv)
     CHECK(hook_word_set(c, AT(0x874), 0, 5) == 0 && word_at(0x874) == 5);
     CHECK(hook_word_set(c, AT(0x884), 0, 5) == -3 && word_at(0x884) == 0);
     /* a word core finds at run time (a table that moves): noted unless a claim holds that very word */
-    CHECK(hook_core_word(AT(0x8a8)) == 0 && hook_word_set(c, AT(0x8a8), 0, 5) == -3);
-    CHECK(hook_core_word(AT(0x600)) == -3);                   /* EXTB's word */
+    CHECK(hook_core_word(0, AT(0x8a8)) == 0 && hook_word_set(c, AT(0x8a8), 0, 5) == -3);
+    CHECK(hook_core_word(0, AT(0x600)) == -3);                /* EXTB's word */
+    /* the table moves many times (language changes): the word's one note moves with it, the list does not fill */
+    for (i = 0; i < 2 * HOOK_NOTES; i++)
+        CHECK(hook_core_word(0, AT(0xc80) + 4 * (i & 7)) == 0);
+    CHECK(hook_core_word(1, AT(0x8ac)) == 0 && hook_word_set(c, AT(0x8ac), 0, 5) == -3);   /* another word of core's */
+    CHECK(hook_word_set(c, AT(0x8a8), 0, 5) == 0);            /* the first one's old place is no longer core's */
+
+    /* a core site is every byte its trampoline stands in for (0x920, 12 bytes): a jump into the tail is refused, and a
+     * declaration whose jump ends before the site but whose displaced bytes reach it */
+    host_core_n = 1;
+    host_core_addr[0] = AT(0x920), host_core_len[0] = 12, host_core_kind[0] = DRV_OP_JUMP;
+    hook_core_sites();
+    CHECK(hook_declare("EXTI", HOOK_DECL_JUMP, AT(0x927), 5, host_fw + 0x927) == -3);
+    CHECK(hook_declare("EXTI", HOOK_DECL_JUMP, AT(0x91a), 8, host_fw + 0x91a) == -3);
+    CHECK(hook_declare("EXTI", HOOK_DECL_JUMP, AT(0x91a), 5, host_fw + 0x91a) == 0);
+    /* the driver's own note of the jump's 5 bytes, before the list's or after it: one note, the longer length */
+    hook_note("core", AT(0x920), 5);
+    CHECK(hook_declare("EXTI", HOOK_DECL_JUMP, AT(0x927), 5, host_fw + 0x927) == -3);
+    hook_note("core", AT(0x940), 5);
+    host_core_addr[0] = AT(0x940);
+    hook_core_sites();
+    CHECK(hook_declare("EXTI", HOOK_DECL_JUMP, AT(0x947), 5, host_fw + 0x947) == -3);
+    /* an extension's claim holds the bytes its jump displaces too, not the jump's 5 alone */
+    c = hook_begin("core");
+    CHECK(hook_jump(c, AT(0x105), host_fw + 0x105, 5, (void *)(uptr)AT(0x900)) == 0 && hook_commit(c) == -3);
+    CHECK(hook_release(c) == 0);
 
     /* another loader's claim: refused by its name */
     hook_foreign("otherldr", AT(0xb00), 8);
@@ -264,6 +289,9 @@ int main(int argc, char **argv)
     CHECK(t && strstr(t, "hooks: EXTA: 60100400 is neither its value nor its stock bytes now"));
     CHECK(t && strstr(t, "hooks: EXTH: declared 60100800 is held by core"));
     CHECK(t && strstr(t, "hooks: EXTH: declared 60100884 is held by core"));
+    CHECK(t && strstr(t, "hooks: EXTI: declared 60100927 is held by core"));
+    CHECK(t && strstr(t, "hooks: EXTI: declared 6010091a is held by core"));
+    CHECK(t && strstr(t, "hooks: core: 60100105 is held by EXTA, nothing written"));
     CHECK(t && strstr(t, "hooks: EXTH: 60100884 in its region is core's, not written"));
     CHECK(t && strstr(t, "hooks: EXTA: 1 of 2 sites stock again, 60100100 not written again (code 2)\r\n"));
     CHECK(t && strstr(t, "60100100 not written again (code 2); no more tries this run"));

@@ -54,6 +54,7 @@
 #define EDP_RENDERS7 27                     /* calls of the renderer's kind-7 entry (CPU 1) */
 #define EDP_SURF 28                         /* renderer: the surface of the last frame drawn by us, w | h << 16 */
 #define EDP_FULLN 29                        /* renderer: our frames drawn through the kind-7 entry */
+#define EDP_BLANKS 30                       /* renderer: blank frames given to a kind-7 drawing that is not a module's */
 #define EDP_WORDS 32
 #define SEQ_TRIES 100000                    /* the renderer's reads of the block while CPU 0 writes it (odd) */
 #define EDP_OFF 0
@@ -93,6 +94,13 @@ static volatile u32 *edp(void)
 {
     return (volatile u32 *)((u32)drv_edp_shared + UNCACHED);
 }
+
+/* core.draw's whole-screen drawings, below */
+static u8 kt_want;                          /* one is published: the kind tables go over at the strip's next handler (kt_go),
+                                               back after it went down */
+static void kt_settle(int gui);
+static void kt_item(void);
+static void draw_down(void);
 
 static volatile u32 *edl(void)
 {
@@ -262,6 +270,7 @@ u32 drv_edp_level(void)
     volatile u32 *e = edp();
     u32 p = drv_prof_get(), k, v;
 
+    kt_item();
     e[EDP_ITEMS]++;
     if (!OMK_PROF_IS_MONO(p) || !OMK_PROF_NUM(p)) {
         e[EDP_MODE] = EDP_OFF;
@@ -286,6 +295,7 @@ u32 drv_edp_vivid(void)
     u32 p = drv_prof_get(), k, i, cur, sat[3] = {0, 0, 0}, changed = 0;
     s32 v;
 
+    kt_item();
     e[EDP_ITEMS]++;
     if (drv_look_active())
         return drv_look_item(ITEM_VIVID);
@@ -332,6 +342,7 @@ u32 drv_edp_curve(void)
     u32 p = drv_prof_get(), k, base, mid, v;
     s32 hi, md, sh;
 
+    kt_item();
     e[EDP_ITEMS]++;
     if (drv_look_active())
         return drv_look_item(ITEM_CURVE);
@@ -440,6 +451,7 @@ u32 drv_edp_lens(void)
 {
     volatile u32 *e = edp();
 
+    kt_item();
     e[EDP_ITEMS]++;
     return drv_look_item(ITEM_LENS);
 }
@@ -461,7 +473,6 @@ void drv_edp_look_none(void)
  * this covers the other places that order a Color Creator drawing. Also the renderer's dropped points to the log: the
  * renderer (CPU 1) cannot log, it only counts; a warning at most every DROP_TOLD_MS while frames keep losing points */
 #define DROP_TOLD_MS 5000
-static void kt_settle(int gui);             /* below: full-screen drawings */
 static u32 osd_blanked;                     /* below: the panel updates that left the controls out */
 
 void drv_edp_service(void)
@@ -488,9 +499,14 @@ void drv_edp_service(void)
                      mode == EDP_VIVID || mode == EDP_LOOK_VIVID || mode == EDP_LOOK_LEVEL || mode == EDP_LOOK_GRAIN ? ITEM_VIVID :
                      mode == EDP_LOOK_LENS ? ITEM_LENS : mode == EDP_LOOK ? ITEM_CC : mode == EDP_MODULE ? ITEM_STRIP :
                      ITEM_CURVE) &&
-            !(mode == EDP_LOOK && (item == ITEM_VIVID || item == ITEM_CURVE || item == ITEM_LENS)))   /* the look's editors
+            !(mode == EDP_LOOK && (item == ITEM_VIVID || item == ITEM_CURVE || item == ITEM_LENS))) { /* the look's editors
                                                                                                    without values */
+            if (mode == EDP_MODULE && kt_want) {
+                draw_down();                /* the strip is not the current item: a whole-screen drawing does not outlive it */
+                log_printf(OMK_LOG_INFO, "ui: full screen: taken down, the strip is not the current item any more");
+            }
             e[EDP_MODE] = mode = EDP_OFF;
+        }
     }
     if (mode == EDP_OFF || mode > EDP_LAST)   /* every mode of ours keeps its words (labels, pictograms, the blank comma) */
         labels(LABELS_STOCK);
@@ -504,6 +520,7 @@ u32 drv_edp_cc(void)
 
     u32 now, gap;
 
+    kt_item();
     if (drv_look_active()) {
         now = drv_ticks();
         gap = (now - e[EDP_T_ITEM]) & DRV_TICKS_MASK;
@@ -592,8 +609,8 @@ static const struct {
     {0x6051cd50, 0x6030f5b2, 0x6030f627, {0x80, 0x01}, {0x80, 0x07}},   /* frame data (mov N,d0) */
     {0x6051cd7c, 0x6030f7f3, 0x6030f80d, {0x8f, 0x01}, {0x8f, 0x07}},   /* end request (mov N,d3) */
 };
-static u8 kt_ok;                            /* the tables and the kind-7 hook are as on this firmware (drv_edp_full_ok) */
-u8 kt_on;                                   /* entries swapped (thunks.s _drv_tramp_hint reads it too) */
+static u8 kt_ok;                            /* the tables and the kind-7 hook are as on this firmware (drv_edp_full_check) */
+static u8 kt_on;                            /* entries swapped (the word EDP_FULL for CPU 1 and thunks.s _drv_tramp_hint) */
 static u8 kt_started, kt_seen;              /* a start went out swapped; our kind-7 drawing seen running */
 static u8 kt_logged;
 static u32 kt_off_ms;                       /* when the full drawing was taken down (0: still up) */
@@ -630,7 +647,7 @@ static int kt_write(int full)              /* 1 - changed; under the lock: the c
 {
     u32 i, st = drv_lock();
 
-    if (!full == !kt_on) {
+    if (!full == !kt_on || (!full && kt_want)) {   /* or a new whole-screen drawing came while the core task settled */
         drv_unlock(st);
         return 0;
     }
@@ -648,20 +665,62 @@ static int kt_write(int full)              /* 1 - changed; under the lock: the c
     return 1;
 }
 
-static void kt_full(int on)
+int drv_pm_leaving(void);                   /* drv.c: on the way to shooting after a full drawing */
+
+/* GUI task, at the strip's handler, before the GUI orders the strip's drawing: the entries over to kind 7 for a published
+ * whole-screen drawing - as they go back (kt_settle), between two drawings and with no C3D drawing running, or the
+ * plane of one kind would meet the start or the end of the other. 0 - not now: nothing of ours in this update, the
+ * strip's next one tries again */
+static int kt_go(void)
 {
-    if (on && !kt_on && kt_write(1)) {
-        kt_started = kt_seen = kt_logged = 0;
-        kt_quiet_ms = 0;
-        kt_restarts = 0;
-        osd_blanked = 0;
-        log_printf(OMK_LOG_INFO, "ui: full screen: the strip's C3D drawing starts as kind 7 (was kind 1; C3D id %u)",
-                   *(const volatile u32 *)C3D_ID);
-    }
-    if (on)
-        kt_off_ms = 0;
-    else if (kt_on && !kt_off_ms)
+    u32 id = *(const volatile u32 *)C3D_ID;
+
+    if (kt_on)
+        return 1;                           /* still over from the drawing before it */
+    if (id || drv_pm_leaving() || !kt_write(1))
+        return 0;
+    kt_started = kt_seen = kt_logged = 0;
+    kt_quiet_ms = kt_off_ms = 0;
+    kt_restarts = 0;
+    osd_blanked = 0;
+    log_printf(OMK_LOG_INFO, "ui: full screen: the strip's C3D drawing starts as kind 7 (was kind 1)");
+    return 1;
+}
+
+/* A whole-screen drawing went down: the entries go back once its C3D drawing has ended (kt_settle) */
+static void kt_down(void)
+{
+    kt_want = 0;
+    if (kt_on && !kt_off_ms)
         kt_off_ms = omk_ms() | 1;
+}
+
+/* The published drawing off, whatever its size. A whole-screen one is up no more */
+static void draw_down(void)
+{
+    volatile u32 *e = edp();
+    u32 st = drv_lock();
+
+    if (e[EDP_MLIST]) {
+        e[EDP_SEQ]++;
+        e[EDP_MLIST] = 0;                   /* the mode stays: clear frames until the strip's handler ends it */
+        e[EDP_SEQ]++;
+    }
+    kt_down();
+    drv_unlock(st);
+}
+
+/* GUI task, first thing in the handlers of the other items that order a C3D drawing (Color Creator, the editors): the
+ * strip is not the current item any more. An owner's whole-screen drawing still up goes down, and the entries go back
+ * here, before this item's drawing starts, unless the kind-7 one still runs: then this item's frames come to the kind-7
+ * renderer too and drv_edp_draw_full blanks them */
+static void kt_item(void)
+{
+    if (!kt_on || drv_cpu() != 0)
+        return;
+    if (kt_want)
+        draw_down();
+    kt_settle(1);
 }
 
 /* On a camera (OK on a look, the screen went to shooting, a freeze, a restart - 3 of 4 applies): the
@@ -674,7 +733,6 @@ static void kt_full(int on)
 #define KT_CALM_MS 300
 #define APP_PICTMODE 0x5704                 /* the application state of the picture mode screen (camera logs) */
 static u32 kt_calm_ms;                      /* since when the camera is calm for the core task's flip (0: not) */
-int drv_pm_leaving(void);                   /* drv.c: on the way to shooting after a full drawing */
 
 static int kt_core_calm(void)
 {
@@ -748,15 +806,14 @@ static void kt_settle(int gui)
         return;
     kt_calm_ms = 0;
     log_printf(OMK_LOG_INFO, "ui: full screen over: kind tables back (C3D id %u, %u frames, %u restarts, %u panel "
-               "updates without controls, %u ms after the end; %s)", id, e[EDP_FULLN], kt_restarts, osd_blanked,
+               "updates without controls, %u blank frames, %u ms after the end; %s)", id, e[EDP_FULLN], kt_restarts, osd_blanked,
+               e[EDP_BLANKS],
                omk_ms() - kt_off_ms, gui == 2 ? "GUI, the screen's timeout" : gui ? "GUI" : "core");
     kt_off_ms = 0;
-    e[EDP_FULLN] = 0;
+    e[EDP_FULLN] = e[EDP_BLANKS] = 0;
 }
-/* drv.c, the picture mode screen's key hook: 1 - a full drawing went down and the five tables are not back yet. The
- * screen's strip still starts its C3D drawing as kind 7 meanwhile; a key that moves the strip to another mode then (camera:
- * Color Profile 2 -> 1 about 0.3 s after MENU, the camera restarted) would have it drawn as kind 7 with nothing of ours */
-/* drv.c, the picture mode screen's key hook (GUI task), at the screen's timeout while a full drawing comes down */
+/* core.draw's settle (GUI task): the owner's key handler, at the screen's own timeout key while a full drawing comes
+ * down. core itself has no key hook on this screen */
 void drv_edp_settle_key(void)
 {
     if (drv_cpu() == 0)
@@ -764,27 +821,39 @@ void drv_edp_settle_key(void)
 }
 
 #define KT_KEYS_HELD_MS 1500                /* at most this long after the end: a drawing that never ends holds no keys */
+
+/* core.draw's state: a full drawing went down and the five tables are not back yet. The screen's strip still starts its
+ * C3D drawing as kind 7 meanwhile; a key that moves the strip to another mode then (camera: Color Profile 2 -> 1 about
+ * 0.3 s after MENU, the camera restarted) had it drawn as kind 7 by the stock renderer. drv_edp_draw_full gives that
+ * renderer no frame now; an owner still keeps the keys off the screen meanwhile, or it shows blank for that time */
 int drv_edp_full_ending(void)
 {
     return kt_on && kt_off_ms && omk_ms() - kt_off_ms < KT_KEYS_HELD_MS;
 }
 
-/* 1 - a module's full-screen drawing is up (the kind tables swapped for it, not coming down) */
+/* 1 - a module's full-screen drawing is up (published: the kind tables swapped for it, or at the strip's next handler) */
 int drv_edp_full_up(void)
 {
-    return kt_on && !kt_off_ms && edp()[EDP_MLIST] != 0;
+    return kt_want && edp()[EDP_MLIST] != 0;
 }
 
 void drv_pm_repaint_want(void);             /* drv.c: the screen is drawn again after the key handler */
-int drv_pm_leaving(void);                   /* drv.c: on the way to shooting after a full drawing */
 int drv_edp_items_on(void);                 /* pictprof.c: the editor items and the strip are ours */
 
 /* GUI task, from _drv_item_strip after the strip's own handler: 1 - give the panel the Color Creator background */
 u32 drv_edp_strip(void)
 {
     volatile u32 *e = edp();
-    u32 st = drv_lock(), on = e[EDP_MLIST] != 0, mode = e[EDP_MODE];
+    u32 st, on, mode, full;
 
+    if (drv_cpu() != 0)                     /* never (the GUI task): not a word of ours touched elsewhere */
+        return 0;
+    if (!kt_want)
+        kt_settle(1);                       /* a drawing before this one: the entries back first */
+    full = kt_want && kt_go();
+    st = drv_lock();
+    on = e[EDP_MLIST] != 0 && full == kt_want;
+    mode = e[EDP_MODE];
     e[EDP_STRIP]++;
     if (on || mode == EDP_MODULE) {
         e[EDP_SEQ]++;
@@ -794,7 +863,8 @@ u32 drv_edp_strip(void)
     if (on && kt_on)
         kt_started = 1;                     /* the GUI starts (or keeps) the strip's drawing: as kind 7 */
     drv_unlock(st);
-    kt_settle(1);
+    if (kt_want)
+        kt_settle(1);                       /* its log lines */
     if (!on && drv_pm_leaving())
         return 3;                           /* 3: on its way to shooting after a full drawing - the background as the
                                                handler left it, the controls still left out (drv_edp_osd) */
@@ -827,8 +897,10 @@ void drv_edp_osd(u32 panel)
 
 int drv_ui_draw(const void *cani, u32 size)
 {
+    static u8 copying;
     volatile u32 *e = edp();
-    u32 st, i, back, full;
+    u32 st, i, back;
+    u8 full;
 
     if (!e[EDP_WORK] || !drv_edp_items_on() || size > DRAW_MAX)
         return -4;
@@ -838,20 +910,31 @@ int drv_ui_draw(const void *cani, u32 size)
     full = ((const u8 *)cani)[4] == (720 & 0xff) && ((const u8 *)cani)[5] == 720 >> 8;
     if (full && !kt_ok)
         return -4;                          /* no full-screen kind on this firmware: never a stretched small layer */
-    if (full != kt_on && e[EDP_MLIST])
+    if (full != kt_want && e[EDP_MLIST])
         return -1;                          /* the other size while one is up: end the drawing first (one size per owner's session) */
-    kt_full(full);                          /* before the start: the strip's drawing starts as kind 7 */
+    if (full ? !kt_on && *(const volatile u32 *)C3D_ID : kt_on)
+        return -3;                          /* a drawing of the other kind still runs, or the tables are not back yet */
+    /* The buffer that is not published is this call's alone once the renderer is seen out of it: it marks a buffer only
+     * while that one is published. So the copy (up to 96 KB) goes without the lock */
     st = drv_lock();
     back = e[EDP_MLIST] == (u32)mbuf[0] ? 1 : 0;
     e[EDP_SEQ]++;                           /* odd first, then the renderer's mark: it marks before it checks the word */
-    if (e[EDP_MBUSY] == (u32)mbuf[back]) {
-        e[EDP_SEQ]++;
-        drv_unlock(st);
+    i = copying || e[EDP_MBUSY] == (u32)mbuf[back];
+    if (!i)
+        copying = 1;
+    e[EDP_SEQ]++;
+    drv_unlock(st);
+    if (i)
         return -3;
-    }
     mem_copy(mbuf[back], cani, size);
+    st = drv_lock();
+    e[EDP_SEQ]++;
     e[EDP_MLIST] = (u32)mbuf[back];
     e[EDP_SEQ]++;
+    kt_want = full;                         /* the entries go over at the strip's handler, before its drawing starts */
+    if (full)
+        kt_off_ms = 0;
+    copying = 0;
     drv_unlock(st);
     drv_pm_repaint_want();
     return 0;
@@ -859,16 +942,7 @@ int drv_ui_draw(const void *cani, u32 size)
 
 void drv_ui_draw_off(void)
 {
-    volatile u32 *e = edp();
-    u32 st = drv_lock();
-
-    if (e[EDP_MLIST]) {
-        e[EDP_SEQ]++;
-        e[EDP_MLIST] = 0;                   /* the mode stays: clear frames until the strip's handler ends it */
-        e[EDP_SEQ]++;
-    }
-    drv_unlock(st);
-    kt_full(0);                             /* the tables go back once the kind-7 drawing has ended (kt_settle) */
+    draw_down();
     drv_pm_repaint_want();
 }
 
@@ -2097,18 +2171,31 @@ int drv_edp_draw(void)
     return 1;
 }
 
-/* From _drv_tramp_c3d7: the renderer's kind-7 entry 0x60ccfaa7 (C3D_MAIN, CPU 1; the camera's own full-screen kind). Ours only
- * while the kind tables are swapped and a module's drawing is the strip's (EDP_FULL, EDP_MODULE); any other kind-7
- * drawing is the firmware's own: 0, its renderer draws it */
+/* From _drv_tramp_c3d7: the renderer's kind-7 entry 0x60ccfaa7 (C3D_MAIN, CPU 1; the camera's own full-screen kind). Tables
+ * as the camera has them (EDP_FULL 0): 0, the firmware's own kind-7 drawing. Swapped: every kind-1 drawing starts as kind
+ * 7, so a frame that comes here may be the strip's or another item's, and the stock renderer read a kind-1 drawing's
+ * data as its own (a restart, drv_edp_full_ending). It gets none: a module's drawing, or a blank frame */
 int drv_edp_draw_full(void)
 {
     volatile u32 *e = edp();
+    u32 zero[4], w, h, i;
 
     e[EDP_RENDERS7]++;
-    if (!e[EDP_FULL] || e[EDP_MODE] != EDP_MODULE)
+    if (!e[EDP_FULL])
         return 0;
-    if (!drv_edp_draw())
-        return 0;
-    e[EDP_FULLN]++;
+    if (e[EDP_MODE] == EDP_MODULE && drv_edp_draw()) {
+        e[EDP_FULLN]++;
+        return 1;
+    }
+    w = *(volatile u32 *)SURFACE_W;
+    h = *(volatile u32 *)SURFACE_H;
+    for (i = 0; i < 4; i++)
+        zero[i] = 0;
+    if (w && h && w <= 1024 && h <= 1024) {
+        drv_vg_setfv(VG_CLEAR_COLOR, 4, zero);
+        drv_vg_clear(0, 0, w, h);
+    }
+    drv_c3d_swap();
+    e[EDP_BLANKS]++;
     return 1;
 }

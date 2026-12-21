@@ -94,8 +94,8 @@ int ev_register(omk_mod *m, u32 event, u32 phase, int priority, omk_handler fn, 
         return -3;
     }
     if (event >= OMK_EV_COUNT && event < OMK_EV_COUNT + nnamed)
-        allowed = !defs[event].owner || defs[event].owner->state == MOD_RUNNING ? defs[event].phases : 0;   /* a named event: its declarer's
-                                                                                          phases, none once it failed */
+        allowed = !defs[event].owner || defs[event].owner == m || defs[event].owner->state == MOD_RUNNING ?
+                  defs[event].phases : 0;   /* a named event: its declarer's phases (its own init too), none once it failed */
     if (!event || event >= OMK_EV_COUNT + nnamed || (event < OMK_EV_COUNT && !drv_ev_supported(event, &allowed))) {
         log_printf(OMK_LOG_WARN, "%s: event %u (%s) is not supported by %s", m->name, event, ev_name(event), drv_name());
         return -1;

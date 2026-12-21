@@ -8,39 +8,41 @@
  * settings server); such memory is not the broker's to give out either (docs/platform/om5m2/memory.md, "What the broker
  * may change").
  *
- * Addresses are the cached alias (an uncached one less DRV_UNCACHED). Jumps are DRV_JUMP_LEN bytes; data is a range
- * that covers every word core may write there - a region may span it, a word in it is refused (omk_hook.h).
- * tests/test_sites.py checks that every jump site in this platform's sources is listed here */
+ * Addresses are the cached alias (an uncached one less DRV_UNCACHED). A jump's length is every byte its trampoline stands
+ * in for, not the DRV_JUMP_LEN bytes of the jump alone: whole instructions, up to where the trampoline goes back to (fw.ld's
+ * *_back less the site). A jump of someone else's in that tail would be cut in two by the way back. Data is a range that
+ * covers every word core may write there - a region may span it, a word in it is refused (omk_hook.h).
+ * tests/test_sites.py checks the jump sites and their lengths against this platform's sources and fw.ld */
 #include "omk_drv.h"
 
 typedef struct {
     u32 addr, len;
 } span_t;
 
-#define J(a) {a, DRV_JUMP_LEN}
+#define J(a, len) {a, len}
 
 static const span_t jumps[] = {
     /* drv.c: the event hooks (hooks[]), the power hooks (power_hooks[]), USB */
-    J(0x602d7964), J(0x60323a64),
-    J(0x6089e774), J(0x601b3267), J(0x6089e863), J(0x60325f80), J(0x60898419),
-    J(0x60d15549),
+    J(0x602d7964, 5), J(0x60323a64, 6),
+    J(0x6089e774, 5), J(0x601b3267, 6), J(0x6089e863, 5), J(0x60325f80, 7), J(0x60898419, 5),
+    J(0x60d15549, 5),
     /* graindrv.c */
-    J(0x603ecda1), J(0x6036fc74), J(0x603a5314), J(0x6038a5d0), J(0x6038a531), J(0x6036fbbb),
+    J(0x603ecda1, 7), J(0x6036fc74, 5), J(0x603a5314, 5), J(0x6038a5d0, 6), J(0x6038a531, 6), J(0x6036fbbb, 5),
     /* import.c */
-    J(0x6160a694), J(0x6160a7b7), J(0x6160a087),
+    J(0x6160a694, 6), J(0x6160a7b7, 6), J(0x6160a087, 6),
     /* ispdrv.c */
-    J(0x603e8fba), J(0x6037c519),
+    J(0x603e8fba, 5), J(0x6037c519, 6),
     /* nddrv.c: Live ND, then the pictures' merge */
-    J(0x6023c858), J(0x6023bcc4), J(0x6023c8c4), J(0x6023c944), J(0x6023dd27),
-    J(0x6067c8c9), J(0x6067ceea), J(0x6067cda6), J(0x6067ce45), J(0x604125b2),
+    J(0x6023c858, 10), J(0x6023bcc4, 5), J(0x6023c8c4, 6), J(0x6023c944, 6), J(0x6023dd27, 13),
+    J(0x6067c8c9, 5), J(0x6067ceea, 5), J(0x6067cda6, 5), J(0x6067ce45, 5), J(0x604125b2, 8),
     /* pictprof.c: the shot, the allocator, live view, the Color Creator renderer, then row_hooks[] */
-    J(0x602c8ad6), J(0x60426675), J(0x6034f966), J(0x6033e131), J(0x60ccf4f7),
-    J(0x60e49d6b), J(0x60e4a1a2), J(0x60e3ca64), J(0x60e2c46a), J(0x60e2c637), J(0x60e4b043),
-    J(0x60e4b0b4), J(0x60d52edb), J(0x60e49d90), J(0x60e4a5a4), J(0x60e3caa4), J(0x60e3c4b2),
+    J(0x602c8ad6, 5), J(0x60426675, 7), J(0x6034f966, 11), J(0x6033e131, 8), J(0x60ccf4f7, 7),
+    J(0x60e49d6b, 10), J(0x60e4a1a2, 8), J(0x60e3ca64, 5), J(0x60e2c46a, 5), J(0x60e2c637, 8), J(0x60e4b043, 6),
+    J(0x60e4b0b4, 6), J(0x60d52edb, 8), J(0x60e49d90, 6), J(0x60e4a5a4, 8), J(0x60e3caa4, 5), J(0x60e3c4b2, 12),
     /* pictprof.c: core.draw's whole-screen renderer and the dial hints */
-    J(0x60ccfaa7), J(0x60dad513),
+    J(0x60ccfaa7, 7), J(0x60dad513, 5),
     /* ptp.c */
-    J(0x614ba920),
+    J(0x614ba920, 6),
 };
 
 static const span_t data[] = {

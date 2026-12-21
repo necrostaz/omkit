@@ -37,6 +37,11 @@ and OMKit uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
   once. Contributed by caduceus-omkit (xulfr) in #18.
 - **The start's timing in a debug build's log:** `boot:` lines with each step, each module and the moment core is
   ready. Contributed by caduceus-omkit (xulfr) in #18.
+- **A checker of hook sites for module authors (`tools/hookcheck.py`).** Given an MN10300 disassembly listing around a
+  proposed site, it reports the whole instructions the five-byte jump displaces, the return address, a jump that crosses
+  a 16-byte cache line or a branch into the displaced bytes (Conflict), and control flow among them to read by hand
+  (Review); with the firmware image it also lists possible references from elsewhere
+  ([docs/build.md](https://github.com/necrostaz/omkit/blob/main/docs/build.md#5-tests)). Contributed by nsud-dev in #17.
 
 ### Changed
 

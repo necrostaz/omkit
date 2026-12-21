@@ -16,8 +16,11 @@ borrows the firmware's own Color Creator drawing order for its editors.
 strip (item 111) the strip's handler gives the panel the Color Creator background, so the GUI orders the drawing there
 too. For the whole screen (720 x 480), mode 1's entries of the five display tables (plane geometry, start, frame
 request, frame data, end) point at their kind-7 case while the drawing is up, so the drawing is the camera's own
-full-screen kind in every part, and the kind-7 renderer entry draws it. The entries go back only once no kind-7 drawing
-of ours runs and the camera is calm in shooting. While a full drawing is up, the panel's own controls and dial hints are
+full-screen kind in every part, and the kind-7 renderer entry draws it. The entries go over at the
+strip's handler (GUI task), with no C3D drawing running, and go back only once no kind-7 drawing of ours runs, at one of
+those handlers or, from the core task, with the camera calm in shooting. While they are over, any drawing of mode 1
+comes to the kind-7 renderer; a frame that is not the module's is drawn blank there, never by the stock renderer. When
+the strip stops being the current item `core` takes the whole-screen drawing down itself. While a full drawing is up, the panel's own controls and dial hints are
 left out of its updates.
 
 ## 1. Layers and tasks

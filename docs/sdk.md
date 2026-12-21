@@ -384,10 +384,29 @@ start; find it with `svc_find(self, OMK_DRAW_SVC, OMK_DRAW_VERSION, ...)`. A pla
 
 - A drawing is a `CANI` ([formats/isp.md](formats/isp.md)), checked whole before the renderer sees it, and drawn in core's
   own renderer: no module code runs there.
-- One owner per screen: `begin` makes the caller the owner (once); `draw` shows a drawing, `off` gives the screen its
-  own picture back, `state` says whether a whole-screen drawing is up or still coming down.
+- One owner per screen: `begin` makes the caller the owner (once, from its init or the core task). An owner whose init
+  fails is dropped with its callbacks and its drawing.
 - om5m2 fw1100: the picture mode screen (`OMK_SCREEN_PICTMODE`), its strip (256 x 256) or the whole screen (720 x 480,
-  the camera's own full-screen kind), at most 512 records and 96 KB. `draw` runs on CPU 0.
+  the camera's own full-screen kind), at most 512 records and 96 KB. The first `draw` takes two buffers of 96 KB from the
+  arena (192 KB, `core`'s, for the run).
+
+| Function | Where | Meaning |
+|---|---|---|
+| `begin(m, screen, repaint, leaving)` | CPU 0, init or core task | 0; -1 no such screen, or not CPU 0; -3 another owner |
+| `draw(m, screen, cani, size)` | CPU 0, a task | copies the drawing and publishes it: 0; -1 refused (the log says why), not the owner, not CPU 0, or the other size while one is up (`off` first); -3 not now (the renderer reads the other buffer, or a drawing of the other size is still ending): again at the next repaint; -4 no memory, or this firmware can't |
+| `off(m, screen)` | CPU 0, a task | the drawing off, the screen's own picture back |
+| `state(screen)` | any task on CPU 0 | `OMK_DRAW_FULL_UP` a whole-screen drawing is up; `OMK_DRAW_FULL_ENDING` it went down and the camera's own display is not back yet (at most 1.5 s is reported) |
+| `settle(m, screen)` | GUI task | at the owner's handling of the screen's own timeout key, while `OMK_DRAW_FULL_ENDING`: the display put back there if it can be, so that the screen leaves at once |
+
+The owner's callbacks, either may be 0: `repaint()` is called in the task of the owner's own `draw` or `off`, on CPU 0,
+and should only note that the panel must be drawn again. `leaving()` is called in the GUI task and the core task, on CPU
+0, often: return a flag, do not wait or log.
+
+Keys: `core` has no key hook on this screen, the owner has. While a whole-screen drawing is up or ending, the owner
+keeps the keys that move the strip or change the item away from the screen. If one gets through nothing breaks: `core`
+takes the drawing down when the strip is no longer the current item (`state` then says so, and the owner draws again when
+the strip is back), and until the camera's display is back that item's drawing (a Color Creator ring, an editor) is
+blank. So a module without a key hook, which only an extension can have, should draw on the strip alone.
 
 ### 4.15. Other
 

@@ -1108,7 +1108,7 @@ int drv_pm_leaving(void)                    /* editor.c: 1 - on the way to shoot
 
 static int dr_begin(omk_mod *m, u32 screen, void (*repaint)(void), int (*leaving)(void))
 {
-    if (!m || screen != OMK_SCREEN_PICTMODE)
+    if (!m || screen != OMK_SCREEN_PICTMODE || drv_cpu() != 0)
         return -1;
     if (draw_owner && draw_owner != m)
         return -3;
@@ -1135,8 +1135,20 @@ static int dr_draw(omk_mod *m, u32 screen, const void *cani, u32 size)
 
 static void dr_off(omk_mod *m, u32 screen)
 {
-    if (m && m == draw_owner && screen == OMK_SCREEN_PICTMODE)
+    if (m && m == draw_owner && screen == OMK_SCREEN_PICTMODE && drv_cpu() == 0)
         drv_ui_draw_off();
+}
+
+/* module.c: the module failed to start - its callbacks go with its memory, its drawing too, the screen is free */
+void drv_draw_drop(omk_mod *m)
+{
+    if (!m || m != draw_owner)
+        return;
+    pm_repaint_fn = 0;
+    pm_leaving_fn = 0;
+    drv_ui_draw_off();
+    draw_owner = 0;
+    log_printf(OMK_LOG_WARN, "ui: core.draw's owner failed to start, the screen is free again");
 }
 
 static u32 dr_state(u32 screen)

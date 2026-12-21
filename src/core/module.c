@@ -388,7 +388,6 @@ static const char *load_file(omk_mod *m, void *fp)
         return "file longer than the header says";
     if (h.crc != crc)
         return "checksum mismatch";
-    m->crc = crc;
     mem_set(m->image + h.image, 0, h.bss);
     drv_code_sync(m->exec, h.image + h.bss);
     return 0;
@@ -508,6 +507,7 @@ static void load_one(const char *key, int ext)
         m->tick_fn = 0;
         prof_drop_module(m);
         look_drop_module(m);
+        drv_draw_drop(m);
         grain_drop_module(m);               /* after the look: its entries are gone, then the grain chosen for them */
         isp_drop_module(m);
         if (m->store)
@@ -571,31 +571,49 @@ static void log_versions(void)
     }
 }
 
+static int ext_stopped(void)
+{
+    log_printf(OMK_LOG_INFO, "extensions: a power-off or a sleep began, the rest loads when the camera runs again");
+    return 0;
+}
+
 /* [extensions]: NAME = on | off, line order is load order, OMKIT\EXT\NAME.OMX each (omk_ext.h). Once, from the first
  * modules_load, before any module. Core's whole site list is noted first (hook_core_sites: the sites of the services
  * whose hooks go in later, at their owners' module_init, too), so an extension's claims see every site core holds or
- * will hold, and its services and events exist before the modules look for them */
-static void extensions_load(void)
+ * will hold, and its services and events exist before the modules look for them.
+ * 1 - done. 0 - a power-off or a sleep began before a file (CLAIMS.TXT, an extension): the rest is not read, as in
+ * modules_load, and the next call goes on from there */
+static int extensions_load(void)
 {
-    static int done;
+    static int done, begun;
+    static u32 next;                        /* the first line of OMKIT.INI not looked at yet */
     const char *sec, *key, *val;
     u32 i, running = 0;
     int on;
 
     if (done)
-        return;
-    done = 1;
-    hook_core_sites();
-    drv_offers();                           /* the platform's events and core's services for it, before anyone looks */
-    foreign_claims();
+        return 1;
+    if (!begun) {
+        if (!power_running())
+            return ext_stopped();
+        begun = 1;
+        hook_core_sites();
+        drv_offers();                       /* the platform's events and core's services for it, before anyone looks */
+        foreign_claims();
+    }
     if (!cfg_bool("modules", "enabled", 1)) {  /* OMKit's own switch: no extension either */
         log_printf(OMK_LOG_INFO, "extensions: none loaded ([modules] enabled = off)");
-        return;
+        done = 1;
+        return 1;
     }
-    for (i = 0; i < cfg_count(); i++) {
+    for (i = next; i < cfg_count(); i++) {
         cfg_entry(i, &sec, &key, &val);
         if (!str_ieq(sec, "extensions"))
             continue;
+        if (!power_running()) {
+            next = i;
+            return ext_stopped();
+        }
         on = cfg_bool("extensions", key, -1);
         if (on < 0) {
             if (cfg_str("extensions", key, 0) == val)
@@ -605,15 +623,17 @@ static void extensions_load(void)
         if (on)
             load_one(key, 1);
     }
+    done = 1;
     if (!nexts)
-        return;
+        return 1;
     for (i = 0; i < nmods; i++)
         running += mods[i].ext && mods[i].state == MOD_RUNNING;
     log_printf(OMK_LOG_INFO, "extensions: %u running, %u failed", running, nexts - running);
     hook_census();
+    return 1;
 }
 
-/* [modules]: enabled = off disables everything; NAME = on | off, line order is load order, on a repeat the last value wins.
+/* First the extensions (extensions_load), then [modules]: enabled = off disables everything; NAME = on | off, line order is load order, on a repeat the last value wins.
  * 1 - done. 0 - a power-off or a sleep began between two modules: the rest is not read (a module takes up to seconds of
  * card reads and of its module_init, and the card-off gate waits for the core task one second at most); the caller
  * calls again when the camera runs, and the loading goes on from the next line. The modules already started are
@@ -625,8 +645,8 @@ int modules_load(void)
     u32 i, loaded = 0, failed = 0;
     int on;
 
-    if (!next)
-        extensions_load();
+    if (!extensions_load())
+        return 0;
     log_checkpoint(next ? "modules: loading the rest" : "modules: loading");
     if (!cfg_bool("modules", "enabled", 1)) {
         log_printf(OMK_LOG_INFO, "modules: disabled in OMKIT.INI");

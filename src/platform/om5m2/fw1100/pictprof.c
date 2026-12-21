@@ -1036,11 +1036,33 @@ static void install_hint(void)
     for (k = 0; k < sizeof(after); k++)
         if (*(const volatile u8 *)(HINT_SITE + 5 + k + UNCACHED) != after[k])
             rc = 10;
-    log_checkpoint("profiles: dial hint hook at %x", HINT_SITE);
+    log_checkpoint("ui: dial hint hook at %x", HINT_SITE);
     if (!rc)
         rc = drv_code_jump(HINT_SITE, hint_site, (void *)drv_tramp_hint);
     if (rc)
         log_printf(OMK_LOG_WARN, "ui: full screen: the screen's dial hints may show over it (hook %d)", rc);
+}
+
+/* The full-screen kind's renderer hook and the dial hints', once, for core.draw's owner alone (drv_edp_strip_want): a
+ * camera with no such module keeps both places stock (their sites are reserved all the same, sites.c) */
+static void install_full(void)
+{
+    static const u8 c3d7_site[5] = {0x93, 0xfc, 0xdd, 0x14, 0x81};    /* mov a0,a3; mov 0x60f58114,a1 (the last two
+                                                                         bytes are checked apart) */
+    static int tried;
+    int rc;
+
+    if (tried || !editor_ok)
+        return;
+    tried = 1;
+    log_checkpoint("ui: full-screen renderer hook at %x", C3D7_SITE);
+    rc = *(volatile u8 *)(C3D7_SITE + 5 + UNCACHED) == 0xf5 && *(volatile u8 *)(C3D7_SITE + 6 + UNCACHED) == 0x60 ?
+         drv_code_jump(C3D7_SITE, c3d7_site, (void *)drv_tramp_c3d7) : 10;
+    if (rc)
+        log_printf(OMK_LOG_WARN, "ui: no full-screen renderer hook: %d", rc);
+    drv_edp_full_check(!rc);
+    if (!rc)
+        install_hint();
 }
 
 /* The graphic editors' renderer hook, once: not needed for the profiles or the look themselves - without it only the drawing
@@ -1064,19 +1086,8 @@ static void install_editor(void)
     editor_ok = !rc;
     if (rc)
         log_printf(OMK_LOG_WARN, "profiles: no graphic editors: %d", rc);
-    if (!rc) {                              /* the full-screen kind's renderer, the same way */
-        static const u8 c3d7_site[5] = {0x93, 0xfc, 0xdd, 0x14, 0x81};   /* mov a0,a3; mov 0x60f58114,a1 (the last two
-                                                                             bytes are checked apart) */
-
-        log_checkpoint("profiles: full-screen renderer hook at %x", C3D7_SITE);
-        rc = *(volatile u8 *)(C3D7_SITE + 5 + UNCACHED) == 0xf5 && *(volatile u8 *)(C3D7_SITE + 6 + UNCACHED) == 0x60 ?
-             drv_code_jump(C3D7_SITE, c3d7_site, (void *)drv_tramp_c3d7) : 10;
-        if (rc)
-            log_printf(OMK_LOG_WARN, "profiles: no full-screen renderer hook: %d", rc);
-        drv_edp_full_check(!rc);
-        if (!rc)
-            install_hint();
-    }
+    if (strip_wanted)
+        install_full();
 }
 
 /* The allocator setup hook, once: for the profiles and for the grain texture. 0, or drv_code_jump's code */
@@ -1746,6 +1757,7 @@ int drv_edp_strip_want(void)
 {
     if (!strip_wanted) {
         strip_wanted = 1;
+        install_full();
         if (editor_set && editor_put() < 0)
             log_printf(OMK_LOG_WARN, "profiles: editor item table not as expected, no drawing on the strip");
     }
@@ -2155,7 +2167,7 @@ static int look_text_put(void)
         return 0;
     if (*e < STR_RECORD || *e >= STR_RECORD + STR_SPAN)
         return -1;                          /* not a string of the record: someone else's */
-    if (hook_core_word((u32)e - UNCACHED))
+    if (hook_core_word((u32)(look_at - look_slots), (u32)e - UNCACHED))
         return -1;                          /* an extension's claimed word (the broker's log names it) */
     *e = (u32)look_text;
     return 1;

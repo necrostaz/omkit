@@ -33,6 +33,7 @@ extern int host_wakes;                   /* drv_wake calls */
 extern int host_isp_ok, host_isp_busy;   /* drv_isp_install works; drv_isp_set answers -2 this many times */
 extern u32 host_isp_stock;               /* drv_isp_set(0, 0) calls */
 
+extern struct omk_mod *host_draw_dropped;  /* drv_draw_drop's last */
 extern int host_prev_ended;              /* what core_prev_ended returns */
 extern int host_card_busy;               /* what drv_card_busy answers (1 - the camera writes a picture) */
 extern int host_ui_state;                /* what drv_ui_probe answers (0 - a lasting state) */
