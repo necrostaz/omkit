@@ -73,10 +73,18 @@ PRIOR_WEIGHT = 1000.0      # the photo prior's total weight (about the weight of
 # "curves_k" - and k). Chosen on a bench of 50 looks, held-out photographs and patches, with a paired rule over the
 # corpus (a group may not get worse over the corpus beyond the noise of the fit, nor a single look by a visible amount):
 # skin 10 and near-neutrals 4 make skin tones on photographs better by about 0.14 dE over the corpus with no look
-# visibly worse; the gamut edge stays off (it trades the photographs for the edge)
+# visibly worse; the gamut edge stays off (it trades the photographs for the edge).
+# Foliage (foliage_patches, FOLIAGE_W): the rest of the training set barely holds dark greens of low and middle chroma
+# (half a percent of its weight), while grass and leaves in real frames are mostly that (C*ab about 14, L* about 35, hue
+# about 111 degrees). With the skin weights and the target through the camera's stages, some colour-negative film looks
+# then went to the saturation factor's limit with negative sector additions that darkened the grass and turned it olive.
+# 100 foliage patches of weight 4 fix it: on nine real RAW frames the greens of the worst look 1.90 -> 0.97 dE; over 31
+# film looks the greens of the frames 1.00 -> 0.89, no look worse by 0.3 in any group; on the bench of 50 looks the
+# paired rule passes (photographs -0.014, greens -0.051, no look vetoed)
 SKIN_W = 10.0
 NN_W = 4.0
 EDGE_W = 0.0
+FOLIAGE_W = 4.0
 POLISH = "curves_k"
 POLISH_ITERS = 20
 # The target through the camera's stages. The camera runs the common stages (model.common_stages: the G axis of its
@@ -196,13 +204,26 @@ def edge_patches(held=False):
     return np.concatenate([rgb * k for k in (0.35, 0.7, 1.4)])
 
 
-def patches(skin_w=None, nn_w=None, edge_w=None):
-    """The patches of the training set in the table signal and their weights (SKIN_W, NN_W, EDGE_W when None): skin
-    and near-neutrals within 0..1 (as ColorChecker), the gamut's edge as the sensor delivers it (camera.sensor - not
-    clipped after the camera's matrix, as the prior: saturated colours leave 0..1 there)."""
+def foliage_patches(held=False):
+    """Foliage and grass (the linear scene): a grid of L* 25-65, C* 10-34, h 95-135 degrees within the sRGB gamut (100
+    patches) - dark olive and yellow-green colours of middle chroma that the prior and the cube hardly hold; held - a
+    shifted grid (L* 30-60, C* 14-30, h 100-125) kept out of the training set to measure a fit on."""
+    if held:
+        lab = _lab_grid([30, 40, 50, 60], [14, 22, 30], [100, 112.5, 125])
+    else:
+        lab = _lab_grid([25, 35, 45, 55, 65], [10, 18, 26, 34], [95, 105, 115, 125, 135])
+    return _in_gamut(linear_of_lab(lab))
+
+
+def patches(skin_w=None, nn_w=None, edge_w=None, foliage_w=None):
+    """The patches of the training set in the table signal and their weights (SKIN_W, NN_W, EDGE_W, FOLIAGE_W when
+    None): skin, near-neutrals and foliage within 0..1 (as ColorChecker), the gamut's edge as the sensor delivers it
+    (camera.sensor - not clipped after the camera's matrix, as the prior: saturated colours leave 0..1 there). The order
+    - skin, near-neutrals, edge, foliage - is part of the fit (the sums run in it)."""
     skin_w = SKIN_W if skin_w is None else skin_w
     nn_w = NN_W if nn_w is None else nn_w
     edge_w = EDGE_W if edge_w is None else edge_w
+    foliage_w = FOLIAGE_W if foliage_w is None else foliage_w
     xs, ws = [], []
     for weight, lin in ((skin_w, skin_patches), (nn_w, near_neutral_patches)):
         if weight:
@@ -214,7 +235,23 @@ def patches(skin_w=None, nn_w=None, edge_w=None):
         p = camera.sensor(camera.table_of_scene(edge_patches()))
         xs.append(p)
         ws.append(np.full(len(p), float(edge_w)))
+    if foliage_w:
+        p = camera.table_of_scene(foliage_patches())
+        p = p[(p.max(axis=1) <= 1) & (p.min(axis=1) >= 0)]
+        xs.append(p)
+        ws.append(np.full(len(p), float(foliage_w)))
     return xs, ws
+
+
+def patch_weights(weights=None):
+    """(skin, near-neutral, edge, foliage) of training_set's weights: None - the defaults; a triple (skin, near-neutral,
+    edge) - a fitter before the foliage patches, foliage 0."""
+    w = tuple(weights) if weights else (None, None, None, None)
+    if len(w) == 3:
+        w += (0.0,)
+    if len(w) != 4:
+        raise ValueError(f"weights {weights!r}: (skin, near-neutral, edge[, foliage])")
+    return w
 
 
 def training_set(quick=False, prior=True, weights=None):
@@ -227,8 +264,9 @@ def training_set(quick=False, prior=True, weights=None):
     - the photo prior (prior.py; 24^3 cells, quick 16^3) with the total weight PRIOR_WEIGHT, its colours brought to the
       signal as metered scenes - what the sensor delivers, not clipped after the camera's matrix: saturated colours
       leave 0..1 there, and the look's matrix gets them as the camera's does;
-    - then the skin, near-neutral and gamut-edge patches (patches; weights - (skin, near-neutral, edge), the defaults
-      SKIN_W, NN_W, EDGE_W when None)."""
+    - then the skin, near-neutral, gamut-edge and foliage patches (patches; weights - (skin, near-neutral, edge,
+      foliage), the defaults SKIN_W, NN_W, EDGE_W, FOLIAGE_W when None; a triple leaves the foliage out -
+      patch_weights)."""
     cube = grid(9 if quick else 13)
     lab = color.lab(color.srgb_encode(cube))
     x = [cube]
@@ -247,7 +285,7 @@ def training_set(quick=False, prior=True, weights=None):
             xs = camera.sensor(camera.table_of_scene(xp))
             x.append(xs)
             w.append(wp * PRIOR_WEIGHT)
-    xs, ws = patches(*(weights or (None, None, None)))
+    xs, ws = patches(*patch_weights(weights))
     return np.concatenate(x + xs), np.concatenate(w + ws)
 
 
@@ -470,8 +508,9 @@ def polish(hw: model.Hardware, st: model.State, ctx, use, mode=POLISH, iters=POL
 def fit_look(target, variant=DEFAULT, domain=DOMAIN, quick=False, log=None, matrix=MATRIX, prior=True, info=None,
              polish_mode=POLISH, camera_stages=None, g_power=None, starts=None, weights=None, ctx=None):
     """A look -> the quantised tables (model.Hardware): fit_state, quantisation and polish (polish_mode), both with the
-    camera stages of camera_stages in the model. The earlier fitter: camera_stages="", starts="greys",
-    weights=(0, 0, 0). ctx (a dict, optional) gets fit_state's."""
+    camera stages of camera_stages in the model. The fitter before the stages: camera_stages="", starts="greys",
+    weights=(0, 0, 0); the fitter before the foliage patches: weights=(None, None, None, 0). ctx (a dict, optional)
+    gets fit_state's."""
     ctx = {} if ctx is None else ctx
     camera_stages = CAMERA_STAGES if camera_stages is None else camera_stages
     with staged(fit_stages(camera_stages)):

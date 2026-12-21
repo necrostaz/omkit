@@ -103,10 +103,20 @@ class Fit(unittest.TestCase):
         self.assertTrue(np.array_equal(xp[:len(x0)], x0))
         self.assertEqual(set(np.unique(wp[len(x0):]).tolist()), {1.0, 2.0, 3.0})
         self.assertEqual(int((wp[len(x0):] == 3).sum()), len(train.edge_patches()))
+        # a fourth weight is the foliage's; a triple leaves it out, the default has it last
+        xf, wf = train.training_set(quick=True, prior=False, weights=(0, 0, 0, 5))
+        self.assertTrue(np.array_equal(xf[:len(x0)], x0))
+        self.assertEqual(len(xf) - len(x0), 100)
+        self.assertTrue(np.all(wf[len(x0):] == 5))
+        xd, wd = train.training_set(quick=True, prior=False)
+        self.assertTrue(np.all(wd[-100:] == train.FOLIAGE_W))
+        self.assertEqual(train.patch_weights((1, 2, 3)), (1, 2, 3, 0.0))
+        with self.assertRaises(ValueError):
+            train.patch_weights((1, 2))
 
     def test_patches_held_apart(self):
         """The held-out patches (to measure a fit on) are not the training ones"""
-        for f in (train.skin_patches, train.near_neutral_patches, train.edge_patches):
+        for f in (train.skin_patches, train.near_neutral_patches, train.edge_patches, train.foliage_patches):
             a, b = f(), f(True)
             self.assertGreater(len(a), 20)
             self.assertGreater(np.abs(a[:, None] - b[None]).sum(axis=2).min(), 1e-3, f.__name__)
@@ -145,8 +155,9 @@ class Fit(unittest.TestCase):
         self.assertIs(train.polish(hw, st, ctx, train.use_of("full"), ""), hw)
 
     def test_defaults(self):
-        """The fitter's defaults: the target through the camera's stages, the skin weights, three starts"""
-        self.assertEqual((train.SKIN_W, train.NN_W, train.EDGE_W, train.POLISH), (10.0, 4.0, 0.0, "curves_k"))
+        """The fitter's defaults: the target through the camera's stages, the skin and foliage weights, three starts"""
+        self.assertEqual((train.SKIN_W, train.NN_W, train.EDGE_W, train.FOLIAGE_W, train.POLISH),
+                         (10.0, 4.0, 0.0, 4.0, "curves_k"))
         self.assertEqual((train.CAMERA_STAGES, train.G_POWER, train.STARTS), ("gc6", 0.35, "multi3"))
         self.assertEqual(set(train.fit_stages()), {"six_g", "chroma", "ccap"})
         self.assertIsNone(train.fit_stages(""))
@@ -190,6 +201,20 @@ class Fit(unittest.TestCase):
                             weights=(0, 0, 0), ctx=ctx)
         self.assertNotIn("starts", ctx)
         self.assertEqual(len(ispfile.ispb_om5m2(hw)), ispfile.ISPB_SIZE)
+
+    def test_foliage(self):
+        """The foliage patches lie in the greens of foliage (hue 90-140 degrees), inside sRGB; without them (the earlier
+        fitter) the tables differ"""
+        for held in (False, True):
+            p = train.foliage_patches(held)
+            self.assertTrue(((p >= 0) & (p <= 1)).all())
+            lab = color.lab(color.srgb_encode(p))
+            h = np.degrees(np.arctan2(lab[:, 2], lab[:, 1])) % 360
+            self.assertTrue(((h > 90) & (h < 140)).all())
+        t = cube.CubeTarget(text=cube_text(warm), name="warm")
+        a = train.fit_look(t, "full", quick=True, prior=False, log=lambda s: None)
+        b = train.fit_look(t, "full", quick=True, prior=False, log=lambda s: None, weights=(None, None, None, 0))
+        self.assertNotEqual(train.hardware_dict(a), train.hardware_dict(b))
 
     def test_camera_target(self):
         """The metered grey of the camera reaches the look as the scene's 0.18"""

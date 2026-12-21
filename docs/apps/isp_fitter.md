@@ -291,6 +291,17 @@ FILMLOOK recognises such a profile as black and white (no colour grain).
 | the photo colour prior (section 8) | 4141 / 1569 cells | 1000 in all | where real photographs' colours are, and how often |
 | skin tones: L* 30-80, C*ab 12-28, hue 30-60 degrees, inside sRGB | up to 72 | 10 each | skin on photographs: about 0.14 dE better over a bench of 50 looks, no look visibly worse |
 | near-neutrals: C*ab 2, 4 and 6 on eight hues, L* 20-92 | up to 144 | 4 each | keeps greys from picking up a tint next to the skin's weight |
+| foliage: L* 25-65, C*ab 10-34, hue 95-135 degrees, inside sRGB | 100 | 4 each | grass and leaves: dark greens of low and middle chroma, which the rest of the set barely holds (see below) |
+
+**Why foliage.** Grass and leaves in real frames are mostly dark greens of low and middle chroma (C*ab about 14, L*
+about 35, hue about 111 degrees), and the rest of the training set barely holds them: half a percent of its weight, its
+greens bright and saturated. With the skin weights and the target through the camera's stages (below), some
+colour-negative film looks went to the saturation factor's limit with negative sector additions that the training set
+did not pin down in those greens: the grass came out darker and more olive than the look (on nine real RAW frames the
+greens of the worst look 1.26 dE before the skin weights, 1.90 with them). The foliage patches fix it: that look 0.97;
+over 31 film looks the greens of the frames 1.00 -> 0.89 dE, no look worse by 0.3 in any group; on the bench of 50
+looks photographs 0.014 dE better over the corpus and greens 0.051, no look vetoed. The price is a little skin accuracy
+on some looks (the worst: 0.66 -> 0.91 dE on the frames).
 
 **The target through the camera's stages.** The model runs the camera's own stages (section 7.1) after the tables, so
 the fit sees what the camera will make of them. The chroma gain g(Y, C) lowers low chroma in the shadows whatever the
