@@ -39,6 +39,14 @@ class HelloExtensionTest(unittest.TestCase):
         res = Path(__file__).resolve().parents[1] / "src/platform/om5m2/fw1100/ext/hellox/res"   # its claims
         data = mkmod.build(elf, "HELLOX", (1, 0), res, mkmod.api_version(), ext="om5m2 fw1100",
                            ext_api=mkmod.ext_level("om5m2 fw1100") | mkmod.EXT_THIRD_PARTY)
+        # the platform's internal symbols: HELLOX links none of them; one that did is refused, by name or by pattern
+        internal = mkmod.internal_names("om5m2 fw1100", None)
+        self.assertIn("f_setting_write", internal)
+        self.assertIn("*_back", internal)
+        mkmod.build(elf, "HELLOX", (1, 0), res, mkmod.api_version(), ext="om5m2 fw1100", ext_api=1, internal=internal)
+        with self.assertRaisesRegex(mkmod.ModError, "uses f_sleep, a firmware function or address core keeps"):
+            mkmod.build(elf, "HELLOX", (1, 0), res, mkmod.api_version(), ext="om5m2 fw1100", ext_api=1,
+                        internal={"f_sl*"})
         h = mkmod.parse(data)
         self.assertEqual((h["magic"], h["ext"], h["platform"], h["name"]), (mkmod.EXT_MAGIC, True, "om5m2 fw1100", "HELLOX"))
         self.assertTrue(h["crc_ok"])

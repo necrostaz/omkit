@@ -173,6 +173,11 @@ int drv_code_commit(const drv_code_op *ops, u32 n, u32 *bad);
 int drv_hook_jump(u32 site, const u8 *before, void *target);
 int drv_code_word(u32 addr, u32 stock, u32 value);
 int drv_code_read(u32 addr, u8 *out, u32 len);
+/* drv_core_site: core's i-th site in firmware memory (cached alias), whatever sets it and whenever: every code site it
+ * jumps from (*kind DRV_OP_JUMP, DRV_JUMP_LEN bytes) and every firmware table, record or pointer word it replaces
+ * (*kind DRV_OP_REGION, a range covering them). 0; 1 past the last; 2 none at i now (a table that moves, not in place):
+ * go on with i + 1. The broker notes them all before the first extension loads (hook_core_sites) */
+int drv_core_site(u32 i, u32 *addr, u32 *len, u32 *kind);
 
 /* Power hooks (core/power.c): install hook i, its name in *name; the result as drv_code_jump,
  * -1 - no more hooks. The hooks call power_hook (omk_power.h) from firmware tasks.
@@ -511,7 +516,6 @@ int drv_ui_probe(u32 *app, u32 *keys);
  * the raw input byte) - no register: core's card writes wait in a passing state (power.c's power_ui_hold).
  * drv_ui_probe is the debug build's name of it */
 int drv_ui_state(u32 *app, u32 *keys);
-int drv_safe_held(void);                    /* 1 - the platform's safe key is held at core's start: no extension loads */
 /* The platform's named events (ev_declare_drv) and core's services for it (svc_offer_core), declared before any extension
  * loads (module.c) */
 void drv_offers(void);

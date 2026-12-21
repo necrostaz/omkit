@@ -36,6 +36,7 @@ firmware image on the host (branches into a patched range, control flow in displ
 from __future__ import annotations
 
 import argparse
+import fnmatch
 import re
 import struct
 import sys
@@ -202,9 +203,20 @@ def strings_header(names: list[str]) -> str:
     return "\n".join(lines)
 
 
+def internal_names(platform: str, path: str | None) -> set[str]:
+    """The firmware symbols core keeps to itself on this platform (CONTRIBUTING 5.5: its loader and checks, the arena,
+    log and store, the power hooks, the settings setter, the engines' registers): one name a line, # comments. An
+    extension that links one is refused"""
+    p = Path(path) if path else (Path(__file__).resolve().parents[1] / "src/platform" / platform.replace(" ", "/") /
+                                 "ext/internal.txt")
+    if not p.is_file():
+        raise ModError(f"--ext: no list of the platform's internal symbols ({p})")
+    return {line.split("#")[0].strip() for line in p.read_text(encoding="ascii").splitlines()} - {""}
+
+
 def build(elf_bytes: bytes, name: str, version: tuple[int, int], res_dir: Path | None, api: int,
           res_over: Path | None = None, res_disk: Path | None = None, notes: list[str] | None = None,
-          ext: str | None = None, ext_api: int = 0) -> bytes:
+          ext: str | None = None, ext_api: int = 0, internal: set[str] | None = None) -> bytes:
     if not re.fullmatch(r"[A-Z0-9_]{1,8}", name):
         raise ModError("name: 1-8 characters A-Z 0-9 _")
     if name in CORE_NAMES:
@@ -248,12 +260,19 @@ def build(elf_bytes: bytes, name: str, version: tuple[int, int], res_dir: Path |
         if not target["flags"] & SHF_ALLOC:
             continue
         symtab = elf.sections[rs["link"]]
+        strtab = elf.sections[symtab["link"]]
         rows = [struct.unpack_from("<IIi", elf.data, rs["off"] + 12 * k) for k in range(rs["size"] // 12)]
         diff_at = {off for off, info, _ in rows if info & 0xFF == R_SYM_DIFF}
         for off, info, _ in rows:
             typ, symi = info & 0xFF, info >> 8
             sym = struct.unpack_from("<IIIBBH", elf.data, symtab["off"] + 16 * symi)
             absolute = sym[5] == SHN_ABS
+            if ext is not None and absolute and internal:
+                end_at = elf.data.index(b"\0", strtab["off"] + sym[0])
+                sym_name = elf.data[strtab["off"] + sym[0]:end_at].decode("ascii", "replace")
+                if any(fnmatch.fnmatchcase(sym_name, pat) for pat in internal):
+                    raise ModError(f"uses {sym_name}, a firmware function or address core keeps to itself "
+                                   f"(the platform's ext/internal.txt): through the extension API instead")
             if ext is not None and absolute and typ in (R_PCREL16, R_PCREL8):
                 raise ModError(f"a {16 if typ == R_PCREL16 else 8}-bit PC-relative reference to an absolute symbol at "
                                f"{off:#x} ({target['name']}): out of range once relocated")
@@ -355,6 +374,8 @@ def main() -> int:
     b.add_argument("--ext", metavar="PLATFORM", help="build a platform extension (.OMX) for this platform tag")
     b.add_argument("--ext-level", type=int, help="the platform's extension API level (default: its header's)")
     b.add_argument("--in-tree", action="store_true", help="an extension of OMKit's own tree (else logged third-party)")
+    b.add_argument("--internal", help="the firmware symbols an extension may not use (default: the platform's "
+                   "src/platform/<platform>/ext/internal.txt)")
     h = sub.add_parser("header")
     h.add_argument("strings", help="res/strings.txt; an empty string means no file")
     h.add_argument("out")
@@ -372,7 +393,7 @@ def main() -> int:
         data = build(Path(a.elf).read_bytes(), a.name, (major, minor), Path(a.res) if a.res else None, a.api or api_version(),
                      Path(a.res_over) if a.res_over else None, Path(a.res_disk) if a.res_disk else None, notes,
                      a.ext, ((a.ext_level or ext_level(a.ext)) | (0 if a.in_tree else EXT_THIRD_PARTY))
-                     if a.ext is not None else 0)
+                     if a.ext is not None else 0, internal_names(a.ext, a.internal) if a.ext is not None else None)
     except ModError as e:
         print(f"mkmod: {e}", file=sys.stderr)
         return 1

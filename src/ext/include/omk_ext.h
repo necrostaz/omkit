@@ -57,12 +57,14 @@ typedef struct omk_ext_api {
     int (*code_read)(u32 addr, u8 *out, u32 len);   /* firmware memory as it is, past the cache: 0, -1 not firmware */
     int (*ui_state)(u32 *app, u32 *keys);   /* the application's state (the driver's drv_ui_state) */
     int (*ui_held)(void);                   /* 1 - a half-press, a passing state or just after: core holds card writes */
-    /* Named events: ev_declare, only from ext_init - name "<extension>.<event>" (lower case; at most 31 characters; the
-     * string must stay), the phases handlers may take (OMK_PH_*), the size of the data (at most 64: the notifications
-     * get a copy) and optionally install(id), called once after the modules loaded if any handler exists (put the hook
-     * in there; 0 - in): without it the hook is the extension's own business. *id: what ev_raise takes. ev_raise, from
-     * the extension's hook on CPU 0: the handlers in their phases around orig(data, ctx), the firmware's own function
-     * (the REPLACE chain may skip it); 1 - orig was called. Modules (and extensions) register with on_named; the
+    /* Named events: ev_declare, only from ext_init - name "<extension>.<event>" (lower case; at most 31 characters;
+     * copied), the phases handlers may take (OMK_PH_*), the size of the data (at most 64: the notifications get a copy)
+     * and optionally install(id), called once after the modules loaded if any handler exists (0 - in). install can make
+     * no new claim (hook_begin works only in ext_init): it switches a word the extension claimed and committed there,
+     * with word_set - typically the jump's target or a table entry reserved at its stock value. Without install the hook
+     * is the extension's own business. *id: what ev_raise takes. ev_raise, from the extension's hook: on CPU 0 the
+     * handlers in their phases around orig(data, ctx), the firmware's own function (the REPLACE chain may skip it), 1 -
+     * orig was called; on CPU 1 or 2 orig only (1); orig 0 - nothing called, -1. Modules (and extensions) register with on_named; the
      * platform's own events and core's services for it (omk_om5m2.h, omk_draw.h) are found the same way.
      * ev_declare: 0; -1 bad; -2 the name exists; -3 not from ext_init; -4 no room (16).
  * No cache primitive: the broker alone writes past the cache and handles the lines (word_set) */

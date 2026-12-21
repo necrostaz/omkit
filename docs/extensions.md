@@ -16,9 +16,12 @@ HELLOX = on          ; OMKIT\EXT\HELLOX.OMX
 ```
 
 - Line order is load order. `NAME = off` leaves one out. At most 4.
-- `core` loads the extensions once, after its own hooks and before any module (the first pass of `[modules]`), so an
-  extension's services and events exist before the modules look for them, and a feature on the still's path can be
-  ready before any module.
+- `core` loads the extensions once, before any module (the first pass of `[modules]`), so an extension's services and
+  events exist before the modules look for them, and a feature on the still's path can be ready before any module.
+  First the broker notes `core`'s whole site list from the driver (`drv_core_site`): every code site `core` jumps from
+  and every firmware table or word it replaces, also those its services set later, when their owners start. An
+  extension's declaration over any of them is refused at load, not found later.
+- `[modules] enabled = off` turns the extensions off too (`extensions: none loaded ([modules] enabled = off)`).
 - The file is checked as a module's is (header, sizes, CRC) and, first, its **platform tag** - the driver's name, for
   example `om5m2 fw1100` - and the **extension API level** it was built for: the platform's own number
   (`<PLATFORM>_EXT_LEVEL` in `src/ext/include/omk_<platform>.h`, om5m2: 1), not newer than the driver's. The log says
@@ -26,15 +29,6 @@ HELLOX = on          ; OMKIT\EXT\HELLOX.OMX
   `tools/mkmod.py --ext` sets the header's flag unless `--in-tree`), with its level. Then
   its **declared claims** (section 2.1) are checked against the camera before any of its code runs. Any refusal leaves
   it out with a log line.
-- **Safe mode: the start record.** `core` keeps one record, `OMKIT\START.REC`, for the extensions and the modules:
-  before each `ext_init` or `module_init` it writes whose init runs (`*` while the event hooks go in), and `running`
-  once the camera runs with them all. Found unfinished at the next start, after a run that did not end with a
-  power-off: the first time, the one named is tried again (logged); a second start in a row that stops in the same one
-  turns it **off for good** - logged at every start with the reason, until a new version of its file (another CRC) is
-  copied or the record deleted. A stop while the event hooks went in names no culprit: nothing loads that start only.
-  A power-off during the loading is not a stop. Holding the platform's **safe key** while `core` starts loads no
-  extension and no module and leaves the record alone (om5m2: INFO - not the half-press, which a shot taken at once
-  after power-on holds).
 - **Other loaders.** `OMKIT\CLAIMS.TXT` lists firmware ranges another loader on the same camera patches, a line
   `OWNER ADDRESS LENGTH` each (hex address, `#` comments). The broker refuses any claim or declaration over them and
   names the owner in the log.
@@ -76,13 +70,15 @@ memory it needs: `res/claims.txt`, compiled by `tools/mkmod.py` into the resourc
 ```
 jump   0x60ed5c18  cf f0 f8 fe c8      # the stock bytes the jump displaces (5..8)
 word   0x61234464  0x60ed6476          # an aligned word and its stock value
-region 0x6407f540  0x80000             # RAM the extension writes word by word
+region 0x620c8984  4                   # RAM the extension writes word by word
 memory 65536                           # the most arena memory it takes, its image included
 ```
 
 Before `ext_init` `core` checks each one: the stock bytes are the camera's, no other owner (`core`, another extension,
-another loader's `CLAIMS.TXT`) holds or declared any of its bytes, the memory is free. A failure leaves the extension out
-without running any of its code. Afterwards the broker refuses any claim outside the declarations. The same file lets
+another loader's `CLAIMS.TXT`) holds or declared any of its bytes, the memory is free. A kind `core` does not know, or
+a resource longer than its count, is refused. A failure leaves the extension out without running any of its code.
+Afterwards the broker refuses any claim outside the declarations; an extension that declared no site may claim none.
+`memory` is a limit, as `[NAME] memory` is (the smaller of the two holds); an image larger than it is refused. The same file lets
 other tools see what the extension touches, for example a checker of the declared sites against a dump of the
 firmware's memory.
 
@@ -103,9 +99,12 @@ firmware's memory.
   `word_set(claim, addr, expect, value)` changes one of them later, on CPU 0, only if it holds `expect`. The driver
   writes past the cache under the lock, with the writing CPU's line written back and dropped before and after - never
   a bare invalidate (`docs/platform/om5m2/memory.md`, section 6). A section the firmware unpacks again (om5m2: 6 and 7,
-  at a sleep or a language change) puts its stock bytes back: `word_set` then answers -2.
-- **No site in a section that is not in place** (`drv_code_ready`): on om5m2 the loader waits for all ten sections, so
-  every declared address is in place when the extensions load.
+  at a sleep or a language change) puts its stock bytes back: the core loop writes the claim's sites again within a
+  second (`hook_service`, logged); until then `word_set` answers -2. Only memory no task of another CPU writes through
+  its cache may be claimed as a word or region (the driver drops the writing CPU's line only).
+- **`core`'s data stays `core`'s.** A region may span a table `core` writes (`drv_core_site`), but `word_set` refuses
+  a word of it (-3, logged); a jump or word declared on it is refused at load.
+- On om5m2 the loader waits for all ten sections, so every declared address is in place when the extensions load.
 
 Rules - the driver's own:
 
@@ -133,7 +132,11 @@ x->ev_raise(self, id, &data, call_the_firmware, regs);   /* from its trampoline,
 Modules take it by name (`api->on_named`, API 24) with the same phases, priorities, `next()` and the
 `[NAME] event_<name>` overrides as the platform's events; `core` keeps dispatching (one invocation at a time, the
 notifications on a copy). `install`, when given, is called once after the modules have loaded if any handler exists, as
-`core` installs the driver's event hooks; an extension that failed declares nothing modules can register for.
+`core` installs the driver's event hooks; an extension that failed declares nothing modules can register for. By then
+`ext_init` has returned, so `install` sets no new hook: it switches a word the extension claimed and committed in
+`ext_init` (`word_set`), for example a jump's target or a table entry that routes to its trampoline. `core` keeps a copy
+of the event's name. `ev_raise` runs the handlers on CPU 0 only; from CPU 1 or 2 it calls `orig` alone, and with no
+`orig` it answers -1.
 
 ## 3. Calling the firmware
 
@@ -142,6 +145,11 @@ driver's thunks do (`call f_sleep,[d2],8`). Its image is linked at 0 and relocat
 lists the 32-bit fields of PC-relative jumps and calls to absolute symbols in a second relocation list, and the loader
 takes the image's address from each, so the call reaches the firmware wherever the image lies. An 8- or 16-bit
 PC-relative reference to the firmware is refused at build time.
+
+Some of the firmware stays `core`'s: the settings setter, the reset and power-off requests, flash reads, cache
+operations, the card's files, the firmware allocators, the DSP queue, and every trampoline return (`*_back`, `*_ret`,
+`*_after`, `orig_*`). `src/platform/<platform>/ext/internal.txt` lists them (names or `fnmatch` patterns), and
+`tools/mkmod.py --ext` refuses an extension that uses one: it goes through the extension API or a service instead.
 
 ## 4. Building
 
@@ -159,5 +167,6 @@ level).
 
 `src/platform/om5m2/fw1100/ext/hellox/` (HELLOX) offers a service `hellox.greet` to the modules and, with
 `[HELLOX] nap = 1..100`, calls the firmware's sleep at start to show a firmware call; it changes nothing in the camera,
-so its `res/claims.txt` declares only its memory.
+so its `res/claims.txt` declares only its memory. Its `ext_init` checks the tables' `version` and `size` before it
+keeps them, as every extension should.
 The host tests load it (`tests/host/test_mod.c`, `ext`).

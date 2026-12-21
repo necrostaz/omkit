@@ -168,6 +168,14 @@ int mem_owner(const char *name, u32 limit)
     return nowners++;
 }
 
+int mem_owner_limit(int owner, u32 limit)
+{
+    if (owner < 0 || (u32)owner >= nowners || (limit && owners[owner].i.used > limit))
+        return -1;
+    owners[owner].i.limit = limit;
+    return 0;
+}
+
 const char *mem_owner_name(int owner)
 {
     return owner >= 0 && (u32)owner < nowners ? owners[owner].name : "?";
