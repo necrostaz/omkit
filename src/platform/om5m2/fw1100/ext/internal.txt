@@ -1,5 +1,6 @@
 # The firmware symbols of fw.ld that an extension may not use: core keeps them to itself (CONTRIBUTING 5.5). tools/mkmod.py
-# --ext refuses an extension that links one. One name a line; * and ? match as in a shell; # comments.
+# --ext refuses an extension that links one. One name a line; * and ? match as in a shell, against fw.ld's names only (an
+# extension's own symbols are its own); # comments.
 
 # the settings: the settings server writes and runs its followers (the camera saves the cells to flash itself)
 f_setting_write

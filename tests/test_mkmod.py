@@ -42,7 +42,9 @@ class HelloExtensionTest(unittest.TestCase):
         # the platform's internal symbols: HELLOX links none of them; one that did is refused, by name or by pattern
         internal = mkmod.internal_names("om5m2 fw1100", None)
         self.assertIn("f_setting_write", internal)
-        self.assertIn("*_back", internal)
+        self.assertIn("c3d_back", internal)                  # fw.ld's own trampoline returns, by the pattern
+        self.assertNotIn("*_back", internal)
+        self.assertNotIn("scp_pm_back", internal)            # not fw.ld's: an extension's own is its business
         mkmod.build(elf, "HELLOX", (1, 0), res, mkmod.api_version(), ext="om5m2 fw1100", ext_api=1, internal=internal)
         with self.assertRaisesRegex(mkmod.ModError, "uses f_sleep, a firmware function or address core keeps"):
             mkmod.build(elf, "HELLOX", (1, 0), res, mkmod.api_version(), ext="om5m2 fw1100", ext_api=1,
