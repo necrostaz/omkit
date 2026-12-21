@@ -94,8 +94,8 @@ int ev_register(omk_mod *m, u32 event, u32 phase, int priority, omk_handler fn, 
         return -3;
     }
     if (event >= OMK_EV_COUNT && event < OMK_EV_COUNT + nnamed)
-        allowed = !defs[event].owner || defs[event].owner->state == MOD_RUNNING ? defs[event].phases : 0;   /* a named event: its declarer's
-                                                                                          phases, none once it failed */
+        allowed = !defs[event].owner || defs[event].owner == m || defs[event].owner->state == MOD_RUNNING ?
+                  defs[event].phases : 0;   /* a named event: its declarer's phases (its own init too), none once it failed */
     if (!event || event >= OMK_EV_COUNT + nnamed || (event < OMK_EV_COUNT && !drv_ev_supported(event, &allowed))) {
         log_printf(OMK_LOG_WARN, "%s: event %u (%s) is not supported by %s", m->name, event, ev_name(event), drv_name());
         return -1;
@@ -304,9 +304,11 @@ void ev_activate(void)
             rc = 0;
         else if (defs[e].owner->state != MOD_RUNNING)
             rc = 4;
-        else if (defs[e].install)           /* a named event: its declarer puts its hook in, its own step */
-            rc = mod_start_step(defs[e].owner->name, defs[e].owner->crc) ? 5 : defs[e].install(e);
-        else
+        else if (defs[e].install) {         /* a named event: its declarer puts its hook in, a step of the extension's
+                                               own (never off here: an extension that is off was not loaded) */
+            mod_start_step(defs[e].owner->name, defs[e].owner->crc);
+            rc = defs[e].install(e);
+        } else
             rc = 0;
         installed[e] = !rc;
         if (rc == 5)

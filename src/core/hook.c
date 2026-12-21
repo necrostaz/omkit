@@ -29,6 +29,7 @@ typedef struct {
     u8 foreign;                             /* another loader's claim (hook_foreign), not core's own site */
     u8 data;                                /* core's data (a table, a record): a region may span it, a word in it is
                                                refused (hook_word, hook_word_set) */
+    u8 moving;                              /* hook_core_word: 1 + which of core's moving words this is, else 0 */
 } note_t;
 
 typedef struct {
@@ -55,7 +56,7 @@ static int claim_ok(int c)
 
 static u32 site_len(const site_t *s)
 {
-    return s->kind == K_JUMP ? DRV_JUMP_LEN : s->kind == K_WORD ? 4 : s->value;
+    return s->kind == K_REGION ? s->value : s->len;     /* a jump: the instructions it displaces, not its 5 bytes alone */
 }
 
 static int overlap(u32 a, u32 alen, u32 b, u32 blen)
@@ -467,7 +468,7 @@ int hook_declare(const char *owner, u32 kind, u32 addr, u32 len, const u8 *stock
         return -1;
     if (ndecls == HOOK_DECLS || notes_full)
         return -4;
-    other = held(-1, k, addr, k == K_JUMP ? DRV_JUMP_LEN : len);
+    other = held(-1, k, addr, len);         /* a jump: every byte it displaces */
     if (other) {
         log_printf(OMK_LOG_ERROR, "hooks: %s: declared %x is held by %s", owner, addr, other);
         return -3;
@@ -528,13 +529,18 @@ void hook_undeclare(const char *owner)
             declared[i] = 0;
 }
 
-static void note_add(const char *owner, u32 site, u32 len, u8 foreign, u8 data)
+/* One note for an owner's address, with the longest of its lengths: core's own jump may be noted by the driver's write
+ * (its 5 bytes) before or after the site list (all the bytes it displaces) */
+static void note_add(const char *owner, u32 site, u32 len, u8 foreign, u8 data, u8 moving)
 {
     u32 i;
 
     for (i = 0; i < nnotes; i++)
-        if (notes[i].site == site && notes[i].len == len && notes[i].owner == owner)
+        if (notes[i].site == site && notes[i].owner == owner) {
+            if (notes[i].len < len)
+                notes[i].len = len;
             return;
+        }
     if (nnotes == HOOK_NOTES) {
         if (!notes_full)
             log_printf(OMK_LOG_ERROR, "hooks: core's site list is full (%u): %x not noted, every claim refused from now on",
@@ -547,12 +553,13 @@ static void note_add(const char *owner, u32 site, u32 len, u8 foreign, u8 data)
     notes[nnotes].len = len;
     notes[nnotes].foreign = foreign;
     notes[nnotes].data = data;
+    notes[nnotes].moving = moving;
     nnotes++;
 }
 
 void hook_note(const char *owner, u32 site, u32 len)
 {
-    note_add(owner, site, len, 0, 0);
+    note_add(owner, site, len, 0, 0, 0);
 }
 
 /* Core's whole site list from the driver (drv_core_site), before the first extension loads: what core changes later
@@ -564,19 +571,25 @@ void hook_core_sites(void)
 
     for (i = 0; (rc = drv_core_site(i, &addr, &len, &kind)) != 1; i++)
         if (!rc)
-            note_add("core", addr, len, 0, kind != DRV_OP_JUMP);
+            note_add("core", addr, len, 0, kind != DRV_OP_JUMP, 0);
 }
 
-/* A word of core's data found at run time (an entry of a table that moves): noted as core's unless a committed claim
- * holds that very word. 0 - core may write it; -3 another owner's word (core leaves it) */
-int hook_core_word(u32 addr)
+/* A word of core's data found at run time (an entry of a table that moves; which - the driver's number of the word, 0 to
+ * 254): noted as core's unless a committed claim holds that very word. Each word has one such note, which moves with it,
+ * so language changes do not fill the list. 0 - core may write it; -3 another owner's word (core leaves it) */
+int hook_core_word(u32 which, u32 addr)
 {
     u32 i;
 
     for (i = 0; i < nsites; i++)
         if (sites[i].used && claims[sites[i].claim].committed && sites[i].kind == K_WORD && sites[i].site == addr)
             return -3;
-    note_add("core", addr, 4, 0, 1);
+    for (i = 0; i < nnotes; i++)
+        if (notes[i].moving == which + 1) {
+            notes[i].site = addr;
+            return 0;
+        }
+    note_add("core", addr, 4, 0, 1, (u8)(which + 1));
     return 0;
 }
 
@@ -585,7 +598,7 @@ int hook_core_word(u32 addr)
 void hook_foreign(const char *owner, u32 site, u32 len)
 {
     if (owner && len)
-        note_add(owner, site, len, 1, 0);
+        note_add(owner, site, len, 1, 0, 0);
 }
 
 int hook_census(void)

@@ -511,6 +511,7 @@ void core_main(void)
 #endif
     boot_report();
     if (loaded) {
+        mod_start_done();                   /* past "ready": the start record's last write delays nothing */
         grain_fx();                         /* the effects' hooks when the modules took no grain */
         fxphase_modules();
         log_scopes();
@@ -539,6 +540,7 @@ void core_main(void)
         if (!loaded) {
             loaded = modules_load();
             if (loaded) {
+                mod_start_done();
                 grain_fx();
                 fxphase_modules();
                 log_scopes();
