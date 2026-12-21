@@ -300,6 +300,16 @@ static int fw_range(u32 addr, u32 len)
     return addr >= FW_LO && addr + len <= FW_HI && addr + len >= addr;
 }
 
+/* OMKit's own memory inside that range, in the cached alias: core's image and stack, the arena and the words after it
+ * (0x6345a000..ARENA_HI), and W1 - never a firmware site */
+#define OWN_LO 0x6345a000u
+#define OWN_HI (ARENA_HI - UNCACHED)
+
+static int own_mem(u32 addr, u32 len)
+{
+    return (addr < OWN_HI && addr + len > OWN_LO) || (addr < W1_HI - UNCACHED && addr + len > W1_LO - UNCACHED);
+}
+
 int drv_code_may(u32 kind, u32 addr, u32 len)
 {
     if (kind == DRV_OP_JUMP && (len < JMP_LEN || addr / ICACHE_LINE != (addr + JMP_LEN - 1) / ICACHE_LINE))
@@ -308,7 +318,7 @@ int drv_code_may(u32 kind, u32 addr, u32 len)
         return 2;
     if (kind == DRV_OP_REGION && ((addr & 3) || !len))
         return 2;
-    if (!fw_range(addr, len))
+    if (!fw_range(addr, len) || own_mem(addr, len))
         return 3;
     return 0;
 }

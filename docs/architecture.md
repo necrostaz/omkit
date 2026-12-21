@@ -215,7 +215,12 @@ patch bytes `core` changed. The rules:
 - one owner per byte: a site another owner holds is refused, never chained;
 - a committed claim is never released (a task of another CPU may be inside a displaced instruction or the owner's
   code); an uncommitted one is dropped;
-- an owner that declared its sites (`hook_declare`) may claim only those;
+- every owner but `core` claims only the sites it declared (`hook_declare`), and one that declared nothing may claim
+  nothing;
+- a jump site's stock bytes are the whole instructions it displaces, at least 5 bytes, with no address-relative
+  instruction among them and no branch into them (the table above); the broker checks the bytes, not the
+  instructions;
+- OMKit's own memory (core's image and stack, the arena, W1) is never a site;
 - words of the settings the camera saves to flash itself (`drv_saved_cells`) are refused, so nothing of ours can
   outlive OMKit in flash (section 4.1 of CONTRIBUTING);
 - refusals name both owners in the log, and `hook_census` logs one line per owner.

@@ -203,6 +203,16 @@ int main(int argc, char **argv)
     CHECK(hook_service(3700) == 0 && word_at(0x400) == 0x55 && hook_service(4800) == 0);
     memcpy(host_fw + 0x400, "\0\x09\x10\x60", 4);
 
+    /* a rewrite that keeps failing: tried 3 times, logged at the first and the last, then let be for the run */
+    host_commit_fail = 1;
+    for (i = 0; i < 4; i++) {
+        u32 before = host_commits;
+
+        memcpy(host_fw + 0x100, code1, 6);
+        CHECK(hook_service(5900 + 1100 * i) == (i < 3) && host_commits - before == (i < 3));
+    }
+    host_commit_fail = 0;
+
     /* another loader's claim: refused by its name */
     hook_foreign("otherldr", AT(0xb00), 8);
     CHECK(hook_declare("EXTF", HOOK_DECL_WORD, AT(0xb00), 4, zero4) == -3);
@@ -235,6 +245,8 @@ int main(int argc, char **argv)
     CHECK(t && strstr(t, "hooks: core: 60100704 is held by EXTB, nothing written"));
     CHECK(t && strstr(t, "hooks: EXTA: 2 of 2 sites were stock again (the firmware reloaded them): written again"));
     CHECK(t && strstr(t, "hooks: EXTA: 60100400 is neither its value nor its stock bytes now"));
+    CHECK(t && strstr(t, "hooks: EXTA: 1 of 2 sites stock again, 60100100 not written again (code 2)\r\n"));
+    CHECK(t && strstr(t, "60100100 not written again (code 2); no more tries this run"));
     CHECK(t && strstr(t, "hooks: EXTF: declared 60100b00 is held by otherldr"));
     CHECK(t && strstr(t, "hooks: core: 60100b04 is held by otherldr, nothing written"));
     CHECK(t && strstr(t, "hooks: core's site list is full (96)"));

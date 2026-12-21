@@ -147,7 +147,7 @@ int drv_code_jump(u32 site, const u8 *before, void *target);
  * drv_code_may: every rule of the driver for a site, before anything is written (the broker's check phase and its
  * declarations): 0 - a jump (DRV_OP_JUMP, len its stock bytes) or a word (DRV_OP_WORD) or a region (DRV_OP_REGION) may go
  * there; 2 - a jump across an instruction cache line, or a word not aligned; 3 - not firmware memory the broker may
- * change (docs/platform/<platform>/memory.md); 4 - a section of it not loaded now.
+ * change (docs/platform/<platform>/memory.md), or OMKit's own memory.
  * drv_code_commit: one claim's writes, all or nothing. Under one lock every op's stock bytes are compared; if all are
  * stock, the words are written, then the jumps (each jump's first byte last), before the lock is let go. 0 all written;
  * 1 op *bad was not stock - nothing written; 2 op *bad did not read back after the writes - everything stays written (a

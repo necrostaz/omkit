@@ -300,6 +300,8 @@ int hook_commit(int c)
 #define HOOK_SERVICE_MS 1000
 static u32 service_at;
 static u8 told_other[HOOK_CLAIMS];
+#define HOOK_AGAIN_MAX 3                    /* failed rewrites of a claim's stock-again sites before it is let be */
+static u8 failed_again[HOOK_CLAIMS];
 
 static int bytes_are(u32 addr, const u8 *b, u32 len)
 {
@@ -323,7 +325,7 @@ int hook_service(u32 now)
         return 0;
     service_at = now;
     for (c = 0; c < HOOK_CLAIMS; c++) {
-        if (!claims[c].used || !claims[c].committed)
+        if (!claims[c].used || !claims[c].committed || failed_again[c] >= HOOK_AGAIN_MAX)
             continue;
         for (i = n = written = 0; i < nsites; i++) {
             site_t *s = &sites[i];
@@ -351,10 +353,12 @@ int hook_service(u32 now)
         if (!n)
             continue;
         rc = drv_code_commit(ops, n, &bad);
-        if (rc)
-            log_printf(OMK_LOG_ERROR, "hooks: %s: %u of %u sites stock again, %x not written again (code %d)",
-                       claims[c].owner, n, written, ops[bad].addr, rc);
-        else
+        if (rc) {
+            if (++failed_again[c] == 1 || failed_again[c] == HOOK_AGAIN_MAX)
+                log_printf(OMK_LOG_ERROR, "hooks: %s: %u of %u sites stock again, %x not written again (code %d)%s",
+                           claims[c].owner, n, written, ops[bad].addr, rc,
+                           failed_again[c] == HOOK_AGAIN_MAX ? "; no more tries this run" : "");
+        } else
             log_printf(OMK_LOG_INFO, "hooks: %s: %u of %u sites were stock again (the firmware reloaded them): written "
                        "again", claims[c].owner, n, written);
         back++;
