@@ -89,7 +89,7 @@ CREATPRF reads no files of its own: it has no `OMKIT\CREATPRF\` folder (`core` m
 module first opens or lists a file). Its 41 pictures - the icons of the six profiles and the pictures of its editors -
 are inside `CREATPRF.OMM`, packed (section 6), and are read from it at power-on: `core` reads and checks all of the
 module file then, and the module sets the pictures during its start (`pictures = boot`) or keeps a copy in memory and sets
-them after `core` is ready (`pictures = later`).
+them after `core` is ready (`pictures = later`, experimental).
 
 | File | Contents |
 |---|---|
@@ -104,7 +104,7 @@ Section `[CREATPRF]` in `OMKIT.INI`:
 
 | Key | Default | Values | Effect |
 |---|---|---|---|
-| `pictures` | `boot` | `boot`, `later` | `boot` - the profiles' pictures (icons, menu line, control panel cell, shooting screen sign, the editors' pictures) are set while the module starts, as before 1.7. `later` - only the active profile's are set then; the others are copied into memory (about 23 KB, freed once they are set) and set from the core loop after `core` is ready, one profile every 250 ms, not while the camera writes a picture or is in a half-press: the start is shorter by that work, and the picture mode screen opened in the first seconds may show some profiles' icons blank. Any case; another value - a warning and `boot` |
+| `pictures` | `boot` | `boot`, `later` | `boot` - the profiles' pictures (icons, menu line, control panel cell, shooting screen sign, the editors' pictures) are set while the module starts, as before 1.7. `later` (experimental: not yet tried on the camera with a screen opened in the first seconds) - only the active profile's are set then; the others are copied into memory (about 23 KB, freed once they are set) and set from the core loop after `core` is ready, one profile every 250 ms, not while the camera writes a picture or is in a half-press: the start is shorter by that work, and the picture mode screen opened in the first seconds may show some profiles' icons blank. Any case; another value - a warning and `boot` |
 | `mono_filters` | `original` | `original`, `alternative` | `alternative` - softer colour filters for the monochrome profiles: for RED, MAGENTA, BLUE and CYAN, level 3 becomes the camera's level 2, and level 2 lies halfway between the camera's levels 1 and 2. The other filters and level 1 stay. `original` - the camera's own filters. Any case (`Alternative`); another value - a warning and `original` |
 
 The alternative matrices are computed at power-on from the camera's own ones (each row keeps the sum the camera's rows
@@ -124,7 +124,6 @@ camera's own (a warning in the log).
 | `CREATPRF: mono_filters = X: not original or alternative - original` | an unknown `mono_filters` value |
 | `CREATPRF: picture profiles not available, code N` | the profile service could not start (for example another module owns it): the module stops |
 | `CREATPRF: this camera has no picture profiles support, nothing to do` | the module stops |
-
 | `CREATPRF: N pictures set, M not in the module file, K failed` | a warning when some failed; otherwise a debug line |
 | `CREATPRF: picture X: packed data damaged` | a packed picture whose runs do not give its pixels: not set |
 | `CREATPRF: pictures wait while a screen of the camera is up (profile step N)` | `core` answered -4 (a picture set again under a screen): the step is done again later |

@@ -1562,7 +1562,7 @@ int drv_prof_picture_fresh(u32 pic)
 
     if (pic_slot(pic, &i, &number, &ww, &hh, &pal))
         return 0;
-    return !icon_obj[i];
+    return !icon_obj[i] || icon_alias[i];   /* an edited variant: the next set makes a new object */
 }
 
 int drv_prof_picture(u32 pic, u32 w, u32 h, const u8 *pixels)

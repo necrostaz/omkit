@@ -192,7 +192,7 @@ CASES = {
     # [CREATPRF] pictures = later: no profile active at start, so every picture from the core loop after ready, from the
     # copy in memory (no read of the module file then); the picture mode screen opened right after loading sees the first
     # sets go through (a first set never waits), and the count line comes once all are set
-    "proflater": {"file": "good", "log": True, "modules": {"CREATPRF": "good"}, "prof": True,
+    "proflater": {"kinds": ["debug"], "file": "good", "log": True, "modules": {"CREATPRF": "good"}, "prof": True,
                   "ini": ini("[core]", "log_level = debug", "[modules]", "CREATPRF = on", "[CREATPRF]", "pictures = later"),
                   "expect": [b"CREATPRF: pictures: 40 copied", b"CREATPRF: profiles service enabled, the other pictures from the core loop after ready",
                              b"CREATPRF: colour profile 1 chosen", b"CREATPRF: 40 pictures set, 1 not in the module file, 0 failed"],

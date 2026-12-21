@@ -212,7 +212,7 @@ for c in none empty bad tile fail off; do
     if [ "$out" = ok ]; then pass "core: job hooks, $c"; else fail "core: job hooks, $c"; echo "$out" | sed 's/^/        /'; fi
 done
 
-# The grain headers' index (tests/host/test_grain.c index<n>, a debug build's test hook): five power-ons in one folder
+# The grain headers' index (tests/host/test_grain.c index<n>, a debug build's test hook): seven power-ons in one folder
 if [ "$KIND" = debug ]; then
 mkdir "$tmp/grainidx"
 for phase in 1 2 3 4 5 6 7; do
