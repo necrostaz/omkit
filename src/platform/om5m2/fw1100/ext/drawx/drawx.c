@@ -27,6 +27,7 @@ static const omk_ext_api *x;
 static const omk_draw *draw;
 static int full, keep;                      /* the settings */
 static volatile u8 up, repaint;
+static u8 info_kept;                       /* INFO's press was ours: its release is too */
 static u32 kept;                            /* key events kept since the drawing went up */
 
 #define REC 36                              /* a filled rectangle: 16 bytes, 4 segments, 4 points */
@@ -120,7 +121,7 @@ static void toggle(void)
         panel_draw();
 }
 
-/* The keys a whole-screen drawing keeps from the screen: the ones that move the strip, change the item, choose or open
+/* The keys a whole-screen drawing keeps from the screen, up or ending: the ones that move the strip, change the item, choose or open
  * something. Never the others - a half-press must always reach the camera */
 static int screen_key(u32 event)
 {
@@ -143,21 +144,28 @@ int drawx_key(u32 event)
     if (x->cpu() != 0)
         return 0;
     event &= 0xffff;
+    if (event == KEY_INFO + 1) {            /* a release goes where its press went */
+        st = info_kept;
+        info_kept = 0;
+        return (int)st;
+    }
     st = draw->state(OMK_SCREEN_PICTMODE);
-    if (st & OMK_DRAW_FULL_ENDING) {        /* the camera's own display is not back yet: nothing reaches the screen but */
-        if (event != KEY_TIMEOUT)           /* its timeout, and that is where the display can be put back */
+    if (st & OMK_DRAW_FULL_ENDING) {        /* the camera's own display is not back yet: the screen's keys and INFO wait, */
+        if (event == KEY_INFO)              /* a half-press and the rest go through */
+            info_kept = 1;
+        if (event == KEY_INFO || screen_key(event))
             return 1;
-        draw->settle(self, OMK_SCREEN_PICTMODE);
+        if (event == KEY_TIMEOUT)           /* where the display can be put back */
+            draw->settle(self, OMK_SCREEN_PICTMODE);
         return 0;
     }
     if (up && full && !(st & OMK_DRAW_FULL_UP))
         up = 0;                             /* core took it down: the strip lost the cursor */
     if (event == KEY_INFO && (up || (drawx_setting(PM_ITEM_NOW) & 0xffff) == PM_ITEM_STRIP)) {
         toggle();
+        info_kept = 1;
         return 1;
     }
-    if (event == KEY_INFO + 1)
-        return 1;
     if (event == KEY_TIMEOUT && up) {       /* the screen closes: the drawing goes first */
         toggle();
         return 0;

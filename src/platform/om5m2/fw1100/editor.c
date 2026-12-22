@@ -663,15 +663,17 @@ static int kt_write(int full)              /* 1 - changed; under the lock: the c
     }
     for (i = 0; i < KT_TABLES; i++)
         *(volatile u32 *)(kt[i].table + UNCACHED) = full ? kt[i].full : kt[i].cc;
-    edp()[EDP_FULL] = (u32)full;
-    kt_on = (u8)full;
-    drv_unlock(st);
-    /* This CPU's stale lines of the tables (never dirty: the protected range) pushed out by reading, as pictprof and
+    /* Before anyone is told, and under the lock: written by the core task, the tables could else be read by the GUI task
+     * through lines from before this write, one drawing's plane of the one kind and its start of the other, with EDP_FULL
+     * already saying the tables are back. This CPU's stale lines of the tables (never dirty: the protected range) pushed out by reading, as pictprof and
      * nddrv do. Not the firmware's range routine 0x608442e6: from here its address is not 128-byte aligned (the
      * firmware's own checked path aligns it), its L2 step acts on the whole cache for normal addresses and it discards
      * this CPU's bus buffer with writes still on their way (drv.c); three restarts on a camera's photo walk
      * came within milliseconds of this write */
     drv_dcache_evict();
+    edp()[EDP_FULL] = (u32)full;
+    kt_on = (u8)full;
+    drv_unlock(st);
     return 1;
 }
 
@@ -942,8 +944,13 @@ int drv_ui_draw(const void *cani, u32 size)
     e[EDP_MLIST] = (u32)mbuf[back];
     e[EDP_SEQ]++;
     kt_want = full;                         /* the entries go over at the strip's handler, before its drawing starts */
-    if (full)
-        kt_off_ms = 0;
+    if (full && kt_off_ms) {
+        /* The drawing before it went down and the entries are still over: what was seen of that one says nothing of this
+         * one's start, which may be on its way to the bridge when this one goes down again. kt_started stays: the entries
+         * did not go back between the two */
+        kt_seen = 0;
+        kt_quiet_ms = kt_off_ms = 0;
+    }
     copying = 0;
     drv_unlock(st);
     drv_pm_repaint_want();

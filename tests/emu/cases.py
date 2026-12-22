@@ -333,6 +333,25 @@ CASES = {
                           ("key", "info", 800), ("snap", "on", OURS_FULL), ("wait", 11500), ("snap", "left", LEFT)],
                  "sequence": [b"DRAWX: whole-screen drawing: -3", b"DRAWX: whole-screen drawing: 0",
                               b"DRAWX: drawing off, 0 key events kept", b"ui: full screen over: kind tables back"]},
+    # A second whole-screen drawing while the tables are still over from the first, and off before its start was seen: what
+    # was seen of the first must not end the wait of the second (it did, "0 ms after the end"). The waits are short: the
+    # screen closes itself 8 s after the last key it saw, and DRAWX keeps the keys. A half-press right after
+    # the drawing went down leaves the screen (drawendhalf)
+    "drawtwice": {"file": "good", "log": True, "extensions": ["DRAWX"], "ini": draw_ini("full"),
+                  "draw": [("open",), ("key", "info", 300), ("c3d", 8), ("wait", 200), ("snap", "first", OURS_FULL),
+                           ("key", "info", 1600), ("snap", "over", {"list": 0, "kind": 7, "item": 111}), ("c3d", 0),
+                           ("wait", 450), ("key", "info", 500), ("snap", "second", OURS_FULL), ("key", "info", 500),
+                           ("snap", "waits", {"list": 0, "kind": 7, "item": 111}), ("wait", 1700), ("key", "right", 800),
+                           ("snap", "off", STOCK_STRIP), ("key", "ok", 3000), ("snap", "left", LEFT)],
+                  "sequence": [b"DRAWX: whole-screen drawing: 0", b"DRAWX: drawing off, 0 key events kept",
+                               b"DRAWX: whole-screen drawing: 0", b"DRAWX: drawing off, 0 key events kept",
+                               b"ui: full screen over: kind tables back"],
+                  "absent": [b" 0 ms after the end"]},
+    "drawendhalf": {"file": "good", "log": True, "extensions": ["DRAWX"], "ini": draw_ini("full"),
+                    "draw": [("open",), ("key", "info", 300), ("c3d", 8), ("wait", 500), ("snap", "on", OURS_FULL),
+                             ("key", "info", 100), ("hold", "s1", 700, 200), ("c3d", 0), ("wait", 4000),
+                             ("snap", "left", LEFT), ("open",), ("snap", "reopened", STOCK_STRIP)],
+                    "sequence": [b"DRAWX: drawing off, 0 key events kept", b"ui: full screen over: kind tables back"]},
     # The cursor leaves the strip under a whole-screen drawing (an owner that lets the keys through): core takes it down
     "drawfocus": {"file": "good", "log": True, "extensions": ["DRAWX"], "ini": draw_ini("full", "keys = off"),
                   "draw": [("open",), ("key", "info", 300), ("c3d", 8), ("wait", 500), ("snap", "on", OURS_FULL),
