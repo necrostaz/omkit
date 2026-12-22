@@ -733,6 +733,9 @@ static u32 app_state(void)
 #define APP_DOWN 0x200c
 #define APP_OFF 0x2001
 #define APP_SLEEP 0x2002
+/* Charging with the lever off: core keeps running, the lever flag stays set, for minutes (camera logs) */
+#define APP_CHARGE_FIRST 0x200f
+#define APP_CHARGE_LAST 0x2011
 
 /* Both builds: core's card writes wait while the camera is in a passing state (power.c's power_ui_hold, at every pass
  * of the core task - the owner's decision 2026-11-27: a half-press is a critical operation of the camera, nothing of ours
@@ -746,7 +749,8 @@ int drv_ui_state(u32 *app, u32 *keys)
     *app = a;
     *keys = *(const volatile u8 *)0xa26dea7c;
     return a == APP_HALF_PRESS ? DRV_UI_HALF :
-           a == APP_TRANSITION ? DRV_UI_TRANSIENT : a == APP_DOWN || a == APP_OFF || a == APP_SLEEP ? DRV_UI_DOWN : 0;
+           a == APP_TRANSITION ? DRV_UI_TRANSIENT : a == APP_DOWN || a == APP_OFF || a == APP_SLEEP ? DRV_UI_DOWN :
+           a >= APP_CHARGE_FIRST && a <= APP_CHARGE_LAST ? DRV_UI_CHARGE : 0;
 }
 
 /* Safe mode (module.c): 1 - INFO is held while core starts, the camera runs without its extensions and modules. Not the

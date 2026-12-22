@@ -510,8 +510,10 @@ int drv_task_current(u32 cpu);
 int drv_obj_read(u32 kind, u32 id, drv_obj *o);
 int drv_mutex_read(u32 cpu, u32 i, drv_obj *o);
 /* DRV_UI_DOWN: the camera going to power-off or sleep - only the write hold takes it (power_ui_hold, card_busy); the
- * rescue, the task dump and the debug snapshots see it as a lasting state */
-enum { DRV_UI_HALF = 1, DRV_UI_TRANSIENT = 2, DRV_UI_DOWN = 3 };
+ * rescue leaves it alone, the task dump and the debug snapshots see it as a lasting state. DRV_UI_CHARGE: the lever off
+ * and the camera on only to charge, for as long as the cable is in - only the rescue takes it. 0 - any other state, below
+ * 0 - not readable (the PC mode of USB), app and keys not filled then */
+enum { DRV_UI_HALF = 1, DRV_UI_TRANSIENT = 2, DRV_UI_DOWN = 3, DRV_UI_CHARGE = 4 };
 #define DRV_APP_SHOOTING 0x5100
 #define DRV_KEYS_S1_UP 0x02                 /* drv_ui_probe's keys: bit 1 set while the shutter is not half-pressed (camera
                                                logs: 0x14 with the half-press state 0x5101, 0x16 after it) */

@@ -150,7 +150,7 @@ All in the application task on CPU 0; each replaces 5 bytes after checking them 
 | UI state | `0x6234f838`, read at its uncached alias `0xa234f838` as everywhere in the driver | Bytes: group, state; `0x0104` black screen | emulator, camera | `drv_power_probe` |
 | Raw key input, group 0 | `0xa26dea7c` (uncached) | Bit 0 = lever (1 off) | emulator, camera | `drv_power_probe`, task dump |
 | Card powered | `0x62151ee8` | 0 after card off and in light sleep | code, camera | `drv_power_probe` |
-| Application state | `(0x61e497d8)` -> `+0xd8` -> `+0x70` -> `+172` | `0x5100` shooting, `0x5101` half-press, `0x3000` playback, `0x2` transition, `0x200c` preparing power-off/sleep, `0x2001` power-off, `0x2002` sleep, `0x1003` waking; menus `0x5911`, `0x5704`, `0x5800` (assumption) | emulator, camera | `drv_power_probe`, `drv_ui_probe` |
+| Application state | `(0x61e497d8)` -> `+0xd8` -> `+0x70` -> `+172` | `0x5100` shooting, `0x5101` half-press, `0x3000` playback, `0x2` transition, `0x200c` preparing power-off/sleep, `0x2001` power-off, `0x2002` sleep, `0x200f`..`0x2011` charging with the lever off, `0x1003` waking; menus `0x5911`, `0x5704`, `0x5800` (assumption) | emulator, camera | `drv_power_probe`, `drv_ui_probe` |
 | Media busy | `0x61e418f0` = 1 or `0x61e418f4` != 0 | The camera's own card work; its sleep code waits for them | code | `drv_card_busy` |
 | Wake reason / key | `0x61e43cd4` / `0x61e43cd8` | Written after sleep | code | not used |
 | Light sleep limit | `0x61e43ccc` | 300000 ms | code, emulator | not used |
