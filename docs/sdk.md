@@ -493,7 +493,7 @@ python3 OMKit/tools/mkmod.py header <res/strings.txt> <res_strings.h>
 | Check or step | Rule |
 |---|---|
 | ELF | 32-bit little-endian, MN10300 |
-| Name | 1-8 of `A-Z 0-9 _`, not one of `core`'s: `CORE`, `MODULES`, `LOG`, `STORE`, `GRAIN`, `LENS`, `DSP`, `FX`, `OPTICS`, `DEBUG`, `SHOOT`, `OMKIT` (`core` refuses to load them too) |
+| Name | 1-8 of `A-Z 0-9 _`, not one of `core`'s: `CORE`, `MODULES`, `EXT`, `LOG`, `STORE`, `GRAIN`, `LENS`, `DSP`, `FX`, `OPTICS`, `DEBUG`, `SHOOT`, `OMKIT` (`core` refuses to load them too) |
 | Image | the loadable sections start at 0; `bss` follows the image |
 | Symbols | no undefined symbols (a module cannot link against the firmware); `_module_init` must exist |
 | Relocations | only absolute 32-bit words (`R_MN10300_32`) are kept, except address differences and references to absolute symbols; relative ones need nothing. Any other absolute relocation is an error |

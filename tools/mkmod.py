@@ -50,7 +50,8 @@ HEAD = 64
 RES_CLAIMS = 0x8001                     # an extension's claims (omk_mod.h OMK_RES_CLAIMS)
 EXT_TAG = 16                            # the platform tag after an extension's header
 # Names core keeps for itself (core/module.c core_names): its card folders, OMKIT.INI sections, store, the card's folder
-CORE_NAMES = ("CORE", "MODULES", "LOG", "STORE", "GRAIN", "LENS", "DSP", "FX", "OPTICS", "DEBUG", "SHOOT", "OMKIT")
+CORE_NAMES = ("CORE", "MODULES", "EXT", "LOG", "STORE", "GRAIN", "LENS", "DSP", "FX", "OPTICS", "DEBUG", "SHOOT",
+              "OMKIT")
 # The platforms' names: "<platform>.*" services are the platform driver's own (core/svc.c), so no module takes one
 PLATFORM_NAMES = ("OM5M2",)
 EM_MN10300 = 89
