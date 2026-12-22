@@ -1215,8 +1215,8 @@ static int st_read(const u16 *ids, s16 *values, u32 n)
 
 static const om5m2_settings settings_svc = {OM5M2_SETTINGS_VERSION, sizeof(om5m2_settings), st_write, st_read};
 
-/* The platform's offers (omk_drv.h; docs/platform/om5m2/events.md): the drawing service, the UI's picture mode events and the still and
- * settings services. Each that fails is logged and left out: the rest stand */
+/* The platform's offers (omk_drv.h; docs/platform/om5m2/events.md): the drawing service, the UI's picture mode
+ * events and the still and settings services. Each that fails is logged and left out: the rest stand */
 u32 drv_ev_ui_write_id, drv_ev_ui_after_write_id, drv_ev_ui_read_id;
 const om5m2_still *drv_still_svc(void);     /* pictprof.c */
 

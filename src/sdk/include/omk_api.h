@@ -243,7 +243,8 @@ typedef struct {
      * of only the matrix, Cb/Cr, the sector records or the tone (an edit) every 40 ms, at once in live view. From API 25 a
      * block may carry only the sector records' hue shifts and luma additions (OMK_ISPB_P_SHIFTS) over the camera's own, and a
      * matrix row may sum to 32..512 (its channel's gain). No new tables while the camera is in a half-press or a
-     * transition (-2, too soon: the owner tries again). isp_census: the jobs of the colour path to the log at debug level (1 on, 0 off).
+     * transition (-2, too soon: the owner tries again), but 0 there for the first tables of the run, for the block already in
+     * force and after 6 s of it. isp_census: the jobs of the colour path to the log at debug level (1 on, 0 off).
      * 0; -1 a bad block; -2 too soon; -3 no service (other firmware, hooks failed); -4 the first call not from module_init;
      * -5 another module owns it */
     int (*isp_override)(omk_mod *m, const void *block, u32 size);

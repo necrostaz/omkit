@@ -352,7 +352,8 @@ ND16 and works as it always did ([modules/livend/README.md](modules/livend/READM
   answers 0 there all the same for the first tables of the run (a shot with the camera switched on half-pressed has the
   look), for the block already in force, and once the camera has been in such a state for 6 s (it is taken for stuck).
   Nothing waits after the half-press: the owner's next try is taken. What remains: a shot taken in the very half-press
-  that ended the choice of a preset, before the owner's step gave its tables, has the preset before it. Keep what
+  that ended the choice of a preset, before the owner's step gave its tables, or right after two choices within a second
+  (the rate above), has the preset before it. Keep what
   belongs to the tables (an EXIF text) as it was until the call answers 0.
 - The camera's own gamma, tone and mode base answer -2 until the camera has developed a picture or live view since
   start (the emulator never has one).

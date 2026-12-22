@@ -194,17 +194,18 @@ up and lets a half-press through. The emulator's `draw...` cases run it ([emulat
 
 ## 6. Safe mode: the start record
 
-`core` keeps one start record for the extensions and the modules, in its own store (`OMKIT\STORE\CORE.STA` and
-`.STB`: two copies with a CRC, rewritten in place). Before each one's file is read past its header, `core` writes its
-name and the file's CRC there; the step covers the rest of the file, its declarations, its init and the time until the
-next one's step. `*` is `core`'s own event hooks, and an extension's `install` is a step of that extension. `*PROF` is the last run's profile set at the start
-(om5m2: [events.md](platform/om5m2/events.md)): its hooks and the time until the first file's step. There is no such step
-in a start that sets none.
+`core` keeps one start record for the extensions and the modules, in its own store (`OMKIT\STORE\CORE.STA` and `.STB`:
+two copies with a CRC, rewritten in place). Before each one's file is read past its header, `core` writes its name and
+the file's CRC there; the step covers the rest of the file, its declarations, its init and the time until the next one's
+step. `*` is `core`'s own event hooks, and an extension's `install` is a step of that extension. `*PROF` is the last
+run's profile set at the start (om5m2: [events.md](platform/om5m2/events.md)): its hooks and the time until the first
+file's step. There is no such step in a start that sets none.
 
-The writes: one per extension and module file, one for the event hooks and one for the last run's profile, each before what it covers, or it would not
-be on the card when that stops. The profile's step is the only card write before its hooks are in (the count of starts goes with
-it, and the log waits in memory): a write there waits while the camera uses the card, and a fast first shot would be taken
-without the profile. The last one, "the start completed", comes after the `ready` line and holds up nothing.
+The writes: one per extension and module file, one for the event hooks and one for the last run's profile, each before
+what it covers, or it would not be on the card when that stops. The profile's step is the only card write before its
+hooks are in (the count of starts goes with it, and the log waits in memory): a write there waits while the camera uses
+the card, and a fast first shot would be taken without the profile. The last one, "the start completed", comes after the
+`ready` line and holds up nothing.
 
 Found unfinished at the next start, after a run that did not end with a power-off, and written by the same `core`:
 
@@ -219,11 +220,11 @@ Found unfinished at the next start, after a run that did not end with a power-of
 A file is on again when a new version of it is copied (another CRC), when another `core` is copied (its version, its
 kind and its build are in the record; a record another `core` wrote starts again), or after one start with the
 platform's **safe key** held (om5m2: INFO, `drv_safe_held`). Hold it from switching on until the normal screen is there:
-`core` asks before it sets the last run's profile, and once more when it is about to load the first file. That start sets
-no profile, loads no extension or module and forgets every "off". A key seen only the second time has the profile taken
-back; the profiles' places in the picture mode list then stay for that run, without an owner. The profile stays in the
-store for the next start. Deleting `CORE.STA` and `CORE.STB` on a computer forgets them too, with all else `core` keeps there. With
-`[debug] card_writes = off` the record is neither read nor kept.
+`core` asks before it sets the last run's profile, and once more when it is about to load the first file. That start
+sets no profile, loads no extension or module and forgets every "off". A key seen only the second time has the profile
+taken back; the profiles' places in the picture mode list then stay for that run, without an owner. The profile stays in
+the store for the next start. Deleting `CORE.STA` and `CORE.STB` on a computer forgets them too, with all else `core`
+keeps there. With `[debug] card_writes = off` the record is neither read nor kept.
 
 What it does not tell apart, or does not catch:
 

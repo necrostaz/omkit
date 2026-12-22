@@ -132,8 +132,7 @@ int svc_core_name_ok(const char *name)
 
 /* Core's own offers (its driver's services for the platform, docs/platform/<platform>/), at core's start before any
  * module loads: owner none, always running. The name is "core.<service>" or the platform's "<platform>.<service>".
- * Nothing calls it yet: it is the ground for the platform driver's services and the platform extensions, which follow
- * in their own changes. 0; -1 bad; -2 offered already; -4 full */
+ * drv_offers calls it. 0; -1 bad; -2 offered already; -4 full */
 int svc_offer_core(const char *name, u32 version, const void *table, u32 size)
 {
     u32 i;

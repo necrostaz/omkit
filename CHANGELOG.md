@@ -52,6 +52,17 @@ and OMKit uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
   keys: the sample is DRAWX
   ([docs/sdk.md](https://github.com/necrostaz/omkit/blob/main/docs/sdk.md#414c-drawing-on-a-screen-coredraw)).
   Contributed by caduceus-omkit (xulfr) in #20.
+- **The picture mode's events, settings and still values for extensions and modules (om5m2).** The events
+  `om5m2.ui_write`, `om5m2.ui_after_write` and `om5m2.ui_read` tell what the camera's own screens do with the picture
+  mode; the service `om5m2.settings` writes the picture and white balance settings as the camera's editors do, only
+  listed ones with values the camera allows; `om5m2.still` gives a profile's shots a sharpness of their own
+  ([docs/platform/om5m2/events.md](https://github.com/necrostaz/omkit/blob/main/docs/platform/om5m2/events.md)).
+  Contributed by caduceus-omkit (xulfr) in #21.
+- **SDK, API 25: more for the owner of the ISP tables.** `isp_camera_gamma`, `isp_camera_tone` and `isp_mode_base` give
+  the camera's own gamma, tone and picture mode choice, the base for a module's curves; a block may carry only the
+  sector records' hue shifts and luma additions, and a row of its matrix may sum to 32..512
+  ([docs/sdk.md](https://github.com/necrostaz/omkit/blob/main/docs/sdk.md)). Contributed by caduceus-omkit (xulfr) in
+  #21.
 - **SDK: `prof_picture` may answer -4, "not now".** A picture set again while the camera is not on its plain shooting
   screen (or, on it, the active profile's sign or control panel cell) is refused instead of being rewritten under a
   screen that may draw it; a first set is never refused
@@ -67,6 +78,10 @@ and OMKit uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **The last profile is in force from `core`'s start.** `core` keeps the picture profile in force itself and sets it
+  before the extensions and modules load, so a quick first shot after power-on has it (on a camera from 1.4 to 2.1 s
+  on; an earlier shot still has the camera's own picture mode). Not in safe mode, nor with CREATPRF off. Contributed by
+  caduceus-omkit (xulfr) in #21.
 - **A faster start with many grain containers.** Core keeps the headers of the grain containers in one file,
   `OMKIT\STORE\GRAIN.IDX`, so a start reads it instead of every container's header (15-40 ms each). A container is
   known by its name, size and the date and time of its folder record; a changed one is read again, a bad one is skipped
@@ -85,6 +100,9 @@ and OMKit uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **No new colour tables during a half-press.** `isp_override` answers -2 while the camera is in a half-press or a
+  transition, where a change of the tables restarted the camera; FILMLOOK tries again right after it and keeps the EXIF
+  text of the look that is still on the pictures. Contributed by caduceus-omkit (xulfr) in #21.
 - **Contrast of the picture profiles.** A colour or monochrome profile's **Contrast** row had no effect, neither in the
   picture nor in live view: OMKit gave the profile's shot the gradation High Key, whose fixed tone curve the camera takes
   whatever the contrast is (the JPEG's MakerNote also named it High Key). The profile's shot now has the gradation
