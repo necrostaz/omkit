@@ -150,6 +150,11 @@ int drawx_key(u32 event)
         return (int)st;
     }
     st = draw->state(OMK_SCREEN_PICTMODE);
+    if ((st & OMK_DRAW_FULL_ENDING) && (event == KEY_INFO || screen_key(event))) {
+        draw->settle(self, OMK_SCREEN_PICTMODE);    /* the display back now if it can be: then the key is the screen's again,
+                                                       not only once core stops reporting the ending */
+        st = draw->state(OMK_SCREEN_PICTMODE);
+    }
     if (st & OMK_DRAW_FULL_ENDING) {        /* the camera's own display is not back yet: the screen's keys and INFO wait, */
         if (event == KEY_INFO)              /* a half-press and the rest go through */
             info_kept = 1;

@@ -396,7 +396,7 @@ start; find it with `svc_find(self, OMK_DRAW_SVC, OMK_DRAW_VERSION, ...)`. A pla
 | `draw(m, screen, cani, size)` | CPU 0, a task | copies the drawing and publishes it: 0; -1 refused (the log says why), not the owner, not CPU 0, or the other size while one is up (`off` first); -3 not now (the renderer reads the other buffer, or a drawing of the other size is still ending): again at the next repaint; -4 no memory, or this firmware can't |
 | `off(m, screen)` | CPU 0, a task | the drawing off, the screen's own picture back |
 | `state(screen)` | any task on CPU 0 | `OMK_DRAW_FULL_UP` a whole-screen drawing is up; `OMK_DRAW_FULL_ENDING` it went down and the camera's own display is not back yet (at most 1.5 s is reported) |
-| `settle(m, screen)` | GUI task | at the owner's handling of the screen's own timeout key, while `OMK_DRAW_FULL_ENDING`: the display put back there if it can be, so that the screen leaves at once |
+| `settle(m, screen)` | GUI task | at the owner's handling of a key, while `OMK_DRAW_FULL_ENDING`: the display put back there if it can be (about 0.4 s after the drawing's end), then `state` no longer says so. At the screen's own timeout key the screen leaves at once with it; at a key the owner would keep, the key can go through |
 
 The owner's callbacks, either may be 0: `repaint()` is called in the task of the owner's own `draw` or `off`, on CPU 0,
 and should only note that the panel must be drawn again. `leaving()` is called in the GUI task and the core task, on CPU

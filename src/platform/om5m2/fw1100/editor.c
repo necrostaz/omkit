@@ -820,7 +820,7 @@ static void kt_settle(int gui)
     log_printf(OMK_LOG_INFO, "ui: full screen over: kind tables back (C3D id %u, %u frames, %u restarts, %u panel "
                "updates without controls, %u blank frames, %u ms after the end; %s)", id, e[EDP_FULLN], kt_restarts, osd_blanked,
                e[EDP_BLANKS],
-               omk_ms() - kt_off_ms, gui == 2 ? "GUI, the screen's timeout" : gui ? "GUI" : "core");
+               omk_ms() - kt_off_ms, gui == 2 ? "GUI, at a key" : gui ? "GUI" : "core");
     kt_off_ms = 0;
     e[EDP_FULLN] = e[EDP_BLANKS] = 0;
 }

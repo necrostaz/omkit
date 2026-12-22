@@ -306,6 +306,13 @@ CASES = {
                            ("snap", "back", OURS_STRIP), ("key", "ok", 2500), ("snap", "left", LEFT)],
                   "expect": [b"DRAWX: strip drawing: 0", b"DRAWX: drawing off, 0 key events kept", b"DRAWX: the screen was left"],
                   "absent": [b"ui: full screen"]},
+    # A key soon after the drawing went down, its own C3D drawing over: DRAWX has the display put back at that key and
+    # gives it to the screen, not only 1.5 s later
+    "drawkey": {"file": "good", "log": True, "extensions": ["DRAWX"], "ini": draw_ini("full"),
+                "draw": [("open",), ("key", "info", 300), ("c3d", 8), ("wait", 500), ("snap", "on", OURS_FULL),
+                         ("key", "info", 100), ("c3d", 0), ("wait", 700), ("key", "right", 300), ("snap", "off", STOCK_STRIP),
+                         ("key", "ok", 3000), ("snap", "left", LEFT)],
+                "sequence": [b"DRAWX: whole-screen drawing: 0", b"DRAWX: drawing off", b"ui: full screen over: kind tables back"]},
     "drawfull": {"file": "good", "log": True, "extensions": ["DRAWX"], "ini": draw_ini("full"),
                  "draw": [("open",), ("snap", "before", STOCK_STRIP), ("key", "info", 300), ("c3d", 8), ("wait", 500),
                           ("snap", "on", OURS_FULL), ("key", "right", 500), ("key", "down", 500),
