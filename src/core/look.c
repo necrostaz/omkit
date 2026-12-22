@@ -367,7 +367,7 @@ void look_service(u32 now)
 
     if (!owner)
         return;
-    if (!prof_owned()) {                    /* the hooks are shared: without a profiles' owner the upkeep is here */
+    if (!prof_keeps()) {                    /* the hooks are shared: without the profiles' upkeep it is here */
         drv_edp_service();
         if (now - upkeep_ms >= 1000) {
             int rc = drv_prof_service();

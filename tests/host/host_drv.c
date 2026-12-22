@@ -561,6 +561,13 @@ void drv_prof_set(u32 prof)
     host_prof = prof;
 }
 
+int host_prof_hidden;                       /* drv_prof_ui_hide: the UI is not told of the profile */
+
+void drv_prof_ui_hide(int on)
+{
+    host_prof_hidden = on;
+}
+
 u32 drv_prof_get(void)
 {
     return host_prof;
@@ -584,8 +591,11 @@ void drv_prof_stats(drv_prof_info *st)
     st->takes = host_prof_takes;
 }
 
+u32 host_prof_services;                     /* drv_prof_service calls */
+
 int drv_prof_service(void)
 {
+    host_prof_services++;
     return 0;
 }
 
@@ -776,6 +786,59 @@ u32 host_isp_stock;                     /* drv_isp_set(0, 0) calls: back to the 
 int drv_isp_install(void)
 {
     return host_isp_ok ? 0 : 1;
+}
+
+u32 host_isp_camt = 0;                  /* the camera tone's id; 0 - no job seen yet */
+
+int drv_isp_camera_tone(u32 still, u16 *out, u32 *id)
+{
+    u32 k;
+
+    if (!host_isp_ok)
+        return -3;
+    if (!host_isp_camt)
+        return -1;
+    for (k = 0; k < 256; k++)
+        out[k] = (u16)(k * 4 + still);
+    *id = host_isp_camt;
+    return 0;
+}
+
+u32 host_isp_modeb = 0;                 /* drv_isp_mode_base: the last job's own mode; 0 - no job seen yet */
+
+int drv_isp_mode_base(u32 still, u32 mode, u16 *tone, u16 *gains, u32 *code)
+{
+    u32 k;
+
+    if (!host_isp_ok)
+        return -3;
+    if (!host_isp_modeb)
+        return -1;
+    if (code)
+        *code = host_isp_modeb;
+    if (host_isp_modeb == 99)
+        return -4;
+    for (k = 0; k < 256; k++)
+        tone[k] = (u16)(k * 4 + mode + still);
+    gains[0] = gains[1] = mode == 1 ? 282 : 253;
+    gains[2] = gains[3] = 300;
+    return 0;
+}
+
+u32 host_isp_camg = 0;                  /* the camera gamma's id; 0 - no job seen yet */
+
+int drv_isp_camera_gamma(u32 still, u16 *out, u32 *id)
+{
+    u32 k;
+
+    if (!host_isp_ok)
+        return -3;
+    if (!host_isp_camg)
+        return -1;
+    for (k = 0; k < 3 * 256; k++)
+        out[k] = (u16)(k % 256 * 16 + still);
+    *id = host_isp_camg;
+    return 0;
 }
 
 int drv_isp_set(const u8 *block, u32 size)
@@ -1518,6 +1581,13 @@ __attribute__((weak)) omk_store *core_store_handle(void)
 }
 
 /* test_grain has its own */
+__attribute__((weak)) int mod_start_step(const char *name, u32 crc)    /* module.c's (test_mod) */
+{
+    (void)name;
+    (void)crc;
+    return 0;
+}
+
 __attribute__((weak)) int core_prev_ended(void)
 {
     return host_prev_ended;

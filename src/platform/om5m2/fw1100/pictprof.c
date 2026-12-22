@@ -31,6 +31,8 @@
 #include "omk_drv.h"
 #include "omk_core.h"
 #include "omk_log.h"
+#include "omk_ev.h"
+#include "omk_om5m2.h"
 #include "omk_hook.h"
 #include "rowsw.h"
 #include "dial2.h"
@@ -260,6 +262,7 @@ typedef struct {
     u32 takes, applied, skip_mode, skip_cam, skip_bkt;
     u32 other_cpu;                          /* hook calls on CPUs 1 and 2 */
     u32 recalc, in_recalc, recalcs;         /* the picture mode must be rebuilt for a profile change (GUI task) */
+    u32 ui_hide;                            /* drv_prof_ui_hide: the UI reads the stored mode, not the profile */
     u32 last_take;                          /* drv_ticks of the last shooting parameter build */
     u32 first_take;                         /* drv_ticks of the first one since power-on, | 1 (0 - none yet): a debug build's boot timing */
     u32 alloc_sub, skip_alloc, skip_block;
@@ -441,6 +444,7 @@ static void ui_changed(volatile shared_t *sh, u32 prof)
         look_changed_ui(sh, 0);             /* a profile and the film look exclude each other */
     if (lv()[LV_MODE] && prof != sh->prof && lv_drop(sh->prof, prof))
         lv()[LV_MODE] = 0;
+    sh->ui_hide = 0;
     sh->prof = prof;
     sh->ui_prof = prof;
     sh->ui_seq++;
@@ -450,6 +454,8 @@ static void ui_changed(volatile shared_t *sh, u32 prof)
 /* The profile changed while 111 stays Natural, so the firmware does not rebuild the picture mode by itself: call its
  * callback of 111, in the GUI task, where the firmware calls it after a real change. The allocator filter then sees the
  * profile. Not nested: the rebuild reads settings and may come back through the UI hooks */
+static int still_variant_now(void);
+static void publish_lv(volatile shared_t *sh);
 static void recalc_if_needed(volatile shared_t *sh)
 {
     u32 st;
@@ -467,9 +473,23 @@ static void recalc_if_needed(volatile shared_t *sh)
     drv_fw_mode_changed();
     sh->recalcs++;
     sh->in_recalc = 0;
-    drv_wake();                             /* the core task publishes the new live view block now, after the rebuild (the
-                                               allocator's layout of a monochrome profile is set by it), not at the end of its
-                                               250 ms wait */
+    /* The live view block now, here: the allocator's layout of a monochrome profile is set by the rebuild, and until the
+     * block says the profile's mode, live view - and the stills' request, which follows the image module's read of 111
+     * (LVR) - stay Natural. The core task's loop does not run before core is ready (about 5 s): a profile restored at
+     * core's start was rebuilt at about 2.5 s but published only by the owner's prof_set (4.7 s), and live view turned
+     * monochrome at its next context fill, about 6 s; a shot then came out in colour (a camera log: the shot at 6.9 s
+     * after a half-press while live view was still Natural). The block was prepared at core's start (prof_boot) */
+    sh->still = still_variant_now();
+    if (sh->prof && sh->blk_prof == sh->prof)
+        publish_lv(sh);
+    drv_wake();                             /* and the core task publishes again at once if it runs */
+}
+
+/* The platform's events (omk_om5m2.h) are notifications: nothing of the firmware's to call in between */
+static void ev_none(void *data, void *ctx)
+{
+    (void)data;
+    (void)ctx;
 }
 
 /* After the UI write method returned (thunks.s) */
@@ -479,6 +499,8 @@ void drv_ui_after_write(void)
 
     if (sh)
         recalc_if_needed(sh);
+    if (drv_ev_ui_after_write_id && !drv_cpu())     /* "om5m2.ui_after_write": after the rebuild, no data */
+        ev_dispatch(drv_ev_ui_after_write_id, 0, ev_none, 0);
 }
 
 static void look_ed_read(volatile shared_t *sh, u32 id, u32 ret, u32 *where);
@@ -517,6 +539,11 @@ void drv_ui_read_fix(u32 id, u32 *where, u32 ret)
         *where = drv_nd_ui_read(id, *where);
         return;
     }
+    if (id == ID_COLORTONE && drv_ev_ui_read_id && !drv_cpu()) {  /* "om5m2.ui_read": the UI's own value of 111 */
+        om5m2_ui_read d = {id, *where};
+
+        ev_dispatch(drv_ev_ui_read_id, &d, ev_none, 0);
+    }
     if (!sh)
         return;
     if ((r = row_of_id(sh, id)) != 0) {     /* an optics row's virtual setting, or its item on the screen (read as 111 by
@@ -529,6 +556,11 @@ void drv_ui_read_fix(u32 id, u32 *where, u32 ret)
     }
     if (drv_cpu())
         sh->other_cpu++;
+    else if (sh->recalc && sh->prof && !sh->look && id != ID_COLORTONE)
+        recalc_if_needed(sh);               /* a profile set before the GUI's first read of 111 (core's start, about
+                                               1.9 s): rebuilt at the GUI's first read of any setting, not at its first
+                                               read of 111 (about 2.5-3 s on the camera) - until then the allocator kept
+                                               Natural's layout and a monochrome shot was made in Natural (a camera log) */
     if (sh->look) {                         /* the film look: the slot's mode and the virtual dial cells */
         if (id == ID_ITEM_NOW) {
             /* the row memory: the strip stored in place of an optics row's item (drv_ui_write_fix), the row given back
@@ -564,9 +596,13 @@ void drv_ui_read_fix(u32 id, u32 *where, u32 ret)
             ui_changed(sh, OMK_PROF_NONE);
             return;
         }
-        *where = ui_mode(p);
-        sh->reads++;
+        if (!sh->ui_hide) {
+            *where = ui_mode(p);
+            sh->reads++;
+        }
         recalc_if_needed(sh);               /* a profile restored at power-on: rebuilt at the first UI read */
+    } else if (sh->ui_hide) {
+        return;
     } else if (id == ID_COLOR_SET && !OMK_PROF_IS_MONO(p)) {
         *where = n;
     } else if (id == ID_MONO_SET && OMK_PROF_IS_MONO(p)) {
@@ -576,9 +612,27 @@ void drv_ui_read_fix(u32 id, u32 *where, u32 ret)
 
 /* Before the UI write methods: the value to store. 111 = 54..59 - the profile, Natural stored; other 111 - profile off;
  * 2149 never gets a profile mode */
+static u32 ui_write_fix(volatile shared_t *sh, u32 id, u32 value);
+
+/* "om5m2.ui_write" (CPU 0): after the fix, a write of 111 and the profile in force before and after it */
 u32 drv_ui_write_fix(u32 id, u32 value)
 {
     volatile shared_t *sh = shared();
+    om5m2_ui_write d;
+
+    if (!drv_ev_ui_write_id || !sh || id != ID_COLORTONE || drv_cpu())
+        return ui_write_fix(sh, id, value);
+    d.id = id;
+    d.value = value;
+    d.from = sh->prof;
+    d.stored = ui_write_fix(sh, id, value);
+    d.to = sh->prof;
+    ev_dispatch(drv_ev_ui_write_id, &d, ev_none, 0);
+    return d.stored;
+}
+
+static u32 ui_write_fix(volatile shared_t *sh, u32 id, u32 value)
+{
     u32 p = prof_of_mode(value);
 
     if (id == DRV_ND_ID_NUMBER || id == DRV_ND_ID_CP)       /* Live ND32 and ND64 (nddrv.c): theirs alone */
@@ -712,6 +766,46 @@ u32 drv_exif_count(void)
 }
 #endif
 
+/* The service "om5m2.still" (omk_om5m2.h): values put into a profile's still parameters at the take. The table is read
+ * on any CPU, so it lives in a line of its own and is read and written only past the cache (as shared_slot) */
+static s32 still_val[OM5M2_STILL_PARAMS][32] __attribute__((aligned(64), section(".data.cpu_shared"))) = {{0}};
+static omk_mod *still_owner[OM5M2_STILL_PARAMS];
+
+static s32 still_read(u32 prof, u32 param)
+{
+    if (param >= OM5M2_STILL_PARAMS || prof >= 32)
+        return 0;
+    return *(volatile s32 *)((u32)&still_val[param][prof] + UNCACHED);
+}
+
+static int still_set(omk_mod *m, u32 prof, u32 param, s32 value)
+{
+    u32 i, any = 0;
+
+    if (!m || param >= OM5M2_STILL_PARAMS || prof == OMK_PROF_NONE || prof >= 32 || drv_cpu() ||
+        !OMK_PROF_NUM(prof) || value < -32768 || value > 32767)
+        return -1;
+    if (still_owner[param] && still_owner[param] != m)
+        return -3;
+    *(volatile s32 *)((u32)&still_val[param][prof] + UNCACHED) = value;
+    for (i = 0; i < 32; i++)
+        any |= still_read(i, param) != 0;
+    still_owner[param] = any ? m : 0;
+    return 0;
+}
+
+static s32 still_get(u32 prof, u32 param)
+{
+    return still_read(prof, param);
+}
+
+static const om5m2_still still_svc = {OM5M2_STILL_VERSION, sizeof(om5m2_still), still_set, still_get};
+
+const om5m2_still *drv_still_svc(void)
+{
+    return &still_svc;
+}
+
 /* Shooting parameter reader, before its last two fields (any task, maybe another CPU) */
 void drv_take_filter(u8 *s)
 {
@@ -778,6 +872,12 @@ void drv_take_filter(u8 *s)
     s[S_GRAIN] = b.grain;
     s[S_SHADING] = b.shading;
     sh->applied++;
+    {                                       /* "om5m2.still": the owner's values, after core's fields (any CPU) */
+        s32 v = still_read(p, OM5M2_STILL_SHARP);
+
+        if (v)
+            put16(s, S_SHARP, (u16)v);
+    }
 }
 
 /* The raw 111 the allocator setup has just read (GUI task): the profile's type while a profile is active */
@@ -811,7 +911,7 @@ u32 drv_alloc_mode(void)
 
 /* The live view block from the published profile block: mode only for a still variant, monochrome only with the large
  * memory layout (as for a shot). Written only when it changes, under its sequence counter */
-static void publish_lv(volatile shared_t *sh)
+static void publish_lv_now(volatile shared_t *sh)
 {
     volatile u8 *l = lv();
     u8 v[LV_SAT12 + 24];
@@ -851,6 +951,16 @@ static void publish_lv(volatile shared_t *sh)
         l[i] = v[i];
     l[LV_MODE] = v[LV_MODE];
     ((volatile u32 *)l)[LV_SEQ / 4]++;
+}
+
+/* Two writers: the core task (drv_prof_prepare) and the GUI task right after a picture mode rebuild
+ * (recalc_if_needed): one at a time, the block's sequence counter is theirs together */
+static void publish_lv(volatile shared_t *sh)
+{
+    u32 st = drv_lock();
+
+    publish_lv_now(sh);
+    drv_unlock(st);
 }
 
 /* Core task, every step of its loop: read the cells of the active profile; publish them to the hooks under the sequence
@@ -1252,6 +1362,17 @@ void drv_prof_set(u32 prof)
         lv()[LV_MODE] = 0;
     sh->prof = prof;
     sh->recalc = 1;                         /* rebuilt at the next UI read or write, in the GUI task */
+}
+
+void drv_prof_ui_hide(int on)
+{
+    volatile shared_t *sh = shared();
+
+    if (!sh || !sh->ui_hide == !on)
+        return;
+    sh->ui_hide = on != 0;
+    if (!on && sh->prof)
+        sh->recalc = 1;                     /* the UI reads 111 again in the rebuild and draws what depends on it */
 }
 
 u32 drv_prof_get(void)

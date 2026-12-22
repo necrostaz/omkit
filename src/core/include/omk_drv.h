@@ -207,6 +207,10 @@ typedef struct {
 int drv_prof_count(u32 *colors, u32 *monos);
 int drv_prof_install(int cache_inv);        /* cache_inv: drv_dcache_inv instead of the read eviction */
 void drv_prof_set(u32 prof);
+/* 1 - the UI is not told of the active profile yet: its reads of the picture mode answer the camera's own, the shooting,
+ * live view and the rebuild have the profile all the same. For the time before the profile's sign is there: a screen that
+ * read the profile's mode without its picture drew nothing and did not ask again. 0 - told, at the next read */
+void drv_prof_ui_hide(int on);
 u32 drv_prof_get(void);
 int drv_prof_base(void);
 u32 drv_prof_stored_mode(void);            /* the stored picture mode as the driver reads it (for the log) */
@@ -318,6 +322,10 @@ int drv_isp_set(const u8 *block, u32 size);
 void drv_isp_census(int on);
 void drv_isp_scope(u32 scope);             /* OMK_ISP_LIVE | OMK_ISP_STILLS */
 void drv_isp_service(u32 now);
+int drv_isp_camera_gamma(u32 still, u16 *out, u32 *id);   /* API 25: the camera's own gamma, 0, -1 none yet, -3 */
+int drv_isp_camera_tone(u32 still, u16 *out, u32 *id);    /* API 25: the camera's own tone, 0, -1 none yet, -3 */
+/* API 25: a picture mode's tone and Cb/Cr gains on the last job's block, the camera's own gains; 0, -1 none yet, -3, -4 */
+int drv_isp_mode_base(u32 still, u32 mode, u16 *tone, u16 *gains, u32 *code);
 /* The grain mask (core 1.21): the weight table of the mask pass (stage 0x900) of jobs with key `key`, built from w - the
  * weight 0..1023 by the picture's 8-bit Y after the look's tone (256 entries) - through the published tone (no tone: the
  * identity); 0 - off. 0, -2 too soon (40 ms between tables; again later), -3 no service. drv_isp_tone_seq changes when the
@@ -524,6 +532,7 @@ int drv_safe_held(void);                    /* 1 - the platform's safe key is he
 /* The platform's named events (ev_declare_drv) and core's services for it (svc_offer_core), declared before any extension
  * loads (module.c) */
 void drv_offers(void);
+extern u32 drv_ev_ui_write_id, drv_ev_ui_after_write_id, drv_ev_ui_read_id;   /* om5m2's events: 0 - not declared */
 /* Drawing on a screen (the service "core.draw", omk_draw.h): the picture mode screen's strip (256 x 256) or the whole
  * screen (720 x 480, the camera's C3D kind 7), in core's Color Creator renderer on CPU 1 (editor.c). drv_ui_draw: checked
  * whole, then published to the renderer - 0; -1 refused (or the other size while one is up); -3 the renderer still reads

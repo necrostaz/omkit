@@ -5,6 +5,8 @@ f_fopen = 0x606aa3bd;
  * widens the bytes to UTF-16 (up to 260) and opens through 0x606bd524 -> 0x606bd2f9, the walk findfirst uses for its mask */
 f_fopen_flags = 0x606ab771;
 f_fread = 0x606aa54e;
+fw_mode_tone = 0x603e7f72;                  /* API 25: the tone choice of a job block */
+fw_mode_k = 0x603e6f79;                     /* API 25: its Cb/Cr gain choice */
 f_fwrite = 0x606aa444;
 f_fclose = 0x606aa3c6;
 f_findfirst = 0x606ab917;                 /* a0 mask "X:\DIR\*.EXT", a1 entry (280 bytes) -> d0 handle, -1 none */
@@ -30,6 +32,8 @@ f_ftell = 0x606aa5dc;
 f_sleep = 0x60051a2b;
 f_setting_read = 0x602f4c5b;
 f_setting_write = 0x602cfd76;             /* the settings server: d0 id, d1 value; stores and runs the setting's followers */
+f_setting_edit = 0x60855cdc;              /* the setter the camera's own editors call: d0 id, d1 value (signed), a0 1 (om5m2.settings) */
+f_setting_get = 0x602d000d;               /* the settings getter (the WB shifts too; om5m2.settings) */
 /* the test scenario (drv.c drv_shutter): API 0xD0002, a key of the key task's image (d0 the key's event, d1 state 0 pressed,
  * 1 released; the shell's "ui key skey" -> 0x601310b8); posting an event to the application's queue (d0 event, d1 0) */
 f_key_api = 0x6032b57f;

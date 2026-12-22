@@ -1555,6 +1555,96 @@ static void test_kind(void)
     free(t);
 }
 
+/* API 25: the ISP owner's view of the camera's own gamma, tone and picture mode base; no new tables in a half-press */
+static void test_isp_extras(void)
+{
+    static omk_mod mono_mod;
+    u32 stock;
+    static u8 block[OMK_ISPB_SIZE];
+    u32 now = 100000;
+    int i;
+
+    host_isp_ok = 1;
+    mono_mod.state = MOD_LOADING;
+    CHECK(isp_scope(&mono_mod, OMK_ISP_LIVE | OMK_ISP_STILLS) == 0);
+    mono_mod.state = MOD_RUNNING;
+    /* API 25: the camera's own gamma, for the owner only; none seen yet - -2; then the tables and their id */
+    {
+        static u16 camg[3 * 256];
+        static omk_mod other_mod;
+        u32 camg_id = 0;
+
+        host_isp_camg = 0;
+        CHECK(isp_camera_gamma(&mono_mod, OMK_ISP_STILLS, camg, &camg_id) == -2);
+        CHECK(isp_camera_gamma(&mono_mod, 7, camg, &camg_id) == -1);
+        CHECK(isp_camera_gamma(&mono_mod, OMK_ISP_LIVE, 0, &camg_id) == -1);
+        host_isp_camg = 0x1234;
+        CHECK(isp_camera_gamma(&mono_mod, OMK_ISP_STILLS, camg, &camg_id) == 0 && camg_id == 0x1234);
+        CHECK(camg[0] == 1 && camg[255] == 255 * 16 + 1 && camg[256 + 2] == 2 * 16 + 1);
+        CHECK(isp_camera_gamma(&mono_mod, OMK_ISP_LIVE, camg, &camg_id) == 0 && camg[3] == 3 * 16);
+        other_mod.state = MOD_RUNNING;
+        CHECK(isp_camera_gamma(&other_mod, OMK_ISP_LIVE, camg, &camg_id) == -5);
+        host_isp_camg = 0;
+        /* API 25: the camera's own tone, the same rules */
+        host_isp_camt = 0;
+        CHECK(isp_camera_tone(&mono_mod, OMK_ISP_STILLS, camg, &camg_id) == -2);
+        CHECK(isp_camera_tone(&mono_mod, 3, camg, &camg_id) == -1);
+        CHECK(isp_camera_tone(&mono_mod, OMK_ISP_LIVE, camg, 0) == -1);
+        host_isp_camt = 0x5678;
+        CHECK(isp_camera_tone(&mono_mod, OMK_ISP_STILLS, camg, &camg_id) == 0 && camg_id == 0x5678);
+        CHECK(camg[0] == 1 && camg[255] == 255 * 4 + 1);
+        CHECK(isp_camera_tone(&mono_mod, OMK_ISP_LIVE, camg, &camg_id) == 0 && camg[7] == 28);
+        CHECK(isp_camera_tone(&other_mod, OMK_ISP_LIVE, camg, &camg_id) == -5);
+        host_isp_camt = 0;
+        {   /* API 25: a picture mode as a base, the same rules; -6 the job's mode is none of them */
+            u16 gains[4];
+            u32 code = 0;
+
+            host_isp_modeb = 0;
+            CHECK(isp_mode_base(&mono_mod, OMK_ISP_STILLS, OMK_BASE_VIVID, camg, gains, &code) == -2);
+            CHECK(isp_mode_base(&mono_mod, 3, OMK_BASE_VIVID, camg, gains, &code) == -1);
+            CHECK(isp_mode_base(&mono_mod, OMK_ISP_LIVE, 6, camg, gains, &code) == -1);
+            CHECK(isp_mode_base(&mono_mod, OMK_ISP_LIVE, OMK_BASE_VIVID, camg, 0, &code) == -1);
+            host_isp_modeb = 2001;
+            CHECK(isp_mode_base(&mono_mod, OMK_ISP_STILLS, OMK_BASE_VIVID, camg, gains, &code) == 0 && code == 2001);
+            CHECK(camg[0] == 2 && camg[255] == 255 * 4 + 2 && gains[0] == 282 && gains[3] == 300);
+            CHECK(isp_mode_base(&mono_mod, OMK_ISP_LIVE, OMK_BASE_PORTRAIT, camg, gains, 0) == 0 && gains[1] == 253);
+            host_isp_modeb = 99;
+            CHECK(isp_mode_base(&mono_mod, OMK_ISP_LIVE, OMK_BASE_MUTED, camg, gains, &code) == -6 && code == 99);
+            CHECK(isp_mode_base(&other_mod, OMK_ISP_LIVE, OMK_BASE_MUTED, camg, gains, &code) == -5);
+            host_isp_modeb = 0;
+        }
+    }
+    /* a half-press or a transition: new tables wait (-2, the owner's retry), but for a run's first; the ones in force are
+     * no change and are answered 0 (the owner gives what goes with them: the grain, the EXIF text) */
+    memset(block, 0, sizeof(block));
+    host_ui_state = DRV_UI_HALF;
+    CHECK(isp_override(&mono_mod, block, sizeof(block)) == 0);
+    CHECK(isp_override(&mono_mod, block, sizeof(block)) == 0);
+    block[100] = 1;
+    for (i = 0; i < 3; i++)
+        CHECK(isp_override(&mono_mod, block, sizeof(block)) == -2);
+    CHECK(isp_override(&mono_mod, 0, 0) == -2);
+    host_ui_state = DRV_UI_TRANSIENT;
+    CHECK(isp_override(&mono_mod, block, sizeof(block)) == -2);
+    /* one that lasts past the hold's limit (6 s, a stuck camera): the tables go in again */
+    for (i = 0; i < 25; i++)
+        power_ui_hold(now += 250);
+    CHECK(!power_ui_held() && isp_override(&mono_mod, block, sizeof(block)) == 0);
+    /* right after a half-press: core's card writes still wait, the tables do not */
+    host_ui_state = 0;
+    power_ui_hold(now += 250);
+    block[100] = 2;
+    CHECK(power_ui_held() && isp_override(&mono_mod, block, sizeof(block)) == 0);
+    /* back to the camera's own, and again in a half-press: nothing for the driver to do */
+    stock = host_isp_stock;
+    CHECK(isp_override(&mono_mod, 0, 0) == 0 && host_isp_stock == stock + 1);
+    host_ui_state = DRV_UI_HALF;
+    CHECK(isp_override(&mono_mod, 0, 0) == 0 && host_isp_stock == stock + 1);
+    CHECK(isp_override(&mono_mod, block, sizeof(block)) == -2);
+    host_ui_state = 0;
+}
+
 int main(int argc, char **argv)
 {
     host_dir = argc > 1 ? argv[1] : ".";
@@ -1575,6 +1665,8 @@ int main(int argc, char **argv)
         test_lever();
     else if (argc > 2 && !strcmp(argv[2], "uihold"))
         test_ui_hold();
+    else if (argc > 2 && !strcmp(argv[2], "ispx"))
+        test_isp_extras();
 #ifdef OMK_DEBUG
     else if (argc > 2 && !strcmp(argv[2], "memprobe"))
         test_memprobe();

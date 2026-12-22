@@ -8,6 +8,7 @@
 #include "omk_log.h"
 #include "omk_svc.h"
 #include "omk_draw.h"
+#include "setlist.h"
 #include "regions.h"
 
 #define CRASH_BASE 0x62ad5580
@@ -1181,9 +1182,53 @@ static const omk_draw draw_svc = {
     OMK_DRAW_VERSION, sizeof(omk_draw), DRV_DRAW_RECORDS, DRV_DRAW_BYTES, dr_begin, dr_draw, dr_off, dr_state, dr_settle,
 };
 
-/* The platform's offers (omk_drv.h): the drawing service. om5m2 fw1100 declares no named event of its own yet */
+/* om5m2.settings (omk_om5m2.h): the settings of setlist.h only, written through the editors' setter */
+void drv_setting_edit(u32 id, s32 value);   /* thunks.s */
+u32 drv_setting_get(u32 id);
+
+static int st_write(omk_mod *m, const u16 *ids, const s16 *values, u32 n)
+{
+    u32 i;
+
+    if (drv_cpu() != 0)
+        return -3;
+    if (!m || sl_cells_ok(ids, values, n))
+        return -1;
+    for (i = 0; i < n; i++)
+        drv_setting_edit(ids[i], values[i]);
+    return 0;
+}
+
+static int st_read(const u16 *ids, s16 *values, u32 n)
+{
+    u32 i;
+
+    if (!ids || !values || !n || n > SL_WRITE_MAX)
+        return -1;
+    for (i = 0; i < n; i++)
+        if (!sl_cell_known(ids[i]))
+            return -1;
+    for (i = 0; i < n; i++)
+        values[i] = (s16)drv_setting_get(ids[i]);
+    return 0;
+}
+
+static const om5m2_settings settings_svc = {OM5M2_SETTINGS_VERSION, sizeof(om5m2_settings), st_write, st_read};
+
+/* The platform's offers (omk_drv.h; docs/platform/om5m2/events.md): the drawing service, the UI's picture mode events and the still and
+ * settings services. Each that fails is logged and left out: the rest stand */
+u32 drv_ev_ui_write_id, drv_ev_ui_after_write_id, drv_ev_ui_read_id;
+const om5m2_still *drv_still_svc(void);     /* pictprof.c */
+
 void drv_offers(void)
 {
+    if (ev_declare_drv(OM5M2_EV_UI_WRITE, OMK_PH_NOTIFY_AFTER, sizeof(om5m2_ui_write), &drv_ev_ui_write_id) ||
+        ev_declare_drv(OM5M2_EV_UI_AFTER_WRITE, OMK_PH_NOTIFY_AFTER, 0, &drv_ev_ui_after_write_id) ||
+        ev_declare_drv(OM5M2_EV_UI_READ, OMK_PH_NOTIFY_AFTER, sizeof(om5m2_ui_read), &drv_ev_ui_read_id))
+        log_printf(OMK_LOG_ERROR, "events: the platform's events not declared");
+    if (svc_offer_core(OM5M2_STILL_SVC, OM5M2_STILL_VERSION, drv_still_svc(), sizeof(om5m2_still)) ||
+        svc_offer_core(OM5M2_SETTINGS_SVC, OM5M2_SETTINGS_VERSION, &settings_svc, sizeof(settings_svc)))
+        log_printf(OMK_LOG_ERROR, "services: the platform's services not offered");
     if (svc_offer_core(OMK_DRAW_SVC, OMK_DRAW_VERSION, &draw_svc, sizeof(draw_svc)))
         log_printf(OMK_LOG_ERROR, "services: the platform's drawing service not offered");
 }

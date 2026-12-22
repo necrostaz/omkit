@@ -276,6 +276,7 @@ hardware and owns the order (firmware code).
 | sectors | the 12 records, the mask, the 10 weight pointers |
 | gamma | the 3 gamma pointers |
 | tone | the tone pointer, and clears bit 0x100 of S+4 |
+| sector shifts (API 25; not with sectors) | the hue shift (+18) and luma addition (+22) of each of the 12 records; the camera's windows, chroma additions, mask and weights stay |
 
 **Eligible jobs:** development jobs (type 0 or 16) with a picture mode code below 100 (no ART, scene or special codes),
 no log gamma and no HLG, and in the module's scope (live view by the subtype byte 0x01, stills otherwise). The service
@@ -328,6 +329,9 @@ The ISP service is API 13 of the SDK (`omk_api.h`; the module side is described 
 | `isp_scope(m, scope)` | which jobs get the tables: `OMK_ISP_LIVE` and/or `OMK_ISP_STILLS`; default stills; call before `isp_override` |
 | `isp_override(m, block, size)` | publish an `ISPB` block (copied; the caller may free it); `NULL` - back to the camera's own tables |
 | `isp_census(m, on)` | log every colour job (CPU, pipe, type and subtype, code, ext, change mask) at debug level |
+| `isp_camera_gamma(m, kind, gamma, id)` (API 25) | copy the camera's own gamma R, G, B of the last live view or still development job, as the builder made it before any override, and an id that changes when the camera uses other tables: the base for a module's own curves over the camera's |
+| `isp_camera_tone(m, kind, tone, id)` (API 25) | copy the camera's own tone on Y (256 values 0..1023, the tone part's form) of the last live view or still development job, as the builder made it before any override (the linear tone when the job's tone is off), and an id: the base for a module's tone curve laid over the camera's |
+| `isp_mode_base(m, kind, mode, tone, gains, code)` (API 25) | the tone (256 values, before the highlights and shadows) and the Cb/Cr gains that the camera's own choice gives picture mode `mode` (`OMK_BASE_VIVID`, `_NATURAL`, `_MUTED`, `_PORTRAIT`...) for the last live view or still development job's block with its mode code replaced (its contrast, gradation and saturation stay), and the camera's own Cb/Cr of that job before any override: a module lays the differences between two modes over the camera's own. The firmware's functions are called (they only read the block and ROM tables); the sector tables are not given |
 
 Results: 0; -1 a bad block; -2 too soon (the class's minimum interval - the module retries later); -3 no service
 (other firmware, hooks not installed); -4 the first call was not from `module_init`; -5 another module owns the

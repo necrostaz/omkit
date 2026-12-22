@@ -427,6 +427,7 @@ typedef struct {
 } start_rec;
 static start_rec rec;
 static int rec_safe;                        /* the safe key: nothing loads this start */
+static int rec_judged;                      /* rec_start has read the record this start */
 static int rec_on;                          /* the record is kept (core's store is open, the card is core's to write) */
 
 /* This core: its version, its kind and its build - a fixed core of the same version tries everything again */
@@ -480,7 +481,7 @@ static int rec_is(const rec_file *f, const char *name, u32 crc)
 static const char *rec_what(const rec_file *f, char *buf)
 {
     if (f->name[0] == '*')
-        return "core's event hooks";
+        return f->name[1] ? "the last run's profile at the start" : "core's event hooks";
     mem_copy(buf, f->name, OMM_NAME);
     buf[OMM_NAME] = 0;
     return buf;
@@ -517,6 +518,21 @@ static void rec_add(rec_file *list, const rec_file *f)
     list[i] = *f;
 }
 
+/* The safe key: every "off" forgotten, nothing loads */
+static void rec_forget(void)
+{
+    char n[OMM_NAME + 1];
+    u32 i;
+
+    for (i = 0; i < REC_MAX; i++)
+        if (rec.off[i].name[0])
+            log_printf(OMK_LOG_WARN, "start record: %s is on again (the safe key)", rec_what(&rec.off[i], n));
+    mem_set(&rec, 0, sizeof(rec));
+    rec.core = core_id();
+    power_step(0);                          /* a step may be open: the last run's profile, the key seen after it */
+    rec_write();
+}
+
 /* At the start, before anything loads: the record read and judged. With [debug] card_writes = off it is neither read nor
  * kept: what is on the card would be judged again and again, and nothing could clear it */
 static void rec_start(void)
@@ -526,18 +542,14 @@ static void rec_start(void)
     u32 i, id = core_id();
     int k;
 
+    rec_judged = 1;
     if (!s || !core_card_ok())
         return;                             /* no store, no record: everything loads */
     rec_on = 1;
     if (store_get(s, KEY_START, &rec, sizeof(rec)) != (int)sizeof(rec))
         mem_set(&rec, 0, sizeof(rec));
-    if (rec_safe) {                         /* the safe key: nothing loads, every "off" forgotten */
-        for (i = 0; i < REC_MAX; i++)
-            if (rec.off[i].name[0])
-                log_printf(OMK_LOG_WARN, "start record: %s is on again (the safe key)", rec_what(&rec.off[i], n));
-        mem_set(&rec, 0, sizeof(rec));
-        rec.core = id;
-        rec_write();
+    if (rec_safe) {
+        rec_forget();
         return;
     }
     if (rec.core != id) {
@@ -576,7 +588,24 @@ static void rec_start(void)
     rec_write();
 }
 
-/* The start record: name's step (its file's CRC; "*" and 0: core's event hooks) begins. 1 - it is off: skip it */
+/* The start's first question, before the last run's profile and before any file: is the safe key held? Then the record is
+ * judged. main.c asks first, before the profile's hooks go in (a step of the record too), extensions_load once more: the
+ * key's first report may come between the two. Once seen it stays. 1 - safe mode */
+int mod_start_safe(void)
+{
+    int seen = rec_safe;
+
+    if (!rec_safe && drv_safe_held())
+        rec_safe = 1;
+    if (!rec_judged)
+        rec_start();
+    else if (rec_safe && !seen)
+        rec_forget();
+    return rec_safe;
+}
+
+/* The start record: name's step (its file's CRC; "*" and 0: core's event hooks; "*PROF" and 0: the last run's profile,
+ * its hooks and the time until the first file's step) begins. 1 - it is off: skip it */
 int mod_start_step(const char *name, u32 crc)
 {
     if (rec_find(rec.off, name, crc) >= 0)
@@ -618,6 +647,12 @@ static void load_one(const char *key, int ext)
     u32 tl = omk_ms();
 #endif
 
+#ifdef OMK_EMU
+    /* An emulator build's: a pause before each file, as long as a camera's card reads take - the emulator's take none, and
+     * the camera's screens would first look at anything after the whole loading */
+    if (cfg_int("debug", "emu_load_wait", 0) > 0)
+        drv_sleep((u32)cfg_int("debug", "emu_load_wait", 0));
+#endif
     if (omk_name83(name, key, 0)) {
         log_printf(OMK_LOG_WARN, "%s %s: name must be 1-8 of A-Z 0-9 _", kind, key);
         return;
@@ -809,12 +844,10 @@ static int extensions_load(void)
         if (!power_running())
             return ext_stopped();
         begun = 1;
-        if (drv_safe_held()) {              /* before anything else: whatever stops the start, this key gets past it */
+        if (mod_start_safe()) {             /* before anything else: whatever stops the start, this key gets past it. Once
+                                               a start: a load that goes on later does not come here */
             log_printf(OMK_LOG_WARN, "safe mode (the platform's safe key held at start): no extension or module loads");
-            rec_safe = 1;
-        }
-        rec_start();                        /* once a start, as the key: a load that goes on later does not come here */
-        if (rec_safe) {
+            prof_unboot();                  /* the key reported only after main.c asked: what went in then goes back */
             done = 1;
             return 1;
         }
@@ -871,6 +904,7 @@ int modules_load(void)
     log_checkpoint(next ? "modules: loading the rest" : "modules: loading");
     if (!cfg_bool("modules", "enabled", 1)) {
         log_printf(OMK_LOG_INFO, "modules: disabled in OMKIT.INI");
+        prof_loaded();
         ev_activate();
         return 1;
     }
@@ -910,6 +944,7 @@ int modules_load(void)
     log_printf(OMK_LOG_INFO, "modules: %u running, %u failed", loaded, failed);
     log_versions();
     svc_log();
+    prof_loaded();                          /* the last run's profile without an owner: the camera's own */
     log_checkpoint("modules: activating event hooks");
     ev_activate();
     log_checkpoint("modules: event hooks active");

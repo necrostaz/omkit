@@ -476,6 +476,8 @@ int power_running(void)
 static volatile int ui_held;               /* power_ui_hold's answer of the last pass, for the modules' card_busy (the
                                                core task writes it, module code on CPU 0 reads it: one cache) */
 
+static volatile int ui_stuck;               /* in a passing state for longer than UI_HOLD_MAX_MS: nothing waits for it */
+
 int power_ui_hold(u32 now)
 {
     static u32 since, left;
@@ -489,8 +491,11 @@ int power_ui_hold(u32 now)
             since = now;
         }
         after = 0;
-        return ui_held = now - since < UI_HOLD_MAX_MS;
+        ui_held = now - since < UI_HOLD_MAX_MS;
+        ui_stuck = !ui_held;
+        return ui_held;
     }
+    ui_stuck = 0;
     if (in) {
         in = 0;
         after = 1;
@@ -505,6 +510,17 @@ int power_ui_hold(u32 now)
 int power_ui_held(void)
 {
     return ui_held;
+}
+
+int power_ui_passing(void)
+{
+    u32 app, keys;
+    int r;
+
+    if (ui_stuck)
+        return 0;
+    r = drv_ui_state(&app, &keys);
+    return r == DRV_UI_HALF || r == DRV_UI_TRANSIENT || r == DRV_UI_DOWN;
 }
 
 /* The camera's state is read at every pass, whatever else holds the writes: its time in a passing state and the moments
