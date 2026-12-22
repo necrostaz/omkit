@@ -121,8 +121,8 @@ static void toggle(void)
         panel_draw();
 }
 
-/* The keys a whole-screen drawing keeps from the screen, up or ending: the ones that move the strip, change the item, choose or open
- * something. Never the others - a half-press must always reach the camera */
+/* The keys a whole-screen drawing keeps from the screen, up or ending: the ones that move the strip, change the item,
+ * choose or open something. Never the others - a half-press must always reach the camera */
 static int screen_key(u32 event)
 {
     static const u16 keys[] = {0x9004, 0x9006, 0x9008, 0x900a, 0x900c, 0x900e, 0x9016};     /* arrows, OK, MENU, trash */

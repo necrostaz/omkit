@@ -665,8 +665,8 @@ static int kt_write(int full)              /* 1 - changed; under the lock: the c
         *(volatile u32 *)(kt[i].table + UNCACHED) = full ? kt[i].full : kt[i].cc;
     /* Before anyone is told, and under the lock: written by the core task, the tables could else be read by the GUI task
      * through lines from before this write, one drawing's plane of the one kind and its start of the other, with EDP_FULL
-     * already saying the tables are back. This CPU's stale lines of the tables (never dirty: the protected range) pushed out by reading, as pictprof and
-     * nddrv do. Not the firmware's range routine 0x608442e6: from here its address is not 128-byte aligned (the
+     * already saying the tables are back. This CPU's stale lines of the tables (never dirty: the protected range) pushed
+     * out by reading, as pictprof and nddrv do. Not the firmware's range routine 0x608442e6: from here its address is not 128-byte aligned (the
      * firmware's own checked path aligns it), its L2 step acts on the whole cache for normal addresses and it discards
      * this CPU's bus buffer with writes still on their way (drv.c); three restarts on a camera's photo walk
      * came within milliseconds of this write */
