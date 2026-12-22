@@ -30,6 +30,7 @@ void mem_init(void);
 void mem_setup(int fw_heap, u32 fw_limit);  /* from [core]: firmware heap and its limit */
 int mem_owner(const char *name, u32 limit); /* owner number or -1; limit 0 - unlimited */
 const char *mem_owner_name(int owner);
+int mem_owner_limit(int owner, u32 limit);  /* a limit set later (an extension's declared memory): 0; -1 already over it */
 
 void *mem_alloc_for(int owner, u32 size, u32 flags);    /* aligned to 16 (MEM_LINES: to MEM_LINE); 0 - out of memory, reason in the log */
 void *mem_alloc(u32 size);                  /* for core: arena */

@@ -2,6 +2,7 @@
 #include "omk_drv.h"
 #include "omk_ev.h"
 #include "omk_hook.h"
+#include "omk_om5m2.h"
 #include "omk_power.h"
 #include "regions.h"
 
@@ -74,6 +75,16 @@ static const struct {
 const char *drv_platform(void)
 {
     return "om5m2";
+}
+
+u32 drv_ext_level(void)
+{
+    return OM5M2_EXT_LEVEL;
+}
+
+/* om5m2 fw1100 declares no named event of its own and offers no service yet (omk_om5m2.h) */
+void drv_offers(void)
+{
 }
 
 const char *drv_name(void)

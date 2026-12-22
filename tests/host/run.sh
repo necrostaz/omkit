@@ -243,6 +243,19 @@ for what in load fail power names; do
     if [ "$out" = ok ]; then pass "loader: $what"; else fail "loader: $what"; echo "$out" | sed 's/^/        /'; fi
 done
 
+# Platform extensions (tests/host/test_mod.c ext): HELLOX.OMX loaded before the modules, its firmware calls relocated,
+# claims and services, refusals; then the same with ext_init failing, with [modules] enabled = off, and with a power-off
+# while the first extension starts (the rest at the next run)
+for what in ext extfail extoff extpower; do
+    mkdir "$tmp/mod_$what"
+    f=; o=; p=; name="loader: extension"
+    if [ "$what" = extfail ]; then f=1; name="loader: extension failing"; fi
+    if [ "$what" = extoff ]; then o=1; name="loader: extensions off with [modules] enabled = off"; fi
+    if [ "$what" = extpower ]; then p=1; name="loader: extensions, a power-off between two files"; fi
+    out=$(EXT_FAIL=$f EXT_OFF=$o EXT_POWER=$p "$BIN/test_mod" "$tmp/mod_$what" "$MODS/HELLO.OMM" ext "$MODS/HELLOX.OMX" 2>&1)
+    if [ "$out" = ok ]; then pass "$name"; else fail "$name"; echo "$out" | sed 's/^/        /'; fi
+done
+
 # A module cannot refer to the firmware: the link fails, and when forced, mkmod refuses the undefined symbol
 echo 'void fw(void); int module_init(void) { fw(); return 0; }' > "$tmp/bad.c"
 flags="-Os -ffreestanding -nostdlib -nostartfiles -Isrc/sdk/include -Wl,-q -Wl,-T,src/modules/module.ld"

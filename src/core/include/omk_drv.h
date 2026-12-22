@@ -20,6 +20,7 @@ typedef struct {
 } omk_crash;
 
 const char *drv_name(void);
+u32 drv_ext_level(void);                    /* its driver table's level for extensions (omk_ext.h) */
 const char *drv_platform(void);             /* the owner name of its own services ("om5m2"): "<platform>.*" */
 int drv_saved_cells(u32 addr, u32 len);     /* 1 - the range holds settings the camera saves to flash itself, in
                                                either alias (docs/platform/<platform>/storage.md) */
@@ -147,7 +148,7 @@ int drv_code_jump(u32 site, const u8 *before, void *target);
  * drv_code_may: every rule of the driver for a site, before anything is written (the broker's check phase and its
  * declarations): 0 - a jump (DRV_OP_JUMP, len its stock bytes) or a word (DRV_OP_WORD) or a region (DRV_OP_REGION) may go
  * there; 2 - a jump across an instruction cache line, or a word not aligned; 3 - not firmware memory the broker may
- * change (docs/platform/<platform>/memory.md), or OMKit's own memory.
+ * change (docs/platform/<platform>/memory.md), or OMKit's own memory; 4 - a section of it not loaded now.
  * drv_code_commit: one claim's writes, all or nothing. Under one lock every op's stock bytes are compared; if all are
  * stock, the words are written, then the jumps (each jump's first byte last), before the lock is let go. 0 all written;
  * 1 op *bad was not stock - nothing written; 2 op *bad did not read back after the writes - everything stays written (a
@@ -172,6 +173,11 @@ int drv_code_commit(const drv_code_op *ops, u32 n, u32 *bad);
 int drv_hook_jump(u32 site, const u8 *before, void *target);
 int drv_code_word(u32 addr, u32 stock, u32 value);
 int drv_code_read(u32 addr, u8 *out, u32 len);
+/* drv_core_site: core's i-th site in firmware memory (cached alias), whatever sets it and whenever: every code site it
+ * jumps from (*kind DRV_OP_JUMP, all the bytes it displaces) and every firmware table, record or pointer word it replaces
+ * (*kind DRV_OP_REGION, a range covering them). 0; 1 past the last; 2 none at i now (a table that moves, not in place):
+ * go on with i + 1. The broker notes them all before the first extension loads (hook_core_sites) */
+int drv_core_site(u32 i, u32 *addr, u32 *len, u32 *kind);
 
 /* Power hooks (core/power.c): install hook i, its name in *name; the result as drv_code_jump,
  * -1 - no more hooks. The hooks call power_hook (omk_power.h) from firmware tasks.
@@ -514,6 +520,9 @@ int drv_ui_probe(u32 *app, u32 *keys);
  * the raw input byte) - no register: core's card writes wait in a passing state (power.c's power_ui_hold).
  * drv_ui_probe is the debug build's name of it */
 int drv_ui_state(u32 *app, u32 *keys);
+/* The platform's named events (ev_declare_drv) and core's services for it (svc_offer_core), declared before any extension
+ * loads (module.c) */
+void drv_offers(void);
 
 /* The debug service (core/debug.c, core 1.40).
  * drv_keep_area: memory that outlives a reset of the camera (not a power-off or the battery taken out), outside the

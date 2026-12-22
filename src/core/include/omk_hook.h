@@ -5,8 +5,10 @@
  * word by word. hook_commit first checks every site - the driver's rules (drv_code_may: an instruction cache line, an
  * alignment, the firmware memory the broker may change), the stock bytes, and that no other owner holds any of its
  * bytes - and then has the driver write them all under one lock, words before jumps (drv_code_commit). A claim that
- * went in is never taken back out, whole or not. Core's own sites are noted as the owner "core" (drv_code_jump), so an
- * extension never patches bytes core changed. Refusals name both owners in the log; one line per claim committed.
+ * went in is never taken back out, whole or not. Core's own sites - every jump and every firmware table or word it
+ * replaces, at start or later (the driver's list, drv_core_site) - are noted as the owner "core" before the first
+ * extension loads, so an extension never patches bytes core changes. A region may span core's data; those words stay
+ * core's and hook_word_set refuses them. Refusals name both owners in the log; one line per claim committed.
  *
  * Rules (docs/platform/<platform>/memory.md, "What the broker may change"): one owner per byte - a site another owner
  * holds is refused, never chained (sharing goes through named events). Every owner but core declares every site and
@@ -25,8 +27,8 @@
 
 #define HOOK_CLAIMS 16
 #define HOOK_SITES 96
-#define HOOK_NOTES 96                       /* core's own sites, for the census and the overlap check */
-#define HOOK_STOCK_MAX 8                    /* bytes of a jump site's stock instruction(s) checked */
+#define HOOK_NOTES 128                      /* core's own sites, for the census and the overlap check */
+#define HOOK_STOCK_MAX 8                    /* a jump site's stock bytes at most: all the instructions it displaces */
 #define HOOK_DECLS 64
 enum { HOOK_DECL_JUMP = 1, HOOK_DECL_WORD = 2, HOOK_DECL_REGION = 3 };  /* the claims resource's kinds (omk_mod.h) */
 
@@ -46,6 +48,8 @@ int hook_declare(const char *owner, u32 kind, u32 addr, u32 len, const u8 *stock
 void hook_undeclare(const char *owner);
 void hook_foreign(const char *owner, u32 site, u32 len);   /* another loader's claim, by its name */
 void hook_note(const char *owner, u32 site, u32 len);   /* a site another path changed (core's drv_code_jump) */
+void hook_core_sites(void);                 /* core's whole site list (drv_core_site), noted before any extension loads */
+int hook_core_word(u32 which, u32 addr);    /* core's word found at run time: 0 noted, core may write; -3 another's word */
 int hook_census(void);                      /* core's log: one line per owner with its sites; the number of owners */
 int hook_service(u32 now);                  /* core loop: claimed sites the firmware put back to stock written again */
 

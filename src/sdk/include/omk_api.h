@@ -8,7 +8,7 @@
 #include "omk_types.h"
 #include "omk_events.h"
 
-#define OMK_API_VERSION 23
+#define OMK_API_VERSION 24
 
 #define OMK_LOG_OFF 0
 #define OMK_LOG_ERROR 1
@@ -373,6 +373,12 @@ typedef struct {
      * module_init fails withdraws its offers; core's log lists every service and its provider after the modules load */
     int (*svc_offer)(omk_mod *m, const char *name, u32 version, const void *table, u32 size);
     int (*svc_find)(omk_mod *m, const char *name, u32 min_version, const void **table, u32 *size);
+
+    /* API 24. A handler for a named event: one a platform extension declared ("<extension>.<event>", its header gives
+     * the data and the phases) or the platform's own ("<platform>.<event>"), as `on` is for the platform's numbered
+     * events - only from module_init, the same phases, priorities, next() and [NAME] event_<name> overrides. 0; -1 no
+     * such event (or its extension failed); -2 the phase is not allowed; -3 not from module_init; -4 no handler slots */
+    int (*on_named)(omk_mod *m, const char *name, u32 phase, int priority, omk_handler fn, void *ctx);
 } omk_api;
 
 #define OMK_ND_STOCK 4                      /* API 22: ND16, the camera's own highest step */

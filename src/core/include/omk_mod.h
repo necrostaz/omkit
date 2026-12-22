@@ -2,7 +2,13 @@
  * File: 64-byte header | image (code, constants, data; linked at address 0) | relocations u32[relocs] |
  * resource directory omm_res[res_count] | in-memory resource data res_bytes | on-demand data res_disk.
  * CRC32 of the whole file with zero in place of the crc field.
- * Relocation: add the image execution address to the word at the offset (may be unaligned: an immediate in an instruction). */
+ * Relocation: add the image execution address to the word at the offset (may be unaligned: an immediate in an instruction).
+ *
+ * A platform extension, OMKIT\EXT\NAME.OMX (omk_ext.h, tools/mkmod.py --ext): magic OMX_MAGIC, the platform tag (OMX_TAG
+ * bytes, zero-padded: the driver's drv_name()) right after the header, then as above, with a second relocation list
+ * u32[pcrels] after the first: 32-bit fields of PC-relative jumps and calls to the firmware, from which the loader takes
+ * the image's execution address. reserved[0] - pcrels, reserved[1] - the platform's extension API level it was built
+ * for (OMX_LEVEL_MASK) and OMX_THIRD_PARTY for one built outside OMKit's tree. */
 #ifndef OMK_MOD_H
 #define OMK_MOD_H
 
@@ -10,6 +16,22 @@
 #include "omk_core.h"
 
 #define OMM_MAGIC 0x4d4b4d4f                /* 'OMKM' */
+#define OMX_MAGIC 0x584b4d4f                /* 'OMKX': a platform extension */
+#define OMX_TAG 16
+#define OMX_LEVEL_MASK 0xffffu              /* reserved[1]: the platform's extension API level it was built for ... */
+#define OMX_THIRD_PARTY 0x80000000u         /* ... and this bit: built outside OMKit's tree (mkmod.py without --in-tree) */
+#define EXT_DIR "EXT"
+#define EXT_MAX 4
+/* An extension's claims resource (mkmod.py from res/claims.txt): every site and RAM region it may claim, and the memory
+ * it needs, checked by core before its ext_init (module.c ext_declare). {u32 count, omx_claim[count]} */
+#define OMK_RES_CLAIMS 0x8001
+#define OMX_CLAIM_MEMORY 4                  /* kind: addr = the bytes of arena memory it allocates at most (its image too) */
+typedef struct {
+    u8 kind, len;                           /* HOOK_DECL_JUMP / WORD / REGION (omk_hook.h), OMX_CLAIM_MEMORY; stock bytes */
+    u16 reserved;
+    u32 addr;                               /* the site; a region's start */
+    u8 stock[8];                            /* a jump's or word's stock bytes; a region: its length (u32) */
+} omx_claim;
 #define OMM_FORMAT 1
 #define OMM_HEAD 64
 #define OMM_NAME 8
@@ -25,7 +47,7 @@ typedef struct {
     u32 relocs, res_count, res_bytes;
     u32 flags, crc;
     u32 res_disk;                           /* bytes of on-demand data at the end of the file */
-    u32 reserved[2];
+    u32 reserved[2];                        /* an extension: pcrels, the extension API level; a module: 0 */
 } omm_head;
 
 typedef struct {
@@ -57,6 +79,8 @@ struct omk_mod {
     void *tick_ctx;
     u32 tick_ms, tick_at;
     int dir_made;                           /* its folder OMKIT/NAME is there (api.c, the first file call) */
+    int ext;                                /* a platform extension (omk_ext.h), loaded before the modules */
+    u32 ext_level;                          /* its header's level word (OMX_LEVEL_MASK, OMX_THIRD_PARTY) */
     u32 load_ms, init_ms;                   /* a debug build's boot timing: open, read and check of the file; module_init */
 };
 
@@ -69,6 +93,10 @@ omk_mod *module_at(u32 i);
 
 /* Calls module_init; host tests replace it, module code cannot run there */
 extern int (*module_call)(void *entry, const omk_api *api, omk_mod *m);
+/* Calls an extension's ext_init (the table is an omk_ext_api); host tests replace it */
+extern int (*ext_call)(void *entry, const omk_api *api, omk_mod *m, const void *x);
+const void *omk_ext_get(void);              /* ext.c: the driver table for extensions */
+u32 extensions_count(void);
 
 const omk_api *omk_api_get(void);
 

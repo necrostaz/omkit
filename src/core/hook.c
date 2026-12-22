@@ -27,6 +27,9 @@ typedef struct {
     const char *owner;
     u32 site, len;
     u8 foreign;                             /* another loader's claim (hook_foreign), not core's own site */
+    u8 data;                                /* core's data (a table, a record): a region may span it, a word in it is
+                                               refused (hook_word, hook_word_set) */
+    u8 moving;                              /* hook_core_word: 1 + which of core's moving words this is, else 0 */
 } note_t;
 
 typedef struct {
@@ -53,7 +56,7 @@ static int claim_ok(int c)
 
 static u32 site_len(const site_t *s)
 {
-    return s->kind == K_JUMP ? DRV_JUMP_LEN : s->kind == K_WORD ? 4 : s->value;
+    return s->kind == K_REGION ? s->value : s->len;     /* a jump: the instructions it displaces, not its 5 bytes alone */
 }
 
 static int overlap(u32 a, u32 alen, u32 b, u32 blen)
@@ -189,8 +192,9 @@ int hook_region(int claim, u32 addr, u32 len)
     return add(claim, K_REGION, addr, 0, 0, len);
 }
 
-/* The owner of a byte range other than claim c (committed claims, core's notes, other loaders' claims), or 0 */
-static const char *held(int c, u32 site, u32 len)
+/* The owner of a byte range other than claim c (committed claims, core's notes, other loaders' claims), or 0. A region
+ * (kind K_REGION) may span core's data: those words stay core's, refused one by one at hook_word_set */
+static const char *held(int c, u32 kind, u32 site, u32 len)
 {
     u32 i;
 
@@ -200,7 +204,18 @@ static const char *held(int c, u32 site, u32 len)
             overlap(site, len, sites[i].site, site_len(&sites[i])))
             return claims[sites[i].claim].owner;
     for (i = 0; i < nnotes; i++)
-        if (overlap(site, len, notes[i].site, notes[i].len))
+        if (!(kind == K_REGION && notes[i].data) && overlap(site, len, notes[i].site, notes[i].len))
+            return notes[i].owner;
+    return 0;
+}
+
+/* Core's data under a word: its owner ("core"), or 0 */
+static const char *core_data(u32 addr)
+{
+    u32 i;
+
+    for (i = 0; i < nnotes; i++)
+        if (notes[i].data && overlap(addr, 4, notes[i].site, notes[i].len))
             return notes[i].owner;
     return 0;
 }
@@ -223,7 +238,7 @@ static int may(const char *owner, u32 kind, u32 addr, u32 len, const char *what)
 /* Every check of a site but the stock bytes: held by another owner, the driver's rules. 0, or the hook_commit code */
 static int site_check(int c, const site_t *s)
 {
-    const char *other = held(c, s->site, site_len(s));
+    const char *other = held(c, s->kind, s->site, site_len(s));
 
     if (other) {
         log_printf(OMK_LOG_ERROR, "hooks: %s: %x is held by %s, nothing written", claims[c].owner, s->site, other);
@@ -368,7 +383,7 @@ int hook_service(u32 now)
 
 /* A word of a committed claim (a K_WORD site, or inside a region) from expect to value, the driver's way (omk_drv.h
  * drv_code_word: past the cache, then the line written back and dropped). CPU 0, any task. 0; -1 not the owner's or bad;
- * -2 the word is not expect (nothing written) */
+ * -2 the word is not expect (nothing written); -3 a word of core's data inside the owner's region (nothing written) */
 int hook_word_set(int c, u32 addr, u32 expect, u32 value)
 {
     u32 i;
@@ -382,6 +397,10 @@ int hook_word_set(int c, u32 addr, u32 expect, u32 value)
         if (!s->used || s->claim != c || !(s->kind == K_WORD ? s->site == addr : s->kind == K_REGION &&
                                                     addr >= s->site && addr + 4 <= s->site + s->value))
             continue;
+        if (s->kind == K_REGION && core_data(addr)) {
+            log_printf(OMK_LOG_ERROR, "hooks: %s: %x in its region is core's, not written", claims[c].owner, addr);
+            return -3;
+        }
         rc = drv_code_word(addr, expect, value);
         if (rc == 1)
             return -2;
@@ -449,7 +468,7 @@ int hook_declare(const char *owner, u32 kind, u32 addr, u32 len, const u8 *stock
         return -1;
     if (ndecls == HOOK_DECLS || notes_full)
         return -4;
-    other = held(-1, addr, k == K_JUMP ? DRV_JUMP_LEN : len);
+    other = held(-1, k, addr, len);         /* a jump: every byte it displaces */
     if (other) {
         log_printf(OMK_LOG_ERROR, "hooks: %s: declared %x is held by %s", owner, addr, other);
         return -3;
@@ -510,13 +529,18 @@ void hook_undeclare(const char *owner)
             declared[i] = 0;
 }
 
-static void note_add(const char *owner, u32 site, u32 len, u8 foreign)
+/* One note for an owner's address, with the longest of its lengths: core's own jump may be noted by the driver's write
+ * (its 5 bytes) before or after the site list (all the bytes it displaces) */
+static void note_add(const char *owner, u32 site, u32 len, u8 foreign, u8 data, u8 moving)
 {
     u32 i;
 
     for (i = 0; i < nnotes; i++)
-        if (notes[i].site == site && notes[i].owner == owner)
+        if (notes[i].site == site && notes[i].owner == owner) {
+            if (notes[i].len < len)
+                notes[i].len = len;
             return;
+        }
     if (nnotes == HOOK_NOTES) {
         if (!notes_full)
             log_printf(OMK_LOG_ERROR, "hooks: core's site list is full (%u): %x not noted, every claim refused from now on",
@@ -528,12 +552,45 @@ static void note_add(const char *owner, u32 site, u32 len, u8 foreign)
     notes[nnotes].site = site;
     notes[nnotes].len = len;
     notes[nnotes].foreign = foreign;
+    notes[nnotes].data = data;
+    notes[nnotes].moving = moving;
     nnotes++;
 }
 
 void hook_note(const char *owner, u32 site, u32 len)
 {
-    note_add(owner, site, len, 0);
+    note_add(owner, site, len, 0, 0, 0);
+}
+
+/* Core's whole site list from the driver (drv_core_site), before the first extension loads: what core changes later
+ * (a service's hooks from its owner's module_init, tables it fills when a screen opens) is held from the start */
+void hook_core_sites(void)
+{
+    u32 i, addr, len, kind;
+    int rc;
+
+    for (i = 0; (rc = drv_core_site(i, &addr, &len, &kind)) != 1; i++)
+        if (!rc)
+            note_add("core", addr, len, 0, kind != DRV_OP_JUMP, 0);
+}
+
+/* A word of core's data found at run time (an entry of a table that moves; which - the driver's number of the word, 0 to
+ * 254): noted as core's unless a committed claim holds that very word. Each word has one such note, which moves with it,
+ * so language changes do not fill the list. 0 - core may write it; -3 another owner's word (core leaves it) */
+int hook_core_word(u32 which, u32 addr)
+{
+    u32 i;
+
+    for (i = 0; i < nsites; i++)
+        if (sites[i].used && claims[sites[i].claim].committed && sites[i].kind == K_WORD && sites[i].site == addr)
+            return -3;
+    for (i = 0; i < nnotes; i++)
+        if (notes[i].moving == which + 1) {
+            notes[i].site = addr;
+            return 0;
+        }
+    note_add("core", addr, 4, 0, 1, (u8)(which + 1));
+    return 0;
 }
 
 /* Another loader's claim (OMKIT\CLAIMS.TXT, module.c): a clash with it is refused and logged by its name. The owner's
@@ -541,7 +598,7 @@ void hook_note(const char *owner, u32 site, u32 len)
 void hook_foreign(const char *owner, u32 site, u32 len)
 {
     if (owner && len)
-        note_add(owner, site, len, 1);
+        note_add(owner, site, len, 1, 0, 0);
 }
 
 int hook_census(void)

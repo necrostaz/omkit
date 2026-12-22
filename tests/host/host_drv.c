@@ -356,6 +356,21 @@ int drv_code_word(u32 addr, u32 stock, u32 value)
     return 0;
 }
 
+/* Core's site list (drv_core_site): host_core_n entries; a len of 0 is "none at i now" (code 2) */
+u32 host_core_n, host_core_addr[8], host_core_len[8], host_core_kind[8];
+
+int drv_core_site(u32 i, u32 *addr, u32 *len, u32 *kind)
+{
+    if (i >= host_core_n)
+        return 1;
+    if (!host_core_len[i])
+        return 2;
+    *addr = host_core_addr[i];
+    *len = host_core_len[i];
+    *kind = host_core_kind[i];
+    return 0;
+}
+
 /* The driver's rules, as om5m2's: a jump within a 16-byte line, words aligned, inside host_fw */
 int drv_code_may(u32 kind, u32 addr, u32 len)
 {
@@ -410,6 +425,11 @@ int drv_code_commit(const drv_code_op *ops, u32 n, u32 *bad)
 int drv_saved_cells(u32 addr, u32 len)
 {
     return addr < HOST_SAVED_LO + HOST_SAVED_LEN && addr + len > HOST_SAVED_LO;
+}
+
+u32 drv_ext_level(void)
+{
+    return HOST_EXT_LEVEL;
 }
 
 const char *drv_platform(void)

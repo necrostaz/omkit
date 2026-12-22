@@ -50,7 +50,7 @@ keep working data that only the module touches in static variables).
 | `defer` | yes (runs after loading) | yes | yes |
 | `next` | - | - | REPLACE phase only |
 | `file_*`, `file_list*`, `res_read`, `sleep` | yes | yes | **no** (the card is slow; `sleep` would block a firmware task) |
-| `on`, `on_power`, `store_open`, `prof_enable`, `look_enable`, first `isp_*`, first `grain_list`, `svc_offer` | **only here** | no | no |
+| `on`, `on_named`, `on_power`, `store_open`, `prof_enable`, `look_enable`, first `isp_*`, first `grain_list`, `svc_offer` | **only here** | no | no |
 | `svc_find` | yes | yes | yes |
 | `every`, `prof_set`, `prof_picture`, `prof_mono_matrix`, `isp_*` (owner), `look_*` (owner), `exif_comment` | yes | yes | not intended |
 
@@ -369,6 +369,14 @@ A module can offer a table of functions to the other modules under a name, and f
 - `core.*` and `<platform>.*` (for example `om5m2.*`) are core's and its platform driver's own names: no module may
   take the platform's name, and core's own tables are offered at its start, before any module.
 
+### 4.14b. Named events
+
+| Function | L | Meaning |
+|---|---|---|
+| `int on_named(omk_mod *m, const char *name, u32 phase, int priority, omk_handler fn, void *ctx)` | 24 | **init only**. A handler for an event declared by name: a platform extension's (`"<extension>.<event>"`, its header gives the data and the phases) or the platform driver's (`"<platform>.<event>"`). The same phases, priorities, `next()` and `[NAME] event_<name>` overrides as `on`. 0; -1 - no such event (or its extension failed); -2 - the phase is not allowed; -3 - not from `module_init`; -4 - no handler slots |
+
+Names, not numbers: a new event needs no new `core` code and no event id ([extensions.md](extensions.md), named events).
+
 ### 4.15. Other
 
 | Function | L | Meaning |
@@ -442,6 +450,7 @@ not build (**inferred from the build flags**; the modules in this tree use integ
 | Path on the card | 63 characters (`OMKIT\NAME\file`) |
 | Look entries / grain tiles | 64 / 32 |
 | Services (API 23) | 32 in all, core's included; a table of at most 256 bytes |
+| Platform extensions / named events | 4 / 16 |
 
 ## 9. Build tools
 

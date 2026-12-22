@@ -321,9 +321,7 @@ int core_prev_ended(void)
 {
     return prev_ended;
 }
-#endif
 
-#ifdef OMK_DEBUG
 const char *core_run(void)
 {
     return run_id;
