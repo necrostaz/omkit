@@ -41,6 +41,11 @@ and OMKit uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
   (`<extension>.<event>`), and modules take it with `on_named`, with the phases, priorities and `next()` of `on`
   ([docs/sdk.md](https://github.com/necrostaz/omkit/blob/main/docs/sdk.md)). Contributed by caduceus-omkit (xulfr) in
   #15.
+- **Safe mode.** `core` keeps a record of how far its start got. When two starts stop in the same extension or module
+  with no completed start in between, that file is left out from then on and `CORE.LOG` says so. A new version of the
+  file or of `core`, or one start with INFO held from switching on until the normal screen is there, brings it back
+  ([docs/extensions.md](https://github.com/necrostaz/omkit/blob/main/docs/extensions.md#6-safe-mode-the-start-record)).
+  Contributed by caduceus-omkit (xulfr) in #19.
 - **SDK: `prof_picture` may answer -4, "not now".** A picture set again while the camera is not on its plain shooting
   screen (or, on it, the active profile's sign or control panel cell) is refused instead of being rewritten under a
   screen that may draw it; a first set is never refused
