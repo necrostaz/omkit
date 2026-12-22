@@ -224,12 +224,16 @@ behaviour of the camera's output, not data taken from its firmware (`model.commo
 - before the gamma curves, a hue step of the G axis of the camera's six-axis colour stage: saturated greens turn
   slightly towards yellow;
 - after the sectors, **a chroma gain g(Y, C)** that lowers low chroma, most in the shadows (down to 0.2..0.5 of it in
-  the deepest ones);
+  the deepest ones). The model holds one table for every look, measured with Natural's tables at ISO 200; on the
+  camera the strength of this lowering differs from look to look (0.33..1.6 of the table's) and follows no simple law
+  over the tables, so the model's shadows are the least exact part
+  ([color-pipeline.md section 6](../platform/om5m2/color-pipeline.md#6-camera-against-the-model));
 - a limit of |Cb| and |Cr| at 125 of the 8-bit codes.
 
 The fitter works with a numerical model of these stages (`ispkit/model.py`), the same one the
 [ISP player](isp_player.md) renders with; the model runs the camera's own stages too, so every frame, preview and
-accuracy number shows the tables as the camera will render them (section 7.5 says how the fit uses them). A look is
+accuracy number shows the tables as the model expects the camera to render them (section 7.5 says how the fit uses
+them; section 10 says how far the camera departs from it). A look is
 defined on the scene (linear light, middle grey at 0.18); the model's input is what the camera's tables receive: the
 camera meters middle grey to 0.075 of the sensor's white, so the scene reaches the look scaled by 0.18 / 0.075, and the
 camera's highlights above the scene's 1 (up to 2.4 times it, the sensor's white) render as the look's white.
@@ -254,8 +258,10 @@ Every recipe but "Curves" starts with the global part alone, so the sectors only
 A safeguard: a "Curves" stage is also fitted from the same start; when the first stage ends far above it (stuck, as
 with a look that swaps colour channels), the stages are run again from the curves' result and the better result kept.
 
-More parameters are not always better: "Best + all" can follow the training colours more closely but often generalises
-worse, especially with the matrix (section 7.6). "Best" is the default for that reason.
+More parameters are not always better: "Best + all" follows the training colours more closely, but with its many free
+parameters its result is less predictable from look to look; before the camera's stages were in the fit it generalised
+worse than "Best" on some looks, with the stages it came out ahead on the six looks of section 7.6. "Best" is the
+default: the most robust of the two.
 
 ### 7.3. The matrix option
 
@@ -311,7 +317,8 @@ of the camera's lowering of low chroma. On a bench of 50 looks (photographs and 
 the fit without the stages, both judged with the stages: photographs 0.15 dE better over the corpus, shadows 0.32,
 greens 0.29, skin tones 0.12, no look worse by more than 0.13. On the camera (synthetic RAW frames developed with three
 looks at half and full compensation) every group came out better, the shadows gaining 35-90 % of what the model
-predicts, skin tones no worse.
+predicts, skin tones no worse. The shadows gain least because the camera's lowering of low chroma is not one table:
+its strength depends on the look's tables, so a compensation fitted to the model's table lands only in part.
 
 **The cost** is the weighted sum over the training colours of the squared CIEDE2000 difference between what the look
 gives and what the model gives (the CIEDE2000 metric linearised at the look's colour, so the difference is a weighted
@@ -343,27 +350,35 @@ GPU's tables can differ from the CPU's in the last rounding, so the fit cache ke
 ### 7.6. What the accuracy numbers mean, typical values
 
 The numbers on the page are CIEDE2000 between the look and the ISP copy (section 3, step 8). Measured with the normal
-fit on six film looks (33^3; ColorChecker mean / 95th percentile, RGB cube mean / maximum), before the fit and the
-numbers ran the camera's own stages (section 7.1):
+fit of this release on six film looks (33^3; ColorChecker mean / 95th percentile, RGB cube mean / maximum), the fit
+and the numbers both running the camera's own stages (sections 7.1 and 7.5), on a desktop GPU:
 
 | Look | Curves | Full | Best | Best, no matrix | Best + all |
 |---|---|---|---|---|---|
-| colour negative scan (sRGB in and out) | 3.7 / 8.2, 4.9 / 17 | 1.6 / 3.8, 2.7 / 13 | 1.0 / 2.1, 2.1 / 13 | 1.1 / 2.2, 2.8 / 14 | 1.2 / 2.6, 2.1 / 13 |
-| slide film (sRGB) | 3.5 / 7.8, 5.3 / 25 | 1.6 / 3.9, 2.8 / 13 | 0.9 / 1.7, 1.9 / 10 | 1.1 / 2.0, 2.6 / 19 | 1.1 / 1.9, 2.1 / 10 |
-| saturated colour negative (sRGB) | 4.8 / 11, 5.8 / 20 | 2.2 / 5.0, 3.3 / 19 | 1.4 / 3.3, 2.8 / 18 | 1.7 / 4.1, 3.9 / 20 | 0.9 / 2.3, 2.4 / 15 |
-| motion picture negative and print (sRGB) | 3.3 / 7.8, 4.7 / 21 | 1.5 / 3.5, 2.7 / 15 | 1.0 / 1.8, 1.8 / 14 | 1.0 / 1.7, 2.3 / 14 | 1.3 / 3.4, 2.2 / 14 |
-| print film for log footage (Cineon in, Rec.709 out) | 3.5 / 8.6, 5.6 / 27 | 1.9 / 5.4, 3.4 / 21 | 0.8 / 1.4, 1.7 / 18 | 1.2 / 3.6, 3.3 / 25 | 1.1 / 1.5, 2.1 / 20 |
-| black-and-white film (neutral) | 0.8 / 2.2, 1.7 / 6.8 | the same (one stage) | the same | 0.9 / 3.2, 3.3 / 16 | the same |
+| colour negative scan (sRGB in and out) | 3.5 / 8.1, 4.8 / 18 | 1.6 / 3.2, 2.8 / 16 | 0.8 / 1.7, 2.1 / 17 | 0.9 / 2.0, 2.4 / 17 | 0.7 / 1.4, 1.8 / 12 |
+| slide film (sRGB) | 3.4 / 7.9, 5.4 / 26 | 1.6 / 3.5, 2.9 / 15 | 0.9 / 1.5, 2.0 / 13 | 1.0 / 1.8, 2.3 / 15 | 0.7 / 1.4, 1.7 / 12 |
+| saturated colour negative (sRGB) | 4.4 / 10, 5.8 / 22 | 2.0 / 4.9, 3.4 / 20 | 1.2 / 3.1, 2.6 / 19 | 1.4 / 3.8, 3.2 / 18 | 1.2 / 2.5, 2.5 / 16 |
+| motion picture negative and print (sRGB) | 3.1 / 7.5, 4.8 / 22 | 1.4 / 2.7, 2.6 / 17 | 1.0 / 1.8, 1.8 / 16 | 0.9 / 1.8, 2.0 / 14 | 0.7 / 1.5, 1.6 / 15 |
+| print film for log footage (Cineon in, Rec.709 out) | 3.3 / 8.2, 5.7 / 28 | 1.9 / 5.3, 3.4 / 22 | 0.8 / 1.3, 1.8 / 20 | 1.1 / 2.5, 3.0 / 26 | 0.7 / 1.1, 1.5 / 18 |
+| black-and-white film (neutral) | 0.8 / 2.2, 1.6 / 7.1 | the same (one stage) | the same | 1.1 / 3.6, 3.7 / 18 | the same |
 
-So: the curves alone leave 3-5 on ColorChecker; the sectors bring it to about 1 ("Best"), which is close to what the
-model itself is worth on the camera (the camera's JPEGs differ from the model by a median CIEDE2000 of about 1.3 on real
-scenes: [color-pipeline.md section 6](../platform/om5m2/color-pipeline.md#6-camera-against-the-model)). The cube's
-maximum stays at 10-25: the most saturated corners of the sRGB cube, where the look and the camera's 12 sectors part
-ways; photographs rarely hold such colours, and the prior weights them accordingly. A quick fit lands within about 0.3
-of these ColorChecker means (sometimes below them: it is fitted on fewer colours). On real pictures - the 18 held-out
-pictures of the prior's set (section 8.2), their pixels taken as metered scenes - "Best" with the matrix differs from
-the look by a mean CIEDE2000 of 0.4 (black-and-white) to 1.1 (saturated colour negative), the 95th percentile 1.0 to
-2.7.
+So: the curves alone leave 3-4.5 on ColorChecker; the sectors bring it to about 1 ("Best", 0.8..1.2). The camera itself
+departs from the model by about that much: on synthetic RAW frames developed in the camera its JPEGs differ from the
+model by 0.85..0.98 with three test looks and 1.07..1.23 with colour film presets, and by a median of about 1.3 on real
+scenes, so the numbers here are optimistic against the camera (section 10;
+[color-pipeline.md section 6](../platform/om5m2/color-pipeline.md#6-camera-against-the-model)). The cube's maximum
+stays at 12-28: the most saturated corners of the sRGB cube, where the look and the camera's 12 sectors part ways;
+photographs rarely hold such colours, and the prior weights them accordingly. A quick fit of "Best" lands within about
+0.1 of these ColorChecker means for the colour looks (below it for black and white, 0.6: it is fitted on fewer colours).
+On real pictures - the 18 held-out pictures of the prior's set (section 8.2), their pixels taken as metered scenes -
+"Best" with the matrix differs from the look by a mean CIEDE2000 of 0.3 (black-and-white) to 0.9 (colour looks), the
+95th percentile 1.0 to 2.4. The same pictures over the five colour looks, by recipe: Curves 1.6..1.9, Full 1.1..1.3,
+Best 0.7..0.9, Best without the matrix 0.9..1.2, Best + all 0.65..0.84.
+
+With the camera's stages in the fit, "Best + all" came out ahead of "Best" on the five colour looks on the cube and on
+the held-out pictures (by 0.02..0.13 there) and on ColorChecker for four of them; it takes 1.2 to 2.6 times as long.
+Before the stages were in the fit it landed worse than "Best" on some of the same looks (ColorChecker 1.2 against 1.0 on
+the colour negative scan) and swung either way when the prior changed.
 
 ## 8. The photo colour prior: how the weights were obtained
 
@@ -462,6 +477,16 @@ whether it ran on the GPU or the CPU: changing any of them fits again. The defau
 What the frames do not show: the camera's other picture settings (sharpness, noise filter, contrast, highlight and
 shadow control, lens corrections), the FILMLOOK edits made on the camera, film grain, noise and JPEG compression - the
 frames are the colour path only, as in the [ISP player](isp_player.md#5-what-the-render-is-and-what-it-is-not).
+
+**The accuracy numbers are optimistic against the camera.** They, the previews and the frames come from the model
+(section 7.1), not from the camera. On synthetic RAW frames developed in the camera through FILMLOOK presets, the
+camera's JPEG differed from the look by about 0.4 dE2000 more on average than the model did (refitted colour presets:
+the model 0.90..0.96, the camera 1.31..1.44), most of it in the deep shadows: below L* 20 the camera differs from the
+model by 1.2..1.7 and comes out 0.2..0.5 L* darker, above L* 30 by about 1.0. An improvement the page shows between
+two fits reached the camera with the right sign but at 34..73 % of its size, least in the shadows. The model was
+measured at 5300 K and ISO 200 (gradation Normal, sRGB); at high ISO the camera lowers chroma more (at ISO 3200 by
+0.05..0.1 at every luma, the shadows included), which the model does not follow. Details:
+[color-pipeline.md section 6](../platform/om5m2/color-pipeline.md#6-camera-against-the-model).
 
 ## 11. Troubleshooting
 
