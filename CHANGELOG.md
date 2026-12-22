@@ -30,6 +30,22 @@ and OMKit uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
   back when it unpacks its code again are written again. Only core uses it so far; the platform extensions will build
   on it ([docs/architecture.md](https://github.com/necrostaz/omkit/blob/main/docs/architecture.md#6-hooks)).
   Contributed by caduceus-omkit (xulfr) in #14.
+- **Platform extensions (`OMKIT\EXT\NAME.OMX`).** An extension is built for one platform and firmware, may know firmware
+  addresses and adds hooks, events and services to `core` without changing it. `core` loads the ones `[extensions]` of
+  `OMKIT.INI` names (at most 4) before the modules; every site an extension will change is declared in its file and
+  checked before any of its code runs, and a site `core`, another extension or another loader (`OMKIT\CLAIMS.TXT`)
+  holds is refused. The log says which extensions are third-party. `EXT` is now a name of `core`'s own. The sample is
+  HELLOX ([docs/extensions.md](https://github.com/necrostaz/omkit/blob/main/docs/extensions.md)).
+  Contributed by caduceus-omkit (xulfr) in #15.
+- **SDK, API 24: named events.** An extension or the platform's driver declares an event under its own name
+  (`<extension>.<event>`), and modules take it with `on_named`, with the phases, priorities and `next()` of `on`
+  ([docs/sdk.md](https://github.com/necrostaz/omkit/blob/main/docs/sdk.md)). Contributed by caduceus-omkit (xulfr) in
+  #15.
+- **Safe mode.** `core` keeps a record of how far its start got. When two starts stop in the same extension or module
+  with no completed start in between, that file is left out from then on and `CORE.LOG` says so. A new version of the
+  file or of `core`, or one start with INFO held from switching on until the normal screen is there, brings it back
+  ([docs/extensions.md](https://github.com/necrostaz/omkit/blob/main/docs/extensions.md#6-safe-mode-the-start-record)).
+  Contributed by caduceus-omkit (xulfr) in #19.
 - **SDK: `prof_picture` may answer -4, "not now".** A picture set again while the camera is not on its plain shooting
   screen (or, on it, the active profile's sign or control panel cell) is refused instead of being rewritten under a
   screen that may draw it; a first set is never refused

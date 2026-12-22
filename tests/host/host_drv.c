@@ -11,9 +11,10 @@
 #include <string.h>
 #include "omk_drv.h"
 #include "omk_events.h"
+#include "omk_core.h"
+#include "omk_store.h"
 #include "host_drv.h"
 #include "omk_look.h"
-#include "omk_core.h"
 
 u32 host_ticks;
 u32 host_cpu;
@@ -171,10 +172,14 @@ u32 drv_fread(void *buf, u32 size, u32 n, void *fp)
     return fread(buf, size, n, fp);
 }
 
+void (*host_in_write)(void);                /* called inside drv_fwrite: another task at that moment */
+
 u32 drv_fwrite(const void *buf, u32 size, u32 n, void *fp)
 {
     if (stale(fp, 0))
         return 0;
+    if (host_in_write)
+        host_in_write();
     host_written += size * n;               /* the tests check how much a flush writes */
     return fwrite(buf, size, n, fp);
 }
@@ -635,7 +640,11 @@ int host_ended;                             /* core_mark_ended calls (main.c is 
 
 void core_mark_ended(void)
 {
+    u32 one = 1;
+
     host_ended++;
+    if (host_core_store)                    /* as main.c: its key 4 */
+        store_set(core_store_handle(), 4, &one, sizeof(one), OMK_STORE_PERSIST);
 }
 
 u32 host_ev_other_cpu[16];
@@ -1493,6 +1502,26 @@ void drv_nd_state(u32 *max, u32 *number, u32 *put)
     *put = host_nd_puts;
 }
 
+/* main.c's (not in the host build): core's store, opened at the first call as main.c opens it at start; none unless host_core_store (its memory
+ * would count in the tests' arena checks) */
+int host_core_store;
+
+__attribute__((weak)) omk_store *core_store_handle(void)
+{
+    static omk_store *s;
+
+    if (!host_core_store)
+        return 0;
+    if (!s)
+        s = store_open("CORE", 256);
+    return s;
+}
+
+/* test_grain has its own */
+__attribute__((weak)) int core_prev_ended(void)
+{
+    return host_prev_ended;
+}
 /* main.c's boot timing (a debug build's): main.c is not in the host tests */
 #ifdef OMK_DEBUG
 void boot_poll(void)

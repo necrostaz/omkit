@@ -190,3 +190,44 @@ The host tests load it (`tests/host/test_mod.c`, `ext`).
 picture mode strip puts a drawing on the strip, or with `[DRAWX] screen = full` on the whole screen, and takes it off
 again. It holds the one hook such an owner needs, the screen's keys, keeps the strip's keys while a whole-screen drawing is
 up and lets a half-press through. The emulator's `draw...` cases run it ([emulator.md](emulator.md)).
+
+## 6. Safe mode: the start record
+
+`core` keeps one start record for the extensions and the modules, in its own store (`OMKIT\STORE\CORE.STA` and
+`.STB`: two copies with a CRC, rewritten in place). Before each one's file is read past its header, `core` writes its
+name and the file's CRC there; the step covers the rest of the file, its declarations, its init and the time until the
+next one's step. `*` is `core`'s own event hooks, and an extension's `install` is a step of that extension.
+
+The writes: one per extension and module file and one for the event hooks, each before what it covers, or it would not
+be on the card when that stops. The last one, "the start completed", comes after the `ready` line and holds up nothing.
+
+Found unfinished at the next start, after a run that did not end with a power-off, and written by the same `core`:
+
+- the first stop in a file's step: the file is tried again
+  (`start record: the last start stopped in NAME: tried again`);
+- a second stop in it, with no completed start in between: that file is left out from then on (`start record: a second
+  start stopped in NAME: off from now on`, then `module NAME: off (the start record), not loaded`; for `*`, `core`'s
+  event hooks stay out and the modules run without their events). A stop in another file between the two does not
+  clear the first. Every start says what is off.
+
+A file is on again when a new version of it is copied (another CRC), when another `core` is copied (its version, its
+kind and its build are in the record; a record another `core` wrote starts again), or after one start with the
+platform's **safe key** held (om5m2: INFO, `drv_safe_held`). Hold it from switching on until the normal screen is there:
+`core` asks once, when it is about to load the first file. That start loads no extension or module and forgets
+every "off". Deleting `CORE.STA` and `CORE.STB` on a computer forgets them too, with all else `core` keeps there. With
+`[debug] card_writes = off` the record is neither read nor kept.
+
+What it does not tell apart, or does not catch:
+
+- **A crash once the start is complete.** Nothing is turned off for it.
+- **What runs beside the step.** The record names the file whose step was open. If a hook that module A put in
+  brings the camera down while module B loads, B is named.
+- **The battery taken out, or empty, during the start.** That looks like a crash and counts as one stop. Two of them in
+  the same file with no completed start in between turn it off, and a start with the safe key held brings it back.
+- **The card gone during the start.** With the cable in and the camera's USB mode fixed to Storage, the card may go to
+  the computer while a file loads. `core` can then write neither the step's end nor the run's, and the next start may
+  count a stop. This has not been seen on a camera.
+- A power-off with the lever during the start is not a stop, also when a long `module_init` does not return
+  before the camera's power goes: `core` marks the end of the run in its power-off hook. A step that has run for more
+  than 15 s is taken for a hang: switching the camera off then counts as a stop.
+

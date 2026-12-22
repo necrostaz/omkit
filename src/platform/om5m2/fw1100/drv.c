@@ -748,6 +748,19 @@ int drv_ui_state(u32 *app, u32 *keys)
            a == APP_TRANSITION ? DRV_UI_TRANSIENT : a == APP_DOWN || a == APP_OFF || a == APP_SLEEP ? DRV_UI_DOWN : 0;
 }
 
+/* Safe mode (module.c): 1 - INFO is held while core starts, the camera runs without its extensions and modules. Not the
+ * half-press: a shot taken as soon as the camera is on holds it at core's start. Asked as the loader asks for OK: the
+ * firmware's key state (0x60130fb8, docs/platform/om5m2/fw1100/system.md), which knows the board's key matrix. Nothing at
+ * power-on uses INFO. Before the subprocessor's first report of the key's group its byte is 0, all keys up: a start in
+ * which core comes first sees no safe key */
+#define KEY_INFO 0x1205
+int drv_key_up(u32 key);                    /* thunks.s */
+
+int drv_safe_held(void)
+{
+    return drv_key_up(KEY_INFO) == 0;
+}
+
 /* From here to the media busy flags: a debug build's - the probe words of the log and of the dumps, the keys and events of
  * the test scenario, the restarts and the reset of the rescue and of the scenario without hands, the USB hold. A release
  * build reads the lever's flag above, the passing state (drv_ui_state) and nothing more of the camera's state */
