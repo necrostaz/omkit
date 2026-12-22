@@ -117,6 +117,10 @@
 #define ITEM_CC_KEY 0x611b7aa0              /* 5029 - 6 */
 #define ITEM_CC_STUB 0x60e49e1f
 #define C3D_SITE 0x60ccf4f7
+#define ITEM_STRIP_KEY 0x611b79f0           /* 111 - 6: the picture mode strip (core.draw; editor.c) */
+#define ITEM_STRIP_STUB 0x60e49e05
+#define C3D7_SITE 0x60ccfaa7                /* the renderer's kind-7 case (a whole-screen drawing) */
+#define HINT_SITE 0x60dad513                /* the panel's layout: child 6's (the dial hints') visibility from block 0x115 */
 #define TAKE_RECENT_MS 3000                 /* the camera is writing a picture for a while after the reader ran */
 /* Profile cells (settings): colour profile k (0..2), monochrome k */
 #define CELL_C_SHARP 904                    /* + k */
@@ -351,12 +355,17 @@ static int column_set;                      /* the colour profile column without
 static u32 shading_rects(void);
 static int editor_put(void);
 static int editor_set;                      /* the Color/Level item orders the Color Creator drawing */
+static int strip_wanted;                    /* core.draw's owner draws on the picture mode strip (drv_edp_strip_want) */
 static int editor_ok;                       /* the renderer hook is in place */
 void drv_item_level(void);                  /* thunks.s: the Color/Level item handler with the "background" */
 void drv_item_vivid(void);                  /* thunks.s: the Color/Vivid item handler with the "background" */
 void drv_item_curve(void);                  /* thunks.s: the tone curve item handler with the "background" */
 void drv_item_cc(void);                     /* thunks.s: the Color Creator item: our drawing off */
 void drv_tramp_c3d(void);                   /* thunks.s: entry of the Color Creator renderer, CPU 1 */
+void drv_item_strip(void);                  /* thunks.s: the picture mode strip (item 111): core.draw's drawing */
+void drv_tramp_c3d7(void);                  /* thunks.s: entry of the renderer's kind-7 case, CPU 1 */
+void drv_tramp_hint(void);                  /* thunks.s: the dial hints left out with the column during a full drawing */
+void drv_edp_full_check(int hook_ok);       /* editor.c: full-screen drawings possible */
 void drv_tramp_lva(void);
 void drv_fw_mode_changed(void);             /* thunks.s: the stock callback of 111 0x602dd18d, GUI task only */
 void drv_ui_read(void);
@@ -1009,6 +1018,53 @@ static int install_shared(void)
     return 0;
 }
 
+/* The dial hints (child 6 of the picture mode panel, "Color" / "Vivid" at the upper right) during a full drawing. The
+ * camera shows them over the drawing: drv_edp_osd must keep byte 1 of block 0x115 for the background, and that byte is
+ * also the hints' visibility. The hook is optional: without it the hints stay (logged). Its context: child_get with 6
+ * before it, the branch and mov 1,d0 after it */
+static void install_hint(void)
+{
+    static const u8 hint_site[5] = {0xf8, 0x41, 0x01, 0xa0, 0x00};    /* movbu (1,a1),d0; cmp 0,d0 */
+    static const u8 before[3] = {0x9c, 0x80, 0x06};                    /* mov a3,a0; mov 6,d0 (0x60dad509) */
+    static const u8 after[4] = {0xc8, 0x04, 0x80, 0x01};               /* beq +4; mov 1,d0 (0x60dad518) */
+    int rc = 0;
+    u32 k;
+
+    for (k = 0; k < sizeof(before); k++)
+        if (*(const volatile u8 *)(0x60dad509 + k + UNCACHED) != before[k])
+            rc = 10;
+    for (k = 0; k < sizeof(after); k++)
+        if (*(const volatile u8 *)(HINT_SITE + 5 + k + UNCACHED) != after[k])
+            rc = 10;
+    log_checkpoint("ui: dial hint hook at %x", HINT_SITE);
+    if (!rc)
+        rc = drv_code_jump(HINT_SITE, hint_site, (void *)drv_tramp_hint);
+    if (rc)
+        log_printf(OMK_LOG_WARN, "ui: full screen: the screen's dial hints may show over it (hook %d)", rc);
+}
+
+/* The full-screen kind's renderer hook and the dial hints', once, for core.draw's owner alone (drv_edp_strip_want): a
+ * camera with no such module keeps both places stock (their sites are reserved all the same, sites.c) */
+static void install_full(void)
+{
+    static const u8 c3d7_site[5] = {0x93, 0xfc, 0xdd, 0x14, 0x81};    /* mov a0,a3; mov 0x60f58114,a1 (the last two
+                                                                         bytes are checked apart) */
+    static int tried;
+    int rc;
+
+    if (tried || !editor_ok)
+        return;
+    tried = 1;
+    log_checkpoint("ui: full-screen renderer hook at %x", C3D7_SITE);
+    rc = *(volatile u8 *)(C3D7_SITE + 5 + UNCACHED) == 0xf5 && *(volatile u8 *)(C3D7_SITE + 6 + UNCACHED) == 0x60 ?
+         drv_code_jump(C3D7_SITE, c3d7_site, (void *)drv_tramp_c3d7) : 10;
+    if (rc)
+        log_printf(OMK_LOG_WARN, "ui: no full-screen renderer hook: %d", rc);
+    drv_edp_full_check(!rc);
+    if (!rc)
+        install_hint();
+}
+
 /* The graphic editors' renderer hook, once: not needed for the profiles or the look themselves - without it only the drawing
  * is missing. The hook goes first, the item words (put_pointers) only with it in place */
 static int editor_tried;
@@ -1030,6 +1086,8 @@ static void install_editor(void)
     editor_ok = !rc;
     if (rc)
         log_printf(OMK_LOG_WARN, "profiles: no graphic editors: %d", rc);
+    if (strip_wanted)
+        install_full();
 }
 
 /* The allocator setup hook, once: for the profiles and for the grain texture. 0, or drv_code_jump's code */
@@ -1678,16 +1736,79 @@ static int item_put(u32 key, u32 item, u32 stub, void (*ours)(void))
 /* The Color Creator item first: our drawing must never stay on for its ring. 0, 1 (put), -1 */
 static int editor_put(void)
 {
-    int a = item_put(ITEM_CC_KEY, 5029, ITEM_CC_STUB, drv_item_cc), b, c, d;
+    int a = item_put(ITEM_CC_KEY, 5029, ITEM_CC_STUB, drv_item_cc), b, c, d, s;
 
     if (a < 0)
         return -1;
     b = item_put(ITEM_LEVEL_KEY, 5373, ITEM_LEVEL_STUB, drv_item_level);
     c = item_put(ITEM_VIVID_KEY, 5374, ITEM_VIVID_STUB, drv_item_vivid);
     d = item_put(ITEM_CURVE_KEY, 5375, ITEM_CURVE_STUB, drv_item_curve);
-    if (b < 0 || c < 0 || d < 0)
+    s = strip_wanted ? item_put(ITEM_STRIP_KEY, 111, ITEM_STRIP_STUB, drv_item_strip) : 0;
+    if (b < 0 || c < 0 || d < 0 || s < 0)
         return -1;
-    return a | b | c | d;
+    return a | b | c | d | s;
+}
+
+/* The picture mode strip's drawing (editor.c, core.draw in drv.c): the strip's item handler is ours only once core.draw's
+ * owner asked for it. Core task. 1 - the editor items and the strip are ours */
+int drv_edp_items_on(void);
+
+/* The items core.draw needs: the strip's, and the Color Creator's before it (our drawing must be off for its ring). With
+ * the profiles or the look the editors' too, as put_pointers put them. 0, 1 (put), -1 */
+static int strip_put(void)
+{
+    int a, s;
+
+    if (editor_set)
+        return editor_put();
+    a = item_put(ITEM_CC_KEY, 5029, ITEM_CC_STUB, drv_item_cc);
+    if (a < 0)
+        return -1;
+    s = item_put(ITEM_STRIP_KEY, 111, ITEM_STRIP_STUB, drv_item_strip);
+    return s < 0 ? -1 : a | s;
+}
+
+int drv_edp_strip_want(void)
+{
+    int rc;
+
+    if (!strip_wanted) {
+        strip_wanted = 1;
+        rc = install_shared();              /* no profiles and no film look yet, or on this card at all: the renderer's */
+        if (rc) {                           /* hook and its memory are not theirs alone */
+            log_printf(OMK_LOG_WARN, "ui: no drawing on the strip: %d", rc);
+            return 0;
+        }
+        install_editor();
+        install_full();
+        rc = editor_ok ? strip_put() : 0;
+        if (rc < 0)
+            log_printf(OMK_LOG_WARN, "ui: item table not as expected, no drawing on the strip");
+        else if (rc)
+            drv_dcache_evict();             /* the GUI reads the table through this CPU's cache */
+    }
+    return drv_edp_items_on();
+}
+
+int drv_edp_items_on(void)
+{
+    return editor_ok && strip_wanted && *word(ITEM_STRIP_KEY + 4) == (u32)drv_item_strip;
+}
+
+/* Core task: core.draw's upkeep on a card where neither the profiles nor the film look have an owner (theirs does it
+ * otherwise): a drawing off outside its item, the kind tables back, the items' words after the firmware unpacked them */
+void drv_draw_service(u32 now)
+{
+    static u32 at;
+
+    if (!strip_wanted || !editor_ok)
+        return;
+    drv_edp_service();
+    if (now - at < 1000)
+        return;
+    at = now;
+    if (strip_put() > 0)
+        drv_dcache_evict();
 }
 
 /* ------------------------------------------------------------------------------------------------------------------

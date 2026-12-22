@@ -33,6 +33,7 @@ extern int host_wakes;                   /* drv_wake calls */
 extern int host_isp_ok, host_isp_busy;   /* drv_isp_install works; drv_isp_set answers -2 this many times */
 extern u32 host_isp_stock;               /* drv_isp_set(0, 0) calls */
 
+extern struct omk_mod *host_draw_dropped;  /* drv_draw_drop's last */
 extern void (*host_in_write)(void);      /* called inside drv_fwrite */
 extern int host_core_store;              /* core_store_handle: 1 - core's store open (0: none) */
 extern int host_prev_ended;              /* what core_prev_ended returns */

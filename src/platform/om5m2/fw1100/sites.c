@@ -39,6 +39,8 @@ static const span_t jumps[] = {
     J(0x602c8ad6, 5), J(0x60426675, 7), J(0x6034f966, 11), J(0x6033e131, 8), J(0x60ccf4f7, 7),
     J(0x60e49d6b, 10), J(0x60e4a1a2, 8), J(0x60e3ca64, 5), J(0x60e2c46a, 5), J(0x60e2c637, 8), J(0x60e4b043, 6),
     J(0x60e4b0b4, 6), J(0x60d52edb, 8), J(0x60e49d90, 6), J(0x60e4a5a4, 8), J(0x60e3caa4, 5), J(0x60e3c4b2, 12),
+    /* pictprof.c: core.draw's whole-screen renderer and the dial hints */
+    J(0x60ccfaa7, 7), J(0x60dad513, 5),
     /* ptp.c */
     J(0x614ba920, 6),
 };
@@ -67,6 +69,12 @@ static const span_t data[] = {
     {0x611b7aa8, 8 * 16},
     {0x611b7b28, 8 * 32},
     {0x63435ccc, 4 * 17006},                /* pictprof.c, nddrv.c IMG_TABLE: the picture table's entries */
+    {0x611b79f0, 8},                        /* pictprof.c ITEM_STRIP_KEY: the picture mode strip's handler (core.draw) */
+    {0x6051cccc, 4},                        /* editor.c kt[]: mode 1's entry of the five drawing kind tables */
+    {0x6051ccf8, 4},
+    {0x6051cd24, 4},
+    {0x6051cd50, 4},
+    {0x6051cd7c, 4},
 };
 
 #define NJUMPS (sizeof(jumps) / sizeof(jumps[0]))
