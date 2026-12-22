@@ -1221,6 +1221,15 @@ static void rec_cut(void)
     CHECK(host_ended == 1 && rec_seq() == cut_seq + 1);     /* the mark, and on the card */
 }
 
+static void rec_hung(void)                 /* the init waits for ever, the user turns the lever after 20 s */
+{
+    cut_seq = rec_seq();
+    host_ticks += 20000000;
+    power_hook(POWER_HOOK_OFF, 1);
+    power_hook(POWER_HOOK_CARD_OFF, 0);
+    CHECK(host_ended == 0 && rec_seq() == cut_seq);
+}
+
 static void test_rec(const char *mode)
 {
     u32 crc = get32(orig + 48);
@@ -1262,15 +1271,15 @@ static void test_rec(const char *mode)
         r.off[0].crc = crc;
         CHECK(store_set(core_store_handle(), 8, &r, sizeof(r), OMK_STORE_PERSIST) == 0);
         host_safe = 1;
-    } else if (!strcmp(mode, "rec9")) {
+    } else if (!strncmp(mode, "rec9", 4)) {
         u32 now = 1000;
 
         CHECK(power_service(now) == 1);
-        in_init = rec_cut;
+        in_init = mode[4] ? rec_hung : rec_cut;
         CHECK(modules_load() == 0 && calls == 1);   /* the rest waits for a camera that runs again */
         in_init = 0;
         CHECK(modules_load() == 0 && calls == 1);
-        CHECK(rec_seq() == cut_seq + 1);    /* no write of core's own once the power-off began */
+        CHECK(rec_seq() == cut_seq + !mode[4]);    /* no write of core's own once the power-off began */
         CHECK(host_safe_asked == 1);
         return;
     }

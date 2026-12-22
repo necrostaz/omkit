@@ -59,6 +59,10 @@ static u32 lever_since, stuck_since, stuck_app, rescue_t, rescue_posts, rescue_o
 static int rescue_on = 1, rescue_stage;
 #endif
 static volatile int in_step;                /* a step of the start record runs (power_step) */
+static volatile u32 step_ticks;             /* when it began */
+/* A step longer than this hangs (the longest init of OMKit's own modules seen on a camera takes 3 s): a power-off then
+ * does not hide the stop. The ticks wrap in 18 minutes: a hang that old may look young once and be missed */
+#define STEP_HUNG_MS 15000
 static int lever_hold;                      /* the lever is off and the camera did not go off: no card writes */
 static u32 hold_ms;
 
@@ -122,12 +126,14 @@ static int gate(const char *what)
 
 void power_step(int on)
 {
+    step_ticks = drv_ticks();
     in_step = on;
 }
 
 void power_hook(u32 kind, u32 arg)
 {
     u32 st, s, n;
+    int step = in_step;                     /* before the gate's wait: the step may end in it, the record unsaved */
 
     if (!kind || kind >= POWER_HOOKS)
         return;
@@ -176,7 +182,7 @@ void power_hook(u32 kind, u32 arg)
                 log_flush();
                 log_close();
             }
-        } else if (state == POWER_OFF && in_step) {
+        } else if (state == POWER_OFF && step && ms_since(step_ticks) < STEP_HUNG_MS) {
             /* The core task is inside a file's load or its init (seconds, a long one) and answers no gate: the run ends
              * with a power-off all the same, and the start record must not take it for a stop. Core's store alone, whose
              * save keeps out of the core task's own (store.c, save_begin) */

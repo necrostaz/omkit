@@ -245,7 +245,7 @@ done
 
 # The start record, safe mode (tests/host/test_mod.c rec1..rec9): nine power-ons, one folder; an extension's, each its own
 mkdir "$tmp/mod_rec"
-for what in rec1 rec2 rec3 rec4 rec5 rec6 rec7 rec8 rec9; do
+for what in rec1 rec2 rec3 rec4 rec5 rec6 rec7 rec8 rec9 rec9h; do
     out=$("$BIN/test_mod" "$tmp/mod_rec" "$MODS/HELLO.OMM" "$what" 2>&1)
     if [ "$out" = ok ]; then pass "loader: start record, $what"; else fail "loader: start record, $what"; echo "$out" | sed 's/^/        /'; fi
 done

@@ -207,7 +207,8 @@ A file is on again when a new version of it is copied (another CRC), when anothe
 kind and its build are in the record; a record another `core` wrote starts again), or after one start with the
 platform's **safe key** held (om5m2: INFO, `drv_safe_held`). Hold it from switching on until the normal screen is there:
 `core` asks once, when it is about to load the first file. That start loads no extension or module and forgets
-every "off". With `[debug] card_writes = off` the record is neither read nor kept.
+every "off". Deleting `CORE.STA` and `CORE.STB` on a computer forgets them too, with all else `core` keeps there. With
+`[debug] card_writes = off` the record is neither read nor kept.
 
 What it does not tell apart, or does not catch:
 
@@ -216,6 +217,10 @@ What it does not tell apart, or does not catch:
   brings the camera down while module B loads, B is named.
 - **The battery taken out, or empty, during the start.** That looks like a crash and counts as one stop. Two of them in
   the same file with no completed start in between turn it off, and a start with the safe key held brings it back.
+- **The card gone during the start.** With the cable in and the camera's USB mode fixed to Storage, the card may go to
+  the computer while a file loads. `core` can then write neither the step's end nor the run's, and the next start may
+  count a stop. This has not been seen on a camera.
 - A power-off with the lever during the start is not a stop, also when a long `module_init` does not return
-  before the camera's power goes: `core` marks the end of the run in its power-off hook.
+  before the camera's power goes: `core` marks the end of the run in its power-off hook. A step that has run for more
+  than 15 s is taken for a hang: switching the camera off then counts as a stop.
 

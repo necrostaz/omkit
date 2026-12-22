@@ -378,8 +378,12 @@ running --(power-off begins)--> power-off --(card-off point: wait for core, at m
 While the state is not "running", the API file functions refuse, deferred and periodic calls do not run, and the log
 waits in memory. Long card work of `core` itself gives way too: a power-off or a sleep that begins while the modules
 are loading stops the loading between two modules (the rest loads when the camera runs again; the event hooks go in
-once all are loaded), and a grain tile being read is given up between two 4 KB pieces and read again later. The gates never hold the firmware longer than 1 s, whatever `core` does (**measured on the camera**:
-the gate usually waits 0 ms, because `core` has acknowledged long before).
+once all are loaded), and a grain tile being read is given up between two 4 KB pieces and read again later. The gates
+wait at most 1 s for `core`, whatever it does (**measured on the camera**: the gate usually waits 0 ms, because `core`
+has acknowledged long before). One case adds to that: at the card-off point, with `core` still inside a file's load or
+its init, the firmware task marks the run "ended" and saves `core`'s store itself, for the start record
+([extensions.md section 6](extensions.md#6-safe-mode-the-start-record)); it waits up to 0.5 s more for a save that is
+already running, then writes one small file. A step older than 15 s is taken for a hang and is not marked.
 
 A deep sleep (auto power-off) is a real power-off for `core`: the next wake is a new boot (**from the firmware code**).
 The freezing of all tasks in a light sleep is also **from the firmware code**, observed in the emulator.
