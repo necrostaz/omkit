@@ -74,6 +74,9 @@ lva_back = 0x6033e139;                  /* past mov (8,sp),a0; mov (4,sp),a1; mo
 /* graphic profile editors, pictprof.c */
 item_level_fw = 0x60e4af24;             /* handler of the editor item Color/Level 5373, as its dispatcher stub 0x60e49e3a calls it */
 item_back = 0x60e49e4a;                 /* the item dispatcher after the handlers */
+item_strip_fw = 0x60e4a60d;             /* handler of the picture mode strip 111, as its dispatcher stub 0x60e49e05 calls it */
+c3d7_back = 0x60ccfaae;                 /* past mov a0,a3; mov 0x60f58114,a1 at the renderer's kind-7 case 0x60ccfaa7 */
+hint_back = 0x60dad518;                 /* past movbu (1,a1),d0; cmp 0,d0 in the panel's layout 0x60dad4eb (child 6) */
 c3d_back = 0x60ccf4fe;                  /* past mov a0,a2; mov 0x60f580a8,a1 at the Color Creator renderer 0x60ccf4f7 */
 item_vivid_fw = 0x60e4ac9b;             /* handler of the editor item Color/Vivid 5374, as its stub 0x60e49e31 calls it */
 item_curve_fw = 0x60e4b018;             /* handler of the editor item tone curve 5375, as its stub 0x60e49e43 calls it */

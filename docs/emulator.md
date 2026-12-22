@@ -95,7 +95,7 @@ make test-emu CASES="good mod film"                              # these cases a
 | Step | Command | What it does |
 |---|---|---|
 | setup | `python3 tests/emu/emu.py setup [--firmware FILE \| --download]` | clones om-emu into `build/emu/om-emu` at the commit in `tests/emu/patches/UPSTREAM` and applies our patches (`git am`); does nothing when the folder already is that commit with those patches, and makes it again when it is not. Checks the firmware file, copies it into om-emu's `fw/` and has om-emu unpack it (`emu/bin/fetch-fw.mjs`). Makes the firmware for the emulator (`build/emu/loader/E1489999.BIN`: the official file with the loader for the emulator, `tests/emu/loader_emu.json`) and takes the image engine's safe program out of the firmware file (`build/emu/safe.bin`, section 5). Has the firmware format a blank card once (`build/emu/blank.omsd`, om-emu's `bin/card.mjs new`) |
-| build | `python3 tests/emu/emu.py build` | builds `core` of both kinds for the emulator (`build/emu/debug`, `build/emu/release`) and the modules `HELLO`, `CREATPRF` and `FILMLOOK` of each kind; gathers the card's data as a release ships it (`build/emu/bundle`: presets, grain tiles, the image engine's programs, the lens tables, `OMKIT.INI`) with the tree's own tools |
+| build | `python3 tests/emu/emu.py build` | builds `core` of both kinds for the emulator (`build/emu/debug`, `build/emu/release`) and the modules `HELLO`, `CREATPRF` and `FILMLOOK` and the extensions `HELLOX` and `DRAWX` of each kind; gathers the card's data as a release ships it (`build/emu/bundle`: presets, grain tiles, the image engine's programs, the lens tables, `OMKIT.INI`) with the tree's own tools |
 | run | `python3 tests/emu/emu.py run [CASE ...]` | every case of each kind (or the ones named), one emulator session each, one after another; a line per case; the exit code is 1 when one failed |
 
 The same steps by hand take `--kind debug` or `--kind release` (both by default); `python3 tests/emu/emu.py list`
@@ -111,7 +111,7 @@ the log names a release build and has no line of the debug level and none of the
 the case's debug run first wrote at the debug level (`D`), or that `cases.debug_line()` names, is not expected of the
 release run.
 
-A case takes 15 to 40 seconds; `make test-emu` with both kinds (136 runs of 84 cases) takes about 45 minutes,
+A case takes 15 to 40 seconds; `make test-emu` with both kinds (151 runs of 92 cases) takes about 45 minutes,
 the builds included.
 
 ## 5. Results and failures
@@ -147,6 +147,8 @@ an earlier case left, as a second power-on of the camera):
 | the loader | `good`, `nofile`, `magic`, `sum`, `abi`, `short`, `unaligned`, `empty`, `header`, `long`, `okheld`, `nosections`, `latebits`, `latefile`, `exhaust` | `core` starts from a good `CORE.BIN`; the loader refuses a missing or damaged one (no log then) and a start with OK held, waits for the firmware's sections and for a late card |
 | settings and the store | `again`, `ini`, `relkeys` (release) | the second power-on, `OMKIT.INI` with bad and unknown lines, the debug build's settings in a release build |
 | modules | `mod`, `modev`, `modev2`, `modev3`, `modagain`, `modfail`, `modcrc`, `modoff` | `HELLO` loads, gets its settings, resources and events; a failing, damaged or disabled module is refused alone |
+| extensions | `ext` | `HELLOX` loads before the modules, its call into the firmware |
+| drawing on a screen (`core.draw`) | `drawstrip`, `drawfull`, `drawkey`, `drawtwice`, `drawbusy`, `drawfocus`, `drawhalf`, `drawendhalf`, `drawprof` | `DRAWX`: the strip drawing on and off; the whole-screen one on and off with the display tables back, refused while another drawing runs, taken down when the strip loses the cursor, at the screen's timeout and at a half-press; a second one while the tables are still over; a half-press right after it went down; with the profiles. The side of CPU 0 alone: the renderer runs on CPU 1, which the emulator does not have, so no drawing is seen, and the case itself writes the word that says what CPU 1 runs |
 | power | `pending`, `leverhold` (debug) | the power lever already off when `core` starts: the modules and the card writes wait until it is on again |
 | the debug service | `debugon`, `debugnocard` (debug) | the debug build's RAM log and USB operations, its start without a card |
 | profiles | `prof`, `profedit`, `profmono`, `profalt`, `profaltcase`, `profaltbad`, `profagain`, `profsafe`, `profback`, `proforder` (debug) | `CREATPRF`'s colour and monochrome profiles in the picture mode menu, their editors and alternative sets, kept across a power-on; a start in safe mode without the profile, and the one after it; the profile's sign with `CREATPRF` loaded after `FILMLOOK` (`[debug] emu_load_wait`, an emulator build's: a pause before each file) |
@@ -178,12 +180,13 @@ session and what to expect. A case for your module, for example:
 | `log` | whether `core` must write its log (`False` for the loader's refusals) |
 | `ini` | `OMKIT.INI` (the `ini()` helper writes lines with CR LF); none: `core` writes its sample |
 | `modules` | modules to put into `OMKIT\MODULES`: name and `good` (or `crc`, a damaged copy); a module of `MODULES` in `emu.py` is built by `build`, another one is taken from `build/emu/<kind>/modules/` - build yours there, or give its file with `card_files` |
+| `extensions` | extensions to put into `OMKIT\EXT`, from `build/emu/<kind>/ext/` (`EXTENSIONS` in `emu.py` are built by `build`) |
 | `dirs`, `card_files`, `card_bytes` | folders to make; files from the tree (`card_files`: card path to a path in the tree, `bundle:` for the bundle's files); bytes (`card_bytes`) |
 | `expect`, `absent`, `sequence`, `counts` | log lines (bytes) that must be there, must not be there, must come in this order, must come this many times |
 | `reuse` | start with the card another case left (a second power-on) |
 | `safe` | put the image engine's safe program into memory for a debug run too (the effects in RAW need the engine) |
 | `debug`, `release` | what the case expects of that kind instead (a dictionary of the keys above); `kinds` limits a case to some kinds |
-| the session | `prof`, `film`, `screen` and the other keys of `scenario()` drive the camera's menus; `steps` adds steps of your own (see `drive.mjs`: keys, dials, memory reads and writes, screenshots) |
+| the session | `prof`, `film`, `screen`, `draw` and the other keys of `scenario()` drive the camera's menus; `steps` adds steps of your own (see `drive.mjs`: keys, dials, memory reads and writes, screenshots) |
 
 Lines of the debug level are not expected of a release build: the release run leaves out the expected lines that the
 case's debug run first wrote at the debug level, and those `cases.debug_line()` names (lines a release build does not

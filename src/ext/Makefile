@@ -3,7 +3,7 @@
 # EXT: the extension's name; EXTDIR: its source folder (default ../platform/$(PLATFORM)/ext/$(EXT)), for one kept outside
 # this tree: make -C OMKit/src/ext EXT=mine EXTDIR=/path/to/mine OUT=/path/to/out
 # An extension sees the module API (src/sdk/include), the extension API (src/ext/include) and its platform's firmware
-# symbols (src/platform/<platform>/fw.ld); its *.c and *.s are linked. The platform tag in the file is the driver's name:
+# symbols (src/platform/<platform>/fw.ld); its *.c, *.s and *.ld (firmware addresses fw.ld does not have) are linked. The platform tag in the file is the driver's name:
 # the platform's folder with a space for the slash ("om5m2 fw1100"). BUILD=release or debug as for modules; VERSION.
 EXT ?= hellox
 PLATFORM ?= om5m2/fw1100
@@ -35,15 +35,16 @@ CFLAGS := -Os -ffreestanding -fno-builtin -fno-tree-loop-distribute-patterns -fn
           -Wall -Wextra -Werror -I../sdk/include -Iinclude -I$(EXTDIR) $(KIND_CFLAGS) $(EXTRA)
 SRCS := $(wildcard $(EXTDIR)/*.c) $(wildcard $(EXTDIR)/*.s) ../sdk/lib/omk_libc.c
 HDRS := $(wildcard $(EXTDIR)/*.h)
+LDS := $(wildcard $(EXTDIR)/*.ld)
 
 all: $(OUT)/$(UNAME).OMX
 
 KIND_STAMP := $(OUT)/$(EXT).kind
 $(shell mkdir -p $(OUT) && (echo '$(BUILD)' | cmp -s - $(KIND_STAMP) || echo '$(BUILD)' > $(KIND_STAMP)))
 
-$(OUT)/$(EXT).elf: $(SRCS) $(HDRS) ext.ld $(FWLD) ../sdk/include/*.h include/*.h $(KIND_STAMP) | toolchain-check
+$(OUT)/$(EXT).elf: $(SRCS) $(HDRS) $(LDS) ext.ld $(FWLD) ../sdk/include/*.h include/*.h $(KIND_STAMP) | toolchain-check
 	@mkdir -p $(OUT)
-	$(TC)gcc $(CFLAGS) $(KIND_ASFLAGS) $(SRCS) $(FWLD) -Wl,-q -Wl,-T,ext.ld -Wl,-Map,$(OUT)/$(EXT).map -o $@
+	$(TC)gcc $(CFLAGS) $(KIND_ASFLAGS) $(SRCS) $(FWLD) $(LDS) -Wl,-q -Wl,-T,ext.ld -Wl,-Map,$(OUT)/$(EXT).map -o $@
 
 $(OUT)/$(UNAME).OMX: $(OUT)/$(EXT).elf $(TOOLS)/mkmod.py
 	$(PYTHON) $(TOOLS)/mkmod.py build $(OUT)/$(EXT).elf $@ --name $(UNAME) --version $(VERSION) --ext "$(TAG)" $(INTREE) \

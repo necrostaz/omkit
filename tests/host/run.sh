@@ -212,8 +212,12 @@ for c in none empty bad tile fail off; do
     if [ "$out" = ok ]; then pass "core: job hooks, $c"; else fail "core: job hooks, $c"; echo "$out" | sed 's/^/        /'; fi
 done
 
+# core.draw's check of a drawing (look.c cani_check_lim): 256 x 256, 720 x 480 only when asked, the limits given
+if out=$("$BIN/test_cani" 2>&1) && [ "$out" = ok ]; then pass "core: drawings checked (core.draw)"; else fail "core: drawings checked (core.draw)"; echo "$out" | sed 's/^/        /'; fi
+
 # om5m2.settings' list (setlist.h): listed ids only, stock values only
 if out=$("$BIN/test_setlist" 2>&1) && [ "$out" = ok ]; then pass "om5m2: settings list"; else fail "om5m2: settings list"; echo "$out" | sed 's/^/        /'; fi
+
 # The grain headers' index (tests/host/test_grain.c index<n>, a debug build's test hook): seven power-ons in one folder
 if [ "$KIND" = debug ]; then
 mkdir "$tmp/grainidx"

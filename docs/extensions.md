@@ -172,18 +172,25 @@ make -C OMKit/src/ext EXT=hellox                                   # -> OMKit/bu
 make -C OMKit/src/ext EXT=mine EXTDIR=/path/to/mine OUT=/path/to/out
 ```
 
-The sources are the folder's `*.c` and `*.s`; `EXTDIR` defaults to `src/platform/<platform>/ext/<name>`. `BUILD=debug`
+The sources are the folder's `*.c` and `*.s`, linked with its `*.ld` when it has one: firmware addresses that `fw.ld` does
+not name belong there. An address set in a `.s` file (`.set`) is taken for a place in the extension, and a jump to it goes
+astray. `EXTDIR` defaults to `src/platform/<platform>/ext/<name>`. `BUILD=debug`
 compiles `OMK_DEBUG` in, as for modules. `res/claims.txt` is required (section 2.1). The file format: `omk_mod.h` (magic
 `OMKX`, the platform tag after the header, `reserved[0]` the firmware-call relocations, `reserved[1]` the extension API
 level).
 
-## 5. The sample
+## 5. The samples
 
 `src/platform/om5m2/fw1100/ext/hellox/` (HELLOX) offers a service `hellox.greet` to the modules and, with
 `[HELLOX] nap = 1..100`, calls the firmware's sleep at start to show a firmware call; it changes nothing in the camera,
 so its `res/claims.txt` declares only its memory. Its `ext_init` checks the tables' `version` and `size` before it
 keeps them, as every extension should.
 The host tests load it (`tests/host/test_mod.c`, `ext`).
+
+`src/platform/om5m2/fw1100/ext/drawx/` (DRAWX) is the sample user of `core.draw` ([sdk.md](sdk.md) 4.14c): INFO on the
+picture mode strip puts a drawing on the strip, or with `[DRAWX] screen = full` on the whole screen, and takes it off
+again. It holds the one hook such an owner needs, the screen's keys, keeps the strip's keys while a whole-screen drawing is
+up and lets a half-press through. The emulator's `draw...` cases run it ([emulator.md](emulator.md)).
 
 ## 6. Safe mode: the start record
 

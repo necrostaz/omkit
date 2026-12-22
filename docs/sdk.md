@@ -390,6 +390,43 @@ A module can offer a table of functions to the other modules under a name, and f
 
 Names, not numbers: a new event needs no new `core` code and no event id ([extensions.md](extensions.md), named events).
 
+### 4.14c. Drawing on a screen (`core.draw`)
+
+A platform that can draw on a screen of the camera offers the service `core.draw` (`omk_draw.h`, version 1) from core's
+start; find it with `svc_find(self, OMK_DRAW_SVC, OMK_DRAW_VERSION, ...)`. A platform that can't doesn't offer it.
+
+- A drawing is a `CANI` ([formats/isp.md](formats/isp.md)), checked whole before the renderer sees it, and drawn in core's
+  own renderer: no module code runs there.
+- One owner per screen: `begin` makes the caller the owner (once, from its init or the core task). An owner whose init
+  fails is dropped with its callbacks and its drawing.
+- om5m2 fw1100: the picture mode screen (`OMK_SCREEN_PICTMODE`), its strip (256 x 256) or the whole screen (720 x 480,
+  the camera's own full-screen kind), at most 512 records and 96 KB. The first `draw` takes two buffers of 96 KB from the
+  arena (192 KB, `core`'s, for the run).
+
+| Function | Where | Meaning |
+|---|---|---|
+| `begin(m, screen, repaint, leaving)` | CPU 0, init or core task | 0; -1 no such screen, or not CPU 0; -3 another owner |
+| `draw(m, screen, cani, size)` | CPU 0, a task | copies the drawing and publishes it: 0; -1 refused (the log says why), not the owner, not CPU 0, or the other size while one is up (`off` first); -3 not now (the renderer reads the other buffer, or a drawing of the other size is still ending): again at the next repaint; -4 no memory, or this firmware can't |
+| `off(m, screen)` | CPU 0, a task | the drawing off, the screen's own picture back |
+| `state(screen)` | any task on CPU 0 | `OMK_DRAW_FULL_UP` a whole-screen drawing is up; `OMK_DRAW_FULL_ENDING` it went down and the camera's own display is not back yet (at most 1.5 s is reported) |
+| `settle(m, screen)` | GUI task | at the owner's handling of a key, while `OMK_DRAW_FULL_ENDING`: the display put back there if it can be (about 0.4 s after the drawing's end), then `state` no longer says so. At the screen's own timeout key the screen leaves at once with it; at a key the owner would keep, the key can go through |
+
+The owner's callbacks, either may be 0: `repaint()` is called in the task of the owner's own `draw` or `off`, on CPU 0,
+and should only note that the panel must be drawn again. `leaving()` is called in the GUI task and the core task, on CPU
+0, often: return a flag, do not wait or log.
+
+Keys: `core` has no key hook on this screen, the owner has. While a whole-screen drawing is up or ending, the owner
+keeps the keys that move the strip or change the item away from the screen. If one gets through nothing breaks: `core`
+takes the drawing down when the strip is no longer the current item (`state` then says so, and the owner draws again when
+the strip is back), and until the camera's display is back that item's drawing (a Color Creator ring, an editor) is
+blank, which can last for as long as the cursor stays on that item: the display goes back when the screen draws an item
+again. So a module without a key hook, which only an extension can have, should draw on the strip alone. The half-press is
+never one of the kept keys while the drawing is up: it leaves the screen, and `core` takes the drawing down.
+
+The service needs no other module: without `CREATPRF` and `FILMLOOK` `core` puts in the renderer's hook and the two items of
+the screen it needs at the first `begin`. `begin` answers 0 also when that did not work (the log says why); every `draw`
+then answers -4. A sample owner: `src/platform/om5m2/fw1100/ext/drawx/`.
+
 ### 4.15. Other
 
 | Function | L | Meaning |

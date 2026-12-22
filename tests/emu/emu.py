@@ -46,6 +46,7 @@ FIRMWARE = WORK / "firmware" / FW_NAME                 # setup's copy of the off
 SAFE = WORK / "safe.bin"                                # the image engine's safe program, from the firmware file
 BUNDLE = WORK / "bundle" / "OMKIT"                      # the card's data as a release ships it (the tree's tools)
 MODULES = ("hello", "creatprf", "filmlook")
+EXTENSIONS = ("hellox", "drawx")
 STRICT = os.environ.get("OMK_STRICT", "1") not in ("0", "off", "")
 
 # The image engine's safe program: 0x600 bytes of the firmware's data block (component 0x0106) at flash 0x44464400
@@ -240,8 +241,11 @@ def build(kind: str) -> None:
         emu_flash_read(out)
     for m in MODULES:
         sh(["make", "-s", "-C", "src/modules", f"MOD={m}", f"BUILD={kind}", f"OUT={out / 'modules'}"] + make_args(), quiet=True)
+    for e in EXTENSIONS:
+        sh(["make", "-s", "-C", "src/ext", f"EXT={e}", f"BUILD={kind}", f"OUT={out / 'ext'}"] + make_args(), quiet=True)
     (out / "tasks.txt").write_text(",".join(hex(e) for e in task_entries(out)), encoding="ascii")
-    say(f"build {kind}: core {(out / 'CORE.BIN').stat().st_size} bytes, modules {', '.join(m.upper() for m in MODULES)}")
+    say(f"build {kind}: core {(out / 'CORE.BIN').stat().st_size} bytes, modules {', '.join(m.upper() for m in MODULES)}, "
+        f"extensions {', '.join(e.upper() for e in EXTENSIONS)}")
 
 
 def bundle() -> None:
