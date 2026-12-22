@@ -545,6 +545,7 @@ void drv_draw_service(u32 now);             /* the core loop, while neither the 
                                                services do it otherwise): the drawing's upkeep */
 struct omk_mod;
 void drv_draw_drop(struct omk_mod *m);      /* core.draw's owner failed to start: no callback of its own is called again */
+void drv_still_drop(struct omk_mod *m);     /* the same for the values a failed owner put into the profiles' stills */
 
 /* The debug service (core/debug.c, core 1.40).
  * drv_keep_area: memory that outlives a reset of the camera (not a power-off or the battery taken out), outside the

@@ -38,6 +38,7 @@ extern u32 host_isp_camg;                /* drv_isp_camera_gamma: the id; 0 - no
 extern u32 host_isp_stock;               /* drv_isp_set(0, 0) calls */
 
 extern struct omk_mod *host_draw_dropped;  /* drv_draw_drop's last */
+extern struct omk_mod *host_still_dropped; /* drv_still_drop's last */
 extern void (*host_in_write)(void);      /* called inside drv_fwrite */
 extern int host_core_store;              /* core_store_handle: 1 - core's store open (0: none) */
 extern int host_prev_ended;              /* what core_prev_ended returns */

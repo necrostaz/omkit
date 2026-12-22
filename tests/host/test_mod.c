@@ -820,6 +820,7 @@ static void test_fail(void)
     CHECK(modules_load() == 1);
     CHECK(calls == 1 && modules_count() == 1 && module_at(0)->state == MOD_FAILED);
     CHECK(host_draw_dropped == module_at(0));   /* core.draw calls none of its callbacks again */
+    CHECK(host_still_dropped == module_at(0));  /* its values are out of the profiles' stills */
     CHECK(host_isp_stock == 1);             /* the ISP service released: stock tables asked for, refused (-2) ... */
     isp_service(1000);
     CHECK(host_isp_stock == 2);             /* ... asked again from the core loop, taken ... */

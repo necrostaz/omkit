@@ -755,6 +755,7 @@ static void load_one(const char *key, int ext)
         prof_drop_module(m);
         look_drop_module(m);
         drv_draw_drop(m);
+        drv_still_drop(m);
         grain_drop_module(m);               /* after the look: its entries are gone, then the grain chosen for them */
         isp_drop_module(m);
         if (m->store)

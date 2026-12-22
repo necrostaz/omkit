@@ -29,7 +29,7 @@ typedef struct {
 /* The service "om5m2.still" (core, version 1): values core puts into a profile's still parameters at the take, after its
  * own fields - core's code on any CPU, the owner's never. param: OM5M2_STILL_*; prof: a colour or monochrome profile
  * (OMK_PROF_*); value 0 - none (the profile's own). One owner per parameter (the first to set one; free again once all
- * its values are 0). From CPU 0. 0; -1 bad; -3 another owner */
+ * its values are 0 or it fails to start). From CPU 0. 0; -1 bad; -3 another owner */
 #define OM5M2_STILL_SVC "om5m2.still"
 #define OM5M2_STILL_VERSION 1
 enum { OM5M2_STILL_SHARP = 0, OM5M2_STILL_PARAMS };

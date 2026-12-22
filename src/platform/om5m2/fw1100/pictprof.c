@@ -801,6 +801,23 @@ static s32 still_get(u32 prof, u32 param)
 
 static const om5m2_still still_svc = {OM5M2_STILL_VERSION, sizeof(om5m2_still), still_set, still_get};
 
+/* module.c: the module or extension failed to start - its values go with it, the parameters are free */
+void drv_still_drop(omk_mod *m)
+{
+    u32 i, param, n = 0;
+
+    for (param = 0; m && param < OM5M2_STILL_PARAMS; param++) {
+        if (still_owner[param] != m)
+            continue;
+        for (i = 0; i < 32; i++)
+            *(volatile s32 *)((u32)&still_val[param][i] + UNCACHED) = 0;
+        still_owner[param] = 0;
+        n++;
+    }
+    if (n)
+        log_printf(OMK_LOG_WARN, "profiles: om5m2.still's owner failed to start, its values are dropped");
+}
+
 const om5m2_still *drv_still_svc(void)
 {
     return &still_svc;

@@ -1053,6 +1053,13 @@ void drv_draw_drop(omk_mod *m)
     host_draw_dropped = m;
 }
 
+omk_mod *host_still_dropped;                /* drv_still_drop's last */
+
+void drv_still_drop(omk_mod *m)
+{
+    host_still_dropped = m;
+}
+
 void look_drop_module(omk_mod *m)
 {
     (void)m;
