@@ -46,6 +46,12 @@ and OMKit uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
   file or of `core`, or one start with INFO held from switching on until the normal screen is there, brings it back
   ([docs/extensions.md](https://github.com/necrostaz/omkit/blob/main/docs/extensions.md#6-safe-mode-the-start-record)).
   Contributed by caduceus-omkit (xulfr) in #19.
+- **Drawing on the picture mode screen (the service `core.draw`).** A module or an extension shows a drawing of its own
+  (a `CANI`, checked whole first) on the picture mode strip or on the whole screen; `core` draws it, takes it down when
+  the strip is left and puts the camera's own display back. The whole screen needs an extension that keeps the screen's
+  keys: the sample is DRAWX
+  ([docs/sdk.md](https://github.com/necrostaz/omkit/blob/main/docs/sdk.md#414c-drawing-on-a-screen-coredraw)).
+  Contributed by caduceus-omkit (xulfr) in #20.
 - **SDK: `prof_picture` may answer -4, "not now".** A picture set again while the camera is not on its plain shooting
   screen (or, on it, the active profile's sign or control panel cell) is refused instead of being rewritten under a
   screen that may draw it; a first set is never refused
