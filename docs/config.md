@@ -488,7 +488,8 @@ not press on into a screen it does not know; a power-off or sleep during a scrip
 on every way out.
 
 One action a line; `;` starts a comment; numbers are decimal or `0x` hex; at most 6 KB a file, 64 characters a line, 192
-actions in a scenario.
+actions in a scenario. The 64 characters hold for comment lines too: a longer line of any kind rejects the whole
+scenario before its first step.
 
 | Action | Effect |
 |---|---|
