@@ -33,7 +33,10 @@ extern int host_wakes;                   /* drv_wake calls */
 extern int host_isp_ok, host_isp_busy;   /* drv_isp_install works; drv_isp_set answers -2 this many times */
 extern u32 host_isp_stock;               /* drv_isp_set(0, 0) calls */
 
+extern void (*host_in_write)(void);      /* called inside drv_fwrite */
+extern int host_core_store;              /* core_store_handle: 1 - core's store open (0: none) */
 extern int host_prev_ended;              /* what core_prev_ended returns */
+extern int host_ended;                   /* core_mark_ended calls */
 extern int host_card_busy;               /* what drv_card_busy answers (1 - the camera writes a picture) */
 extern int host_ui_state;                /* what drv_ui_probe answers (0 - a lasting state) */
 /* The debug service */

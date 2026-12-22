@@ -52,6 +52,9 @@ The install guide has a short table of its own for the install and the firmware 
 | `module NAME: the name is core's (its folder, INI section or store), not loaded` | The name is one `core` keeps for itself ([config.md section 4](config.md#4-modules)): rename the module and rebuild it |
 | `module NAME: module_init returned N, unloaded` | The module refused to start; its own lines just before say why (for FILMLOOK, for example, a `slot` that is not allowed or another module holding the colour tables) |
 | `config: [modules] NAME = value, expected on or off` | A value other than a switch: the module is not loaded |
+| `start record: the last start stopped in NAME: tried again` | The last start went down while NAME loaded or started (or while the camera ran up to the next one), without a power-off. It is tried once more |
+| `module NAME: off (the start record), not loaded` (or `extension NAME: ...`), with `start record: a second start stopped in NAME: off from now on`, later `start record: NAME is off: two starts stopped in it` | Two starts went down there with no completed start in between, so `core` leaves that file out. To try it again: copy a new version of the file, update `CORE.BIN`, or switch the camera on once with the safe key held (om5m2: **INFO**, held from switching on until the normal screen is there). That start loads no extension or module and forgets every "off"; the next start loads them all again ([extensions.md section 6](extensions.md#6-safe-mode-the-start-record)) |
+| `start record: core's event hooks is off: ...` and `event NAME: hook not installed (off by the start record)` | Two starts went down while `core` put its own event hooks in. The modules run without their events. A new `CORE.BIN` or a start with the safe key held tries them again; report it (section 9) |
 | `config: N lines not understood, first at line L` | A line of `OMKIT.INI` is not `key = value`, a section or a comment. There are no comments at the end of a line ([config.md section 2](config.md#2-file-rules)) |
 
 ## 3. A preset does not appear
@@ -161,8 +164,10 @@ Any EXIF reader shows the UserComment. Of a RAW+JPEG press the ORF carries the s
    - `OMKIT\OMKIT.INI`;
    - the last pictures taken before it, if the problem came while shooting.
 3. **Run without OMKit until it is solved** (section 8), or without the module that seems to cause it: `NAME = off`
-   under `[modules]`. There is no automatic disabling of a module that crashes the camera
-   ([architecture.md section 8](architecture.md#8-failure-handling)).
+   under `[modules]`. A module or extension that brings the camera down while it starts is left out on its own after
+   two such starts (section 2, the start record); one that crashes it later, while the camera runs, is not. To
+   start once with nothing of the modules, hold the safe key (om5m2: INFO) from switching on until the normal screen
+   is there.
 4. Report it (section 9), with what you did right before: the picture mode and preset, the drive mode, the file format,
    a sleep, a power-off, a cable.
 

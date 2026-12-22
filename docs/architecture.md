@@ -418,8 +418,11 @@ into a **debug build only**, like every probe of the camera's state that the use
 | Defer queue or log ring full | the call or line is dropped and counted | `defer queue full`, `lines lost` |
 | A module crashes (bad pointer, write to protected memory) or hangs a firmware task | there is no isolation between modules and the firmware: the camera resets (or must be switched off). The next run logs the unclean end and the crash records | `the previous run ... did not end with a power-off`, `NMI record` |
 
-There is no automatic disabling of a module that crashes the camera. To recover: set `NAME = off` in `[modules]`,
-rename or remove the module file, hold the bypass key at power-on, or take `CORE.BIN` off the card. Note that the
+A module or extension that brings the camera down **while it starts** is left out on its own from the second time on
+([extensions.md, section 6](extensions.md#6-safe-mode-the-start-record)). One that crashes it later, while the camera
+runs, is not. To recover: set `NAME = off` in `[modules]`, rename or remove the module file, hold the safe key (om5m2:
+INFO) at power-on for a start without extensions and modules, or the bypass key (OK) for one without OMKit, or take
+`CORE.BIN` off the card. Note that the
 firmware may match a long file name by its start: rename `CORE.BIN` to a name that does not start with `core.bin`
 (**measured on the camera**).
 

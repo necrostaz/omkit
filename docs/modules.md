@@ -238,7 +238,9 @@ What to look for:
 
 ### 4.6. Iterate
 
-Change, build, copy the `.OMM`, switch the camera off and on. If the module resets the camera at start, the camera keeps
-restarting while it is enabled: hold the bypass key (OK) at power-on or take the card out, then set `MYMOD = off` or
-remove the file. Every power-on is appended to `OMKIT\LOG\CORE.LOG` from its header line `======== OMKit core ...`,
+Change, build, copy the `.OMM`, switch the camera off and on. If the module resets the camera at start, the second
+such start in a row turns it off (`module MYMOD: off (the start record), not loaded`), until you copy a new build of it
+([extensions.md, section 6](extensions.md#6-safe-mode-the-start-record)). If it resets the camera later, while it runs,
+nothing turns it off: hold the safe key (om5m2: INFO) at power-on for a start without modules, the bypass key (OK)
+for one without OMKit, or take the card out, then set `MYMOD = off` or remove the file. Every power-on is appended to `OMKIT\LOG\CORE.LOG` from its header line `======== OMKit core ...`,
 which also names the run and the modules' versions.

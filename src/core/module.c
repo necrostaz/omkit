@@ -1,6 +1,7 @@
 /* Module loader: [modules] in OMKIT.INI, files MODULES\NAME.OMM.
  * A failing module logs its reason, the others still load. Module code runs only after the CRC32 check. */
 #include "omk_core.h"
+#include "omk_debug.h"
 #include "omk_ev.h"
 #include "omk_log.h"
 #include "omk_mem.h"
@@ -294,6 +295,8 @@ static const char *load_file(omk_mod *m, void *fp)
             return "name in the file differs from the file name";
     if (h.api > OMK_API_VERSION)
         return "needs a newer core API";
+    if (mod_start_step(m->name, h.crc))     /* from here its file's contents run through core, then its code */
+        return "off (the start record)";
     /* h.image >= 4: the relocation bound below is h.image - 4 (an image of 1..3 bytes would make it wrap) */
     if (h.image < 4 || h.image > MAX_IMAGE || h.bss > MAX_IMAGE || h.entry >= h.image || h.relocs > h.image / 4 + 1 ||
         h.res_count > MAX_RES_COUNT || h.res_bytes > MAX_RES || h.res_disk > MAX_DISK || pcrels > h.image / 4 + 1)
@@ -390,7 +393,216 @@ static const char *load_file(omk_mod *m, void *fp)
         return "checksum mismatch";
     mem_set(m->image + h.image, 0, h.bss);
     drv_code_sync(m->exec, h.image + h.bss);
+    m->crc = crc;
     return 0;
+}
+
+/* Safe mode: the start record (docs/extensions.md, section 6), one for the extensions and the modules, in core's store
+ * (CORE, key KEY_START: two copies with a CRC, rewritten in place). Before each one's file is read past its header,
+ * core writes its name and its file's CRC there: the step covers the rest of its file, its declarations, its init and
+ * the time until the next one's step. "*" covers core's own event hooks; an extension's install() is its own step.
+ * Once the camera runs with them all the record says so (mod_start_done, after "ready": no write more before it). Found
+ * unfinished at the next start, after a run that did not end with a power-off, under the same core:
+ *  - the first stop in a name (its file's CRC): tried again, said;
+ *  - the second, with no start that went through in between: off - that file is not loaded (for "*": core's event hooks
+ *    are not put in) until a new version of the file, a new core, or a start with the safe key held. Other files may
+ *    have stopped between the two: each has a strike of its own.
+ * A record a different core wrote starts again. The platform's safe key held at start (drv_safe_held, om5m2: INFO)
+ * loads no extension or module that start and forgets every "off". Written only where core writes to the card. A
+ * power-off that comes while a step runs is no stop, however long the step takes: the card-off gate writes the run's end
+ * itself then (power.c, power_step) */
+#define KEY_START 8                         /* store CORE; main.c has 1, 4, 5 */
+#define REC_MAX 4
+enum { REC_IDLE = 0, REC_STARTING = 1, REC_RUNNING = 2 };
+typedef struct {
+    char name[OMM_NAME];                    /* "*": core's event hooks; empty: a free entry */
+    u32 crc;                                /* its file's */
+} rec_file;
+typedef struct {
+    u32 core;                               /* core_id of the core that wrote it */
+    u32 state;
+    rec_file now;                           /* whose step runs */
+    rec_file strike[REC_MAX];               /* a start stopped in it, none went through since; the oldest first */
+    rec_file off[REC_MAX];                  /* off; the oldest first */
+} start_rec;
+static start_rec rec;
+static int rec_safe;                        /* the safe key: nothing loads this start */
+static int rec_on;                          /* the record is kept (core's store is open, the card is core's to write) */
+
+/* This core: its version, its kind and its build - a fixed core of the same version tries everything again */
+static u32 core_id(void)
+{
+    static const char id[] = CORE_VERSION " " CORE_KIND " " CORE_BUILD;
+
+    return crc32_update(0, id, sizeof(id) - 1);
+}
+
+/* On the card now, while the camera runs: with a power-off begun the card is the gate's */
+static void rec_write(void)
+{
+    omk_store *s = core_store_handle();
+
+    if (!rec_on || !s)
+        return;
+    if (store_set(s, KEY_START, &rec, sizeof(rec), OMK_STORE_PERSIST)) {
+        log_printf(OMK_LOG_WARN, "start record: no room in core's store");
+        rec_on = 0;
+        return;
+    }
+    if (power_running())
+        store_save_now(s);
+}
+
+static void rec_set(rec_file *f, const char *name, u32 crc)
+{
+    u32 i;
+
+    for (i = 0; i < OMM_NAME; i++)
+        f->name[i] = *name ? *name++ : 0;
+    f->crc = crc;
+}
+
+static int rec_is(const rec_file *f, const char *name, u32 crc)
+{
+    u32 i;
+
+    if (f->crc != crc)
+        return 0;
+    for (i = 0; i < OMM_NAME; i++) {
+        if (f->name[i] != *name)
+            return 0;
+        if (*name)
+            name++;
+    }
+    return !*name;
+}
+
+static const char *rec_what(const rec_file *f, char *buf)
+{
+    if (f->name[0] == '*')
+        return "core's event hooks";
+    mem_copy(buf, f->name, OMM_NAME);
+    buf[OMM_NAME] = 0;
+    return buf;
+}
+
+/* A list's entry of that file, or -1 */
+static int rec_find(const rec_file *list, const char *name, u32 crc)
+{
+    int i;
+
+    for (i = 0; i < REC_MAX; i++)
+        if (list[i].name[0] && rec_is(&list[i], name, crc))
+            return i;
+    return -1;
+}
+
+static void rec_drop(rec_file *list, int i)
+{
+    for (; i < REC_MAX - 1; i++)
+        list[i] = list[i + 1];
+    rec_set(&list[REC_MAX - 1], "", 0);
+}
+
+static void rec_add(rec_file *list, const rec_file *f)
+{
+    int i;
+
+    for (i = 0; i < REC_MAX && list[i].name[0]; i++)
+        ;
+    if (i == REC_MAX) {                     /* full: the oldest gives way */
+        rec_drop(list, 0);
+        i--;
+    }
+    list[i] = *f;
+}
+
+/* At the start, before anything loads: the record read and judged. With [debug] card_writes = off it is neither read nor
+ * kept: what is on the card would be judged again and again, and nothing could clear it */
+static void rec_start(void)
+{
+    char n[OMM_NAME + 1], name[OMM_NAME + 1];
+    omk_store *s = core_store_handle();
+    u32 i, id = core_id();
+    int k;
+
+    if (!s || !core_card_ok())
+        return;                             /* no store, no record: everything loads */
+    rec_on = 1;
+    if (store_get(s, KEY_START, &rec, sizeof(rec)) != (int)sizeof(rec))
+        mem_set(&rec, 0, sizeof(rec));
+    if (rec_safe) {                         /* the safe key: nothing loads, every "off" forgotten */
+        for (i = 0; i < REC_MAX; i++)
+            if (rec.off[i].name[0])
+                log_printf(OMK_LOG_WARN, "start record: %s is on again (the safe key)", rec_what(&rec.off[i], n));
+        mem_set(&rec, 0, sizeof(rec));
+        rec.core = id;
+        rec_write();
+        return;
+    }
+    if (rec.core != id) {
+        if (rec.core)
+            log_printf(OMK_LOG_INFO, "start record: written by another core, started again");
+        mem_set(&rec, 0, sizeof(rec));
+        rec.core = id;
+        return;
+    }
+    for (i = 0; i < REC_MAX; i++)
+        if (rec.off[i].name[0])
+            log_printf(OMK_LOG_ERROR, "start record: %s is off: two starts stopped in it (a new version of its file, a "
+                       "new core, or a start with the safe key held tries it again)", rec_what(&rec.off[i], n));
+    if (rec.state != REC_STARTING || !rec.now.name[0])
+        return;
+    if (core_prev_ended())                  /* a power-off while loading: not a stop; the name forgotten below, so that a
+                                               stop before this start's first step is not put on it */
+        log_printf(OMK_LOG_INFO, "start record: the last start was cut short by a power-off, not a stop");
+    else {
+        mem_copy(name, rec.now.name, OMM_NAME);
+        name[OMM_NAME] = 0;
+        k = rec_find(rec.strike, name, rec.now.crc);
+        if (k >= 0) {
+            rec_drop(rec.strike, k);
+            rec_add(rec.off, &rec.now);
+            log_printf(OMK_LOG_ERROR, "start record: a second start stopped in %s: off from now on (a new version of its "
+                       "file, a new core, or a start with the safe key held tries it again)", rec_what(&rec.now, n));
+        } else {
+            rec_add(rec.strike, &rec.now);
+            log_printf(OMK_LOG_WARN, "start record: the last start stopped in %s: tried again (a second time turns it off)",
+                       rec_what(&rec.now, n));
+        }
+    }
+    rec_set(&rec.now, "", 0);
+    rec.state = REC_IDLE;
+    rec_write();
+}
+
+/* The start record: name's step (its file's CRC; "*" and 0: core's event hooks) begins. 1 - it is off: skip it */
+int mod_start_step(const char *name, u32 crc)
+{
+    if (rec_find(rec.off, name, crc) >= 0)
+        return 1;
+    if (rec.state == REC_STARTING && rec_is(&rec.now, name, crc))
+        return 0;                           /* the same step still: no write */
+    rec.state = REC_STARTING;
+    rec_set(&rec.now, name, crc);
+    power_step(rec_on);
+    rec_write();
+    return 0;
+}
+
+/* The camera runs with them all (main.c, after the whole load, past its "ready"): the strikes are forgotten */
+void mod_start_done(void)
+{
+    u32 i;
+
+    power_step(0);
+    if (rec.state != REC_STARTING && !rec.strike[0].name[0])
+        return;
+    rec.state = REC_RUNNING;
+    rec_set(&rec.now, "", 0);
+    for (i = 0; i < REC_MAX; i++)
+        rec_set(&rec.strike[i], "", 0);
+    rec_write();
 }
 
 static void load_one(const char *key, int ext)
@@ -596,6 +808,15 @@ static int extensions_load(void)
         if (!power_running())
             return ext_stopped();
         begun = 1;
+        if (drv_safe_held()) {              /* before anything else: whatever stops the start, this key gets past it */
+            log_printf(OMK_LOG_WARN, "safe mode (the platform's safe key held at start): no extension or module loads");
+            rec_safe = 1;
+        }
+        rec_start();                        /* once a start, as the key: a load that goes on later does not come here */
+        if (rec_safe) {
+            done = 1;
+            return 1;
+        }
         hook_core_sites();
         drv_offers();                       /* the platform's events and core's services for it, before anyone looks */
         foreign_claims();
@@ -649,6 +870,11 @@ int modules_load(void)
     log_checkpoint(next ? "modules: loading the rest" : "modules: loading");
     if (!cfg_bool("modules", "enabled", 1)) {
         log_printf(OMK_LOG_INFO, "modules: disabled in OMKIT.INI");
+        ev_activate();
+        return 1;
+    }
+    if (rec_safe) {
+        log_printf(OMK_LOG_WARN, "modules: none loaded this start (safe mode)");
         ev_activate();
         return 1;
     }

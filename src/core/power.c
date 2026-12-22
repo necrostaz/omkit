@@ -58,6 +58,7 @@ static int lever_off, stuck;                /* the lever seen off (since lever_s
 static u32 lever_since, stuck_since, stuck_app, rescue_t, rescue_posts, rescue_offs;
 static int rescue_on = 1, rescue_stage;
 #endif
+static volatile int in_step;                /* a step of the start record runs (power_step) */
 static int lever_hold;                      /* the lever is off and the camera did not go off: no card writes */
 static u32 hold_ms;
 
@@ -119,6 +120,11 @@ static int gate(const char *what)
     return 0;
 }
 
+void power_step(int on)
+{
+    in_step = on;
+}
+
 void power_hook(u32 kind, u32 arg)
 {
     u32 st, s, n;
@@ -163,11 +169,19 @@ void power_hook(u32 kind, u32 arg)
     case POWER_HOOK_CARD_OFF:
         /* The last save happens here, not when power-off began: by now the firmware has finished its own card work
          * (a picture being written), and the core task is idle once it acknowledged */
-        if (gate("card off") && state == POWER_OFF) {
+        if (gate("card off")) {
+            if (state == POWER_OFF) {
+                core_mark_ended();
+                store_save_all();
+                log_flush();
+                log_close();
+            }
+        } else if (state == POWER_OFF && in_step) {
+            /* The core task is inside a file's load or its init (seconds, a long one) and answers no gate: the run ends
+             * with a power-off all the same, and the start record must not take it for a stop. Core's store alone, whose
+             * save keeps out of the core task's own (store.c, save_begin) */
             core_mark_ended();
-            store_save_all();
-            log_flush();
-            log_close();
+            store_save_now(core_store_handle());
         }
         break;
     case POWER_HOOK_SLEEP_GATE:
