@@ -58,8 +58,8 @@ $(BUILD_STAMP): FORCE
 	@mkdir -p $(OUT)
 	@echo '$(BUILD_ID)' | cmp -s - $@ || echo '$(BUILD_ID)' > $@
 
-$(OUT)/main.o $(OUT)/debug.o $(OUT)/handsfree.o: $(BUILD_STAMP)
-$(OUT)/main.o $(OUT)/debug.o $(OUT)/handsfree.o: CFLAGS += -DCORE_BUILD='"$(BUILD_ID)"'
+$(OUT)/main.o $(OUT)/module.o $(OUT)/debug.o $(OUT)/handsfree.o: $(BUILD_STAMP)
+$(OUT)/main.o $(OUT)/module.o $(OUT)/debug.o $(OUT)/handsfree.o: CFLAGS += -DCORE_BUILD='"$(BUILD_ID)"'
 
 # The kind the objects of OUT were built as: another kind into the same folder compiles everything again
 KIND_STAMP := $(OUT)/build.kind

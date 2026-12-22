@@ -57,6 +57,10 @@ u32 crc32_update(u32 crc, const void *data, u32 n);           /* start with 0 */
 int core_in_task(void);                     /* main.c: 1 - the caller is the core task (by its stack) */
 void core_mark_ended(void);                 /* main.c: the run reached the end of a power-off */
 int core_prev_ended(void);                  /* main.c: 1 - the previous run ended with a power-off (or it is not known) */
+struct omk_store;
+struct omk_store *core_store_handle(void);  /* main.c: core's own store (CORE), or 0 */
+int mod_start_step(const char *name, u32 crc);   /* module.c, the start record: a step begins; 1 - it is off, skip it */
+void mod_start_done(void);                  /* module.c: every extension and module loaded and the camera runs */
 #ifdef OMK_DEBUG
 const char *core_run(void);                 /* main.c: this power-on's name (8 hex digits) */
 #endif

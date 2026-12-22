@@ -282,6 +282,14 @@ _drv_setting_read:
 	add	4,sp
 	rets
 
+# The state of a key, as the loader asks for OK (stub.s): d0 its code -> d0 0 held
+	.global	_drv_key_up
+_drv_key_up:
+	add	-4,sp
+	call	f_key_up,[d2,d3,a2,a3],24
+	add	4,sp
+	rets
+
 # The settings server's write: d0 id, d1 value (nddrv.c alone)
 	.global	_drv_setting_write
 _drv_setting_write:

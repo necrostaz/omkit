@@ -25,6 +25,7 @@ enum {
 
 void power_install(void);                   /* core_main: install the driver hooks, log what failed */
 void power_hook(u32 kind, u32 arg);         /* driver, firmware task on CPU 0; the gates may sleep */
+void power_step(int on);                    /* core task: 1 - it loads or starts a file now (the start record's step) */
 int power_service(u32 now);                 /* core task loop; 1 - running: card writes allowed */
 int power_running(void);                    /* card and screen are ours to use */
 int power_card_ok(void);                    /* running, and core may write to the card: not while the lever is off without a

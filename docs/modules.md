@@ -13,7 +13,7 @@ come with OMKit (FILMLOOK, CREATPRF, HELLO) are described in [modules/](modules/
 | Property | Value |
 |---|---|
 | File | `OMKIT\MODULES\NAME.OMM` on the card |
-| Name | 1-8 characters `A-Z 0-9 _`, not one of the names `core` keeps for its folders, INI sections and store (`CORE`, `MODULES`, `LOG`, `STORE`, `GRAIN`, `LENS`, `DSP`, `FX`, `OPTICS`, `DEBUG`, `SHOOT`, `OMKIT`; [config.md section 4](config.md#4-modules)). The name in the file must match the file name. It is also the module's config section `[NAME]`, its store `STORE\NAME.STA/.STB`, its folder `OMKIT\NAME\` and the prefix of its log lines |
+| Name | 1-8 characters `A-Z 0-9 _`, not one of the names `core` keeps for its folders, INI sections and store (`CORE`, `MODULES`, `EXT`, `LOG`, `STORE`, `GRAIN`, `LENS`, `DSP`, `FX`, `OPTICS`, `DEBUG`, `SHOOT`, `OMKIT`; [config.md section 4](config.md#4-modules)). The name in the file must match the file name. It is also the module's config section `[NAME]`, its store `STORE\NAME.STA/.STB`, its folder `OMKIT\NAME\` and the prefix of its log lines |
 | Enabled by | a line `NAME = on` in `[modules]` of `OMKIT.INI`; line order is load order; `enabled = off` in `[modules]` loads none |
 | Version | `major.minor` (16 bits each), given at build time (`VERSION=1.2`), shown in the log at load |
 | API level | the `OMK_API_VERSION` of the SDK it was built with, stored in the file; `core` refuses a module that needs a newer API than it has |
@@ -238,7 +238,9 @@ What to look for:
 
 ### 4.6. Iterate
 
-Change, build, copy the `.OMM`, switch the camera off and on. If the module resets the camera at start, the camera keeps
-restarting while it is enabled: hold the bypass key (OK) at power-on or take the card out, then set `MYMOD = off` or
-remove the file. Every power-on is appended to `OMKIT\LOG\CORE.LOG` from its header line `======== OMKit core ...`,
+Change, build, copy the `.OMM`, switch the camera off and on. If the module resets the camera at start, the second
+such start in a row turns it off (`module MYMOD: off (the start record), not loaded`), until you copy a new build of it
+([extensions.md, section 6](extensions.md#6-safe-mode-the-start-record)). If it resets the camera later, while it runs,
+nothing turns it off: hold the safe key (om5m2: INFO) at power-on for a start without modules, the bypass key (OK)
+for one without OMKit, or take the card out, then set `MYMOD = off` or remove the file. Every power-on is appended to `OMKIT\LOG\CORE.LOG` from its header line `======== OMKit core ...`,
 which also names the run and the modules' versions.

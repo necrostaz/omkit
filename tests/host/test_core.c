@@ -337,8 +337,21 @@ static void test_clock(void)
     CHECK(b - a == 2000);
 }
 
+static omk_store *gate_store;
+
+static void gate_save(void)                 /* the gate's task, in the middle of the core task's save */
+{
+    u32 five = 5;
+
+    host_in_write = 0;
+    CHECK(store_set(gate_store, 5, &five, 4, OMK_STORE_PERSIST) == 0);
+    store_save_now(gate_store);
+}
+
 static void test_store(void)
 {
+    u32 saved;
+
     omk_store *s;
     u32 v, keys, used, seq;
     char big[200], out[200];
@@ -434,6 +447,33 @@ static void test_store(void)
         CHECK(file_size("STORE/TEST.STA") == 512 && file_size("STORE/TEST.STB") == 512);
     }
 
+    /* another task saves the store while a save writes its file (the card-off gate, power.c): it waits, then leaves the
+     * store alone - one file written, whole - and its change is saved by the next try */
+    {
+        u32 written = host_written, now;
+
+        v = 150;
+        store_set(s, 1, &v, 4, OMK_STORE_PERSIST);
+        store_info(s, &keys, &used, &seq);
+        gate_store = s;
+        host_in_write = gate_save;
+        store_save_now(s);
+        host_in_write = 0;
+        CHECK(host_written == written + 512);
+        store_info(s, &keys, &used, &now);
+        CHECK(now == seq + 1);
+        store_save_now(s);                  /* the gate's own change (key 5) */
+        store_info(s, &keys, &used, &now);
+        CHECK(now == seq + 2 && host_written == written + 1024);
+        CHECK(store_del(s, 5) == 0);
+        store_save_now(s);
+        v = 151;                            /* back to an even count of saves for what follows */
+        store_set(s, 1, &v, 4, OMK_STORE_PERSIST);
+        store_save_now(s);
+        store_info(s, &keys, &used, &saved);
+        saved -= seq;
+    }
+
     /* both slot files gone while the store runs (another card, files removed on a computer): a save in place cannot
      * open its file and fails once; the next try makes the file anew, in its fixed length - not refused until a restart */
     {
@@ -451,7 +491,7 @@ static void test_store(void)
         }
         CHECK(file_size("STORE/TEST.STA") == 512 && file_size("STORE/TEST.STB") == 512);
         store_info(s, &keys, &used, &seq);
-        CHECK(seq == 3 + 4 + 4);            /* version 3, the 4 saves in place, these 4 (a failed try counts none) */
+        CHECK(seq == 3 + 4 + saved + 4);            /* version 3, the 4 saves in place, these 4 (a failed try counts none) */
     }
 
     /* the files of an older core (the exact length of their records) are read as they are; each is made again once,

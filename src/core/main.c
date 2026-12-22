@@ -316,12 +316,17 @@ static void count_boot(omk_store *s)
                    last[0] ? last : "?");
 }
 
-#ifdef OMK_DEBUG
 int core_prev_ended(void)
 {
     return prev_ended;
 }
 
+omk_store *core_store_handle(void)
+{
+    return core_store;
+}
+
+#ifdef OMK_DEBUG
 const char *core_run(void)
 {
     return run_id;
@@ -507,6 +512,7 @@ void core_main(void)
 #endif
     boot_report();
     if (loaded) {
+        mod_start_done();                   /* past "ready": the start record's last write delays nothing */
         grain_fx();                         /* the effects' hooks when the modules took no grain */
         fxphase_modules();
         log_scopes();
@@ -535,6 +541,7 @@ void core_main(void)
         if (!loaded) {
             loaded = modules_load();
             if (loaded) {
+                mod_start_done();
                 grain_fx();
                 fxphase_modules();
                 log_scopes();
