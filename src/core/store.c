@@ -46,6 +46,7 @@ struct omk_store {
     int dirty, failing;
     int in_place[2];                        /* by slot (seq & 1): the slot file is there with flen bytes, rewritten in place */
     volatile int busy;                      /* the store mutex, see enter() */
+    volatile int saving;                    /* a task is in save(): the image, the slot files, see save_begin() */
 };
 
 static omk_store stores[STORE_MAX];
@@ -244,8 +245,43 @@ static void save_failed(omk_store *s)
                   2 * s->retry_ms;
 }
 
-/* A/B slots: the new version goes to the other slot file, the current one stays intact until it is written */
+/* One save of a store at a time: the core task's own, and the card-off gate's when the core task did not answer it
+ * (power.c). The file image and the slot files are the save's; the mutex above covers only the records' copy, so that
+ * a set never waits for the card. A task that finds a save under way waits for its end, SAVE_WAIT_MS at most (a save
+ * takes 15-40 ms on the camera): 1 - its turn; 0 - the change stays unsaved for the next try */
+#define SAVE_WAIT_MS 500
+
+static int save_begin(omk_store *s)
+{
+    u32 st, t;
+
+    for (t = 0; ; t += 5) {
+        st = drv_lock();
+        if (!s->saving) {
+            s->saving = 1;
+            drv_unlock(st);
+            return 1;
+        }
+        drv_unlock(st);
+        if (t >= SAVE_WAIT_MS)
+            return 0;
+        drv_sleep(5);
+    }
+}
+
+static void save_file(omk_store *s);
+
 static void save(omk_store *s)
+{
+    if (!save_begin(s))
+        return;
+    if (s->mem && s->dirty)                 /* the save waited for may have written it all */
+        save_file(s);
+    s->saving = 0;
+}
+
+/* A/B slots: the new version goes to the other slot file, the current one stays intact until it is written */
+static void save_file(omk_store *s)
 {
     u32 changes, out = 0, count = 0, seq = s->seq + 1, w;
     int made, rc;
@@ -256,6 +292,13 @@ static void save(omk_store *s)
 
     if (!card)
         return;
+    if (!drv_card_mounted()) {              /* USB Storage owns the card: no remove, folder or open on it until it is
+                                               mounted again (the computer may be writing its FAT) - tried later */
+        if (!s->failing)
+            log_printf(OMK_LOG_INFO, "store %s: the card is not mounted (USB), saved later", s->name);
+        save_failed(s);
+        return;
+    }
     enter(s);
     for (r = s->mem; r < s->mem + s->used; r += rec_size(r))
         if (r[2] & OMK_STORE_PERSIST) {

@@ -258,6 +258,14 @@ _drv_setting_read:
 	add	4,sp
 	rets
 
+# The state of a key, as the loader asks for OK (stub.s): d0 its code -> d0 0 held
+	.global	_drv_key_up
+_drv_key_up:
+	add	-4,sp
+	call	f_key_up,[d2,d3,a2,a3],24
+	add	4,sp
+	rets
+
 # The settings server's write: d0 id, d1 value (nddrv.c alone)
 	.global	_drv_setting_write
 _drv_setting_write:
@@ -1930,7 +1938,7 @@ _drv_item_lens:
 	call	_drv_edp_lens,[],0
 	ITEM_HINT
 
-# The Color + Level row's redraw case (switch 0x611b79a8, API 23): as _drv_item_lens, its values drv_edp_filter
+# The Color + Level row's redraw case (switch 0x611b79a8, API 25): as _drv_item_lens, its values drv_edp_filter
 _drv_item_filter:
 	mov	a3,a0
 	mov	a0,a1
@@ -1939,7 +1947,7 @@ _drv_item_filter:
 	call	_drv_edp_filter,[],0
 	ITEM_HINT
 
-# The favourites row's redraw case (switch 0x611b79a8, API 23): as _drv_item_lens, its values drv_edp_fav (its hint Del
+# The favourites row's redraw case (switch 0x611b79a8, API 25): as _drv_item_lens, its values drv_edp_fav (its hint Del
 # while the row shows a slot)
 _drv_item_fav:
 	mov	a3,a0

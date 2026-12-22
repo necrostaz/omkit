@@ -12,6 +12,7 @@
 #include "omk_mod.h"
 #include "omk_nd.h"
 #include "omk_store.h"
+#include "omk_svc.h"
 
 static void api_log(omk_mod *m, int level, const char *fmt, ...)
 {
@@ -112,6 +113,10 @@ static omk_file *api_file_open(omk_mod *m, const char *name, const char *mode)
         log_printf(OMK_LOG_INFO, "%s: file_open(%s, w): no card writes now (the power lever is off)", m->name, n);
         return 0;
     }
+    if (!drv_card_mounted()) {              /* USB Storage owns the card: nothing on it (no remove, folder or open) */
+        log_printf(OMK_LOG_INFO, "%s: file_open(%s): the card is not mounted now (USB)", m->name, n);
+        return 0;
+    }
 #ifdef OMK_DEBUG
     if (mode[0] == 'w' && !core_card_ok()) {
         log_printf(OMK_LOG_INFO, "%s: file_open(%s, w): no card writes ([debug] card_writes = off)", m->name, n);
@@ -152,8 +157,8 @@ static u32 file_list(omk_mod *m, const char *pattern, char *names, u32 stride, u
     u32 i, k, got = 0, seen = 0, skipped = 0;
     int h, rc;
 
-    if (!pattern || !names || !max || !power_running() || drv_cpu())
-        return 0;
+    if (!pattern || !names || !max || !power_running() || drv_cpu() || !drv_card_mounted())
+        return 0;                           /* USB Storage owns the card: no listing (mod_dir would make the folder) */
     for (k = 0; pattern[k]; k++) {
         char c = pattern[k];
 
@@ -336,6 +341,17 @@ static int api_card_busy(void)
     return drv_card_busy() || drv_prof_take_recent() || power_ui_held() ? 1 : 0;
 }
 
+static int api_on_named(omk_mod *m, const char *name, u32 phase, int priority, omk_handler fn, void *ctx)
+{
+    u32 e = ev_find(name);
+
+    if (!e) {
+        log_printf(OMK_LOG_WARN, "%s: no event %s", m->name, name ? name : "?");
+        return -1;
+    }
+    return ev_register(m, e, phase, priority, fn, ctx);
+}
+
 static const omk_api api = {
     OMK_API_VERSION, sizeof(omk_api),
     api_log,
@@ -369,6 +385,8 @@ static const omk_api api = {
     lens_list,
     look_lens,
     nd_steps,
+    svc_offer, svc_find,
+    api_on_named,
     look_flags,
     look_favs,
     lens_codes,

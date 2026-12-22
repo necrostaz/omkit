@@ -11,6 +11,10 @@ that suits you; the maintainers decide what is merged.
   documentation and the data sets (presets, grain tiles, pictures).
 - **A new module** for this repository. Start from [docs/modules.md](docs/modules.md) and the example module `HELLO`;
   section 5 says how it lives next to the bundled ones.
+- **A platform extension**: optional firmware work for one platform, outside `core`. Start from
+  [docs/extensions.md](docs/extensions.md) and the example `HELLOX`. One in this repository
+  (`src/platform/<platform>/<firmware>/ext/`) is reviewed, tested and supported with OMKit; one kept in its own
+  repository is welcome too, and `core` marks it in the log as third-party.
 - **A new event, service or API function** in `core`, for example one a module needs (section 5.5).
 - **Bug reports**: what to send is in [troubleshooting.md, section 9](docs/troubleshooting.md#9-reporting-a-bug).
 
@@ -100,19 +104,26 @@ happens to work:
   [modules.md](docs/modules.md#31-safety);
 - [platform/om5m2/](docs/platform/om5m2/README.md) for the platform's memory, power and storage.
 
-In short: firmware code and data are written only by the driver, through uncached addresses; data that hooks read lives
-in the arena; card files are used only from tasks on CPU 0; a hook stays short and allocates nothing on the shooting
-path.
+In short: firmware code and data are written only by the driver, for `core` and for the extensions alike, through
+uncached addresses; data that hooks read lives in the arena; card files are used only from tasks on CPU 0; a hook stays
+short and allocates nothing on the shooting path.
 
 ### 4.5. One layer knows the camera
 
-Firmware addresses, calling conventions and data layouts live only in the driver (`src/platform/<platform>/<firmware>/`)
-and the loader (`src/stub/`). `core`, the SDK and the modules stay the same for every camera. A magic number carries a
-comment saying where it comes from (an address, a firmware function, a measurement on the camera or in an emulator).
+Firmware addresses, calling conventions and data layouts live only in the platform layer: the driver
+(`src/platform/<platform>/<firmware>/`), that platform's extensions ([extensions.md](docs/extensions.md)) and the loader
+(`src/stub/`). `core`, the SDK and the modules stay the same for every camera, and a module never knows an address. A
+magic number carries a comment saying where it comes from (an address, a firmware function, a measurement on the camera
+or in an emulator).
 
-A new hook, or any change the driver makes to firmware code or data, is checked against the stock bytes before it is
-written, is left out (with a log line) when they differ, follows the hook rules of
+A new hook, or any change the platform layer makes to firmware code or data, is checked against the stock bytes before
+it is written, is left out (with a log line) when they differ, follows the hook rules of
 [architecture.md, section 6](docs/architecture.md#6-hooks), and is described in the platform's documentation.
+
+An extension changes the firmware only through the hook broker, and only at the sites, words and RAM regions its file
+declares. It never writes a cell the camera saves to its flash by itself (4.1). A site has one owner: when two features
+need the same place, its owner offers an event or a service. The build's check of closed names catches mistakes and
+does not isolate an extension, so an extension is reviewed as the driver is.
 
 ### 4.6. Bounded, logged, and safe on failure
 
@@ -132,8 +143,10 @@ The module's name gives it its `[NAME]` section in `OMKIT.INI`, its store `STORE
 
 - A new module gets a name that says what it does and differs from the names of the bundled modules (`FILMLOOK`,
   `CREATPRF`, `HELLO`). The names `core` keeps for its own
-  folders, stores and sections are refused by `core` and `tools/mkmod.py`: `CORE`, `MODULES`, `LOG`, `STORE`, `GRAIN`,
-  `LENS`, `DSP`, `FX`, `OPTICS`, `DEBUG`, `SHOOT`, `OMKIT`.
+  folders, stores and sections are refused by `core` and `tools/mkmod.py`: `CORE`, `MODULES`, `EXT`, `LOG`, `STORE`,
+  `GRAIN`, `LENS`, `DSP`, `FX`, `OPTICS`, `DEBUG`, `SHOOT`, `OMKIT`.
+- A platform's name (`OM5M2`) is refused the same way, by `core` and `tools/mkmod.py`: `om5m2.*` services are its
+  driver's own ([sdk.md, section 4.14a](docs/sdk.md#414a-services-between-modules)).
 - A module stays inside its space: it does not read or write other modules' sections, stores or folders, and writes no
   files outside `OMKIT\NAME\`. Its settings go in `[NAME]`, never in `[core]` or another module's section.
 

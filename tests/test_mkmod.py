@@ -24,6 +24,52 @@ def built(name: str) -> Path:
     return MODULES / name if MODULES else Path("/nonexistent") / name
 
 
+class HelloExtensionTest(unittest.TestCase):
+    def setUp(self):
+        if not built("hellox.elf").is_file():
+            self.skipTest("no hellox.elf (OMKIT_TEST_MODULES; needs the MN10300 toolchain)")
+
+    def test_output(self):
+        """HELLOX.OMX: magic, platform tag, the platform's extension API level (omk_om5m2.h), the firmware call in the
+        second list, the CRC over the tag."""
+        elf = built("hellox.elf").read_bytes()
+        self.assertEqual(mkmod.ext_level("om5m2 fw1100"), 1)
+        with self.assertRaises(mkmod.ModError):
+            mkmod.ext_level("nosuch fw1")
+        res = Path(__file__).resolve().parents[1] / "src/platform/om5m2/fw1100/ext/hellox/res"   # its claims
+        data = mkmod.build(elf, "HELLOX", (1, 0), res, mkmod.api_version(), ext="om5m2 fw1100",
+                           ext_api=mkmod.ext_level("om5m2 fw1100") | mkmod.EXT_THIRD_PARTY)
+        # the platform's internal symbols: HELLOX links none of them; one that did is refused, by name or by pattern
+        internal = mkmod.internal_names("om5m2 fw1100", None)
+        self.assertIn("f_setting_write", internal)
+        self.assertIn("c3d_back", internal)                  # fw.ld's own trampoline returns, by the pattern
+        self.assertNotIn("*_back", internal)
+        self.assertNotIn("scp_pm_back", internal)            # not fw.ld's: an extension's own is its business
+        mkmod.build(elf, "HELLOX", (1, 0), res, mkmod.api_version(), ext="om5m2 fw1100", ext_api=1, internal=internal)
+        with self.assertRaisesRegex(mkmod.ModError, "uses f_sleep, a firmware function or address core keeps"):
+            mkmod.build(elf, "HELLOX", (1, 0), res, mkmod.api_version(), ext="om5m2 fw1100", ext_api=1,
+                        internal={"f_sl*"})
+        h = mkmod.parse(data)
+        self.assertEqual((h["magic"], h["ext"], h["platform"], h["name"]), (mkmod.EXT_MAGIC, True, "om5m2 fw1100", "HELLOX"))
+        self.assertTrue(h["crc_ok"])
+        self.assertEqual((h["pcrels"], h["ext_api"]), (1, 1 | mkmod.EXT_THIRD_PARTY))
+        body = 64 + mkmod.EXT_TAG
+        (field,) = struct.unpack_from("<I", data, body + h["image"] + 4 * h["relocs"])
+        # the call's field, linked at 0: the firmware's sleep (fw.ld f_sleep, + 1 for the opcode) less its offset
+        (value,) = struct.unpack_from("<I", data, body + field)
+        self.assertEqual((value + field) & 0xFFFFFFFF, 0x60051A2B + 1)
+        self.assertGreater(len(data), body + h["image"] + 4 * (h["relocs"] + h["pcrels"]))   # + its claims resource
+
+    def test_refusals(self):
+        """No ext_init in a module's ELF; a platform tag too long."""
+        if not built("hello.elf").is_file():
+            self.skipTest("no hello.elf")
+        with self.assertRaisesRegex(mkmod.ModError, "no ext_init"):
+            mkmod.build(built("hello.elf").read_bytes(), "HELLO", (1, 0), None, 23, ext="om5m2 fw1100")
+        with self.assertRaisesRegex(mkmod.ModError, "platform tag"):
+            mkmod.build(built("hellox.elf").read_bytes(), "HELLOX", (1, 0), None, 23, ext="x" * 16)
+
+
 class HelloModuleTest(unittest.TestCase):
     def setUp(self):
         if not built("HELLO.OMM").is_file() or not built("hello.elf").is_file():
@@ -65,13 +111,16 @@ class HelloModuleTest(unittest.TestCase):
 class NameTest(unittest.TestCase):
     def test_core_names(self):
         """A module's name: 1-8 of A-Z 0-9 _, and none of the names core keeps (refused before the ELF is read)."""
-        for bad in ("CORE", "GRAIN", "DSP", "OMKIT", "DEBUG", "lower", "TOOLONGNAME", ""):
+        for bad in ("CORE", "EXT", "GRAIN", "DSP", "OMKIT", "DEBUG", "lower", "TOOLONGNAME", ""):
             with self.assertRaises(mkmod.ModError, msg=bad):
                 mkmod.build(b"", bad, (1, 0), None, 21)
         with self.assertRaises(mkmod.ModError) as e:
             mkmod.build(b"", "LENS", (1, 0), None, 21)
         self.assertIn("core's", str(e.exception))
-        self.assertEqual(len(mkmod.CORE_NAMES), 12)
+        self.assertEqual(len(mkmod.CORE_NAMES), 13)
+        with self.assertRaises(mkmod.ModError) as e:     # the platform's name: its driver's services (API 23)
+            mkmod.build(b"", "OM5M2", (1, 0), None, 21)
+        self.assertIn("platform driver's", str(e.exception))
 
 
 class StringsTest(unittest.TestCase):

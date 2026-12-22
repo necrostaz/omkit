@@ -531,7 +531,7 @@ u32 drv_edp_lens(void)
     return drv_look_item(ITEM_LENS);
 }
 
-/* GUI task, from _drv_item_filter (API 23), after item 5374's handler on the look's Color + Level row: its values for the
+/* GUI task, from _drv_item_filter (API 25), after item 5374's handler on the look's Color + Level row: its values for the
  * drawing. HINT_RESET - a filter chosen */
 u32 drv_edp_filter(void)
 {
@@ -541,7 +541,7 @@ u32 drv_edp_filter(void)
     return drv_look_item(ITEM_FILTER);
 }
 
-/* GUI task, from _drv_item_fav (API 23), after item 5374's handler on the look's favourites row: the slot shown, the
+/* GUI task, from _drv_item_fav (API 25), after item 5374's handler on the look's favourites row: the slot shown, the
  * dial labels of the presets ("Prev", "Next": both dials step the slots as they step the presets). The hint's kind:
  * HINT_DEL while the row shows a slot */
 u32 drv_edp_fav(void)

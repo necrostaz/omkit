@@ -1,6 +1,6 @@
 # LIVEND: Live ND32 and Live ND64
 
-LIVEND (version 1.0, needs core API 23: it is built with that SDK level) adds two steps to the camera's **Live ND** (Shooting Menu 2,
+LIVEND (version 1.0, needs core API 25: it is built with that SDK level) adds two steps to the camera's **Live ND** (Shooting Menu 2,
 Computational Modes, Live ND Shooting): **ND32 (5 EV)** and **ND64 (6 EV)**, above the camera's own ND2 to ND16. The
 camera's firmware already has their names and settings; LIVEND makes them selectable and gives the exposure their
 steps.

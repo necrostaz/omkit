@@ -20,6 +20,10 @@ typedef struct {
 } omk_crash;
 
 const char *drv_name(void);
+u32 drv_ext_level(void);                    /* its driver table's level for extensions (omk_ext.h) */
+const char *drv_platform(void);             /* the owner name of its own services ("om5m2"): "<platform>.*" */
+int drv_saved_cells(u32 addr, u32 len);     /* 1 - the range holds settings the camera saves to flash itself, in
+                                               either alias (docs/platform/<platform>/storage.md) */
 const char *drv_root(void);                /* OMKit folder on the card, with a trailing separator */
 char drv_sep(void);                        /* directory separator */
 int drv_check(void);                    /* 0: the firmware is the one the driver was built for */
@@ -136,8 +140,44 @@ void drv_code_sync(void *exec, u32 size);
 int drv_ev_supported(u32 event, u32 *phases);
 int drv_ev_install(u32 event);
 
-/* jmp in firmware code to target. 0 - installed; 1 - unexpected bytes in place; 2 - crosses a cache line */
+/* jmp in firmware code to target. 0 - installed; 1 - unexpected bytes in place; 2 - crosses a cache line. Core's own
+ * hooks: the site is noted with the broker as core's (omk_hook.h) */
 int drv_code_jump(u32 site, const u8 *before, void *target);
+
+/* The broker's primitives (core/hook.c). DRV_JUMP_LEN bytes of a jump.
+ * drv_code_may: every rule of the driver for a site, before anything is written (the broker's check phase and its
+ * declarations): 0 - a jump (DRV_OP_JUMP, len its stock bytes) or a word (DRV_OP_WORD) or a region (DRV_OP_REGION) may go
+ * there; 2 - a jump across an instruction cache line, or a word not aligned; 3 - not firmware memory the broker may
+ * change (docs/platform/<platform>/memory.md), or OMKit's own memory; 4 - a section of it not loaded now.
+ * drv_code_commit: one claim's writes, all or nothing. Under one lock every op's stock bytes are compared; if all are
+ * stock, the words are written, then the jumps (each jump's first byte last), before the lock is let go. 0 all written;
+ * 1 op *bad was not stock - nothing written; 2 op *bad did not read back after the writes - everything stays written (a
+ * jump or word in place is never taken out: a task of another CPU may be inside it).
+ * drv_hook_jump - core's drv_code_jump without the note (the broker keeps the claim).
+ * drv_code_word - a firmware data word from stock to value, the driver's way (past the cache, under the lock, the
+ * writing CPU's line written back and dropped under the same lock, never a bare invalidate: memory.md section 6), read
+ * back: 0; 1 not stock; 2 not a firmware word. CPUs 1 and 2 are not asked: only words no task of theirs writes through
+ * its cache may be claimed (memory.md). drv_code_read - len bytes as they are in memory, past the cache: 0, -1 not
+ * firmware memory. Core task, or a CPU 0 task (drv_code_word from hook_word_set) */
+#define DRV_JUMP_LEN 5
+enum { DRV_OP_JUMP = 1, DRV_OP_WORD = 2, DRV_OP_REGION = 3 };
+typedef struct {
+    u32 addr;
+    u32 kind;                               /* DRV_OP_JUMP or DRV_OP_WORD */
+    u32 len;                                /* a jump: its stock bytes (DRV_JUMP_LEN or more); a word: 4 */
+    const u8 *stock;
+    u32 value;                              /* the jump's target, the word's new value */
+} drv_code_op;
+int drv_code_may(u32 kind, u32 addr, u32 len);
+int drv_code_commit(const drv_code_op *ops, u32 n, u32 *bad);
+int drv_hook_jump(u32 site, const u8 *before, void *target);
+int drv_code_word(u32 addr, u32 stock, u32 value);
+int drv_code_read(u32 addr, u8 *out, u32 len);
+/* drv_core_site: core's i-th site in firmware memory (cached alias), whatever sets it and whenever: every code site it
+ * jumps from (*kind DRV_OP_JUMP, all the bytes it displaces) and every firmware table, record or pointer word it replaces
+ * (*kind DRV_OP_REGION, a range covering them). 0; 1 past the last; 2 none at i now (a table that moves, not in place):
+ * go on with i + 1. The broker notes them all before the first extension loads (hook_core_sites) */
+int drv_core_site(u32 i, u32 *addr, u32 *len, u32 *kind);
 
 /* Power hooks (core/power.c): install hook i, its name in *name; the result as drv_code_jump,
  * -1 - no more hooks. The hooks call power_hook (omk_power.h) from firmware tasks.
@@ -162,6 +202,7 @@ typedef struct {
     u32 lv_mode, lv_reads, lv_applied;      /* live view: mode given to it, substitutions of the raw 111, copies */
     u32 ed_items, ed_renders, ed_cpu;       /* graphic editors: their item handler calls, renderer calls, its CPU */
     u32 ed_drawn, ed_failed;                /* frames drawn by core, left to the native code for a fault */
+    u32 first_take;                         /* drv_ticks of the first still's parameter build since power-on, | 1; 0 none */
 } drv_prof_info;
 int drv_prof_count(u32 *colors, u32 *monos);
 int drv_prof_install(int cache_inv);        /* cache_inv: drv_dcache_inv instead of the read eviction */
@@ -199,7 +240,7 @@ u32 drv_look_trace(u32 *from, u32 *lost, u32 *t, u32 *w, u32 max);    /* the dia
 struct omk_look_edits;
 int drv_look_edits(const struct omk_look_edits *e);
 u32 drv_look_edit_take(u32 *ev, u32 max, u32 *lost);
-/* API 23, the favourites row (core task): drv_look_settle - the slot the cursor's coming or a dial's steps left on the
+/* API 25, the favourites row (core task): drv_look_settle - the slot the cursor's coming or a dial's steps left on the
  * row, put in force once the hand has stopped (its event for the module); drv_look_due_ms - how soon the core loop is to
  * run again for it, ms (0 - nothing waits) */
 void drv_look_settle(void);
@@ -246,12 +287,12 @@ u32 drv_nd_ui_read(u32 id, u32 stored);
 u32 drv_nd_ui_write(u32 id, u32 value);
 int drv_ui_share(void);
 int drv_ui_share_service(void);
-/* The look's Color + Level row (API 23, platform pictprof.c): drv_look_flags - OMK_LOOK_FLAG_* of every entry (copied,
+/* The look's Color + Level row (API 25, platform pictprof.c): drv_look_flags - OMK_LOOK_FLAG_* of every entry (copied,
  * count <= OMK_LOOK_MAX); the row is installed at the first call. 0; -1 bad or no look; -2 the row not available (not
  * installed: the column has none). drv_look_filter_labels: 1 - its "Level" dial label picture is in place. Core task */
 int drv_look_flags(const u8 *flags, u32 count);
 int drv_look_filter_labels(void);
-/* The look's favourites row (API 23, platform pictprof.c): drv_look_favs - its slots and what it and the hints show
+/* The look's favourites row (API 25, platform pictprof.c): drv_look_favs - its slots and what it and the hints show
  * (copied; checked by core). 0; -1 bad or no look; -2 the row not available (not installed). Core task */
 struct omk_look_favs;
 int drv_look_favs(const struct omk_look_favs *f);
@@ -423,6 +464,7 @@ int drv_prof_lv_read(drv_lv_view *v);       /* 0, or -1: no valid active slot */
  * not as expected. Mode icons must have the full width */
 int drv_prof_picture_size(u32 pic, u32 *w, u32 *h);
 int drv_prof_picture(u32 pic, u32 w, u32 h, const u8 *pixels);
+int drv_prof_picture_fresh(u32 pic);        /* 1 - no picture of ours there yet (a first set, safe under a screen) */
 int drv_prof_picture_set(u32 pic);          /* 1 - the module's picture is in place */
 /* Monochrome profile filter matrix for filter 1..8, level 1..3 (9 x s16; 0 - the camera's own): 0, -1 no room, -3 table */
 int drv_prof_mono_matrix(u32 filter, u32 level, const s16 *matrix);
@@ -448,7 +490,7 @@ int drv_card_mounted(void);
  * (semaphore, event flag, mutex): 0, -1 kind not known to the driver, -2 no such object. drv_mutex_read: mutex slot i of
  * cpu: 1 exists, 0 empty, -1 no more.
  * drv_ui_probe: the application state and the raw input byte; DRV_UI_HALF or DRV_UI_TRANSIENT for the states that should
- * last a moment only, 0 another state, -1 not readable. DRV_APP_SHOOTING: the application state of shooting, idle (the
+ * last a moment only, DRV_UI_DOWN going to power-off or sleep, 0 another state, -1 not readable. DRV_APP_SHOOTING: the application state of shooting, idle (the
  * camera after every picture of the test scenario; in the MTP mode of USB the state is not readable) */
 #define DRV_TASK_RETS 6
 #define DRV_TASK_NAME 20
@@ -483,7 +525,9 @@ int drv_task_read(u32 cpu, u32 slot, drv_task *t);
 int drv_task_current(u32 cpu);
 int drv_obj_read(u32 kind, u32 id, drv_obj *o);
 int drv_mutex_read(u32 cpu, u32 i, drv_obj *o);
-enum { DRV_UI_HALF = 1, DRV_UI_TRANSIENT = 2 };
+/* DRV_UI_DOWN: the camera going to power-off or sleep - only the write hold takes it (power_ui_hold, card_busy); the
+ * rescue, the task dump and the debug snapshots see it as a lasting state */
+enum { DRV_UI_HALF = 1, DRV_UI_TRANSIENT = 2, DRV_UI_DOWN = 3 };
 #define DRV_APP_SHOOTING 0x5100
 #define DRV_KEYS_S1_UP 0x02                 /* drv_ui_probe's keys: bit 1 set while the shutter is not half-pressed (camera
                                                logs: 0x14 with the half-press state 0x5101, 0x16 after it) */
@@ -492,6 +536,10 @@ int drv_ui_probe(u32 *app, u32 *keys);
  * the raw input byte) - no register: core's card writes wait in a passing state (power.c's power_ui_hold).
  * drv_ui_probe is the debug build's name of it */
 int drv_ui_state(u32 *app, u32 *keys);
+int drv_safe_held(void);                    /* 1 - the platform's safe key is held at core's start: nothing loads */
+/* The platform's named events (ev_declare_drv) and core's services for it (svc_offer_core), declared before any extension
+ * loads (module.c) */
+void drv_offers(void);
 
 /* The debug service (core/debug.c, core 1.40).
  * drv_keep_area: memory that outlives a reset of the camera (not a power-off or the battery taken out), outside the

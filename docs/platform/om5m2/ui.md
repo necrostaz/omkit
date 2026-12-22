@@ -344,7 +344,7 @@ control is designed to it; the camera's own Color/Vivid labels "Color" and "Vivi
 panel's background block (+4278+8) shows it; the Color Creator handler sets it when 615 or 616 is not 0. OMKit's
 trampolines set it when the values differ from what a long OK resets them to: Color/Level - a filter or a level other than
 2; Color/Vivid - any saturation not 0; curve - any of Hi, Mid, Sh not 0; grain item - a strength other than Off. On the
-look's item 5029 there is nothing to reset; with favourites (core API 23) the same widget shows the module's hint
+look's item 5029 there is nothing to reset; with favourites (core API 25) the same widget shows the module's hint
 instead - Add, Added or Full on the look's item, Del on the favourites row - through the word of Reset's picture list
 (`0x610c1868`), which the driver points at the hint's picture and back to 10167 elsewhere. The Bloom and Halation rows
 put the camera's Reset when their strength is not 0, but a slider row's frame draws no widget of the Color Creator layout,
@@ -573,7 +573,11 @@ The height is exact; the width is exact where marked, otherwise an upper limit (
 Generators: `OMKit/tools/mkicons_creatprf.py` (the 40 CREATPRF pictures) and `OMKit/tools/mkicons_film.py` (the 12
 FILMLOOK pictures); both take their dial labels from `OMKit/tools/dial_label.py` (section 4.5.1). Both paint on a supersampled canvas and map coverage to meanings (>= 0.75 sign, >= 0.4 meaning 3, > 0.1
 meaning 4). Module resource: type 1, id = the picture id, file `1_<id>.bin` = u16 width, u16 height, then the 4-bit pixels,
-the high nibble first, each row a whole number of bytes. A profile's pictures may also come in the `ICON` section of an
+the high nibble first, each row a whole number of bytes. A packed file (`tools/packpics.py`, CREATPRF 1.7) has bit 15 of
+the width set (u16 width | 0x8000) and PackBits runs in place of the pixels: a control byte c below 128 and c + 1 bytes
+as they are, or c of 128 or more and one byte repeated c - 125 times; the runs give exactly the plain file's pixel bytes
+(`src/modules/creatprf/packbits.h`). Core does not unpack: a module that packs its pictures unpacks them before
+`prof_picture`. A profile's pictures may also come in the `ICON` section of an
 `.isp` file: [../../formats/isp.md](../../formats/isp.md), section 4.
 
 ### 5.6. Strings

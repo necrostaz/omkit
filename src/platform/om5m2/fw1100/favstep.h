@@ -1,4 +1,4 @@
-/* The look's favourites row (pictprof.c ITEM_FAV, API 23) on the native Color/Vivid item's code, as the two-dial items of
+/* The look's favourites row (pictprof.c ITEM_FAV, API 25) on the native Color/Vivid item's code, as the two-dial items of
  * dial2.h: the native code writes its cells (the cursor 2201 - the rear dial; the cell under the cursor 928 + k, or all
  * 12 at the "all" place - the front dial; all 12 at 0 - a long OK) and keeps what it wrote; the driver keeps the same
  * cells (dial2_t's shadow, what the native code reads back). Both dials step the slots as the presets' dials step the

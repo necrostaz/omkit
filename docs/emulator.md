@@ -118,8 +118,8 @@ the log names a release build and has no line of the debug level and none of the
 is not expected of the release run. The two kinds do not depend on each other: a release run reads nothing of the
 debug run, and either runs alone.
 
-A case takes 12 to 30 seconds (7 to 25 on a Linux disk, section 4.2); `make test-emu` with both kinds (about 170 runs
-of 109 cases) takes 30 to 40 minutes, the builds included.
+A case takes 12 to 30 seconds (7 to 25 on a Linux disk, section 4.2); `make test-emu` with both kinds (about 190 runs
+of 116 cases) takes 30 to 40 minutes, the builds included.
 
 ### 4.1. Choosing the cases
 

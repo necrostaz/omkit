@@ -688,7 +688,7 @@ static void run_edits(void)
             check_block(i);
             CHECK(last_edits.entry == i && last_edits.tone[0] == steps[k][0]);
         }
-        /* API 23: the Color + Level row of a black-and-white preset (core told by look_flags): the rear dial's filter,
+        /* API 25: the Color + Level row of a black-and-white preset (core told by look_flags): the rear dial's filter,
          * the front dial's level, a long OK - one row of weights in all three rows; a colour preset takes none */
         CHECK(flags_n == count && (flags_got[i] & OMK_LOOK_FLAG_MONO) == presets[i].mono);
         CHECK(!(last_edits.groups >> OMK_EDIT_LEVEL & 1) == !presets[i].mono);
@@ -839,7 +839,7 @@ static void run_again(const char *what)
     CHECK(count_of(T_OVERRIDE) == 1 && base_of == 0 && opens_of(presets[0].file) == 2);
 }
 
-/* The favourites (API 23), an empty "card" at "favs", the same store at the later power-ons. favorites = 3: slot 1 the
+/* The favourites (API 25), an empty "card" at "favs", the same store at the later power-ons. favorites = 3: slot 1 the
  * chosen preset as it is, slot 2 with a curve edit, slot 3 the first preset; the same snapshot and a fourth refused;
  * a slot in force from another preset - an overlay: the working preset and every preset's edits untouched, the working
  * set back when the cursor leaves the row; slot 1 removed (the others a place up). "favsover": a power-on with a slot in
@@ -1123,7 +1123,7 @@ int main(int argc, char **argv)
         cfg_lens_default = "kolosov,3";
         CHECK(module_init(&fake, (omk_mod *)&fake) == 0);
         CHECK(nltypes == 2 && ldef_type == 1 && ldef_v == 3 && strstr(logtext, "lens: 2 types (the first monocle)"));
-        {   /* API 23: the types' codes from core; the summary names the lens by its code (kolosov f/7: "LK3") */
+        {   /* API 25: the types' codes from core; the summary names the lens by its code (kolosov f/7: "LK3") */
             char s[OMK_FAV_SUM];
 
             CHECK(!strcmp(lcodes[0], "M") && !strcmp(lcodes[1], "K"));

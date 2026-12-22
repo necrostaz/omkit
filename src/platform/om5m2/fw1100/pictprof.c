@@ -31,6 +31,7 @@
 #include "omk_drv.h"
 #include "omk_core.h"
 #include "omk_log.h"
+#include "omk_hook.h"
 #include "rowsw.h"
 #include "dial2.h"
 #include "favstep.h"
@@ -240,6 +241,7 @@ typedef struct {
     u32 other_cpu;                          /* hook calls on CPUs 1 and 2 */
     u32 recalc, in_recalc, recalcs;         /* the picture mode must be rebuilt for a profile change (GUI task) */
     u32 last_take;                          /* drv_ticks of the last shooting parameter build */
+    u32 first_take;                         /* drv_ticks of the first one since power-on, | 1 (0 - none yet): a debug build's boot timing */
     u32 alloc_sub, skip_alloc, skip_block;
     u32 alloc_large, alloc_large_n;         /* the grain texture: keep the large layout (mode 1); substitutions made */
     /* The profile values, prepared by the core task; the shooting hook only copies them. blk_seq is odd while the block is
@@ -270,7 +272,7 @@ typedef struct {
     u32 rows_ok;                            /* the optics rows were installed whole (written by the core task) */
     u32 lens_ok;                            /* the lens item was installed whole (written by the core task) */
     u32 filter_ok;                          /* the Color + Level row was installed whole (written by the core task) */
-    /* The favourites row (API 23, item 5354): installed whole (the core task); the module's slots as it gave them last
+    /* The favourites row (API 25, item 5354): installed whole (the core task); the module's slots as it gave them last
      * (look_favs, the core task under drv_lock); what the row and the hints show (GUI task: a dial's step and INFO change it
      * at once, predicted; the module's values replace it when they agree or when fav_hold is over); the native code's
      * cells on the row (dial2.h, the shadow) */
@@ -290,7 +292,7 @@ typedef struct {
     u32 look_work;
     u32 fav_live;
     dial2_t f;
-    /* The entries' OMK_LOOK_FLAG_* (API 23, look_flags; the core task writes them once a list): the column at a dial's
+    /* The entries' OMK_LOOK_FLAG_* (API 25, look_flags; the core task writes them once a list): the column at a dial's
      * step knows the new entry's rows before the module answers; flags_n - how many given, 0 none */
     u8 look_flags[OMK_LOOK_MAX];
     u32 flags_n;
@@ -499,7 +501,7 @@ static int lens_shown(volatile shared_t *sh);
 #define ITEMS_LENS 2
 #define ITEMS_FILTER 4
 #define ITEMS_FAV 8
-#define ITEM_FAV 5354                       /* the favourites row (the look's column only, API 23): as ITEM_FILTER, home index 4 */
+#define ITEM_FAV 5354                       /* the favourites row (the look's column only, API 25): as ITEM_FILTER, home index 4 */
 #define ITEM_FILTER 5356                    /* the Color + Level row of a black-and-white entry (the look's column only, API
                                                23): an id no stock list has, its home index (6) free in every switch of the
                                                column (no probing, no clash with the rows' and the lens item's) */
@@ -744,6 +746,10 @@ void drv_take_filter(u8 *s)
         sh->other_cpu++;
     sh->takes++;
     sh->last_take = drv_ticks();
+#ifdef OMK_DEBUG
+    if (!sh->first_take)
+        sh->first_take = sh->last_take | 1;
+#endif
     exif_put(sh, s);
     p = sh->prof;
     if (!p)
@@ -1248,6 +1254,7 @@ void drv_prof_stats(drv_prof_info *st)
     st->reads = sh->reads;
     st->writes = sh->writes;
     st->takes = sh->takes;
+    st->first_take = sh->first_take;
     st->applied = sh->applied;
     st->skip_mode = sh->skip_mode;
     st->skip_cam = sh->skip_cam;
@@ -1575,6 +1582,16 @@ static void edited_follows(u32 pic, u32 i)
 }
 
 static int build_object(u32 *objp, u32 *cap, const u8 *pal, u32 w, u32 h, const u8 *pixels);
+
+int drv_prof_picture_fresh(u32 pic)
+{
+    u32 i, number, ww, hh;
+    const u8 *pal;
+
+    if (pic_slot(pic, &i, &number, &ww, &hh, &pal))
+        return 0;
+    return !icon_obj[i] || icon_alias[i];   /* an edited variant: the next set makes a new object */
+}
 
 int drv_prof_picture(u32 pic, u32 w, u32 h, const u8 *pixels)
 {
@@ -2138,8 +2155,25 @@ static int look_text_put(void)
         return 0;
     if (*e < STR_RECORD || *e >= STR_RECORD + STR_SPAN)
         return -1;                          /* not a string of the record: someone else's */
+    if (hook_core_word((u32)(look_at - look_slots), (u32)e - UNCACHED))
+        return -1;                          /* an extension's claimed word (the broker's log names it) */
     *e = (u32)look_text;
     return 1;
+}
+
+/* drv_core_site's entries of the loaded string table: the look slots' names (cached alias), wherever the table is now.
+ * 0 *addr; 1 past the last slot; 2 the table is not the one we know (look_text_put writes nothing then) */
+int drv_look_text_site(u32 k, u32 *addr)
+{
+    volatile u32 *rec = (volatile u32 *)STR_RECORD;
+    u32 list = rec[0], end = rec[1];
+
+    if (k >= LOOK_SLOTS)
+        return 1;
+    if (end - list != 4 * STR_COUNT || list < STR_RECORD || end > STR_RECORD + STR_SPAN)
+        return 2;
+    *addr = list + 4 * look_slots[k].text - UNCACHED;
+    return 0;
 }
 
 /* The slot's name, printable ASCII (up to LOOK_TEXT - 1 characters). 0, -1 bad, -2 no memory, -3 the table */
@@ -2706,7 +2740,7 @@ u32 drv_look_trace(u32 *from, u32 *lost, u32 *t, u32 *w, u32 max)
  * The column (lookcol.h). The firmware builds its list when the picture mode screen opens and at a step of the strip:
  * both make a new column object (0x60e3cc23, "make the screen's column again": a0 the screen) whose builder calls the
  * column function. A dial's step from a colour preset to a black-and-white one (the Color + Level row 5356 comes or goes,
- * API 23) asks for the same remake: the screen's four "default" actions (+52..+64, what the look's item's dial sets call
+ * API 25) asks for the same remake: the screen's four "default" actions (+52..+64, what the look's item's dial sets call
  * for its child) are wrapped when the screen is made (drv_screen_open); after the native action, which stepped the entry,
  * drv_look_col_check compares the column the look would have now with the one given, and the wrapper remakes it - in
  * the GUI task, in the screen's event, before anything is drawn (emulator: the frame shows the new column at once, the
@@ -3024,7 +3058,7 @@ static u32 ed_item(volatile shared_t *sh)
 }
 
 /* Item 5374 is the grain item: the module shows the grain and not Color/Vivid (until it published, whenever core has
- * tiles: the column's default). Color/Level is the row 5356 of its own (API 23) */
+ * tiles: the column's default). Color/Level is the row 5356 of its own (API 25) */
 static int ed_grain(volatile look_ed_t *e)
 {
     u32 g = e->known ? e->groups : 1u << OMK_EDIT_GRAIN;
@@ -3400,7 +3434,7 @@ static int fav_load(volatile shared_t *sh, fav_state *f, u32 k, int gui)
     return ed_push(&sh->ed, OMK_EDIT_EVENT(OMK_EDIT_FAV, OMK_FAV_CHOSEN, k));
 }
 
-/* The favourites row (API 23, item 5354): its writes since the last step (favstep.h) put the next or the previous slot on
+/* The favourites row (API 25, item 5354): its writes since the last step (favstep.h) put the next or the previous slot on
  * the row at once - the row, its summary and the optics rows' strengths - and the slot is loaded when the dial stops
  * (fav_settle: FAV_SETTLE_US after the last step), so a fast hand loads the slot it stopped on, not each one it passed
  * (the owner, 2026-12-11; review B7). A step back to the slot in force loads nothing.
@@ -4299,11 +4333,11 @@ extern void drv_item_filter(void), drv_item_fav(void);
  * item (0x60e3c4be: +84 = 0), the long OK (drv_row_hold: 0x903e to the child) and the left cell's number tables
  * (drv_row_sign, drv_row_digit). Not taken: 0x60e377ca - the column function's flag of the Color Creator modes 21, 51..53
  * (never the look's slot).
- * The Color + Level row (API 23) is a second copy of the same kind, id ITEM_FILTER: its descriptor the fourth of
+ * The Color + Level row (API 25) is a second copy of the same kind, id ITEM_FILTER: its descriptor the fourth of
  * drv_row_desc with the picture record {u16 3, u16 IMG_LOOK_LEVEL, u32 5374's text}, 5374's cases in the same seven
  * switches with our redraw case drv_item_filter, and every comparison above that takes ITEM_LENS takes ITEM_FILTER too
  * (the same hooks: thunks.s). It is installed when the module gives look_flags (filter_service).
- * The favourites row (API 23) is the third copy, id ITEM_FAV: the fifth descriptor (IMG_LOOK_FAV), redraw case
+ * The favourites row (API 25) is the third copy, id ITEM_FAV: the fifth descriptor (IMG_LOOK_FAV), redraw case
  * drv_item_fav, the same comparisons - but its INFO is not the child's: the column's INFO trampoline takes it
  * (drv_look_info_key). It is installed when the module first gives look_favs (fav_service) */
 #define DESC_VIVID 0x611b52d8               /* item 5374's descriptor: {u16 5374, 0 x 6, u32 picture record, 0, 0} */
