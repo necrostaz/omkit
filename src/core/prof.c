@@ -14,10 +14,13 @@
  * its start, the hooks in, before the extensions and modules load; the owner takes over when it enables the service.
  * Kept with the owner's name: set only when OMKIT.INI has that module on, or the camera would show a profile nobody owns
  * for the whole loading. No owner by the end of the loading all the same (its file gone, its init failed): back to
- * Natural, and the profile is forgotten */
+ * Natural, and the profile is forgotten. The screens are told of it only once its sign is there (drv_prof_ui_hide): the
+ * GUI reads the picture mode once at about 2.5 s, and with an owner that loads after that (listed after FILMLOOK) the
+ * shooting screen's place for the sign stayed blank */
 #define KEY_PROF 7                          /* store CORE; main.c 1, 4, 5 */
 static omk_store *pstore;
 static int early;                           /* the last run's profile set by core, no owner yet */
+static int hidden;                          /* the UI is not told of it yet */
 static int hooks_in;
 typedef struct {
     u32 prof;
@@ -86,6 +89,15 @@ static u32 ed_logged[2], ed_ms;           /* graphic editor counters last logged
 #endif
 static drv_prof_info logged;
 static u32 imp_logged[4];                   /* import counters last logged */
+
+/* The profile set at the start: the screens may show it from now on */
+static void show(void)
+{
+    if (!hidden)
+        return;
+    hidden = 0;
+    drv_prof_ui_hide(0);
+}
 
 static int valid(u32 prof)
 {
@@ -243,6 +255,8 @@ int prof_picture(omk_mod *m, u32 pic, u32 w, u32 h, const u8 *pixels)
     rc = drv_prof_picture(pic, w, h, pixels);
     if (rc)
         log_printf(OMK_LOG_WARN, "profiles: picture %x not set, code %d", pic, rc);
+    else if (hidden && pic == OMK_PIC_SHOOT(drv_prof_get(), 0))
+        show();
     return rc;
 }
 
@@ -251,11 +265,20 @@ const char *prof_owner(void)
     return owner ? owner->name : 0;
 }
 
+static void forget(void)
+{
+    mem_set(&kept, 0, sizeof(kept));
+    if (pstore)
+        store_del(pstore, KEY_PROF);
+}
+
 void prof_drop_module(omk_mod *m)
 {
     if (!owner || owner != m)
         return;
     drv_prof_set(OMK_PROF_NONE);
+    show();
+    forget();                               /* not set at the next start either: its owner may fail again */
     owner = 0;
     owner_fn = 0;
     log_printf(OMK_LOG_WARN, "profiles: %s failed to start, profiles stay in the list without an owner", m->name);
@@ -265,13 +288,6 @@ void prof_drop_module(omk_mod *m)
 static int owner_on(const char *name)
 {
     return cfg_bool("modules", "enabled", 1) && (cfg_bool("modules", name, 0) || cfg_bool("extensions", name, 0));
-}
-
-static void forget(void)
-{
-    mem_set(&kept, 0, sizeof(kept));
-    if (pstore)
-        store_del(pstore, KEY_PROF);
 }
 
 /* main.c, before the extensions and modules load: the last run's profile in force from here (see KEY_PROF) */
@@ -303,6 +319,11 @@ void prof_boot(omk_store *s)
                    "not set at the start", drv_prof_stored_mode(), kind(prof), OMK_PROF_NUM(prof));
         return;
     }
+    if (mod_start_step("*PROF", 0)) {       /* a step of the start record: twice stopped in it, not a third time */
+        log_printf(OMK_LOG_WARN, "profiles: the last run's %s profile %u not set at the start (the start record)", kind(prof),
+                   OMK_PROF_NUM(prof));
+        return;
+    }
     log_printf(OMK_LOG_INFO, "profiles: installing hooks");
     log_flush();                            /* as prof_enable: on the card before the hooks go in */
     log_hold(1);                            /* and the checkpoints between the hooks after them (log.c) */
@@ -312,7 +333,8 @@ void prof_boot(omk_store *s)
         log_printf(OMK_LOG_ERROR, "profiles: hooks not installed, code %d", rc);
         return;
     }
-    hooks_in = early = 1;
+    hooks_in = early = hidden = 1;
+    drv_prof_ui_hide(1);
     drv_prof_set(prof);
     drv_prof_prepare();
     log_printf(OMK_LOG_INFO, "profiles: the last run's %s profile %u in force from the start, until its owner %s takes "
@@ -323,14 +345,31 @@ void prof_boot(omk_store *s)
  * not set again at the next start. The hooks stay in, kept by prof_service */
 void prof_loaded(void)
 {
+    if (!early) {
+        show();                             /* an owner without a sign of its own for it, or one that comes later */
+        return;
+    }
+    early = 0;
+    drv_prof_set(OMK_PROF_NONE);
+    drv_prof_prepare();
+    show();
+    log_printf(OMK_LOG_WARN, "profiles: no module took the profiles service: the last run's %s profile %u forgotten, "
+               "the camera's own picture mode", kind(kept.prof), OMK_PROF_NUM(kept.prof));
+    forget();
+}
+
+/* module.c, safe mode seen only after prof_boot: back to the camera's own picture mode. Unlike prof_loaded the profile
+ * stays in the store: the next start without the safe key has it again */
+void prof_unboot(void)
+{
     if (!early)
         return;
     early = 0;
     drv_prof_set(OMK_PROF_NONE);
     drv_prof_prepare();
-    log_printf(OMK_LOG_WARN, "profiles: no module took the profiles service: the last run's %s profile %u forgotten, "
-               "the camera's own picture mode", kind(kept.prof), OMK_PROF_NUM(kept.prof));
-    forget();
+    show();
+    log_printf(OMK_LOG_WARN, "profiles: safe mode: the last run's %s profile %u taken back, kept for the next start",
+               kind(kept.prof), OMK_PROF_NUM(kept.prof));
 }
 
 static int same_kept(const kept_t *a, const kept_t *b)

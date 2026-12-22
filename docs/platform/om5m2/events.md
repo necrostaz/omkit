@@ -39,7 +39,12 @@ list.
 The profiles are the driver's, in memory only: the camera itself keeps Natural. `core` keeps the profile in force in
 its store (`CORE`, key 7) with its owner's name and sets it at its start, before any extension or module loads, so a shot
 taken as soon as the camera is on has it. Not when the owner is off in `OMKIT.INI` (or `[modules] enabled = off`), nor
-when a power-off is already under way. The owner takes over when it enables the service. With no owner by the end of the
+when a power-off is already under way, nor in safe mode or when two starts stopped in it (it is a step of the start
+record: [extensions.md](../../extensions.md), section 6). The owner takes over when it enables the service. With no owner by the end of the
 loading, the camera's own picture mode comes back and the profile is forgotten (logged); the hooks stay in and `core`
-keeps them. A profile set before the GUI's first read of 111 is rebuilt at the
+keeps them. An owner whose init fails has the profile forgotten too. Until the owner has set the profile's sign
+(`OMK_PIC_SHOOT`), or the loading is over, the GUI's reads of 111 answer the camera's own Natural, while the shooting,
+live view and the rebuild have the profile: the GUI reads 111 once at about 2.5 s and draws the sign from it, and the
+place stayed blank with an owner that loaded after that. Then the picture mode is rebuilt once more and the sign is
+drawn. A profile set before the GUI's first read of 111 is rebuilt at the
 GUI's first read of any setting, and the live view block is published right after the rebuild.

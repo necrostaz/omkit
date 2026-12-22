@@ -1559,6 +1559,7 @@ static void test_kind(void)
 static void test_isp_extras(void)
 {
     static omk_mod mono_mod;
+    u32 stock;
     static u8 block[OMK_ISPB_SIZE];
     u32 now = 100000;
     int i;
@@ -1614,23 +1615,34 @@ static void test_isp_extras(void)
             host_isp_modeb = 0;
         }
     }
-    /* a half-press or a transition: new tables wait, but for a run's first (-2, the owner's retry), none written */
+    /* a half-press or a transition: new tables wait (-2, the owner's retry), but for a run's first; the ones in force are
+     * no change and are answered 0 (the owner gives what goes with them: the grain, the EXIF text) */
     memset(block, 0, sizeof(block));
     host_ui_state = DRV_UI_HALF;
     CHECK(isp_override(&mono_mod, block, sizeof(block)) == 0);
+    CHECK(isp_override(&mono_mod, block, sizeof(block)) == 0);
+    block[100] = 1;
     for (i = 0; i < 3; i++)
         CHECK(isp_override(&mono_mod, block, sizeof(block)) == -2);
+    CHECK(isp_override(&mono_mod, 0, 0) == -2);
     host_ui_state = DRV_UI_TRANSIENT;
     CHECK(isp_override(&mono_mod, block, sizeof(block)) == -2);
     /* one that lasts past the hold's limit (6 s, a stuck camera): the tables go in again */
     for (i = 0; i < 25; i++)
         power_ui_hold(now += 250);
-    CHECK(!power_ui_held() && isp_override(&mono_mod, block, sizeof(block)) != -2);
+    CHECK(!power_ui_held() && isp_override(&mono_mod, block, sizeof(block)) == 0);
+    /* right after a half-press: core's card writes still wait, the tables do not */
     host_ui_state = 0;
     power_ui_hold(now += 250);
-    CHECK(isp_override(&mono_mod, block, sizeof(block)) == -2);     /* the 0.5 s after it */
-    power_ui_hold(now += 600);
-    CHECK(isp_override(&mono_mod, block, sizeof(block)) != -2);
+    block[100] = 2;
+    CHECK(power_ui_held() && isp_override(&mono_mod, block, sizeof(block)) == 0);
+    /* back to the camera's own, and again in a half-press: nothing for the driver to do */
+    stock = host_isp_stock;
+    CHECK(isp_override(&mono_mod, 0, 0) == 0 && host_isp_stock == stock + 1);
+    host_ui_state = DRV_UI_HALF;
+    CHECK(isp_override(&mono_mod, 0, 0) == 0 && host_isp_stock == stock + 1);
+    CHECK(isp_override(&mono_mod, block, sizeof(block)) == -2);
+    host_ui_state = 0;
 }
 
 int main(int argc, char **argv)

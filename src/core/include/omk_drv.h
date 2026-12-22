@@ -207,6 +207,10 @@ typedef struct {
 int drv_prof_count(u32 *colors, u32 *monos);
 int drv_prof_install(int cache_inv);        /* cache_inv: drv_dcache_inv instead of the read eviction */
 void drv_prof_set(u32 prof);
+/* 1 - the UI is not told of the active profile yet: its reads of the picture mode answer the camera's own, the shooting,
+ * live view and the rebuild have the profile all the same. For the time before the profile's sign is there: a screen that
+ * read the profile's mode without its picture drew nothing and did not ask again. 0 - told, at the next read */
+void drv_prof_ui_hide(int on);
 u32 drv_prof_get(void);
 int drv_prof_base(void);
 u32 drv_prof_stored_mode(void);            /* the stored picture mode as the driver reads it (for the log) */

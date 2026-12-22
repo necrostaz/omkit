@@ -252,6 +252,13 @@ for what in prof1 prof2 prof3 prof4 prof5; do
     if [ "$out" = ok ]; then pass "loader: profile from the start, $what"; else fail "loader: profile from the start, $what"; echo "$out" | sed 's/^/        /'; fi
 done
 
+# The safe key, the start record and the last run's profile (tests/host/test_mod.c psafe1..psafe8): power-ons in one folder
+mkdir "$tmp/mod_psafe"
+for what in psafe1 psafe2 psafe3 psafe4 psafe5 psafe6 psafe7 psafe8; do
+    out=$("$BIN/test_mod" "$tmp/mod_psafe" "$MODS/HELLO.OMM" "$what" 2>&1)
+    if [ "$out" = ok ]; then pass "loader: safe key and the profile, $what"; else fail "loader: safe key and the profile, $what"; echo "$out" | sed 's/^/        /'; fi
+done
+
 # The start record, safe mode (tests/host/test_mod.c rec1..rec9): nine power-ons, one folder; an extension's, each its own
 mkdir "$tmp/mod_rec"
 for what in rec1 rec2 rec3 rec4 rec5 rec6 rec7 rec8 rec9 rec9h; do

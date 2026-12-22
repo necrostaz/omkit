@@ -20,5 +20,6 @@ void prof_service(u32 now);                 /* core loop while running: the user
 struct omk_store;
 void prof_boot(struct omk_store *s);        /* main.c, before the loading: the last run's profile in force from now */
 void prof_loaded(void);                     /* module.c, every module loaded: without an owner, back to the camera's own */
+void prof_unboot(void);                     /* module.c, safe mode seen late: the profile taken back, kept in the store */
 
 #endif

@@ -517,12 +517,10 @@ int power_ui_passing(void)
     u32 app, keys;
     int r;
 
-    if (ui_held)
-        return 1;
     if (ui_stuck)
         return 0;
     r = drv_ui_state(&app, &keys);
-    return r == DRV_UI_HALF || r == DRV_UI_TRANSIENT;
+    return r == DRV_UI_HALF || r == DRV_UI_TRANSIENT || r == DRV_UI_DOWN;
 }
 
 /* The camera's state is read at every pass, whatever else holds the writes: its time in a passing state and the moments

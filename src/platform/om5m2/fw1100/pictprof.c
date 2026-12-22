@@ -258,6 +258,7 @@ typedef struct {
     u32 takes, applied, skip_mode, skip_cam, skip_bkt;
     u32 other_cpu;                          /* hook calls on CPUs 1 and 2 */
     u32 recalc, in_recalc, recalcs;         /* the picture mode must be rebuilt for a profile change (GUI task) */
+    u32 ui_hide;                            /* drv_prof_ui_hide: the UI reads the stored mode, not the profile */
     u32 last_take;                          /* drv_ticks of the last shooting parameter build */
     u32 first_take;                         /* drv_ticks of the first one since power-on, | 1 (0 - none yet): a debug build's boot timing */
     u32 alloc_sub, skip_alloc, skip_block;
@@ -434,6 +435,7 @@ static void ui_changed(volatile shared_t *sh, u32 prof)
         look_changed_ui(sh, 0);             /* a profile and the film look exclude each other */
     if (lv()[LV_MODE] && prof != sh->prof && lv_drop(sh->prof, prof))
         lv()[LV_MODE] = 0;
+    sh->ui_hide = 0;
     sh->prof = prof;
     sh->ui_prof = prof;
     sh->ui_seq++;
@@ -585,9 +587,13 @@ void drv_ui_read_fix(u32 id, u32 *where, u32 ret)
             ui_changed(sh, OMK_PROF_NONE);
             return;
         }
-        *where = ui_mode(p);
-        sh->reads++;
+        if (!sh->ui_hide) {
+            *where = ui_mode(p);
+            sh->reads++;
+        }
         recalc_if_needed(sh);               /* a profile restored at power-on: rebuilt at the first UI read */
+    } else if (sh->ui_hide) {
+        return;
     } else if (id == ID_COLOR_SET && !OMK_PROF_IS_MONO(p)) {
         *where = n;
     } else if (id == ID_MONO_SET && OMK_PROF_IS_MONO(p)) {
@@ -1298,6 +1304,17 @@ void drv_prof_set(u32 prof)
         lv()[LV_MODE] = 0;
     sh->prof = prof;
     sh->recalc = 1;                         /* rebuilt at the next UI read or write, in the GUI task */
+}
+
+void drv_prof_ui_hide(int on)
+{
+    volatile shared_t *sh = shared();
+
+    if (!sh || !sh->ui_hide == !on)
+        return;
+    sh->ui_hide = on != 0;
+    if (!on && sh->prof)
+        sh->recalc = 1;                     /* the UI reads 111 again in the rebuild and draws what depends on it */
 }
 
 u32 drv_prof_get(void)

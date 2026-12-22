@@ -1,4 +1,4 @@
-/* Host test of the sector shifts part (src/platform/om5m2/fw1100/ispshift.h, API 22): over 12 synthetic records of the
+/* Host test of the sector shifts part (src/platform/om5m2/fw1100/ispshift.h, API 25): over 12 synthetic records of the
  * camera's (every byte its own value), the block's hue shifts and luma additions replace the camera's, and nothing else of
  * the records changes - windows, reciprocals and chroma additions stay the camera's. Also the offsets against the
  * format (docs/formats/isp.md section 5: hue shift, chroma addition, luma addition are the record's last three s16).

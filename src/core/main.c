@@ -459,7 +459,10 @@ void core_main(void)
     bt_store = omk_ms();
 #endif
     boot_poll();
-    prof_boot(core_store);                  /* the last run's profile in force at once: the first shot has it */
+    if (mod_start_safe())                   /* before the last run's profile and its hooks: safe mode has none of them */
+        log_printf(OMK_LOG_WARN, "safe mode: the last run's profile not set at the start (kept for the next)");
+    else
+        prof_boot(core_store);              /* the last run's profile in force at once: the first shot has it */
     log_checkpoint("boot: config, log and store ready");
     /* SHOOT.RUN now, not after the modules: a scenario without hands must hold USB before the firmware applies its USB
      * choice - in the start with the cable in that is the card's mount, about when core starts (handsfree.c) */

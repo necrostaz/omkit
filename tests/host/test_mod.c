@@ -476,7 +476,8 @@ static int fake_init(void *entry, const omk_api *api, omk_mod *m)
         CHECK(api->prof_enable(m, h_prof, 0) == -2);
         CHECK(api->prof_set(m, OMK_PROF_COLOR(4)) == -1 && api->prof_set(m, 0x22) == -1);
         host_prof_base = 0;
-        CHECK(api->prof_set(m, OMK_PROF_MONO(2)) == -4 && api->prof_get() == OMK_PROF_NONE);
+        colors = api->prof_get();                                       /* the last run's, set by core at the start, or none */
+        CHECK(api->prof_set(m, OMK_PROF_MONO(2)) == -4 && api->prof_get() == colors);
         host_prof_base = 1;
         CHECK(api->prof_set(m, OMK_PROF_MONO(2)) == 0 && api->prof_get() == OMK_PROF_MONO(2));
     }
@@ -1498,6 +1499,105 @@ static void test_prof(const char *mode)
     store_save_now(st);
 }
 
+/* The safe key, the start record and the last run's profile, one power-on each: psafe1 - the owner's profile remembered;
+ * psafe2 - the key reported only after prof_boot: the profile taken back before anything loads, still in the store; psafe3 -
+ * the key there when main.c asks: no hook, no profile; psafe4 - without the key: in force from the start again, the UI told
+ * of it only once its sign is set; psafe5 - the last start stopped in it: tried again; psafe6 - the second: not set, its
+ * owner sets it; psafe7 - still off; the key brings it back; psafe8 - the owner's init fails: forgotten */
+extern int host_prof_hidden, host_pic_fresh;
+static int psafe_init_rc;
+
+static int psafe_init(void *entry, const omk_api *api, omk_mod *m)
+{
+    int rc = fake_init(entry, api, m);
+    u32 w, h;
+    static u8 pixels[4096];
+
+    host_pic_fresh = 1;                     /* first sets, as at a start */
+    CHECK(host_prof_hidden == 1);
+    CHECK(prof_picture_size(OMK_PIC_SHOOT(OMK_PROF_MONO(2), 0), &w, &h) == 0);
+    CHECK(prof_picture(m, OMK_PIC_SHOOT(OMK_PROF_MONO(1), 0), w, h, pixels) == 0 && host_prof_hidden == 1);
+    CHECK(prof_picture(m, OMK_PIC_SHOOT(OMK_PROF_MONO(2), 0), w, h, pixels) == 0 && host_prof_hidden == 0);
+    return psafe_init_rc ? psafe_init_rc : rc;
+}
+
+static void test_prof_safe(const char *mode)
+{
+    static const rec_t none;
+    omk_store *st;
+    char *t;
+    rec_t r;
+
+    host_core_store = 1;
+    st = core_store_handle();
+    CHECK(st != 0);
+    host_prof_base = 1;
+    host_prev_ended = 1;
+    write_ini("[modules]\nHELLO = on\n[HELLO]\nnumber = 42\nmemory = 64K\n");
+    CHECK(cfg_load() == 1);
+    if (!strcmp(mode, "psafe5"))
+        rec_put("*PROF", 0, 0);
+    else if (!strcmp(mode, "psafe6"))
+        rec_put("*PROF", "*PROF", 0);
+    if (!strcmp(mode, "psafe5") || !strcmp(mode, "psafe6"))
+        host_prev_ended = 0;
+    host_safe = !strcmp(mode, "psafe3");
+    if (!mod_start_safe())                  /* as main.c */
+        prof_boot(st);
+    r = none;
+    store_get(st, 8, &r, sizeof(r));
+    if (!strcmp(mode, "psafe1")) {
+        CHECK(modules_load() == 1 && calls == 1 && prof_get() == OMK_PROF_MONO(2));
+        prof_service(5000);
+    } else if (!strcmp(mode, "psafe2")) {
+        CHECK(host_prof_installs == 1 && prof_get() == OMK_PROF_MONO(2) && r.state == 1 && rec_named(&r.now, "*PROF"));
+        host_safe = 1;
+        CHECK(modules_load() == 1 && calls == 0);
+        CHECK(prof_get() == OMK_PROF_NONE && !prof_owned() && !host_prof_hidden);
+        r = rec_now();
+        CHECK(r.state == 0 && !r.now.name[0]);      /* the step it was in is no stop at the next start */
+        prof_service(5000);
+        CHECK(prof_get() == OMK_PROF_NONE);
+        log_flush();
+        t = read_text("LOG/CORE.LOG");
+        CHECK(t && strstr(t, "profiles: safe mode: the last run's monochrome profile 2 taken back, kept for the next start"));
+        CHECK(t && !strstr(t, "forgotten"));
+        free(t);
+    } else if (!strcmp(mode, "psafe3")) {
+        CHECK(modules_load() == 1 && calls == 0 && host_safe_asked == 1);
+        CHECK(host_prof_installs == 0 && prof_get() == OMK_PROF_NONE && !prof_keeps());
+        prof_service(5000);
+        CHECK(host_prof_services == 0);
+    } else if (!strcmp(mode, "psafe4") || !strcmp(mode, "psafe5")) {
+        CHECK(host_prof_installs == 1 && prof_get() == OMK_PROF_MONO(2) && host_prof_hidden == 1);
+        CHECK(rec_named(&r.now, "*PROF") && rec_named(&r.strike[0], mode[5] == '5' ? "*PROF" : ""));
+        module_call = psafe_init;
+        CHECK(modules_load() == 1 && calls == 1 && prof_get() == OMK_PROF_MONO(2) && !host_prof_hidden);
+    } else if (!strcmp(mode, "psafe6")) {
+        CHECK(host_prof_installs == 0 && prof_get() == OMK_PROF_NONE && rec_named(&r.off[0], "*PROF"));
+        CHECK(modules_load() == 1 && calls == 1 && prof_get() == OMK_PROF_MONO(2));    /* its owner sets it as ever */
+        log_flush();
+        t = read_text("LOG/CORE.LOG");
+        CHECK(t && strstr(t, "a second start stopped in the last run's profile at the start: off from now on"));
+        CHECK(t && strstr(t, "profiles: the last run's monochrome profile 2 not set at the start (the start record)"));
+        free(t);
+    } else if (!strcmp(mode, "psafe7")) {
+        CHECK(host_prof_installs == 0 && prof_get() == OMK_PROF_NONE);
+        host_safe = 1;
+        CHECK(modules_load() == 1 && calls == 0);
+        r = rec_now();
+        CHECK(!r.off[0].name[0]);
+    } else {
+        CHECK(host_prof_installs == 1 && prof_get() == OMK_PROF_MONO(2));
+        module_call = psafe_init;
+        psafe_init_rc = 5;
+        CHECK(modules_load() == 1 && prof_get() == OMK_PROF_NONE && !prof_owned() && !host_prof_hidden);
+        CHECK(store_get(st, 7, &r, sizeof(r)) <= 0);
+    }
+    log_flush();
+    store_save_now(st);
+}
+
 int main(int argc, char **argv)
 {
     FILE *f;
@@ -1528,6 +1628,8 @@ int main(int argc, char **argv)
         test_rec(argv[3]);
     else if (!strcmp(argv[3], "names"))
         test_names();
+    else if (!strncmp(argv[3], "psafe", 5))
+        test_prof_safe(argv[3]);
     else if (!strncmp(argv[3], "prof", 4))
         test_prof(argv[3]);
     else if (!strcmp(argv[3], "ext") && argc > 4)

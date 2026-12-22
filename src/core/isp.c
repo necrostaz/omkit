@@ -41,12 +41,22 @@ static int take(omk_mod *m)
 
 /* On a camera: a half-press out of a module's tool page, its
  * look's tables put back 7 ms into the half-press, then the camera restarted 100 ms later. No new tables while the
- * camera is in a half-press or a transition, nor UI_SETTLE_MS after (power_ui_passing, the hold of core's card writes
- * and its 6 s limit): -2, too soon - the owner tries again at its next step. The first tables of a run go in all the
- * same: that restart was at a change of tables in use, and a shot with the camera switched on half-pressed must have the
- * look (FILMLOOK gives them once in its init, then only after the presets are read) */
+ * camera is in a half-press or a transition (power_ui_passing, with the 6 s limit of core's card writes, but not their
+ * 0.5 s after it: a shot soon after a new preset would get the old one's tables): -2, too soon - the owner tries again at
+ * its next step. The first tables of a run go in all the same: that restart was at a change of tables in use, and a shot
+ * with the camera switched on half-pressed must have the look (FILMLOOK gives them once in its init, then only after the
+ * presets are read). And the block already in force is no change: 0 at any time, or that shot would lack what FILMLOOK
+ * gives after its tables are taken - the grain, the lens, the EXIF text */
 static u32 held_back;
 static int given;                           /* tables were in force once in this run */
+static u32 force_crc, force_size;           /* the block in force: its CRC and size; size 0 - the camera's own tables */
+
+static int in_force(const void *block, u32 size)
+{
+    if (!block)
+        return !force_size && !stock_owed;
+    return size && size == force_size && crc32_update(0, block, size) == force_crc;
+}
 
 int isp_override(omk_mod *m, const void *block, u32 size)
 {
@@ -54,15 +64,19 @@ int isp_override(omk_mod *m, const void *block, u32 size)
 
     if (rc)
         return rc;
-    if (given && power_ui_passing()) {
+    if (given && power_ui_passing() && !in_force(block, size)) {
         if (!held_back++)
             log_printf(OMK_LOG_INFO, "isp: new tables wait for the half-press or transition to pass (first of them)");
         return -2;
     }
     held_back = 0;
+    if (!block && given && in_force(0, 0))
+        return 0;                           /* the driver would have the hooks load the camera's own tables again */
     rc = drv_isp_set(block, size);
     if (rc >= 0) {
         given |= block != 0;
+        force_size = block ? size : 0;
+        force_crc = block ? crc32_update(0, block, size) : 0;
         k = mono;
         mono = block ? omk_ispb_mono(block) : 0;
         if (mono != k)
@@ -167,14 +181,19 @@ void isp_drop_module(omk_mod *m)
 #endif
     rc = drv_isp_set(0, 0);
     stock_owed = rc == -2;                  /* too soon after the module's own change: isp_service repeats it */
+    if (!rc)
+        force_size = 0;
     log_printf(OMK_LOG_WARN, "isp: %s failed to start, the service is free, the camera's own tables %s", m->name,
                rc == -2 ? "come back in a moment" : rc < 0 ? "were in force" : "are back");
 }
 
 void isp_service(u32 now)
 {
-    if (stock_owed)
+    if (stock_owed) {
         stock_owed = drv_isp_set(0, 0) == -2;
+        if (!stock_owed)
+            force_size = 0;
+    }
     if (owner)
         drv_isp_service(now);
 }

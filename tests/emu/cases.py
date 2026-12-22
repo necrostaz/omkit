@@ -8,6 +8,7 @@ under the cursor, 111 the picture mode, 5029, 5374, 5375 ... the editors' items)
 import json
 import re
 import struct
+import zlib
 from pathlib import Path
 
 from card import Card
@@ -189,6 +190,24 @@ CASES = {
              "ini": ini("[core]", "log_level = debug", "[modules]", "CREATPRF = on"),
              "expect": [b"profiles: 3 colour and 3 monochrome, owned by CREATPRF; stored picture mode", b"profiles: the user chose colour 1",
                         b"CREATPRF: colour profile 1 chosen", b"CREATPRF: 40 pictures set, 1 not in the module file, 0 failed"]},
+    # more power-ons of prof's card (run prof first): INFO held - safe mode, the last run's profile not set, no hook of its
+    # own, nothing loaded; then without INFO - the profile in force from the start again, taken over by CREATPRF
+    "profsafe": {"file": "good", "log": True, "reuse": "prof", "hold": "info",
+                 "ini": ini("[core]", "log_level = debug", "[modules]", "CREATPRF = on"),
+                 "expect": [b"safe mode: the last run's profile not set at the start (kept for the next)",
+                            b"modules: none loaded this start (safe mode)"],
+                 "absent_run": [b"in force from the start", b"profiles: installing hooks"]},
+    "profback": {"file": "good", "log": True, "reuse": "profsafe",
+                 "ini": ini("[core]", "log_level = debug", "[modules]", "CREATPRF = on"),
+                 "expect": [b"profiles: the last run's colour profile 1 in force from the start, until its owner CREATPRF takes"]},
+    # CREATPRF after FILMLOOK: the GUI's first read of 111 comes before the profile's sign is set. It is answered Natural
+    # until then, and the sign is on the shooting screen all the same (shooting.png); emu_load_wait makes the loading as
+    # long as a camera's
+    "proforder": {"kinds": ["debug"], "file": "good", "shooting": True, "log": True, "reuse": "prof", "modules": {"CREATPRF": "good", "FILMLOOK": "good"},
+                  "dirs": ["OMKIT/FILMLOOK"], "ini": ini("[core]", "log_level = debug", "[modules]", "FILMLOOK = on", "CREATPRF = on",
+                             "[debug]", "emu_load_wait = 2000"),
+                  "expect": [b"profiles: the last run's colour profile 1 in force from the start, until its owner CREATPRF takes",
+                             b"CREATPRF: colour profile 1 restored", b"modules: 2 running, 0 failed"]},
     # [CREATPRF] pictures = later: no profile active at start, so every picture from the core loop after ready, from the
     # copy in memory (no read of the module file then); the picture mode screen opened right after loading sees the first
     # sets go through (a first set never waits), and the count line comes once all are set
@@ -1948,6 +1967,35 @@ def read(name: str, addr: int, size: int) -> dict:
     return {"debug": {"id": name, "op": "read", "addr": hex(addr), "size": size}, "max": 2000}
 
 
+SIGN_BOX = (670, 285, 718, 325)             # the picture mode's sign on the shooting screen, in a screenshot
+
+
+def lit(png: Path, box: tuple[int, int, int, int]) -> int:
+    """How many pixels of a screenshot's box (left, top, right, bottom) are white or nearly so"""
+    data, at, idat, head = png.read_bytes(), 8, b"", None
+    while at < len(data):
+        n, kind = struct.unpack(">I4s", data[at:at + 8])
+        if kind == b"IHDR":
+            head = struct.unpack(">IIBBBBB", data[at + 8:at + 21])
+        elif kind == b"IDAT":
+            idat += data[at + 8:at + 8 + n]
+        at += n + 12
+    w, _, depth, colour, *_ = head
+    bpp = {2: 3, 6: 4}[colour] * depth // 8
+    raw, stride, prev, count = zlib.decompress(idat), w * bpp, bytes(w * bpp), 0
+    for y in range(box[3]):
+        f, line = raw[y * (stride + 1)], bytearray(raw[y * (stride + 1) + 1:(y + 1) * (stride + 1)])
+        for i in range(stride) if f else ():
+            a, b, c = line[i - bpp] if i >= bpp else 0, prev[i], prev[i - bpp] if i >= bpp else 0
+            p = a + b - c
+            paeth = min((abs(p - a), 0, a), (abs(p - b), 1, b), (abs(p - c), 2, c))[2]
+            line[i] = (line[i] + (0, a, b, (a + b) // 2, paeth)[f]) & 255
+        if y >= box[1]:
+            count += sum(min(line[x * bpp:x * bpp + 3]) > 200 for x in range(box[0], box[2]))
+        prev = line
+    return count
+
+
 def path_addr() -> int:
     """The address of the loader's path of CORE.BIN in its body (the emulator's loader patch)"""
     return _ctx.loader_addr(b"C:\\OMKIT")
@@ -1973,9 +2021,12 @@ def scenario(ctx, case: dict) -> dict:
         data = ctx.blob(blob)
         steps.append({"debug": {"id": "pb", "op": "write", "addr": hex(addr), "hex": data.hex()}, "max": 80})
     steps.append({"debug": {"id": "r", "op": "resume"}, "max": 60})
-    if case.get("hold_ok"):
-        steps += [{"input": {"type": "key", "id": "ok", "action": "down"}}, {"token": "WAIT:300"}]
+    held = "ok" if case.get("hold_ok") else case.get("hold")   # a key down from before the start
+    if held:
+        steps += [{"input": {"type": "key", "id": held, "action": "down"}}, {"token": "WAIT:300"}]
     steps += press("s1", 1500)                                  # in the emulator build the hook is on S1
+    if case.get("shooting"):
+        steps += [{"frame": "loading1.png"}, {"token": "WAIT:1500"}, {"frame": "loading2.png"}]
     for delay, addr, value in case.get("post_write", []):      # words changed later, the firmware halted meanwhile
         steps += [{"token": f"WAIT:{delay}"}, {"debug": {"id": "h", "op": "halt"}, "max": 80},
                   {"debug": {"id": "qw", "op": "write", "addr": hex(addr), "hex": struct.pack("<I", value).hex()}, "max": 80},
@@ -2049,8 +2100,10 @@ def scenario(ctx, case: dict) -> dict:
     steps += [read(n, a, size) for n, a, size in case.get("reads", [])]
     if case.get("screen"):
         steps += press("ok", 1200) + press("ok", 2500) + [{"frame": "screen.png"}] + press("menu", 1500) + press("menu", 1500) + [{"token": "WAIT:4000"}]
-    if case.get("hold_ok"):
-        steps += [{"input": {"type": "key", "id": "ok", "action": "up"}}]
+    if held:
+        steps += [{"input": {"type": "key", "id": held, "action": "up"}}]
+    if case.get("shooting"):
+        steps += [{"frame": "shooting.png"}]
     steps += press("menu", 1500) + [{"frame": "end.png"}, read("done3", LOADER_DONE, 4)]
     # main: the .BIN itself, for the emulator's --main; patch: its manifest, for the old copy (drive.mjs takes the one
     # the emulator in use understands)
@@ -2073,6 +2126,13 @@ def check(ctx, case: dict, res: dict, reads: dict, log: str, card: Card, d: Path
         last = {int(m.group(1)): int(m.group(2)) for m in re.finditer(r'"get":\{"id":(\d+),"value":(-?\d+)\}', log)}
         res["cells_wrong"] = {i: last.get(i) for i, v in case["cells_expect"].items() if last.get(i) != v % (1 << 32)}
         res["ok"] = res["ok"] and not res["cells_wrong"]
+    if case.get("absent_run"):              # lines the last power-on on this card must not have (a card used again)
+        run = (card.get("OMKIT/LOG", "CORE.LOG") or b"").rpartition(b"======== OMKit core ")[2]
+        res["present"] += [e.decode() for e in case["absent_run"] if e in run]
+        res["ok"] = res["ok"] and bool(run) and not res["present"]
+    if case.get("shooting"):                # the picture mode's sign: there while the modules load, there at the end
+        res["sign"] = [lit(d / f"{f}.png", SIGN_BOX) for f in ("loading1", "loading2", "shooting")]
+        res["ok"] = res["ok"] and all(res["sign"])
     if "jpegs" in case:                     # the pictures the camera wrote; None - listed only
         try:
             files = [e for e in card.ls("DCIM/100OMSYS") if str(e[0]).rstrip().upper().endswith("JPG")]

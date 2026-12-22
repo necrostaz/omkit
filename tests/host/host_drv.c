@@ -561,6 +561,13 @@ void drv_prof_set(u32 prof)
     host_prof = prof;
 }
 
+int host_prof_hidden;                       /* drv_prof_ui_hide: the UI is not told of the profile */
+
+void drv_prof_ui_hide(int on)
+{
+    host_prof_hidden = on;
+}
+
 u32 drv_prof_get(void)
 {
     return host_prof;
@@ -1562,6 +1569,13 @@ __attribute__((weak)) omk_store *core_store_handle(void)
 }
 
 /* test_grain has its own */
+__attribute__((weak)) int mod_start_step(const char *name, u32 crc)    /* module.c's (test_mod) */
+{
+    (void)name;
+    (void)crc;
+    return 0;
+}
+
 __attribute__((weak)) int core_prev_ended(void)
 {
     return host_prev_ended;

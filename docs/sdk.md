@@ -348,7 +348,12 @@ ND16 and works as it always did ([modules/livend/README.md](modules/livend/READM
   matrix, the Cb/Cr gains, the sector records or the tone (an edit) every 40 ms, applied at once in live view.
 - From API 25: a block may carry only the sector records' hue shifts and luma additions (`OMK_ISPB_P_SHIFTS`) over the
   camera's own; a matrix row may sum to 32..512 (its channel's gain, 128 keeps white); no new tables during a half-press
-  or a transition of the camera (-2: the owner tries again) - a table change there restarted the camera.
+  or a transition of the camera (-2: the owner tries again) - a table change there restarted the camera. `isp_override`
+  answers 0 there all the same for the first tables of the run (a shot with the camera switched on half-pressed has the
+  look), for the block already in force, and once the camera has been in such a state for 6 s (it is taken for stuck).
+  Nothing waits after the half-press: the owner's next try is taken. What remains: a shot taken in the very half-press
+  that ended the choice of a preset, before the owner's step gave its tables, has the preset before it. Keep what
+  belongs to the tables (an EXIF text) as it was until the call answers 0.
 - The camera's own gamma, tone and mode base answer -2 until the camera has developed a picture or live view since
   start (the emulator never has one).
 
