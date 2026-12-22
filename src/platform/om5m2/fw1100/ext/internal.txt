@@ -1,0 +1,81 @@
+# The firmware symbols of fw.ld that an extension may not use: core keeps them to itself (CONTRIBUTING 5.5). tools/mkmod.py
+# --ext refuses an extension that links one. One name a line; * and ? match as in a shell, against fw.ld's names only (an
+# extension's own symbols are its own); # comments. A list of what is closed, not of what is safe: a name not here is open,
+# and an address an extension writes as a number is not seen (docs/extensions.md, section 3). A new symbol of fw.ld that
+# writes settings, allocates, runs an engine or is a way back from a trampoline of core's goes here too.
+
+# the settings: the settings server writes and runs its followers (the camera saves the cells to flash itself)
+f_setting_write
+imp_*_put
+# a restart, a power-off, the flash
+f_reset_request
+f_shutdown
+f_flash_read
+f_hfw_*
+# the caches: the bare invalidate drops this CPU's writes on their way to memory (docs/platform/om5m2/memory.md, section 6),
+# and what must be written back and when is the broker's and the driver's
+f_dcache_inv
+f_dcache_wbinv
+# the card and files: core's log, store and module files go through these, under core's card rules (busy, USB, power)
+f_fopen
+f_fopen_flags
+f_fread
+f_fwrite
+f_fclose
+f_fflush
+f_fseek
+f_ftell
+f_findfirst
+f_findnext
+f_findclose
+f_remove
+f_rename
+f_mkdir
+f_exists
+# memory: the arena and the firmware heaps are core's (mem_*, the module API's alloc)
+f_phyalloc
+f_phyfree
+f_scheap_alloc
+f_buf_*
+fw_iw_*
+fw_win_*
+# the image engine and the stills' jobs: core's DSP service, its Live ND merge and grain
+f_dsp_submit
+f_nd_merge
+fw_job_*
+fw_tex_*
+fw_art_plan
+fw_plain_plan
+# a call in a task of another CPU: core's and the driver's
+f_cpu_call
+# the picture mode screen's column and the item under its cursor made again: only core's wrappers of the screen's own
+# actions call them, in the GUI task with the screen in hand
+f_screen_column
+f_screen_child
+# the dials turned by core's debug build, as the PC command interpreter turns them
+f_dial_slot
+f_dial_step
+# where core's own hooks go back to the firmware, and the firmware's originals they replace
+*_back
+*_ret
+*_after
+orig_*
+# ... the same, by names the patterns miss: the cases and the ends core's trampolines leave a function by
+nd_three
+nd_four
+nd_bad
+nd_done
+nd_slow_store
+imp_line_done
+find1_found
+find2_found
+hold_none
+hold_editor
+sign_11
+digit_11
+fac_kind0
+lens_*_editor
+lens_info_child
+lens_info_done
+touch_out
+item_cc_fw

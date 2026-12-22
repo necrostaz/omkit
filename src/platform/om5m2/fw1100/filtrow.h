@@ -1,4 +1,4 @@
-/* The Color + Level row of a black-and-white preset (pictprof.c ITEM_FILTER, API 23) on the native Color/Level code: the
+/* The Color + Level row of a black-and-white preset (pictprof.c ITEM_FILTER, API 25) on the native Color/Level code: the
  * rear dial moves the native cursor 2201 round its 13 places - the filter's next place on the driver's ring of 9; the front
  * dial writes the cell under the cursor 928 + k (all 12 at the "all" place) - a step of the level 1..3; a long OK writes 0
  * into all 12 - no filter. As the camera's own Color/Level: the level only with a filter; a filter after "none" starts at

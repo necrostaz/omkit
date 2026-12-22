@@ -6,27 +6,7 @@ and OMKit uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-### Changed
-
-- **The ISP fitter, player and neurofit render with the camera's own stages.** The camera runs stages of its own on
-  every look after the profile's tables - a hue step of greens, a lowering of low chroma in the shadows, a limit of Cb
-  and Cr - measured on synthetic RAW frames developed in the camera. The model runs them too, so frames, previews,
-  boards and accuracy numbers show what the camera will make of a profile; `"stages": false` in a render request shows
-  the tables alone ([docs/apps/isp_fitter.md](https://github.com/necrostaz/omkit/blob/main/docs/apps/isp_fitter.md#71-what-the-cameras-colour-path-offers)).
-- **The fitter fits through those stages, weighs skin tones and foliage and tries three starts** (fitter version
-  1.0-75936a1a). The tables make up 65 % of the camera's lowering of shadow chroma; skin tones, near-neutrals and foliage
-  get their own training patches - the foliage ones keep grass and leaves from going dark and olive; the best of three
-  starts is kept. On a bench of 50 looks: photographs 0.15 dE better over the corpus, shadows 0.32, greens 0.29, skin
-  tones 0.12, no look worse by more than 0.13. A fit takes about three times as long as one start would; the fit's own
-  arithmetic is about twice as fast, with the same tables to the bit
-  ([docs/apps/isp_fitter.md](https://github.com/necrostaz/omkit/blob/main/docs/apps/isp_fitter.md#75-the-cost-and-the-optimiser)).
-- **31 of the 32 bundled FILMLOOK presets are refitted with that fitter** from the same sources, names and cassettes;
-  the black-and-white ones keep their black level as before. On nine real frames the median dE to each look falls from
-  0.96 to 0.78 (greens 1.13 to 0.89, skin tones 1.08 to 0.89), and developments of a synthetic frame in the camera
-  confirm the gain in every group. Kodak Portra 400 is refitted once more against its own development of that frame:
-  0.06 dE closer to the look over the frame, no group worse. Psychedelic Solarisation is unchanged.
-
-## [0.4.0] - 2026-12-17
+## [0.4.0] - 2026-12-22
 
 ### Added
 
@@ -47,9 +27,10 @@ and OMKit uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
     the look's item nor any preset's own edits. Moving the cursor to any other row brings that working set back
     exactly as it was; the other rows show the favourite's values while the cursor is on the row and the working set's
     after.
-  - The cursor onto the row puts the favourite shown in force: the one equal to the working set, else the one chosen
-    last, else the first. A dial's click shows the next favourite at once; the one the dial stops on is put in force
-    0.3 s after the last click, so a fast turn passes the others by.
+  - The cursor onto the row shows a favourite at once - the one equal to the working set, else the one chosen last, else
+    the first - and puts it in force after 0.3 s on the row, so passing over the row to the strip or back changes
+    nothing. A dial's click shows the next favourite at once; the one the dial stops on is put in force 0.3 s after the
+    last click, so a fast turn passes the others by.
   - The menu closed or the camera turned off with the cursor on the row: the pictures are taken with the favourite and
     its name is in the EXIF text; after power-on it is in force again while the cursor is still on the row.
   - Under the cassette, two lines: the heart with "n / N", and a summary of the edits in large type
@@ -77,26 +58,68 @@ and OMKit uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
   ND16 stay the camera's own; without the card the camera is at ND16 in place of ND32 or ND64
   ([docs/modules/livend/README.md](https://github.com/necrostaz/omkit/blob/main/docs/modules/livend/README.md)).
   Contributed by Sebastien (sgirard84) in #4.
+- **Platform extensions (`OMKIT\EXT\NAME.OMX`).** An extension is built for one platform and firmware, may know firmware
+  addresses and adds hooks, events and services to `core` without changing it. `core` loads the ones `[extensions]` of
+  `OMKIT.INI` names (at most 4) before the modules; every site an extension will change is declared in its file and
+  checked before any of its code runs, and a site `core`, another extension or another loader (`OMKIT\CLAIMS.TXT`)
+  holds is refused. The log says which extensions are third-party. `EXT` is now a name of `core`'s own. The sample is
+  HELLOX ([docs/extensions.md](https://github.com/necrostaz/omkit/blob/main/docs/extensions.md)).
+  Contributed by caduceus-omkit (xulfr) in #15.
+- **Safe mode.** `core` keeps a record of how far its start got. When two starts stop in the same extension or module
+  with no completed start in between, that file is left out from then on and `CORE.LOG` says so. A new version of the
+  file or of `core`, or one start with INFO held from switching on until the normal screen is there, brings it back
+  ([docs/extensions.md](https://github.com/necrostaz/omkit/blob/main/docs/extensions.md#6-safe-mode-the-start-record)).
+  Contributed by caduceus-omkit (xulfr) in #19.
 - **SDK, API 22:** `nd_steps` gives one module the Live ND steps above ND16
   ([docs/sdk.md](https://github.com/necrostaz/omkit/blob/main/docs/sdk.md#413b-live-nd-steps-one-owner)); LIVEND uses it.
   Contributed by Sebastien (sgirard84) in #4.
-- **Test scenario (debug build): `ui:NAME` steps.** A step runs the script `OMKIT\UI\NAME.TXT`: the picture mode
-  screen's keys (OK, INFO, MENU, the arrows) and both dials pressed by their own paths, checks of the item under the
-  cursor, the film look's entry and a setting, and pictures in between, so that a session without hands can walk the
-  screen ([docs/config.md](https://github.com/necrostaz/omkit/blob/main/docs/config.md#123-ui-scripts-uiname)).
-- **SDK, API 23:** `look_favs` gives the favourites row its slots (`omk_look_favs`, with `match_of` - the slot equal to
+- **SDK, API 23: services between modules.** A module offers a table of functions under a name of its own
+  (`svc_offer`, `<module>.<service>`, in its init) and other modules find it by name and version (`svc_find`), so
+  independent modules work together without a new API level. Core keeps a copy of each table, withdraws the offers of a
+  module whose init fails (its functions in the copies then return -3), refuses a module named after the platform, and
+  lists the services in `CORE.LOG`
+  ([docs/sdk.md](https://github.com/necrostaz/omkit/blob/main/docs/sdk.md#414a-services-between-modules)).
+  Contributed by caduceus-omkit (xulfr) in #7.
+- **SDK, API 24: named events.** An extension or the platform's driver declares an event under its own name
+  (`<extension>.<event>`), and modules take it with `on_named`, with the phases, priorities and `next()` of `on`
+  ([docs/sdk.md](https://github.com/necrostaz/omkit/blob/main/docs/sdk.md)). Contributed by caduceus-omkit (xulfr) in
+  #15.
+- **SDK, API 25:** `look_favs` gives the favourites row its slots (`omk_look_favs`, with `match_of` - the slot equal to
   each entry with its edits, so a dial's step shows the new entry's hint at once), the group `OMK_EDIT_FAV` brings its
   events (chosen, add, remove, leave: a favourite is an overlay that `OMK_FAV_LEAVE` takes away; `on` tells core at
   power-on which one was in force), and the pictures `OMK_LOOK_PIC_FAV` and the hints 17..20 are new
   ([docs/sdk.md](https://github.com/necrostaz/omkit/blob/main/docs/sdk.md#412-film-look-one-owner)).
-- **SDK, API 23:** `lens_codes` gives the lens types' short codes for showing, in `lens_list`'s order: the shortest
+- **SDK, API 25:** `lens_codes` gives the lens types' short codes for showing, in `lens_list`'s order: the shortest
   start of a type's name that no other type of `core` shares (`M`, `K`, `So`, `P`, `Z`, `Si`), the same whatever lens
   tables are on the card ([docs/sdk.md](https://github.com/necrostaz/omkit/blob/main/docs/sdk.md#413a-lens-the-looks-owner)).
   A favourite's summary (`OMK_FAV_SUM`) is 21 bytes now, `omk_look_favs` 552.
-- **SDK, API 23:** `look_flags` tells the UI which entries of the look are black and white before the module answers a
+- **SDK, API 25:** `look_flags` tells the UI which entries of the look are black and white before the module answers a
   dial's step (`OMK_LOOK_FLAG_MONO`); with it the bit `OMK_EDIT_LEVEL` in `look_edits` shows the Color + Level row of such
   an entry right after the look's item ([docs/sdk.md](https://github.com/necrostaz/omkit/blob/main/docs/sdk.md#412-film-look-one-owner)).
-  Modules built with this SDK need a `core` with API 23.
+  Modules built with this SDK need a `core` with API 25.
+- **SDK: `prof_picture` may answer -4, "not now".** A picture set again while the camera is not on its plain shooting
+  screen (or, on it, the active profile's sign or control panel cell) is refused instead of being rewritten under a
+  screen that may draw it; a first set is never refused
+  ([docs/sdk.md](https://github.com/necrostaz/omkit/blob/main/docs/sdk.md)). `prof_set` now readies the profile at
+  once. Contributed by caduceus-omkit (xulfr) in #18.
+- **A hook broker in core.** Core changes the firmware's code and data through one place (`core/hook.c`): a claim of
+  sites (jumps, words, regions) is checked whole first, then written all at once under one lock; every byte has one
+  owner, the settings the camera saves to flash itself and OMKit's own memory are refused, and sites the firmware puts
+  back when it unpacks its code again are written again. Core's own hooks and
+  those of the platform extensions go through it
+  ([docs/architecture.md](https://github.com/necrostaz/omkit/blob/main/docs/architecture.md#6-hooks)).
+  Contributed by caduceus-omkit (xulfr) in #14.
+- **A checker of hook sites for module authors (`tools/hookcheck.py`).** Given an MN10300 disassembly listing around a
+  proposed site, it reports the whole instructions the five-byte jump displaces, the return address, a jump that crosses
+  a 16-byte cache line or a branch into the displaced bytes (Conflict), and control flow among them to read by hand
+  (Review); with the firmware image it also lists possible references from elsewhere
+  ([docs/build.md](https://github.com/necrostaz/omkit/blob/main/docs/build.md#5-tests)). Contributed by nsud-dev in #17.
+- **Test scenario (debug build): `ui:NAME` steps.** A step runs the script `OMKIT\UI\NAME.TXT`: the picture mode
+  screen's keys (OK, INFO, MENU, the arrows) and both dials pressed by their own paths, checks of the item under the
+  cursor, the film look's entry and a setting, and pictures in between, so that a session without hands can walk the
+  screen ([docs/config.md](https://github.com/necrostaz/omkit/blob/main/docs/config.md#123-ui-scripts-uiname)).
+- **The start's timing in a debug build's log:** `boot:` lines with each step, each module and the moment core is
+  ready. Contributed by caduceus-omkit (xulfr) in #18.
 - **Choosing the emulator tests.** `tests/emu/emu.py run` takes `--tag`, `--changed[=BASE]`, `--smoke`, `--failed` and
   `--dry` (`make test-emu TAGS=... CHANGED=...`): the cases of a topic, of what a branch changed, the ones that failed
   last; each run leaves `build/emu/summary.json`. Topics and areas are in `tests/emu/tags.py` and `tests/areas.py`.
@@ -107,7 +130,7 @@ and OMKit uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
   `summary.json` say so (docs/emulator.md 8.1).
 - **Cases of your own module.** An extension file (`OMK_EMU_EXT` or `--ext`) adds cases, card sources, modules, checks
   and tools to the emulator tests without a change to `cases.py` (docs/emulator.md 7.1).
-- **More emulator cases.** 114 cases now (88 before): the image engine's service bench (`dsp`, `dspoff`, `dsppost`,
+- **More emulator cases.** 116 cases now (88 before): the image engine's service bench (`dsp`, `dspoff`, `dsppost`,
   `dspnew`, `dspgone`, on a copy of a release program), the test scenario (`shoot`, `shootwifi`,
   `shootsensors`), a restart request without USB (`mtprestart`), a profile's Sharpness and Contrast (`profsliders`),
   cassette pictures missing or refused (`filmart`), the optics rows across a preset change (`filmopticsswitch`), the
@@ -116,8 +139,25 @@ and OMKit uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
-- **Versions: core 1.48 (module API 23), CREATPRF 1.7, FILMLOOK 1.15, LIVEND 1.0 (new).** The modules need the
+- **Versions: core 1.48 (module API 25), CREATPRF 1.8, FILMLOOK 1.15, LIVEND 1.0 (new).** The modules need the
   `core` of this release: update `CORE.BIN`, the files of `MODULES` and `OMKIT.INI` (it turns LIVEND on) together.
+- **The ISP fitter, player and neurofit render with the camera's own stages.** The camera runs stages of its own on
+  every look after the profile's tables - a hue step of greens, a lowering of low chroma in the shadows, a limit of Cb
+  and Cr - measured on synthetic RAW frames developed in the camera. The model runs them too, so frames, previews,
+  boards and accuracy numbers show what the camera will make of a profile; `"stages": false` in a render request shows
+  the tables alone ([docs/apps/isp_fitter.md](https://github.com/necrostaz/omkit/blob/main/docs/apps/isp_fitter.md#71-what-the-cameras-colour-path-offers)).
+- **The fitter fits through those stages, weighs skin tones and foliage and tries three starts** (fitter version
+  1.0-75936a1a). The tables make up 65 % of the camera's lowering of shadow chroma; skin tones, near-neutrals and foliage
+  get their own training patches - the foliage ones keep grass and leaves from going dark and olive; the best of three
+  starts is kept. On a bench of 50 looks: photographs 0.15 dE better over the corpus, shadows 0.32, greens 0.29, skin
+  tones 0.12, no look worse by more than 0.13. A fit takes about three times as long as one start would; the fit's own
+  arithmetic is about twice as fast, with the same tables to the bit
+  ([docs/apps/isp_fitter.md](https://github.com/necrostaz/omkit/blob/main/docs/apps/isp_fitter.md#75-the-cost-and-the-optimiser)).
+- **31 of the 32 bundled FILMLOOK presets are refitted with that fitter** from the same sources, names and cassettes;
+  the black-and-white ones keep their black level as before. On nine real frames the median dE to each look falls from
+  0.96 to 0.78 (greens 1.13 to 0.89, skin tones 1.08 to 0.89), and developments of a synthetic frame in the camera
+  confirm the gain in every group. Kodak Portra 400 is refitted once more against its own development of that frame:
+  0.06 dE closer to the look over the frame, no group worse. Psychedelic Solarisation is unchanged.
 - **Sharper captions under the film look's cassette.** "n / N" under the cassette, and under the grain and lens items'
   drawings, is set in a digit face of its own (10 px high, its strokes whole pixels, 7 px under the cassette) on whole
   pixels, sharp where the small one was blurred; a preset without a cassette picture has it under its rectangle now,
@@ -131,6 +171,21 @@ and OMKit uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
   count of presses, so a new row breaks only the cases of its topic; a case of several power-ons runs them all on its
   own card (`sessions`, instead of `reuse` of another case's card); a release run no longer reads the debug run's log
   (the debug lines are the static list `DEBUG_LINES`); `cases.py` keeps no globals.
+- **A faster start with many grain containers.** Core keeps the headers of the grain containers in one file,
+  `OMKIT\STORE\GRAIN.IDX`, so a start reads it instead of every container's header (15-40 ms each). A container is
+  known by its name, size and the date and time of its folder record; a changed one is read again, a bad one is skipped
+  without a read, and the index is written only when it changes. Deleting it is always safe
+  ([docs/formats/grn.md](https://github.com/necrostaz/omkit/blob/main/docs/formats/grn.md)).
+  Contributed by caduceus-omkit (xulfr) in #13.
+- **A faster start of CREATPRF.** The module's 41 pictures are packed (67408 to 22837 bytes, so core reads and checks a
+  third of the bytes at power-on), and the profile in force is set before the pictures. The new key
+  `[CREATPRF] pictures = later` (experimental) sets only the active profile's pictures at start and the others after
+  core is ready; the default `boot` sets them all at start, as before
+  ([docs/modules/creatprf/README.md](https://github.com/necrostaz/omkit/blob/main/docs/modules/creatprf/README.md)).
+  Contributed by caduceus-omkit (xulfr) in #18.
+- **The log reaches the card sooner.** `CORE.LOG` is written at least every second instead of every 3 s, and a warning
+  or an error at the next pass of the core loop (a stream of them at most every 0.25 s), so the last lines before a
+  failure are more likely on the card. Contributed by caduceus-omkit (xulfr) in #13.
 
 ### Removed
 
@@ -150,6 +205,13 @@ and OMKit uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
   Normal, as Natural does, so the contrast chooses the tone curve again. Profile pictures at contrast 0 are a little darker
   than before in the midtones and highlights: that High Key curve no longer lifts them. Also found and fixed by
   Sebastien (sgirard84) in #4.
+- **Nothing on the card while USB Storage owns it.** With the camera connected to a computer as USB Storage, core
+  and the modules no longer open, list, create or remove anything on the card: `file_open`, `file_list`,
+  `file_list_long` give nothing and the stores wait, until the card is the camera's again.
+  Contributed by caduceus-omkit (xulfr) in #13.
+- **No writes while the camera goes to power-off or sleep.** Core's own writes and `card_busy` now also wait while the
+  camera is going down (up to 6 s). Before, a module saving its store or applying settings at that moment could make
+  the camera wake up at once instead of switching off. Contributed by caduceus-omkit (xulfr) in #13.
 
 ## [0.3.0] - 2026-12-10
 

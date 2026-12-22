@@ -1,7 +1,7 @@
 # OMKIT.INI: settings reference
 
 `OMKIT\OMKIT.INI` on the memory card holds the settings of `core` and of the modules. This page lists every key `core`
-reads (core 1.47), what it does, its default and its range, and the rules of the file itself. The settings of a module
+reads (core 1.48), what it does, its default and its range, and the rules of the file itself. The settings of a module
 are on that module's page (section 9).
 
 **Build kinds.** `core` is built as a release or as a debug build ([build.md](build.md#35-release-and-debug-builds));
@@ -93,7 +93,7 @@ key in `[core]` that `core` does not know gets the warning `config: [core] KEY u
 
 - The order of the `NAME` lines is the load order.
 - A module name is 1-8 characters `A-Z 0-9 _`. At most 16 modules.
-- `core` keeps some names for its own folders, INI sections and store: `CORE`, `MODULES`, `LOG`, `STORE`, `GRAIN`, `LENS`, `DSP`, `FX`, `OPTICS`, `DEBUG`, `SHOOT`, `OMKIT`. A module with such a
+- `core` keeps some names for its own folders, INI sections and store: `CORE`, `MODULES`, `EXT`, `LOG`, `STORE`, `GRAIN`, `LENS`, `DSP`, `FX`, `OPTICS`, `DEBUG`, `SHOOT`, `OMKIT`. A module with such a
   name is not loaded, whatever its file: `module NAME: the name is core's (its folder, INI section or store), not
   loaded`. The other modules load as usual.
 - A value other than a switch value gets the warning `config: [modules] NAME = value, expected on or off`, and the module
@@ -108,6 +108,18 @@ enabled = on
 CREATPRF = on
 FILMLOOK = on
 ```
+
+### 4.1. `[extensions]`
+
+| Key | Type | Default | Effect |
+|---|---|---|---|
+| `NAME` | switch | (none) | `NAME = on` loads the platform extension `OMKIT\EXT\NAME.OMX` (docs/extensions.md); `off` or no line - it is not loaded |
+
+- The order of the lines is the load order. At most 4. Extensions load once, before the first module.
+- `[modules] enabled = off` turns the extensions off too.
+- An extension's name follows the module rules above and shares their name space: a config section `[NAME]` (with
+  `memory`, section 8), a store, a folder `OMKIT\NAME`. A module of the same name is refused.
+- A value other than a switch value gets the warning `config: [extensions] NAME = value, expected on or off`.
 
 ## 5. `[grain]`
 
@@ -298,7 +310,7 @@ These are for developers and troubleshooting; the bundled modules need neither.
 | Section | Module | Keys |
 |---|---|---|
 | `[FILMLOOK]` | film looks in a picture mode slot | `slot`, `name`, `presets`, `scope`, `art`, `save_preset_edits`, `grain`, `grain_tile`, `optics`, `lens`, `lens_default`, `favorites` (lowered below the favourites kept, it removes the last ones added at power-on), `exif`: [modules/filmlook/README.md](modules/filmlook/README.md#5-settings) |
-| `[CREATPRF]` | colour and monochrome profiles | `mono_filters`: [modules/creatprf/README.md](modules/creatprf/README.md#4-settings) |
+| `[CREATPRF]` | colour and monochrome profiles | `pictures`, `mono_filters`: [modules/creatprf/README.md](modules/creatprf/README.md#4-settings) |
 | `[LIVEND]` | Live ND32 and ND64 | `max`, `merge`, `log` (debug build only): [modules/livend/README.md](modules/livend/README.md#3-settings) |
 | `[HELLO]` | the example module for developers | `greeting`, `hide`, `fail`: [modules/hello/README.md](modules/hello/README.md) |
 

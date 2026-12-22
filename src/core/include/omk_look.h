@@ -17,8 +17,8 @@ int look_edits(omk_mod *m, const omk_look_edits *e);
 int look_grain(omk_mod *m, u32 entry, s32 tile, u32 level);
 int look_optics(omk_mod *m, u32 entry, const u8 *strength, u32 count);   /* API 20 */
 int look_lens(omk_mod *m, u32 entry, u32 type, u32 variant);             /* API 21 */
-int look_flags(omk_mod *m, const u8 *flags, u32 count);                  /* API 23 */
-int look_favs(omk_mod *m, const omk_look_favs *f);                       /* API 23 */
+int look_flags(omk_mod *m, const u8 *flags, u32 count);                  /* API 25 */
+int look_favs(omk_mod *m, const omk_look_favs *f);                       /* API 25 */
 u32 look_tick(u32 tick);                    /* the core loop's next wait, ms: shorter for a slot waiting for its dial */
 /* The optics rows' strengths of the entry the look's owner has chosen (OMK_OPTICS_* order), for the look's stills; core
  * task. 1 - the look is active and its owner gave them (out filled), 0 - none (out zeros) */

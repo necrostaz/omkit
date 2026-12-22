@@ -138,6 +138,8 @@ int prof_set(omk_mod *m, u32 prof)
         return -4;
     }
     drv_prof_set(prof);
+    drv_prof_prepare();                     /* the block the shooting hook copies, now, not at the core loop's next pass: */
+    drv_prof_flush();                       /* a still taken before it (the owner restoring its profile at start) has it */
     log_printf(OMK_LOG_INFO, "profiles: %s profile %u set by %s", kind(prof), OMK_PROF_NUM(prof), m->name);
     return 0;
 }
@@ -183,6 +185,22 @@ int prof_picture_size(u32 pic, u32 *w, u32 *h)
     return drv_prof_picture_size(pic, w, h);
 }
 
+/* A picture set again rewrites its object in place, and a screen of the camera may be drawing it (on a camera, a fresh
+ * card restarted as the control panel opened 4.5 s after power-on, while the 40 profiles' pictures were being set). The
+ * screens are many (the control panel, the picture mode screen, the menus, playback, the settings screens) and the
+ * shooting screen shows the active profile's sign: so a set again goes through only on the plain shooting screen, and
+ * not for the active profile's sign or panel cell there. A first set has no object of ours on any screen yet */
+static int reset_unsafe(u32 pic)
+{
+    u32 app, keys, active = drv_prof_get();
+    int rc = drv_ui_state(&app, &keys);
+
+    if (rc != 0 || app != DRV_APP_SHOOTING) /* a passing state, a half-press, another screen, or not readable */
+        return 1;
+    return active != OMK_PROF_NONE && (pic == OMK_PIC_SHOOT(active, 0) || pic == OMK_PIC_SHOOT(active, 1) ||
+                                       pic == OMK_PIC_PANEL(active, 0) || pic == OMK_PIC_PANEL(active, 1));
+}
+
 int prof_picture(omk_mod *m, u32 pic, u32 w, u32 h, const u8 *pixels)
 {
     u32 ww, hh;
@@ -190,6 +208,10 @@ int prof_picture(omk_mod *m, u32 pic, u32 w, u32 h, const u8 *pixels)
 
     if (!m || m != owner || !pixels || prof_picture_size(pic, &ww, &hh) || !w || w > ww || h != hh)
         return -1;
+    /* Only a picture set again can wait: a first one does not (when every set waited, the control panel opened at
+     * power-on held all 40 back for 25 s on a camera, once a whole run - no C1 icon on the panel) */
+    if (!drv_prof_picture_fresh(pic) && reset_unsafe(pic))
+        return -4;
     rc = drv_prof_picture(pic, w, h, pixels);
     if (rc)
         log_printf(OMK_LOG_WARN, "profiles: picture %x not set, code %d", pic, rc);

@@ -10,18 +10,23 @@
  *   [CREATPRF]
  *   mono_filters = original     ; or alternative: the softer RED, MAGENTA, BLUE, CYAN at levels 2 and 3 (any case;
  *                               ; another value - a warning and original)
+ *   pictures = boot             ; or later: the profiles' icons and labels set during module_init (as before), or only
+ *                               ; the active profile's there and the rest from the core loop after ready, one profile a
+ *                               ; pass, from a copy in memory (any other value - a warning and boot)
  *
  * The alternative matrices are computed from the camera's own ones (filters.c, read through core: API 18).
  */
 #include "omk_api.h"
 #include "filters.h"
+#include "packbits.h"
 
 #define KEY_ACTIVE 1                        /* the active profile, OMK_PROF_* */
 #define RES_PICTURE 1                       /* id = OMK_PIC_*: u16 w, u16 h, 4-bit meaning values */
 #define ICON_MAX (4 + 64 * 60)              /* the largest picture: 80 x 60 icons, up to 128 x 39 labels */
 #define PAIRS 3                             /* kinds with a plain and an edited variant: menu label, panel, shooting screen */
 
-static u8 icon[ICON_MAX];
+static u8 icon[ICON_MAX];                   /* a picture as read */
+static u8 pixels[ICON_MAX];                 /* a packed one's pixels (packbits.h) */
 
 static const omk_api *api;
 static omk_mod *self;
@@ -49,66 +54,80 @@ static void on_choice(u32 prof, void *ctx)
 }
 
 /* One picture from the module file on the card to core. 1 set, 0 no resource for it, -1 refused */
+#define LATER (-9)                          /* load_picture: a screen of the camera is up - the step again later */
+static u32 pic_waits;
+
+/* pictures = later: the module file's pictures copied in module_init, while core has the on-demand data in memory, so
+ * that the core loop's steps read nothing from the card (each res_read after module_init opens the module file). One
+ * block: the list of pictures, then their bytes as in the file (packed, about 23 KB); freed once all are set */
+typedef struct {
+    u32 pic, off, size;
+} pic_ref;
+static pic_ref *refs;
+static u8 *copy;
+static u32 nrefs;
+
+static const u8 *copied(u32 pic, u32 *size)
+{
+    u32 i;
+
+    for (i = 0; i < nrefs; i++)
+        if (refs[i].pic == pic) {
+            *size = refs[i].size;
+            return copy + refs[i].off;
+        }
+    return 0;
+}
+
 static int load_picture(u32 pic)
 {
+    const u8 *px, *src;
     u32 w, h, size, rw, rh;
     int rc;
 
     if (api->prof_picture_size(pic, &w, &h))
         return 0;
-    api->res(self, RES_PICTURE, pic, &size);
-    if (!size)
-        return 0;
-    if (size < 4 || size > ICON_MAX || api->res_read(self, RES_PICTURE, pic, 0, icon, size) != size)
+    src = copied(pic, &size);
+    if (!src) {
+        api->res(self, RES_PICTURE, pic, &size);
+        if (!size)
+            return 0;
+        if (size < 4 || size > ICON_MAX || api->res_read(self, RES_PICTURE, pic, 0, icon, size) != size)
+            return -1;
+        src = icon;
+    }
+    if (size < 4)
         return -1;
-    rw = icon[0] | icon[1] << 8;
-    rh = icon[2] | icon[3] << 8;
+    rw = src[0] | src[1] << 8;
+    rh = src[2] | src[3] << 8;
+    px = src + 4;
+    if (rw & PB_PACKED) {                   /* tools/packpics.py: the runs give the pixel bytes */
+        rw &= ~PB_PACKED;
+        if (rw > w || rh != h || (rw + 1) / 2 * rh > ICON_MAX || pb_unpack(src + 4, size - 4, pixels, (rw + 1) / 2 * rh)) {
+            api->log(self, OMK_LOG_WARN, "picture %x: packed data damaged", pic);
+            return -1;
+        }
+        size = 4 + (rw + 1) / 2 * rh;
+        px = pixels;
+    }
     if (size != 4 + (rw + 1) / 2 * rh || rh != h || rw > w) {
         api->log(self, OMK_LOG_WARN, "picture %x: %u x %u in the file, the camera takes %u x %u", pic, rw, rh, w, h);
         return -1;
     }
-    rc = api->prof_picture(self, pic, rw, rh, icon + 4);
+    rc = api->prof_picture(self, pic, rw, rh, px);
+    if (rc == -4)
+        return LATER;
     if (rc)
         api->log(self, OMK_LOG_WARN, "picture %x refused, code %d", pic, rc);
     return rc ? -1 : 1;
 }
 
-/* Icons and labels of every profile: what the module file has */
-static void load_pictures(u32 colors, u32 monos)
-{
-    u32 n, v, prof, set = 0, missing = 0, failed = 0;
-    int r;
-
-    for (n = 0; n < colors + monos; n++) {
-        prof = n < colors ? OMK_PROF_COLOR(n + 1) : OMK_PROF_MONO(n - colors + 1);
-        /* the plain pictures only: an "edited" variant not set shows the plain one (core); the camera has no "*" */
-        for (v = 0; v < 2 + PAIRS; v++) {
-            r = load_picture(v < 2 ? OMK_PIC_MODE(prof, v) : v == 2 ? OMK_PIC_LABEL(prof, 0) : v == 3 ? OMK_PIC_PANEL(prof, 0) :
-                             OMK_PIC_SHOOT(prof, 0));
-            set += r > 0;
-            missing += r == 0;
-            failed += r < 0;
-        }
-    }
-    for (v = 0; v < OMK_EDITOR_PICTURES; v++) {    /* the editor's own pictures (the camera has the rest) */
-        r = load_picture(OMK_PIC_EDITOR(v));
-        set += r > 0;
-        missing += r == 0;
-        failed += r < 0;
-    }
-    if (failed)
-        api->log(self, OMK_LOG_WARN, "%u pictures set, %u not in the module file, %u failed", set, missing, failed);
-    else
-        OMK_LOG_D(api, self, "%u pictures set, %u not in the module file, %u failed", set, missing, failed);
-}
 
 /* A debug build's line: a matrix given to the camera */
 #define log_matrix(filter, level, m) \
     OMK_LOG_D(api, self, "monochrome filter %u level %u: %d %d %d / %d %d %d / %d %d %d", (u32)(filter), (u32)(level), \
               (m)[0], (m)[1], (m)[2], (m)[3], (m)[4], (m)[5], (m)[6], (m)[7], (m)[8])
 
-/* mono_filters = alternative: levels 2 and 3 of RED, MAGENTA, BLUE, CYAN replaced by softer ones computed from the camera's
- * own levels 1 and 2 (filters.c). A filter whose matrices cannot be read keeps the camera's own */
 /* a and b the same word, without case */
 static int same_word(const char *a, const char *b)
 {
@@ -118,6 +137,176 @@ static int same_word(const char *a, const char *b)
     return !*a && !*b;
 }
 
+/* Icons and labels of every profile: what the module file has. Step n < colors + monos: profile n's pictures; step
+ * colors + monos: the editor's own; then the count is logged. During module_init the on-demand data is in memory (core);
+ * pictures = later sets the active profile's step there and the rest from the core loop, one step a pass, from the
+ * copy (above) */
+#define STEP_PICS (OMK_EDITOR_PICTURES > 2 + PAIRS ? OMK_EDITOR_PICTURES : 2 + PAIRS)
+#define NO_STEP 0xffffffff
+static u32 pic_colors, pic_monos, pic_step, pic_first = NO_STEP, pic_set, pic_missing, pic_failed, pic_t0, pic_ms;
+
+static void count(int r)
+{
+    pic_set += r > 0;
+    pic_missing += r == 0;
+    pic_failed += r < 0;
+}
+
+/* The pictures of step n, into ids; how many */
+static u32 step_pics(u32 n, u32 *ids)
+{
+    u32 v, prof;
+
+    if (n < pic_colors + pic_monos) {
+        prof = n < pic_colors ? OMK_PROF_COLOR(n + 1) : OMK_PROF_MONO(n - pic_colors + 1);
+        /* the plain pictures only: an "edited" variant not set shows the plain one (core); the camera has no "*" */
+        for (v = 0; v < 2 + PAIRS; v++)
+            ids[v] = v < 2 ? OMK_PIC_MODE(prof, v) : v == 2 ? OMK_PIC_LABEL(prof, 0) : v == 3 ? OMK_PIC_PANEL(prof, 0) :
+                     OMK_PIC_SHOOT(prof, 0);
+        return 2 + PAIRS;
+    }
+    for (v = 0; v < OMK_EDITOR_PICTURES; v++)   /* the editor's own pictures (the camera has the rest) */
+        ids[v] = OMK_PIC_EDITOR(v);
+    return OMK_EDITOR_PICTURES;
+}
+
+/* One step's pictures. 0 done, LATER - a screen of the camera is up: the whole step again later */
+static int step_run(u32 n)
+{
+    u32 ids[STEP_PICS], k = step_pics(n, ids), v, t0 = api->ms(), set = pic_set, missing = pic_missing, failed = pic_failed;
+    int r = 0;
+
+    for (v = 0; v < k && r != LATER; v++)
+        count(r = load_picture(ids[v]));
+    pic_ms += api->ms() - t0;
+    if (r != LATER)
+        return 0;
+    pic_set = set;
+    pic_missing = missing;
+    pic_failed = failed;
+    if (!pic_waits++)
+        api->log(self, OMK_LOG_INFO, "pictures wait while a screen of the camera is up (profile step %u)", n);
+    return LATER;
+}
+
+static void copy_free(void)
+{
+    if (refs)
+        api->free(self, refs);
+    refs = 0;
+    copy = 0;
+    nrefs = 0;
+}
+
+/* 1 - more steps to come */
+static int pictures_step(void)
+{
+    if (pic_step == pic_first)              /* set in module_init */
+        pic_step++;
+    if (pic_step <= pic_colors + pic_monos) {
+        if (step_run(pic_step) == LATER)
+            return 1;
+        pic_step++;
+        if (pic_step == pic_first)
+            pic_step++;
+        if (pic_step <= pic_colors + pic_monos)
+            return 1;
+    }
+    copy_free();
+    if (pic_failed)
+        api->log(self, OMK_LOG_WARN, "%u pictures set, %u not in the module file, %u failed", pic_set, pic_missing, pic_failed);
+    else
+        OMK_LOG_D(api, self, "%u pictures set, %u not in the module file, %u failed", pic_set, pic_missing, pic_failed);
+    OMK_LOG_D(api, self, "pictures: %u ms of work, the last %u ms after the first, %u waits", pic_ms, api->ms() - pic_t0,
+              pic_waits);
+    return 0;
+}
+
+static void pictures_start(u32 colors, u32 monos)
+{
+    pic_colors = colors;
+    pic_monos = monos;
+    pic_step = pic_set = pic_missing = pic_failed = pic_ms = pic_waits = 0;
+    pic_first = NO_STEP;
+    pic_t0 = api->ms();
+}
+
+/* pictures = later: every picture's bytes into one block, while module_init runs (no card read). 0 - not copied: the
+ * steps read the module file then, as before */
+static int copy_pictures(void)
+{
+    u32 ids[STEP_PICS], n, k, v, size, total = 0, num = 0, w, h;
+    u8 *block;
+
+    for (n = 0; n <= pic_colors + pic_monos; n++)
+        for (k = step_pics(n, ids), v = 0; v < k; v++) {
+            if (api->prof_picture_size(ids[v], &w, &h))
+                continue;
+            api->res(self, RES_PICTURE, ids[v], &size);
+            if (size >= 4 && size <= ICON_MAX) {
+                total += size;
+                num++;
+            }
+        }
+    if (!num)
+        return 0;
+    block = api->alloc(self, num * sizeof(pic_ref) + total);
+    if (!block) {
+        api->log(self, OMK_LOG_INFO, "pictures: no memory for a copy of %u bytes, read from the module file", total);
+        return 0;
+    }
+    refs = (pic_ref *)block;
+    copy = block + num * sizeof(pic_ref);
+    total = 0;
+    for (n = 0; n <= pic_colors + pic_monos; n++)
+        for (k = step_pics(n, ids), v = 0; v < k && nrefs < num; v++) {
+            if (api->prof_picture_size(ids[v], &w, &h))
+                continue;
+            api->res(self, RES_PICTURE, ids[v], &size);
+            if (size < 4 || size > ICON_MAX || api->res_read(self, RES_PICTURE, ids[v], 0, copy + total, size) != size)
+                continue;                   /* load_picture reads it from the file then, and says why it fails */
+            refs[nrefs].pic = ids[v];
+            refs[nrefs].off = total;
+            refs[nrefs].size = size;
+            nrefs++;
+            total += size;
+        }
+    OMK_LOG_D(api, self, "pictures: %u copied, %u bytes", nrefs, total);
+    return 1;
+}
+
+/* The core loop (pictures = later): one step a pass, not while the camera writes a picture or is in a half-press */
+static void pictures_tick(void *ctx)
+{
+    (void)ctx;
+    if (api->card_busy())
+        return;
+    if (!pictures_step())
+        api->every(self, 0, 0, 0);
+}
+
+/* pictures = boot unless the INI says later */
+static int pictures_later(void)
+{
+    const char *opt = api->cfg_str(self, "pictures", "boot");
+
+    if (same_word(opt, "later"))
+        return 1;
+    if (!same_word(opt, "boot"))
+        api->log(self, OMK_LOG_WARN, "pictures = %s: not boot or later - boot", opt);
+    return 0;
+}
+
+/* The step of the active profile, or NO_STEP */
+static u32 active_step(void)
+{
+    if (active == OMK_PROF_NONE)
+        return NO_STEP;
+    return OMK_PROF_IS_MONO(active) ? pic_colors + OMK_PROF_NUM(active) - 1 : OMK_PROF_NUM(active) - 1;
+}
+
+/* mono_filters = alternative: levels 2 and 3 of RED, MAGENTA, BLUE, CYAN replaced by softer ones computed from the camera's
+ * own levels 1 and 2 (filters.c). A filter whose matrices cannot be read keeps the camera's own */
 static void mono_filters(void)
 {
     static const u8 filters[4] = {3, 6, 7, 8};   /* RED, MAGENTA, BLUE, CYAN */
@@ -179,8 +368,9 @@ int module_init(const omk_api *a, omk_mod *m)
         api->log(self, OMK_LOG_ERROR, "picture profiles not available, code %d", rc);
         return 3;
     }
-    OMK_LOG_D(api, self, "profiles service enabled, setting the pictures");
-    load_pictures(colors, monos);
+    /* A picture taken with a profile must have it: what a still needs first - the monochrome filters and the profile
+     * in force - then the pictures, which are the menus' alone (256-710 ms on a camera log, where a still at 2.26 s
+     * came while they were set and the profile was restored only at 2.79 s) */
     mono_filters();
     if (active != OMK_PROF_NONE) {
         rc = api->prof_set(self, active);
@@ -191,5 +381,26 @@ int module_init(const omk_api *a, omk_mod *m)
             api->log(self, OMK_LOG_INFO, "%s %u restored", kind(active), OMK_PROF_NUM(active));
         }
     }
+    pictures_start(colors, monos);
+    if (pictures_later()) {
+        /* the active profile's pictures now (the shooting screen shows its sign), the rest after ready from a copy */
+        u32 first = active_step();
+
+        copy_pictures();
+        if (first != NO_STEP && step_run(first) != LATER)
+            pic_first = first;
+        if (!api->every(self, 250, pictures_tick, 0)) {
+            OMK_LOG_D(api, self, "profiles service enabled, the other pictures from the core loop after ready");
+            return 0;
+        }
+        copy_free();                        /* no core loop calls: all of them now, as with boot */
+        api->log(self, OMK_LOG_WARN, "pictures = later: no periodic call, the pictures now");
+    }
+    OMK_LOG_D(api, self, "profiles service enabled, setting the pictures");
+    while (pictures_step())
+        if (pic_waits) {                    /* a screen is up: the rest from the core loop */
+            api->every(self, 250, pictures_tick, 0);
+            break;
+        }
     return 0;
 }

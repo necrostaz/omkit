@@ -1,6 +1,6 @@
 # CREATPRF: colour and monochrome profiles
 
-CREATPRF (version 1.7, needs core API 23: it is built with that SDK level) gives the camera three **colour profiles** and three **monochrome profiles**:
+CREATPRF (version 1.8, needs core API 25: it is built with that SDK level) gives the camera three **colour profiles** and three **monochrome profiles**:
 picture modes that are chosen in the picture mode screen, edited there with the camera's own editor column, and applied
 to stills, live view and video recorded from the still modes. The camera's firmware has the settings of these profiles
 but does not offer them; CREATPRF shows them and applies them, without changing the camera's stored settings to anything
@@ -87,7 +87,9 @@ mode slots are skipped (profiles are not kept in custom modes). Details:
 
 CREATPRF reads no files of its own: it has no `OMKIT\CREATPRF\` folder (`core` makes a module's folder only when the
 module first opens or lists a file). Its 41 pictures - the icons of the six profiles and the pictures of its editors -
-are inside `CREATPRF.OMM` and are read from it at power-on.
+are inside `CREATPRF.OMM`, packed (section 6), and are read from it at power-on: `core` reads and checks all of the
+module file then, and the module sets the pictures during its start (`pictures = boot`) or keeps a copy in memory and sets
+them after `core` is ready (`pictures = later`, experimental).
 
 | File | Contents |
 |---|---|
@@ -102,6 +104,7 @@ Section `[CREATPRF]` in `OMKIT.INI`:
 
 | Key | Default | Values | Effect |
 |---|---|---|---|
+| `pictures` | `boot` | `boot`, `later` | `boot` - the profiles' pictures (icons, menu line, control panel cell, shooting screen sign, the editors' pictures) are set while the module starts, as before 1.7. `later` (experimental: not yet tried on the camera with a screen opened in the first seconds) - only the active profile's are set then; the others are copied into memory (about 23 KB, freed once they are set) and set from the core loop after `core` is ready, one profile every 250 ms, not while the camera writes a picture or is in a half-press: the start is shorter by that work, and the picture mode screen opened in the first seconds may show some profiles' icons blank. Any case; another value - a warning and `boot` |
 | `mono_filters` | `original` | `original`, `alternative` | `alternative` - softer colour filters for the monochrome profiles: for RED, MAGENTA, BLUE and CYAN, level 3 becomes the camera's level 2, and level 2 lies halfway between the camera's levels 1 and 2. The other filters and level 1 stay. `original` - the camera's own filters. Any case (`Alternative`); another value - a warning and `original` |
 
 The alternative matrices are computed at power-on from the camera's own ones (each row keeps the sum the camera's rows
@@ -121,9 +124,13 @@ camera's own (a warning in the log).
 | `CREATPRF: mono_filters = X: not original or alternative - original` | an unknown `mono_filters` value |
 | `CREATPRF: picture profiles not available, code N` | the profile service could not start (for example another module owns it): the module stops |
 | `CREATPRF: this camera has no picture profiles support, nothing to do` | the module stops |
+| `CREATPRF: N pictures set, M not in the module file, K failed` | a warning when some failed; otherwise a debug line |
+| `CREATPRF: picture X: packed data damaged` | a packed picture whose runs do not give its pixels: not set |
+| `CREATPRF: pictures wait while a screen of the camera is up (profile step N)` | `core` answered -4 (a picture set again under a screen): the step is done again later |
+| `CREATPRF: pictures = X: not boot or later - boot` | an unknown `pictures` value |
 
-More detail (pictures set, the matrices) with `log_level = debug` in `[core]`, in a debug build of `core` and of the
-module only (`BUILD=debug`).
+More detail (pictures set, the time their work took, the matrices) with `log_level = debug` in `[core]`, in a debug
+build of `core` and of the module only (`BUILD=debug`).
 
 ## 6. Technical details
 
@@ -133,5 +140,10 @@ module only (`BUILD=debug`).
 - How the camera's profiles work and what OMKit changes:
   [../../platform/om5m2/picture-modes.md](../../platform/om5m2/picture-modes.md#8-omkit-creatprf); the editors and their
   pictures: [../../platform/om5m2/ui.md](../../platform/om5m2/ui.md).
-- Source: `src/modules/creatprf/` (`creatprf.c`, `filters.c`); the pictures are made by `tools/mkicons_creatprf.py` and
-  kept in `resources/modules/creatprf/icons/`.
+- Source: `src/modules/creatprf/` (`creatprf.c`, `filters.c`, `packbits.h`); the pictures are made by
+  `tools/mkicons_creatprf.py` and kept in `resources/modules/creatprf/icons/`.
+- Packed pictures (1.8): the build packs the pictures into PackBits runs (`tools/packpics.py`, run by
+  `src/modules/Makefile` for the modules in `PACKED_PICTURES`), 67408 -> 22837 bytes, so that `core` reads and checks a
+  third of the bytes at start; bit 15 of a packed file's width is set
+  ([../../platform/om5m2/ui.md](../../platform/om5m2/ui.md)). The module unpacks them (`packbits.h`) and still takes
+  plain files. `make test` packs the module's own pictures with the tool and unpacks them with the module's C.

@@ -174,6 +174,11 @@ OMKit a great deal.
 
 - [Sebastien](https://github.com/sgirard84) - the LIVEND module (Live ND32 and ND64) and a fix of the contrast slider of
   the profiles (#4).
+- [caduceus-omkit](https://github.com/xulfr) - the services between modules (`svc_offer`, `svc_find`) (#7); the grain
+  headers' index, a quicker log on the card, and no card writes under USB Storage or while the camera goes down (#13);
+  the hook broker (#14); platform extensions and named events (#15); CREATPRF's packed pictures and a faster start
+  (#18); safe mode (#19).
+- [nsud-dev](https://github.com/nsud-dev) - the checker of hook sites `tools/hookcheck.py` (#17).
 - [om-emu](https://github.com/flatpanda/om-emu) - an emulator of OM System and Olympus camera firmware.
 - [caduceus-om3](https://github.com/androidfanman/caduceus-om3) - in-camera colour editing and firmware modifications
   for an OM System camera.

@@ -236,7 +236,7 @@ int look_lens(omk_mod *m, u32 entry, u32 type, u32 variant)
     return 0;
 }
 
-/* API 23: which entries are black and white (their Color + Level row): to the driver, which builds the column at a
+/* API 25: which entries are black and white (their Color + Level row): to the driver, which builds the column at a
  * dial's step before the module answers */
 int look_flags(omk_mod *m, const u8 *flags, u32 count)
 {
@@ -464,7 +464,10 @@ void look_service(u32 now)
         for (i = 0; i < n; i++) {
             log_printf(OMK_LOG_DEBUG, "look: edit group %u%s index %u value %d", OMK_EDIT_GROUP_OF(ev[i]),
                        OMK_EDIT_IS_RESET(ev[i]) ? " reset" : "", OMK_EDIT_INDEX_OF(ev[i]), OMK_EDIT_VALUE_OF(ev[i]));
-            if (run && s.active)
+            /* an edit is of the look shown: off meanwhile, it is dropped. A favourite's event is not: the driver has
+             * changed its state with it (a slot in force, the working set back), and a module that missed it would show
+             * the other state's tables at the look's next "on" */
+            if (run && (s.active || OMK_EDIT_GROUP_OF(ev[i]) == OMK_EDIT_FAV))
                 owner_fn(OMK_LOOK_EDIT, ev[i], owner_ctx);
         }
         if (n < 8)
@@ -482,7 +485,7 @@ void look_service(u32 now)
 }
 
 /* The core loop's next wait: shorter while a favourites' slot waits for the dial to stop (the owner: loaded when it
- * stops, FAV_SETTLE_US after the last step) */
+ * stops or the cursor stays on the row, FAV_SETTLE_US after the last step or the coming) */
 u32 look_tick(u32 tick)
 {
     u32 ms = owner ? drv_look_due_ms() : 0;

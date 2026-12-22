@@ -121,34 +121,44 @@ int main(void)
     /* INFO on the row at "-": nothing */
     CHECK(fav_info(&f, 1, &v, &next) == 0 && f.count == 2);
 
-    /* the cursor onto the row: the slot equal to the working set - put in force (an overlay is in force on the row
-       always, the module keeps which); none equal - the one chosen last, else the first; no slots - none */
+    /* the cursor onto the row: the slot equal to the working set shown and waiting to be loaded (an overlay is in force on
+       the row always, the module keeps which); none equal - the one chosen last, else the first; no slots - none */
     memset(&f, 0, sizeof(f));
     f.count = 3, f.max = 10, f.match = 2;
     CHECK(fav_enter(&f) == 2);
     f.last = 3;                             /* chosen last another one: the equal slot still wins */
-    CHECK(fav_enter(&f) == 2 && fav_row(&f) == 2);
-    f.last = 0;
-    f.match = 0;
-    CHECK(fav_enter(&f) == 1);
-    f.last = 3;
+    CHECK(fav_enter(&f) == 2 && fav_row(&f) == 2 && f.pend == 2);
+    f.last = f.match = f.pend = 0;
+    CHECK(fav_enter(&f) == 1 && fav_row(&f) == 1 && fav_hint(&f, 1) == HINT_DEL);
+    f.last = 3, f.pend = 0;
     CHECK(fav_enter(&f) == 3);
-    f.last = 4;                             /* a slot past the list (removed meanwhile): the first */
+    f.last = 4, f.pend = 0;                 /* a slot past the list (removed meanwhile): the first */
     CHECK(fav_enter(&f) == 1);
     f.count = 0;
-    CHECK(fav_enter(&f) == 0);
+    CHECK(fav_enter(&f) == 0 && !f.pend);
+
+    /* steps before the slot is loaded (none in force): away from the working set's equal slot and back to it - it is still
+       to be loaded; one slot: the same; INFO removes the slot shown */
+    memset(&f, 0, sizeof(f));
+    f.count = 3, f.max = 10, f.match = 2;
+    CHECK(fav_enter(&f) == 2 && fav_step(&f, 1) == 3 && fav_step(&f, -1) == 2 && f.pend == 2);
+    CHECK(fav_info(&f, 1, &v, &next) == (FAV_EVENT | FAV_LOAD) && v == 2 && next == 2 && !f.pend);
+    memset(&f, 0, sizeof(f));
+    f.count = 1, f.max = 10, f.match = 1;
+    CHECK(fav_enter(&f) == 1 && fav_step(&f, 1) == 1 && f.pend == 1);
 
     /* one slot (review B2): the state edited away from it, a step on the row loads it again; at the state - nothing */
     memset(&f, 0, sizeof(f));
     f.count = 1, f.max = 10, f.match = 0, f.last = 1;
     CHECK(fav_step(&f, 1) == 1 && fav_row(&f) == 1);
     fav_chosen(&f, 1);
+    f.live = 1;                             /* the caller's: a slot in force */
     CHECK(f.match == 1 && f.last == 1 && !f.pend && fav_step(&f, 1) == 0 && fav_step(&f, -1) == 0 && fav_row(&f) == 1);
 
-    /* a fast hand (A7): each step shows its slot at once, only the last is loaded; coming back to the state's slot loads
+    /* a fast hand (A7): each step shows its slot at once, only the last is loaded; coming back to the slot in force loads
        nothing */
     memset(&f, 0, sizeof(f));
-    f.count = 5, f.max = 10, f.match = 2, f.last = 2;
+    f.count = 5, f.max = 10, f.match = 2, f.last = 2, f.live = 1;
     CHECK(fav_step(&f, 1) == 3 && fav_row(&f) == 3);
     CHECK(fav_step(&f, 1) == 4 && fav_row(&f) == 4 && f.match == 2);
     CHECK(fav_step(&f, -1) == 3 && fav_step(&f, -1) == 0 && fav_row(&f) == 2 && !f.pend);

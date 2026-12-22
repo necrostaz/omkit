@@ -1,4 +1,4 @@
-/* The look's favourites row (pictprof.c ITEM_FAV, API 23) on the native Color/Vivid item's code, as the two-dial items of
+/* The look's favourites row (pictprof.c ITEM_FAV, API 25) on the native Color/Vivid item's code, as the two-dial items of
  * dial2.h: the native code writes its cells (the cursor 2201 - the rear dial; the cell under the cursor 928 + k, or all
  * 12 at the "all" place - the front dial; all 12 at 0 - a long OK) and keeps what it wrote; the driver keeps the same
  * cells (dial2_t's shadow, what the native code reads back). Both dials step the slots as the presets' dials step the
@@ -9,9 +9,11 @@
  * A slot is an overlay (the owner, 2026-12-14): in force only while the cursor is on the row; the working set - the entry
  * chosen on the look's item with its own edits - is never changed by it and is back when the cursor leaves the row.
  * What the row shows (the owner's rules): the slot equal to the look's state now (on the row: the slot in force), its
- * heart filled; none equal - "-". The cursor coming onto the row puts the slot shown in force, else the one chosen last,
- * else the first. A dial's steps show each slot at once and put in force only the one the dial stopped on (the caller's
- * settle time). INFO removes the slot shown and puts the one after it in force (the old k + 1, round); the last one gone,
+ * heart filled; none equal - "-". The cursor coming onto the row shows that slot, else the one chosen last, else the
+ * first; a dial's steps show each slot at once. Only the slot the hand stopped on is put in force, after the caller's
+ * settle time from the coming or the last step (the owner, 2026-12-22, for the coming): the row stands between the strip
+ * and the look's item, a cursor passing over it loads nothing. INFO removes the slot shown and puts the one after it in
+ * force (the old k + 1, round); the last one gone,
  * the row goes and the working set is back. Plain C over the row's state, also run by the host tests
  * (tests/host/test_favstep.c); the caller holds the lock */
 #ifndef FAVSTEP_H
@@ -63,13 +65,14 @@ static u32 fav_next(u32 shown, u32 count, s32 s)
 }
 
 /* The row's state as the driver keeps it: the slots, how many the user may fill, the slot equal to the look's state now
- * (0 - none), the slot chosen last (0 - none), the slot a dial's step put on the row and not loaded yet (0 - none), and
- * while a removal waits for the module's answer the slot removed (the module's list, fav_src, still has it) */
+ * (0 - none), the slot chosen last (0 - none), the slot put on the row and not loaded yet (0 - none), while a removal
+ * waits for the module's answer the slot removed (the module's list, fav_src, still has it), and whether a slot is in
+ * force (the caller's to keep: only read here) */
 typedef struct {
-    u32 count, max, match, last, pend, gap;
+    u32 count, max, match, last, pend, gap, live;
 } fav_state;
 
-/* The slot the row shows: the one a step put there, else the one equal to the look's state; 0 - "-" */
+/* The slot the row shows: the one put there and not loaded yet, else the one equal to the look's state; 0 - "-" */
 static u32 fav_row(const fav_state *f)
 {
     u32 k = f->pend ? f->pend : f->match;
@@ -100,20 +103,18 @@ static void fav_chosen(fav_state *f, u32 k)
     f->pend = 0;
 }
 
-/* The cursor came onto the row: the slot to put in force now, 0 - none (no slots). The slot the row shows (equal to the
- * working set), else the one chosen last, else the first: a slot is in force on the row always, the working set's equal
- * too (the module then knows which, for a power-off on the row) */
-static u32 fav_enter(const fav_state *f)
+/* The cursor came onto the row: the slot it shows now, to be loaded when the cursor has stayed; 0 - none (no slots). The
+ * slot equal to the working set, else the one chosen last, else the first: a slot is put in force on the row always, the
+ * working set's equal too (the module then knows which, for a power-off on the row) */
+static u32 fav_enter(fav_state *f)
 {
-    if (!f->count)
-        return 0;
-    if (fav_row(f))
-        return fav_row(f);
-    return f->last && f->last <= f->count ? f->last : 1;
+    f->pend = !f->count ? 0 : fav_row(f) ? fav_row(f) : f->last && f->last <= f->count ? f->last : 1;
+    return f->pend;
 }
 
 /* A dial's step s on the row (1 forward, -1 back): the slot it shows now, to be loaded when the dial stops; 0 - nothing
- * to load (no slots, or the step came back to the look's state: a slot is chosen again only when the state is not it) */
+ * to load (no slots, or the step came back to the slot in force: it is chosen again only when the state is not it). With
+ * none in force yet - the cursor has just come - a step back to the slot equal to the working set still loads it */
 static u32 fav_step(fav_state *f, s32 s)
 {
     u32 k;
@@ -121,7 +122,7 @@ static u32 fav_step(fav_state *f, s32 s)
     if (!s || !f->count)
         return 0;
     k = fav_next(fav_row(f), f->count, s);
-    f->pend = k != f->match ? k : 0;
+    f->pend = k != f->match || !f->live ? k : 0;
     return f->pend;
 }
 

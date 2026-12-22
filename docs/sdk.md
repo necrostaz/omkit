@@ -2,7 +2,7 @@
 
 Everything a module can use: the headers in `src/sdk/include`, the small C library in `src/sdk/lib`, and the build tools.
 The code is the reference: `src/sdk/include/omk_api.h` (the table), `src/core/api.c` (what each slot is bound to) and the
-`core` sources behind them. This page describes API level **23** (`core` 1.48: the Live ND steps, the film look's flags and favourites and the lens codes). Rules for modules: [modules.md](modules.md).
+`core` sources behind them. This page describes API level **25** (`core` 1.48: the Live ND steps, the services between modules, the named events, the film look's flags and favourites and the lens codes). Rules for modules: [modules.md](modules.md).
 
 ## 1. Headers
 
@@ -50,7 +50,8 @@ keep working data that only the module touches in static variables).
 | `defer` | yes (runs after loading) | yes | yes |
 | `next` | - | - | REPLACE phase only |
 | `file_*`, `file_list*`, `res_read`, `sleep` | yes | yes | **no** (the card is slow; `sleep` would block a firmware task) |
-| `on`, `on_power`, `store_open`, `prof_enable`, `look_enable`, first `isp_*`, first `grain_list` | **only here** | no | no |
+| `on`, `on_named`, `on_power`, `store_open`, `prof_enable`, `look_enable`, first `isp_*`, first `grain_list`, `svc_offer` | **only here** | no | no |
+| `svc_find` | yes | yes | yes |
 | `every`, `prof_set`, `prof_picture`, `prof_mono_matrix`, `isp_*` (owner), `look_*` (owner), `exif_comment` | yes | yes | not intended |
 
 `store_*` calls are short but wait 1 ms at a time if another task is using the same store at that moment.
@@ -62,8 +63,8 @@ keep working data that only the module touches in static variables).
 - The table **only grows**: new functions are added at the end, existing slots keep their place and meaning. A function
   that is removed keeps its slot and returns a failure (`overlay_removed`).
 - The build stores the SDK's `OMK_API_VERSION` in the `.OMM` header. `core` refuses to load a module whose level is
-  newer than its own (`needs a newer core API`). A module built with this SDK (level 23) therefore runs only on a `core`
-  with level 23 or later (`core` with the favourites and the Color + Level row of black-and-white looks); the bundled
+  newer than its own (`needs a newer core API`). A module built with this SDK (level 25) therefore runs only on a `core`
+  with level 25 or later (`core` with the favourites and the Color + Level row of black-and-white looks); the bundled
   modules of a release are built so.
 - A module checks in `module_init` that the table is big enough for what it uses, and checks `api->version` before
   calling a function of a later level. The modules in this tree start with
@@ -132,13 +133,13 @@ used through the cache, see section 2).
 
 | Function | L | Meaning |
 |---|---|---|
-| `omk_file *file_open(omk_mod *m, const char *name, const char *mode)` | 3 (long names 15) | opens `OMKIT\NAME\name`. `name`: an 8.3 name of `A-Z 0-9 _` (lower case is converted), no directories; from level 15 also a long name as `file_list_long` gives it, `"r"` only. `mode`: `"r"`, or `"w"` - the file starts empty. 0 - a bad name or mode, the card not available (power-off or sleep), the path longer than 63 characters, or the file or the folder missing |
+| `omk_file *file_open(omk_mod *m, const char *name, const char *mode)` | 3 (long names 15) | opens `OMKIT\NAME\name`. `name`: an 8.3 name of `A-Z 0-9 _` (lower case is converted), no directories; from level 15 also a long name as `file_list_long` gives it, `"r"` only. `mode`: `"r"`, or `"w"` - the file starts empty. 0 - a bad name or mode, the card not available (power-off or sleep), the card's volume not mounted (USB Storage), the path longer than 63 characters, or the file or the folder missing |
 | `u32 file_read(omk_file *f, void *buf, u32 len)` | 3 | bytes read; 0 at the end, on error, or while the card is not available |
 | `u32 file_write(omk_file *f, const void *buf, u32 len)` | 3 | bytes written; fewer than `len` means the card is full or failing |
 | `void file_close(omk_file *f)` | 3 | closes; the data reaches the card here. `f` 0 is ignored |
-| `u32 file_list(omk_mod *m, const char *pattern, char (*names)[13], u32 max)` | 14 | names of the module folder matching `pattern` (8.3 characters with `*` and `?`, e.g. `"*.ISP"`), upper case, at most `max`. Skipped: folders, empty files, names starting with a dot, names that are not 8.3. Returns how many were stored; 0 also when the folder is missing |
+| `u32 file_list(omk_mod *m, const char *pattern, char (*names)[13], u32 max)` | 14 | names of the module folder matching `pattern` (8.3 characters with `*` and `?`, e.g. `"*.ISP"`), upper case, at most `max`. Skipped: folders, empty files, names starting with a dot, names that are not 8.3. Returns how many were stored; 0 also when the folder is missing or the card's volume is not mounted (USB Storage; the folder is not made then) |
 | `u32 file_list_long(omk_mod *m, const char *pattern, char (*names)[OMK_NAME_MAX], u32 max)` | 15 | as `file_list`, long names too: an 8.3 name in upper case, a long one as on the card (up to 39 printable ASCII characters, none of `\ / : * ? " < > |`); longer or other names are skipped and counted in the log |
-| `int card_busy(void)` | 19 | whether the card may be written now: 0 - free; 1 - the camera is writing a picture or has just made one, or is in a half-press or a passing state of shooting, or left one less than 0.5 s ago (from `core` 1.46; `core` postpones its own writes then too - the half-press as its task saw it at its last pass, at most 6 s of one); -1 - power-off or sleep, `file_open` refuses. Cheap; any context |
+| `int card_busy(void)` | 19 | whether the card may be written now: 0 - free; 1 - the camera is writing a picture or has just made one, or is in a half-press or a passing state of shooting, or is going to power-off or sleep, or left one of those less than 0.5 s ago (from `core` 1.46; `core` postpones its own writes then too - the half-press as its task saw it at its last pass, at most 6 s of one); -1 - power-off or sleep, `file_open` refuses. Cheap; any context |
 
 - init and core task only. `core` creates the module folder at the module's first `file_open` or `file_list*` (API 19); there is no seek, append, delete or rename.
 - `file_list*` look at most 256 folder entries; each step of the firmware's folder walk reads the folder from its start.
@@ -208,7 +209,7 @@ applies them to shooting from memory. A profile id: `OMK_PROF_COLOR(n)` or `OMK_
 | `int prof_set(omk_mod *m, u32 prof)` | 6 | sets the active profile. 0; -1 - no such profile or not the owner; -4 - the stored picture mode is not the base one (the user changed it without OMKit): not applied |
 | `u32 prof_get(void)` | 6 | the active profile |
 | `int prof_picture_size(u32 pic, u32 *w, u32 *h)` | 8 | the height and the largest width this camera takes for picture `pic`. 0; -1 - no such picture here |
-| `int prof_picture(omk_mod *m, u32 pic, u32 w, u32 h, const u8 *pixels)` | 8 | owner only: sets a picture (copied; `pixels` may be freed after the call). A mode icon must have the full width, a label may be narrower. 0; -1 - not the owner, bad id or size; -2 - no memory; -3 - the firmware's table is not as expected |
+| `int prof_picture(omk_mod *m, u32 pic, u32 w, u32 h, const u8 *pixels)` | 8 | owner only: sets a picture (copied; `pixels` may be freed after the call). A mode icon must have the full width, a label may be narrower. 0; -1 - not the owner, bad id or size; -2 - no memory; -3 - the firmware's table is not as expected; -4 - not now (from the release after `core` 1.47): a picture set again, while the camera is not on its plain shooting screen (a menu, the control panel, the picture mode screen, playback, a settings screen, a half-press or a passing state, or the state not readable) or, on that screen, the active profile's shooting sign or control panel cell - its object is rewritten in place while a screen may draw it. Try again later, e.g. from `every`; the active profile's sign and cell only once another profile is active. A first set of a picture never gives -4 |
 | `int prof_mono_matrix(omk_mod *m, u32 filter, u32 level, const s16 *matrix)` | 10 | owner only: the 3x3 colour filter matrix (nine `s16` in the camera's fixed point) of a monochrome filter 1..8 at level 1..3; `matrix` 0 - back to the camera's own. 0; -1 - not the owner, bad arguments or no room; -3 - the firmware's table is not as expected |
 | `int prof_mono_matrix_get(u32 filter, u32 level, s16 *matrix)` | 18 | any module: the camera's own matrix, also while it is replaced. 0; -1 - bad arguments; -3 - the table is not as expected |
 
@@ -245,8 +246,8 @@ stored picture mode stays Natural and shooting gets Natural; the colour comes fr
 | `int look_name(omk_mod *m, const char *text)` | 14 | the look's name where the slot's mode name was, in every language: up to 23 printable ASCII characters. 0; -1 - not the owner or bad; -2 - no memory; -3 - the firmware's string table is not as expected |
 | `int look_art(omk_mod *m, u32 index, const void *data, u32 size)` | 14 | the cassette picture of entry `index`: the `CANI` section of an `.isp` file ([formats/isp.md](formats/isp.md)); checked (version 1, at most 64 records and 6144 bytes, every record's operation, segments and points) and copied. 0; -1 - not the owner, bad index, or a section that fails the checks (the log says why); -2 - no memory |
 | `int look_edits(omk_mod *m, const omk_look_edits *e)` | 16 | the editors shown after the look's item for the chosen entry and their values (copied). 0; -1 - not the owner or bad; -2 - editors not available on this firmware |
-| `int look_favs(omk_mod *m, const omk_look_favs *f)` | 23 | the favourites row: `count` slots (0..`OMK_FAV_MAX` 20; 0 - no row), `max` the slots the user may fill, `last` the slot chosen last (the cursor moved onto the row puts it in force when no slot equals the working set; 0 - none: the first), `match` the slot equal to the look's state now - the one the row shows (with a slot in force: that slot) (0 - none: "-" on the row, the hint is Add, else Added; `count = max` - Full), per slot its `entry`, its Bloom and Halation (`optics[OMK_OPTICS_ROWS]`, drawn on the rows at once when the slot is put in force) and a summary line (`sum`, up to `OMK_FAV_SUM` - 1 (20) characters, drawn under the cassette as the second line of the row's caption; a lens by its code from `lens_codes`), and `match_of[OMK_LOOK_MAX]` - for every entry (its index in `look_list`) the slot equal to it with its edits now, 0 - none (`match` is the chosen entry's cell; past the entries 0), `on` the slot in force (1..`count`; 0 - the working set; read at the module's first call only: the slot in force at power-off, put in force again when the picture mode screen comes back with the cursor on the row, else `OMK_FAV_LEAVE` follows at once); copied. A dial's step on the look's item shows the new entry's hint from `match_of` at once, before the module's answer to the step, so keep the table up to date with every edit, add and removal. The first call puts the row into the column (above the look's item, while `count` is not 0). The structure is word aligned (552 bytes). The UI steps the slots with both dials, shows each step at once and sends `OMK_FAV_CHOSEN` for the slot the dial stops on (0.3 s after the last click), for the slot shown when the cursor comes onto the row and for the next slot after a removal, and `OMK_FAV_LEAVE` when the cursor leaves the row, the last slot is removed or the screen opens off the row with a slot in force. A slot is an overlay: while one is in force the module applies that slot's preset and edits without changing the chosen entry (no `OMK_LOOK_ENTRY` for it) or any entry's own edits, and `OMK_FAV_LEAVE` brings the chosen entry with its own edits back; it answers INFO at once, predicting from these values; the module answers with the events of `OMK_EDIT_FAV` and calls `look_favs` again with what is now, and also after every edit of the look's state, of any group (`match` follows the edits: the item drawn again shows the hint from it). Give it only when the module keeps favourites: the row and the hints follow `look_favs` (with `max` not 0), and set `OMK_EDIT_FAV` in `look_edits`' groups to get the events. 0; -1 - not the owner or bad; -2 - the row is not available on this firmware |
-| `int look_flags(omk_mod *m, const u8 *flags, u32 count)` | 23 | what the UI must know of every entry before the module answers a dial's step: `flags[i]` for entry `i` of `look_list`, `OMK_LOOK_FLAG_*` bits; copied. `OMK_LOOK_FLAG_MONO` 1 - a black-and-white entry: its column has the Color + Level row (`OMK_EDIT_LEVEL`) right after the look's item, and a dial's step onto such an entry or off it brings the row or takes it away at once, the cursor staying on the look's item. Give them after `look_list` (and again with a new list), only if the module shows that row for those entries. 0; -1 - not the owner or bad; -2 - the row is not available on this firmware (none is shown) |
+| `int look_favs(omk_mod *m, const omk_look_favs *f)` | 25 | the favourites row: `count` slots (0..`OMK_FAV_MAX` 20; 0 - no row), `max` the slots the user may fill, `last` the slot chosen last (the cursor moved onto the row puts it in force when no slot equals the working set; 0 - none: the first), `match` the slot equal to the look's state now - the one the row shows (with a slot in force: that slot) (0 - none: "-" on the row, the hint is Add, else Added; `count = max` - Full), per slot its `entry`, its Bloom and Halation (`optics[OMK_OPTICS_ROWS]`, drawn on the rows at once when the slot is put in force) and a summary line (`sum`, up to `OMK_FAV_SUM` - 1 (20) characters, drawn under the cassette as the second line of the row's caption; a lens by its code from `lens_codes`), and `match_of[OMK_LOOK_MAX]` - for every entry (its index in `look_list`) the slot equal to it with its edits now, 0 - none (`match` is the chosen entry's cell; past the entries 0), `on` the slot in force (1..`count`; 0 - the working set; read at the module's first call only: the slot in force at power-off, put in force again when the picture mode screen comes back with the cursor on the row, else `OMK_FAV_LEAVE` follows at once); copied. A dial's step on the look's item shows the new entry's hint from `match_of` at once, before the module's answer to the step, so keep the table up to date with every edit, add and removal. The first call puts the row into the column (above the look's item, while `count` is not 0). The structure is word aligned (552 bytes). The UI steps the slots with both dials, shows each step at once and sends `OMK_FAV_CHOSEN` for the slot the dial stops on (0.3 s after the last click), for the slot shown when the cursor has come onto the row and stayed 0.3 s, and for the next slot after a removal, and `OMK_FAV_LEAVE` when the cursor leaves the row, the last slot is removed or the screen opens off the row with a slot in force. A slot is an overlay: while one is in force the module applies that slot's preset and edits without changing the chosen entry (no `OMK_LOOK_ENTRY` for it) or any entry's own edits, and `OMK_FAV_LEAVE` brings the chosen entry with its own edits back; it answers INFO at once, predicting from these values; the module answers with the events of `OMK_EDIT_FAV` and calls `look_favs` again with what is now, and also after every edit of the look's state, of any group (`match` follows the edits: the item drawn again shows the hint from it). Give it only when the module keeps favourites: the row and the hints follow `look_favs` (with `max` not 0), and set `OMK_EDIT_FAV` in `look_edits`' groups to get the events. 0; -1 - not the owner or bad; -2 - the row is not available on this firmware |
+| `int look_flags(omk_mod *m, const u8 *flags, u32 count)` | 25 | what the UI must know of every entry before the module answers a dial's step: `flags[i]` for entry `i` of `look_list`, `OMK_LOOK_FLAG_*` bits; copied. `OMK_LOOK_FLAG_MONO` 1 - a black-and-white entry: its column has the Color + Level row (`OMK_EDIT_LEVEL`) right after the look's item, and a dial's step onto such an entry or off it brings the row or takes it away at once, the cursor staying on the look's item. Give them after `look_list` (and again with a new list), only if the module shows that row for those entries. 0; -1 - not the owner or bad; -2 - the row is not available on this firmware (none is shown) |
 | `int look_optics(omk_mod *m, u32 entry, const u8 *strength, u32 count)` | 20 | the Bloom and Halation strengths 0..`OMK_OPTICS_MAX` (5) of entry `entry`, by row (`OMK_OPTICS_BLOOM` 0, `OMK_OPTICS_HALATION` 1; `count` `OMK_OPTICS_ROWS` 2); copied. The rows keep every entry's strengths given and show them at once when a dial chooses that entry, before the module answers; so a module gives all entries' at its start, the chosen entry's last: `core` takes the last ones given as the chosen entry's for the look's stills ([modules/filmlook/optics.md](modules/filmlook/optics.md)). 0; -1 - not the owner or bad; -2 - the rows are not available on this firmware; -3 - the effects in RAW off (`[optics] effects = off`, or their programs not on the card), no rows |
 
 Look events (`fn(event, arg, ctx)`):
@@ -256,7 +257,7 @@ Look events (`fn(event, arg, ctx)`):
 | `OMK_LOOK_OFF` 0 | 14 | 0: the user left the look for another picture mode |
 | `OMK_LOOK_ON` 1 | 14 | the chosen entry: the user chose the look |
 | `OMK_LOOK_ENTRY` 2 | 14 | the entry index a dial chose (only while the look is active) |
-| `OMK_LOOK_EDIT` 3 | 16 | `OMK_EDIT_EVENT(group, index, value)`: an editor changed a value (only while the look is active). Decode with `OMK_EDIT_GROUP_OF`, `OMK_EDIT_INDEX_OF`, `OMK_EDIT_VALUE_OF`, `OMK_EDIT_IS_RESET` (a long OK: the group back to the entry's own values) |
+| `OMK_LOOK_EDIT` 3 | 16 | `OMK_EDIT_EVENT(group, index, value)`: an editor changed a value (only while the look is active; the events of `OMK_EDIT_FAV` also with the look off - keep the state, the tables come with the next `OMK_LOOK_ON`). Decode with `OMK_EDIT_GROUP_OF`, `OMK_EDIT_INDEX_OF`, `OMK_EDIT_VALUE_OF`, `OMK_EDIT_IS_RESET` (a long OK: the group back to the entry's own values) |
 
 Editor groups (`omk_look_edits.groups` and `.edited` are bit masks `1 << OMK_EDIT_*`):
 
@@ -264,10 +265,10 @@ Editor groups (`omk_look_edits.groups` and `.edited` are bit masks `1 << OMK_EDI
 |---|---|---|
 | `OMK_EDIT_TONE` 0 | 16 | index 0 shadows, 1 middle, 2 highlights; value -7..7 |
 | `OMK_EDIT_VIVID` 1 | 16 | index 0..11, a hue sector; value -5..5, a shift of 0.05 per step from the entry's own saturation |
-| `OMK_EDIT_LEVEL` 2 | 16 | index 0 the filter 0..8 (0 - none; 1 Ye, 2 Or, 3 R, 4 G, 5 GY, 6 M, 7 B, 8 C), index 1 the level 1..3; a long OK - the group's reset. Level 23: the bit in `groups` shows the Color + Level row of a black-and-white entry right after the look's item (with `look_flags`): the rear dial steps the filter round the ring, the front dial the level. Before level 23 the bit showed the Color/Level editor as the column's last item |
+| `OMK_EDIT_LEVEL` 2 | 16 | index 0 the filter 0..8 (0 - none; 1 Ye, 2 Or, 3 R, 4 G, 5 GY, 6 M, 7 B, 8 C), index 1 the level 1..3; a long OK - the group's reset. Level 25: the bit in `groups` shows the Color + Level row of a black-and-white entry right after the look's item (with `look_flags`): the rear dial steps the filter round the ring, the front dial the level. Before level 23 the bit showed the Color/Level editor as the column's last item |
 | `OMK_EDIT_GRAIN` 3 | 17 | index 0 the grain tile (its number in `grain_list`; the front dial), index 1 the strength 0..3 (Off, Low, Med, High; the rear dial) |
 | `OMK_EDIT_LENS` 5 | 21 | the lens item (section 4.13a): index 0 the type, index 1 the variant 0..4 |
-| `OMK_EDIT_FAV` 6 | 23 | the favourites row (below): index `OMK_FAV_CHOSEN` 0 - a slot chosen, value 1..N; `OMK_FAV_ADD` 1 - INFO on the look's item, value the entry the UI shows; `OMK_FAV_REMOVE` 2 - INFO on the row, value the slot shown; `OMK_FAV_LEAVE` 3 - the slot in force left (the cursor off the row, the last slot removed), value 0: the working set back. The bit in `groups`: the module keeps favourites |
+| `OMK_EDIT_FAV` 6 | 25 | the favourites row (below): index `OMK_FAV_CHOSEN` 0 - a slot chosen, value 1..N; `OMK_FAV_ADD` 1 - INFO on the look's item, value the entry the UI shows; `OMK_FAV_REMOVE` 2 - INFO on the row, value the slot shown; `OMK_FAV_LEAVE` 3 - the slot in force left (the cursor off the row, the last slot removed), value 0: the working set back. The bit in `groups`: the module keeps favourites |
 | `OMK_EDIT_OPTICS` 4 | 20 | the Bloom and Halation rows after the lens item, before the grain item (the bit in `groups`: the rows are shown); index `OMK_OPTICS_BLOOM` 0 or `OMK_OPTICS_HALATION` 1, value the strength 0..5; a long OK on a row - value 0 |
 
 `omk_look_edits` also carries what is drawn: `entry` (the entry these values belong to; if the UI has moved on they are
@@ -281,7 +282,7 @@ Look pictures (`OMK_LOOK_PIC_*`, same pixel format as 4.11): `MODE` 0 (strip, 66
 36), `ITEM` 5 (editor column item, 66 x 50), `PREV` 6 and `NEXT` 7 (dial labels, up to 56 x 24); level 16: `LEVEL` 8
 (Color/Level item of a black-and-white entry, 66 x 50); level 17: `GRAIN` 9 (grain item, 66 x 50), `TYPE` 10 (its tile
 dial label, up to 56 x 24), `STRENGTH` 11 (its strength dial label, up to 56 x 24; core 1.29 - 116 and 104 before); level
-20: `BLOOM` 12 and `HALATION` 13 (the signs of the optics rows, 46 x 46, left of the camera's number); level 23: `FAV` 16
+20: `BLOOM` 12 and `HALATION` 13 (the signs of the optics rows, 46 x 46, left of the camera's number); level 25: `FAV` 16
 (the favourites item, 66 x 50) and the hints `HINT_ADD` 17, `HINT_DEL` 18, `HINT_FULL` 19, `HINT_ADDED` 20 (up to 140 x
 40, in place of the camera's "Reset OK Hold", drawn by the rule of the hints - `docs/platform/om5m2/ui.md` section
 4.6.1; `OMK_LOOK_PICTURES` 21). The
@@ -311,7 +312,7 @@ variants; the owner chooses a type and a variant per entry.
 | Function | L | Meaning |
 |---|---|---|
 | `u32 lens_list(omk_mod *m, char (*names)[OMK_LENS_NAME], u32 max)` | 21 | the types' names (lower case, e.g. `monocle`, `kolosov`) in order - a type's number is its index here; returns how many (at most `OMK_LENS_TYPES` 8). The first call, **init only**, takes the service. 0 - no types: the effects in RAW off, `[optics] lens = off`, no lens tables, or no image engine service (the log says why) |
-| `u32 lens_codes(omk_mod *m, char (*codes)[OMK_LENS_CODE], u32 max)` | 23 | the types' short codes for showing (the favourites' summary, `LSo2`), in `lens_list`'s order; returns how many. A code is the shortest start of the type's name (its letters, spaces left out) that no other type `core` knows starts with - over all of `core`'s types, whether their tables are on the card or not, so a code does not change with the card - the first letter upper case, the rest lower case, at most `OMK_LENS_CODE` - 1 (3) letters: monocle `M`, kolosov `K`, soft `So`, pinhole `P`, zone plate `Z`, sieve `Si`. Show them, do not store them: a type `core` gains later may lengthen another's code. Only the module that took the types with `lens_list`; 0 - none |
+| `u32 lens_codes(omk_mod *m, char (*codes)[OMK_LENS_CODE], u32 max)` | 25 | the types' short codes for showing (the favourites' summary, `LSo2`), in `lens_list`'s order; returns how many. A code is the shortest start of the type's name (its letters, spaces left out) that no other type `core` knows starts with - over all of `core`'s types, whether their tables are on the card or not, so a code does not change with the card - the first letter upper case, the rest lower case, at most `OMK_LENS_CODE` - 1 (3) letters: monocle `M`, kolosov `K`, soft `So`, pinhole `P`, zone plate `Z`, sieve `Si`. Show them, do not store them: a type `core` gains later may lengthen another's code. Only the module that took the types with `lens_list`; 0 - none |
 | `int look_lens(omk_mod *m, u32 entry, u32 type, u32 variant)` | 21 | the type and the variant 0..4 (0 - Off) of entry `entry`, the one the UI shows; `core` keeps the last one given as the chosen entry's for the look's stills. Type `OMK_LENS_ABSENT` (0xff) with a variant 1..4: the entry's lens is a type `core` does not have (its table gone from the card) - the item shows Off, the stills go without a lens and their EXIF flag says it was refused. 0; -1 - not the owner or bad; -2 - no lens service |
 
 The lens item's events are `OMK_EDIT_LENS` 5: index 0 - the type (its number in `lens_list`; the front dial), index 1 -
@@ -350,6 +351,39 @@ ND16 and works as it always did ([modules/livend/README.md](modules/livend/READM
   call not from `module_init`; -5 - another module owns it.
 - Rates: a change of the gamma or the sector weight tables (another preset) at most once a second; a change of only the
   matrix, the Cb/Cr gains, the sector records or the tone (an edit) every 40 ms, applied at once in live view.
+
+### 4.14a. Services between modules
+
+A module can offer a table of functions to the other modules under a name, and find the tables the others offer
+(`core/svc.c`).
+
+| Function | L | Meaning |
+|---|---|---|
+| `int svc_offer(omk_mod *m, const char *name, u32 version, const void *table, u32 size)` | 23 | **init only**. `name`: `"<module>.<service>"`, the module's own name in lower case, a dot, then a-z 0-9 `_` `.`, at most 23 characters. `version`: the table's, chosen by the provider (a newer table keeps every older entry in place). The table must stay valid while the module runs. 0; -1 - bad, or not the module's own name; -2 - offered already; -3 - not from `module_init`; -4 - the registry is full (32) |
+| `int svc_find(omk_mod *m, const char *name, u32 min_version, const void **table, u32 *size)` | 23 | the table of a running provider: from `module_init` a provider loaded before the caller (`[modules]` order), afterwards any. `*size` - the provider's size, to check before using an entry added after `min_version`. 0; -1 - none (no such name, its provider failed or is off, or older than `min_version`); -3 - bad |
+
+- Calls through a table are plain calls in the caller's task, under the rules of section 2; a service says in its own
+  header which tasks may call each entry.
+- Names, not numbers: independent modules never collide, and a new service needs no new API level.
+- Core keeps a copy of each table (at most 256 bytes, in core's memory) and finders get the copy. A table holds functions
+  and values, never pointers into the provider's data.
+- **A table's functions return `int`, negative for a refusal.** A result that is a pointer or a larger value goes
+  through an argument (`int get(..., const void **out)`), never as the return value: a withdrawn provider's functions
+  return -3, which as a pointer would be a bad address.
+- A provider whose `module_init` fails withdraws its offers (`services: NAME withdrawn` in the log). A finder that kept
+  the table keeps working memory: every function of the failed provider in the copy now returns -3, so nothing calls
+  into an image that is gone. After the modules load, `CORE.LOG` lists every service with its version, provider and
+  size (`services: hello.greet 2 (HELLO, 12 bytes)`).
+- `core.*` and `<platform>.*` (for example `om5m2.*`) are core's and its platform driver's own names: no module may
+  take the platform's name, and core's own tables are offered at its start, before any module.
+
+### 4.14b. Named events
+
+| Function | L | Meaning |
+|---|---|---|
+| `int on_named(omk_mod *m, const char *name, u32 phase, int priority, omk_handler fn, void *ctx)` | 24 | **init only**. A handler for an event declared by name: a platform extension's (`"<extension>.<event>"`, its header gives the data and the phases) or the platform driver's (`"<platform>.<event>"`). The same phases, priorities, `next()` and `[NAME] event_<name>` overrides as `on`. 0; -1 - no such event (or its extension failed); -2 - the phase is not allowed; -3 - not from `module_init`; -4 - no handler slots |
+
+Names, not numbers: a new event needs no new `core` code and no event id ([extensions.md](extensions.md), named events).
 
 ### 4.15. Other
 
@@ -423,6 +457,8 @@ not build (**inferred from the build flags**; the modules in this tree use integ
 | Log line / log ring | 192 bytes / 32 KB |
 | Path on the card | 63 characters (`OMKIT\NAME\file`) |
 | Look entries / grain tiles | 64 / 32 |
+| Services (API 23) | 32 in all, core's included; a table of at most 256 bytes |
+| Platform extensions / named events | 4 / 16 |
 
 ## 9. Build tools
 
@@ -465,7 +501,7 @@ python3 OMKit/tools/mkmod.py header <res/strings.txt> <res_strings.h>
 | Check or step | Rule |
 |---|---|
 | ELF | 32-bit little-endian, MN10300 |
-| Name | 1-8 of `A-Z 0-9 _`, not one of `core`'s: `CORE`, `MODULES`, `LOG`, `STORE`, `GRAIN`, `LENS`, `DSP`, `FX`, `OPTICS`, `DEBUG`, `SHOOT`, `OMKIT` (`core` refuses to load them too) |
+| Name | 1-8 of `A-Z 0-9 _`, not one of `core`'s: `CORE`, `MODULES`, `EXT`, `LOG`, `STORE`, `GRAIN`, `LENS`, `DSP`, `FX`, `OPTICS`, `DEBUG`, `SHOOT`, `OMKIT` (`core` refuses to load them too) |
 | Image | the loadable sections start at 0; `bss` follows the image |
 | Symbols | no undefined symbols (a module cannot link against the firmware); `_module_init` must exist |
 | Relocations | only absolute 32-bit words (`R_MN10300_32`) are kept, except address differences and references to absolute symbols; relative ones need nothing. Any other absolute relocation is an error |

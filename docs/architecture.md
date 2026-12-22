@@ -65,6 +65,7 @@ OMKIT/
   LOG/CORE.LOG          the log: the power-ons one after another, each from a header line; never removed by core
   STORE/NAME.STA|.STB   the stores of core (CORE), core services (GRAIN) and modules: two copies each, of a fixed
                         length, rewritten in place
+  STORE/GRAIN.IDX       the grain containers' headers, so a start reads one file (formats/grn.md)
   GRAIN/*.GRN           grain tile containers for the film look (formats/grn.md)
   NAME/                 a module's own folder: its files (presets, data); made by core at the module's first file call
 ```
@@ -192,17 +193,56 @@ disappear at power-off and are installed again at the next start.
 
 | Step | How |
 |---|---|
-| Choice of the place | the driver keeps a list of hook sites; each is a 5-byte jump that does not cross a 16-byte instruction cache line and displaces only instructions without relative addresses |
+| Choice of the place | the driver keeps a list of hook sites. The 5-byte jump displaces whole instructions: a run of instructions from the site that covers at least 5 bytes; the displaced bytes past the jump (usually the tail of the last instruction) stay in place and are never executed. The jump does not cross a 16-byte instruction cache line, no branch or pointer of the firmware leads into the displaced bytes past the first, and the displaced instructions do not depend on their address (for the exception see below) |
 | Check | before writing, the bytes at the site are compared with the expected ones; a mismatch is a refusal with a code in the log, never a patch over unknown code |
 | Write | the firmware code range is guarded by the memory protection unit: a write through a cached address resets the camera. The driver writes through the uncached alias, byte by byte, the first byte last |
-| Trampoline | saves the registers and flags, calls a C function of the driver, replays the displaced instructions, jumps back |
+| Trampoline | saves the registers and flags, calls a C function of the driver, replays the displaced instructions, jumps back to the instruction right after them |
 | Instruction cache | not invalidated (the firmware has no run-time function for it); a hook never crosses a cache line, so a CPU sees either the old or the new bytes. **Measured on the camera:** hooks work on CPU 0, 1 and 2 with the protection on |
+
+**Branches among the displaced instructions.** A relative branch or call replayed in the trampoline would go to the wrong
+place, and a taken branch or a return would never reach the trampoline's jump back. Such an instruction may be displaced
+only when the trampoline does not replay it but performs it itself, with absolute addresses. The Live ND step selector at
+`0x6023c858` (`cmp 3,d0; beq 0x6023c869; cmp 4,d0`) compares `d0` itself and jumps to the stock cases and the error path
+at their addresses; the two readout lookups of the look's optics rows at `0x60e4b043` and `0x60e4b0b4` (`cmp 5376,d0;
+beq`; the jump covers the first byte of the `beq`) repeat the comparison and jump either to the stock case of 5376 or back
+past the `beq`. In the same way the trampoline of the ND number read at `0x6023dd27` displaces the instructions up to and
+including the stock `call 0x6005faa9` and makes that call to its absolute address, and the trampoline of the name lookup
+at `0x6160a7b7` ends the function with its stock `ret` itself. Such a trampoline leaves to the targets it performs, not
+only to the place right after the displaced instructions.
 
 Who installs hooks:
 
 - `core` at start: the power-off and sleep hooks;
 - the services, when a module takes them in `module_init` (profiles, film look, ISP colour tables, grain);
 - the event manager, after all modules are loaded, for events that have handlers.
+
+**The broker** (`core/hook.c`, `omk_hook.h`) is the one door for changes made by anything but `core`'s own services: a
+*claim* is one owner's set of sites - jumps at code sites and words of firmware tables - changed together or not at all.
+`hook_commit` checks every site first (its stock bytes, the driver's rules, that no other owner holds any of its bytes)
+and only then writes them the driver's way. A committed claim stays in until power-off; its words switch through
+`hook_word_set`. `core`'s own hooks are noted as the owner `core` when they go in (`drv_code_jump`), so no claim can
+patch bytes `core` changed. The rules:
+
+- one owner per byte: a site another owner holds is refused, never chained;
+- a committed claim is never released (a task of another CPU may be inside a displaced instruction or the owner's
+  code); an uncommitted one is dropped;
+- every owner but `core` claims only the sites it declared (`hook_declare`), and one that declared nothing may claim
+  nothing;
+- a jump site is chosen by the rule of the table above, and its stock bytes are all the instructions it displaces; the
+  broker checks the bytes, not the instructions;
+- OMKit's own memory (core's image and stack, the arena, W1) is never a site;
+- words of the settings the camera saves to flash itself (`drv_saved_cells`) are refused, so nothing of ours can
+  outlive OMKit in flash (section 4.1 of CONTRIBUTING);
+- refusals name both owners in the log, and `hook_census` logs one line per owner.
+
+**Platform extensions** ([extensions.md](extensions.md)) are the broker's users: card files of the platform layer,
+loaded after `core`'s own hooks and before the modules. Other loaders' claims are read from `OMKIT\CLAIMS.TXT`, so no
+claim patches bytes another loader changed either.
+
+**Sharing a site `core` holds** goes through events, never a second owner: the driver declares named events of its own
+inside `core`'s hook handlers (`drv_offers`, `ev_declare_drv`), an extension declares its own (`ev_declare`), and
+modules take them by name (`on_named`). Work that must run on any CPU is a service `core` offers (`svc_offer_core`), so
+no extension code runs in `core`'s hooks.
 
 Modules never install hooks. A module that needs to react to a firmware function uses an **event** (section 7.1); a
 module that needs to change what the camera does uses a **service** of `core`. A new need means a new event or service in
@@ -269,7 +309,7 @@ to the file. A line is formatted on the caller's stack; under the firmware lock 
 | Line | `  ms L who: text`, at most 192 bytes (longer lines are cut, `~` at the end) |
 | Levels | E, W, I, D (D in a debug build only); `log_level` in `[core]` (default info); `log = off` disables it. Info holds what changes state: start, modules, what the user chose, power, failures put right. Lines that repeat with use - one per picture, per dial step or per second in an editor - are debug (core 1.30) |
 | Ring | 32 KB; a line that does not fit is dropped whole and counted (`log: N lines lost`) |
-| Write | when the log has been quiet for 0.5 s, at least every 3 s; not while the camera writes the card, half-presses (up to 6 s, and 0.5 s after it) or changes state (both build kinds: the application's state is read from memory once a pass, no register), never during power-off or sleep, and not while the power lever is off but the camera did not switch off (the battery may be taken out at any moment; the lines wait in memory) |
+| Write | when the log has been quiet for 0.5 s, at least every 1 s; a warning or an error at the next pass of the core loop (a stream of them at most every 0.25 s); not while the camera writes the card, half-presses (up to 6 s, and 0.5 s after it) or changes state (both build kinds: the application's state is read from memory once a pass, no register), never during power-off or sleep, and not while the power lever is off but the camera did not switch off (the battery may be taken out at any moment; the lines wait in memory) |
 | No card or folder | the file does not open: the next try after 1 s, then 2, 4 ... up to 60 s apart, not at every pass; a write that works, or the camera running again after a sleep or a power-off that did not happen, ends the pauses (`log: the card takes the log again, after N tries without it`). The lines wait in the ring meanwhile |
 | File | `LOG\CORE.LOG`, one for all power-ons: each start appends to it, `core` never removes or cuts it (delete it on a computer when it gets too long). Each power-on begins with an empty line and a header: `======== OMKit core <version> <release|debug> (<branch>@<commit>), <platform>, run <run id>, started <date and time> ========` (the build's kind, branch and commit; the camera clock's date), then, when the modules are loaded, `modules: NAME 1.5, ...` with their versions. Older versions removed the file at each power-on, and `run_logs = on` wrote a file per power-on; that key is gone (ignored), old `XXXXXXXX.LOG` files are left as they are |
 | Open file | the file stays open between writes (each portion is written and flushed at once), because the first write after an open walks the file's cluster chain from its start - a cost that grows with the file; it is closed after 30 s without lines, at sleep and power-off, and before a file job of the debug service. When the camera mounts the card again (its PC mode over USB), it frees every open file without a write: `core` sees that by the file's identity and opens the log again (`log: ... opened again`), never closing a freed file - its slot may already be another file's. While the card is not mounted nothing is written |
@@ -348,8 +388,12 @@ running --(power-off begins)--> power-off --(card-off point: wait for core, at m
 While the state is not "running", the API file functions refuse, deferred and periodic calls do not run, and the log
 waits in memory. Long card work of `core` itself gives way too: a power-off or a sleep that begins while the modules
 are loading stops the loading between two modules (the rest loads when the camera runs again; the event hooks go in
-once all are loaded), and a grain tile being read is given up between two 4 KB pieces and read again later. The gates never hold the firmware longer than 1 s, whatever `core` does (**measured on the camera**:
-the gate usually waits 0 ms, because `core` has acknowledged long before).
+once all are loaded), and a grain tile being read is given up between two 4 KB pieces and read again later. The gates
+wait at most 1 s for `core`, whatever it does (**measured on the camera**: the gate usually waits 0 ms, because `core`
+has acknowledged long before). One case adds to that: at the card-off point, with `core` still inside a file's load or
+its init, the firmware task marks the run "ended" and saves `core`'s store itself, for the start record
+([extensions.md section 6](extensions.md#6-safe-mode-the-start-record)); it waits up to 0.5 s more for a save that is
+already running, then writes one small file. A step older than 15 s is taken for a hang and is not marked.
 
 A deep sleep (auto power-off) is a real power-off for `core`: the next wake is a new boot (**from the firmware code**).
 The freezing of all tasks in a light sleep is also **from the firmware code**, observed in the emulator.
@@ -388,8 +432,11 @@ into a **debug build only**, like every probe of the camera's state that the use
 | Defer queue or log ring full | the call or line is dropped and counted | `defer queue full`, `lines lost` |
 | A module crashes (bad pointer, write to protected memory) or hangs a firmware task | there is no isolation between modules and the firmware: the camera resets (or must be switched off). The next run logs the unclean end and the crash records | `the previous run ... did not end with a power-off`, `NMI record` |
 
-There is no automatic disabling of a module that crashes the camera. To recover: set `NAME = off` in `[modules]`,
-rename or remove the module file, hold the bypass key at power-on, or take `CORE.BIN` off the card. Note that the
+A module or extension that brings the camera down **while it starts** is left out on its own from the second time on
+([extensions.md, section 6](extensions.md#6-safe-mode-the-start-record)). One that crashes it later, while the camera
+runs, is not. To recover: set `NAME = off` in `[modules]`, rename or remove the module file, hold the safe key (om5m2:
+INFO) at power-on for a start without extensions and modules, or the bypass key (OK) for one without OMKit, or take
+`CORE.BIN` off the card. Note that the
 firmware may match a long file name by its start: rename `CORE.BIN` to a name that does not start with `core.bin`
 (**measured on the camera**).
 

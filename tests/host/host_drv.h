@@ -33,7 +33,10 @@ extern int host_wakes;                   /* drv_wake calls */
 extern int host_isp_ok, host_isp_busy;   /* drv_isp_install works; drv_isp_set answers -2 this many times */
 extern u32 host_isp_stock;               /* drv_isp_set(0, 0) calls */
 
+extern void (*host_in_write)(void);      /* called inside drv_fwrite */
+extern int host_core_store;              /* core_store_handle: 1 - core's store open (0: none) */
 extern int host_prev_ended;              /* what core_prev_ended returns */
+extern int host_ended;                   /* core_mark_ended calls */
 extern int host_card_busy;               /* what drv_card_busy answers (1 - the camera writes a picture) */
 extern int host_ui_state;                /* what drv_ui_probe answers (0 - a lasting state) */
 /* The debug service */
@@ -57,6 +60,18 @@ extern u32 host_keys;
 extern int host_in_task;
 extern int host_find;                   /* 1 - drv_findfirst lists the host folder */
 extern int host_restarts;               /* drv_restart_request calls */
+/* The broker's firmware (core/hook.c): HOST_FW_SIZE bytes standing for firmware at HOST_FW_BASE; the jump the driver
+ * writes is 0xdc and the target's offset from the site; host_hook_refuse - drv_hook_jump answers this (0 - writes) */
+#define HOST_FW_BASE 0x60100000u
+#define HOST_FW_SIZE 4096
+#define HOST_SAVED_LO (HOST_FW_BASE + 0xc00)   /* drv_saved_cells: settings "the camera saves" */
+#define HOST_SAVED_LEN 0x100
+#define HOST_EXT_LEVEL 2                        /* drv_ext_level: the host platform's driver table level */
+extern unsigned char host_fw[HOST_FW_SIZE];
+extern int host_hook_refuse;
+extern u8 host_commit_order[64];       /* drv_code_commit: the kinds in the order written */
+extern u32 host_commits, host_commit_fail;   /* its calls; k + 1: op k does not read back */
+extern u32 host_core_n, host_core_addr[8], host_core_len[8], host_core_kind[8];   /* drv_core_site (len 0: code 2) */
 extern u32 host_fopen_us;               /* each drv_fopen moves the clock on by this (0: no time passes) */
 
 /* The test scenario without hands */

@@ -52,6 +52,13 @@ for group in all cfg mem spare power lever uihold kind; do
 done
 fi
 
+if want "the hook broker" core modules; then
+# The hook broker (tests/host/test_hook.c): claims all or nothing, sites held by core or another owner, release, declared sites, saved cells
+mkdir "$tmp/hook"
+out=$("$BIN/test_hook" "$tmp/hook" 2>&1)
+if [ "$out" = ok ]; then pass "core: hook broker"; else fail "core: hook broker"; echo "$out" | sed 's/^/        /'; fi
+fi
+
 if want "effects in RAW" fx core; then
 # The effects in RAW as a user sets them (core/fxphase.c), both build kinds: no [optics] section and no programs (a
 # release build: one warning, no phase), effects = off, the old keys of the optics layer (one warning), the programs
@@ -177,6 +184,10 @@ else
     echo "$out" | sed 's/^/        /'
 fi
 
+# core's film look service (tests/host/test_look.c): what the look's owner hears in a core loop, a favourite's event also
+# with the look off
+if out=$("$BIN/test_look" 2>&1) && [ "$out" = ok ]; then pass "core: film look service"; else fail "core: film look service"; echo "$out" | sed 's/^/        /'; fi
+
 # FILMLOOK's start (tests/host/test_filmlook.c): the module's own code against a stand-in for core, with the bundled
 # presets. "first" leaves the look on with an edited preset in the store kept in the folder; the others are later
 # power-ons from that store
@@ -193,7 +204,7 @@ for what in lens nolens; do
     if [ "$out" = ok ]; then pass "filmlook lens: $what"; else fail "filmlook lens: $what"; echo "$out" | sed 's/^/        /'; fi
 done
 
-# FILMLOOK's favourites (API 23): the list itself (tests/host/test_favs.c), then the module with it - an empty "card",
+# FILMLOOK's favourites (API 25): the list itself (tests/host/test_favs.c), then the module with it - an empty "card",
 # the power-on after it, favorites lowered below its slots (a copy of that card), a power-on with a slot in force (a copy
 # too), the files of its slots changed or not listed, favorites = 0, core without the row
 if out=$("$BIN/test_favs" 2>&1) && [ "$out" = ok ]; then pass "filmlook: favourites list"; else fail "filmlook: favourites list"; echo "$out" | sed 's/^/        /'; fi
@@ -270,6 +281,29 @@ for c in none empty bad tile fail off; do
 done
 fi
 
+if want "the grain index" grain; then
+# The grain headers' index (tests/host/test_grain.c index<n>, a debug build's test hook): seven power-ons in one folder
+if [ "$KIND" = debug ]; then
+mkdir "$tmp/grainidx"
+for phase in 1 2 3 4 5 6 7; do
+    out=$("$BIN/test_grain" "$tmp/grainidx" index$phase 2>&1)
+    if [ "$out" = ok ]; then pass "core: grain headers' index, power-on $phase"; else fail "core: grain headers' index, power-on $phase"; echo "$out" | sed 's/^/        /'; fi
+done
+fi
+fi
+
+if want "packed pictures" creatprf; then
+# CREATPRF's packed pictures (packbits.h): the runs give the bytes back, damaged runs refused; and the module's own
+# pictures packed by tools/packpics.py, as the build does, unpacked by the C as CREATPRF does
+pics=resources/modules/creatprf/icons
+if out=$("$PYTHON" tools/packpics.py "$pics" "$tmp/pics" >/dev/null 2>&1 && "$BIN/test_packbits" "$pics" "$tmp/pics" 2>&1) &&
+    [ "$out" = ok ]; then
+    pass "creatprf: packed pictures (the module's own through tools/packpics.py)"
+else
+    fail "creatprf: packed pictures (the module's own through tools/packpics.py)"; echo "$out" | sed 's/^/        /'
+fi
+fi
+
 want "the module loader" modules || exit $failed
 if [ -z "$MODS" ] || [ -z "$TC" ]; then
     echo "  skip  module loader and firmware symbol checks: no MN10300 toolchain (docs/build.md)"
@@ -281,6 +315,31 @@ for what in load fail power names; do
     mkdir "$tmp/mod_$what"
     out=$("$BIN/test_mod" "$tmp/mod_$what" "$MODS/HELLO.OMM" "$what" 2>&1)
     if [ "$out" = ok ]; then pass "loader: $what"; else fail "loader: $what"; echo "$out" | sed 's/^/        /'; fi
+done
+
+# The start record, safe mode (tests/host/test_mod.c rec1..rec9): nine power-ons, one folder; an extension's, each its own
+mkdir "$tmp/mod_rec"
+for what in rec1 rec2 rec3 rec4 rec5 rec6 rec7 rec8 rec9 rec9h; do
+    out=$("$BIN/test_mod" "$tmp/mod_rec" "$MODS/HELLO.OMM" "$what" 2>&1)
+    if [ "$out" = ok ]; then pass "loader: start record, $what"; else fail "loader: start record, $what"; echo "$out" | sed 's/^/        /'; fi
+done
+for what in recx1 recx2; do
+    mkdir "$tmp/mod_$what"
+    out=$("$BIN/test_mod" "$tmp/mod_$what" "$MODS/HELLO.OMM" "$what" "$MODS/HELLOX.OMX" 2>&1)
+    if [ "$out" = ok ]; then pass "loader: start record, $what"; else fail "loader: start record, $what"; echo "$out" | sed 's/^/        /'; fi
+done
+
+# Platform extensions (tests/host/test_mod.c ext): HELLOX.OMX loaded before the modules, its firmware calls relocated,
+# claims and services, refusals; then the same with ext_init failing, with [modules] enabled = off, and with a power-off
+# while the first extension starts (the rest at the next run)
+for what in ext extfail extoff extpower; do
+    mkdir "$tmp/mod_$what"
+    f=; o=; p=; name="loader: extension"
+    if [ "$what" = extfail ]; then f=1; name="loader: extension failing"; fi
+    if [ "$what" = extoff ]; then o=1; name="loader: extensions off with [modules] enabled = off"; fi
+    if [ "$what" = extpower ]; then p=1; name="loader: extensions, a power-off between two files"; fi
+    out=$(EXT_FAIL=$f EXT_OFF=$o EXT_POWER=$p "$BIN/test_mod" "$tmp/mod_$what" "$MODS/HELLO.OMM" ext "$MODS/HELLOX.OMX" 2>&1)
+    if [ "$out" = ok ]; then pass "$name"; else fail "$name"; echo "$out" | sed 's/^/        /'; fi
 done
 
 # A module cannot refer to the firmware: the link fails, and when forced, mkmod refuses the undefined symbol

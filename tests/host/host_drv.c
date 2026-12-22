@@ -11,9 +11,10 @@
 #include <string.h>
 #include "omk_drv.h"
 #include "omk_events.h"
+#include "omk_core.h"
+#include "omk_store.h"
 #include "host_drv.h"
 #include "omk_look.h"
-#include "omk_core.h"
 
 u32 host_ticks;
 u32 host_cpu;
@@ -171,10 +172,14 @@ u32 drv_fread(void *buf, u32 size, u32 n, void *fp)
     return fread(buf, size, n, fp);
 }
 
+void (*host_in_write)(void);                /* called inside drv_fwrite: another task at that moment */
+
 u32 drv_fwrite(const void *buf, u32 size, u32 n, void *fp)
 {
     if (stale(fp, 0))
         return 0;
+    if (host_in_write)
+        host_in_write();
     host_written += size * n;               /* the tests check how much a flush writes */
     return fwrite(buf, size, n, fp);
 }
@@ -306,6 +311,135 @@ void drv_fwheap_free(void *p)
 
     host_fw_out[b[0]]--;
     free(b);
+}
+
+unsigned char host_fw[HOST_FW_SIZE];
+int host_hook_refuse;
+
+static unsigned char *host_fw_at(u32 addr, u32 len)
+{
+    if (addr < HOST_FW_BASE || addr + len > HOST_FW_BASE + HOST_FW_SIZE)
+        return 0;
+    return host_fw + (addr - HOST_FW_BASE);
+}
+
+int drv_code_read(u32 addr, u8 *out, u32 len)
+{
+    unsigned char *p = host_fw_at(addr, len);
+
+    if (!p)
+        return -1;
+    memcpy(out, p, len);
+    return 0;
+}
+
+int drv_hook_jump(u32 site, const u8 *before, void *target)
+{
+    unsigned char *p = host_fw_at(site, 5);
+    u32 rel = (u32)(uptr)target - site;
+
+    if (host_hook_refuse)
+        return host_hook_refuse;
+    if (!p || memcmp(p, before, 5))
+        return 1;
+    p[0] = 0xdc;
+    memcpy(p + 1, &rel, 4);
+    return 0;
+}
+
+int drv_code_word(u32 addr, u32 stock, u32 value)
+{
+    unsigned char *p = host_fw_at(addr, 4);
+    u32 now;
+
+    if (!p || (addr & 3))
+        return 2;
+    memcpy(&now, p, 4);
+    if (now != stock)
+        return 1;
+    memcpy(p, &value, 4);
+    return 0;
+}
+
+/* Core's site list (drv_core_site): host_core_n entries; a len of 0 is "none at i now" (code 2) */
+u32 host_core_n, host_core_addr[8], host_core_len[8], host_core_kind[8];
+
+int drv_core_site(u32 i, u32 *addr, u32 *len, u32 *kind)
+{
+    if (i >= host_core_n)
+        return 1;
+    if (!host_core_len[i])
+        return 2;
+    *addr = host_core_addr[i];
+    *len = host_core_len[i];
+    *kind = host_core_kind[i];
+    return 0;
+}
+
+/* The driver's rules, as om5m2's: a jump within a 16-byte line, words aligned, inside host_fw */
+int drv_code_may(u32 kind, u32 addr, u32 len)
+{
+    if (kind == DRV_OP_JUMP && (len < DRV_JUMP_LEN || addr / 16 != (addr + DRV_JUMP_LEN - 1) / 16))
+        return 2;
+    if ((kind == DRV_OP_WORD && ((addr & 3) || len != 4)) || (kind == DRV_OP_REGION && ((addr & 3) || !len)))
+        return 2;
+    return host_fw_at(addr, len) ? 0 : 3;
+}
+
+/* As the driver's: every op's stock compared first, then the words, then the jumps. host_commit_fail = k + 1: op k does
+ * not read back (code 2, everything stays written). host_commit_order: the ops' kinds in the order written */
+u8 host_commit_order[64];
+u32 host_commits;
+u32 host_commit_fail;
+
+int drv_code_commit(const drv_code_op *ops, u32 n, u32 *bad)
+{
+    u32 i, k, w = 0;
+
+    host_commits++;
+    for (i = 0; i < n; i++)
+        if (drv_code_may(ops[i].kind, ops[i].addr, ops[i].len) ||
+            memcmp(host_fw_at(ops[i].addr, ops[i].len), ops[i].stock, ops[i].len)) {
+            *bad = i;
+            return 1;
+        }
+    for (k = DRV_OP_WORD; k; k = k == DRV_OP_WORD ? DRV_OP_JUMP : 0)
+        for (i = 0; i < n; i++) {
+            unsigned char *p = host_fw_at(ops[i].addr, ops[i].len);
+            u32 rel = ops[i].value - ops[i].addr;
+
+            if (ops[i].kind != k)
+                continue;
+            if (w < sizeof(host_commit_order))
+                host_commit_order[w++] = (u8)k;
+            if (k == DRV_OP_WORD) {
+                memcpy(p, &ops[i].value, 4);
+            } else {
+                memcpy(p + 1, &rel, 4);
+                p[0] = 0xdc;
+            }
+        }
+    if (host_commit_fail && host_commit_fail <= n) {
+        *bad = host_commit_fail - 1;
+        return 2;
+    }
+    return 0;
+}
+
+/* The host's "settings the camera saves": HOST_SAVED_LO..+HOST_SAVED_LEN of the broker's firmware */
+int drv_saved_cells(u32 addr, u32 len)
+{
+    return addr < HOST_SAVED_LO + HOST_SAVED_LEN && addr + len > HOST_SAVED_LO;
+}
+
+u32 drv_ext_level(void)
+{
+    return HOST_EXT_LEVEL;
+}
+
+const char *drv_platform(void)
+{
+    return "host";
 }
 
 const char *drv_name(void)
@@ -506,7 +640,11 @@ int host_ended;                             /* core_mark_ended calls (main.c is 
 
 void core_mark_ended(void)
 {
+    u32 one = 1;
+
     host_ended++;
+    if (host_core_store)                    /* as main.c: its key 4 */
+        store_set(core_store_handle(), 4, &one, sizeof(one), OMK_STORE_PERSIST);
 }
 
 u32 host_ev_other_cpu[16];
@@ -588,6 +726,14 @@ int drv_prof_picture_size(u32 pic, u32 *w, u32 *h)
         return 0;
     }
     return -1;
+}
+
+int host_pic_fresh;                         /* drv_prof_picture_fresh's answer: 1 - no picture of ours there yet */
+
+int drv_prof_picture_fresh(u32 pic)
+{
+    (void)pic;
+    return host_pic_fresh;
 }
 
 int drv_prof_picture(u32 pic, u32 w, u32 h, const u8 *pixels)
@@ -691,6 +837,7 @@ static int find_entry(void *entry)
             continue;
         *(u32 *)b = S_ISDIR(st.st_mode) ? 0x10 : 0x20;
         *(u32 *)(b + 4) = *(u32 *)(b + 8) = 0x5d787263;
+        *(u32 *)(b + 12) = (u32)st.st_mtime;   /* a stamp for the grain index's key (the camera's time fields lie here) */
         *(u32 *)(b + 16) = (u32)st.st_size;
         snprintf((char *)b + 24, DRV_FIND_ENTRY - 24, "%s", e->d_name);
         return 0;
@@ -1260,14 +1407,14 @@ int drv_look_lens_labels(void)
     return 0;
 }
 
-/* The look's favourites row (API 23): not installed on the host */
+/* The look's favourites row (API 25): not installed on the host */
 int drv_look_favs(const struct omk_look_favs *f)
 {
     (void)f;
     return -2;
 }
 
-/* The look's Color + Level row (API 23): the flags kept for the tests */
+/* The look's Color + Level row (API 25): the flags kept for the tests */
 u8 host_look_flags[OMK_LOOK_MAX];
 u32 host_look_flags_n, host_look_flags_calls;
 
@@ -1421,3 +1568,30 @@ void drv_nd_state(u32 *max, u32 *number, u32 *put)
     *number = 6;
     *put = host_nd_puts;
 }
+
+/* main.c's (not in the host build): core's store, opened at the first call as main.c opens it at start; none unless host_core_store (its memory
+ * would count in the tests' arena checks) */
+int host_core_store;
+
+__attribute__((weak)) omk_store *core_store_handle(void)
+{
+    static omk_store *s;
+
+    if (!host_core_store)
+        return 0;
+    if (!s)
+        s = store_open("CORE", 256);
+    return s;
+}
+
+/* test_grain has its own */
+__attribute__((weak)) int core_prev_ended(void)
+{
+    return host_prev_ended;
+}
+/* main.c's boot timing (a debug build's): main.c is not in the host tests */
+#ifdef OMK_DEBUG
+void boot_poll(void)
+{
+}
+#endif

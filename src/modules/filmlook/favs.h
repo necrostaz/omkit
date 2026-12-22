@@ -1,4 +1,4 @@
-/* FILMLOOK: the favourites - snapshots of a preset with all its edits (API 23). The list itself: plain C without the
+/* FILMLOOK: the favourites - snapshots of a preset with all its edits (API 25). The list itself: plain C without the
  * module's API, so the host test runs it as it is (tests/host/test_favs.c). The module keeps it in one store record
  * (favs_t, FAVS_SIZE of its count): a removal shifts the slots in memory and writes the record once, the list is always
  * whole on the card */
