@@ -211,8 +211,8 @@
    "file": "PORTRA400.ISP",
    "name": "Kodak Portra 400",
    "size": 8944,
-   "sha256": "d02df9f45d8317ab37187b0e94018ea2dd854325b67078deb345637a5022d96c",
-   "ispb_sha256": "9d21c5b2d6bd3c2ed25427fd96a12d025c120f58419f2fab7d32f6334f701a46",
+   "sha256": "3b84f7e15fa1dda6f7ca1a644a43a00a58710550ea15002930705ce4fc3bdbc3",
+   "ispb_sha256": "04f7c2b12da198746897f84c5e1264472df14443b755fdd1eafbc4cd505f9f05",
    "cassette": {
     "brand": "KODAK",
     "name": "PORTRA 400",

@@ -23,7 +23,8 @@ and OMKit uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 - **31 of the 32 bundled FILMLOOK presets are refitted with that fitter** from the same sources, names and cassettes;
   the black-and-white ones keep their black level as before. On nine real frames the median dE to each look falls from
   0.96 to 0.78 (greens 1.13 to 0.89, skin tones 1.08 to 0.89), and developments of a synthetic frame in the camera
-  confirm the gain in every group. Psychedelic Solarisation is unchanged.
+  confirm the gain in every group. Kodak Portra 400 is refitted once more against its own development of that frame:
+  0.06 dE closer to the look over the frame, no group worse. Psychedelic Solarisation is unchanged.
 
 ## [0.4.0] - 2026-12-17
 
