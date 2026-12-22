@@ -978,6 +978,18 @@ int look_lens(omk_mod *m, u32 entry, u32 type, u32 variant)
     return -2;
 }
 
+omk_mod *host_draw_dropped;                 /* drv_draw_drop's last */
+
+void drv_draw_service(u32 now)
+{
+    (void)now;
+}
+
+void drv_draw_drop(omk_mod *m)
+{
+    host_draw_dropped = m;
+}
+
 void look_drop_module(omk_mod *m)
 {
     (void)m;

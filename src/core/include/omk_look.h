@@ -21,6 +21,8 @@ int look_lens(omk_mod *m, u32 entry, u32 type, u32 variant);             /* API 
  * task. 1 - the look is active and its owner gave them (out filled), 0 - none (out zeros) */
 int look_optics_now(u8 *out);
 const char *cani_check(const u8 *b, u32 n);    /* 0 - a drawing core accepts, or why not */
+/* the same with other limits; full: a 720 x 480 drawing is also taken (the picture mode screen's drawing, om5m2) */
+const char *cani_check_lim(const u8 *b, u32 n, u32 records, u32 bytes, int full);
 void look_drop_module(omk_mod *m);          /* the owner failed module_init: release the service */
 const char *look_owner(void);               /* the service's module, 0 - none (core's summary, main.c) */
 void look_service(u32 now);                 /* core loop while running: the user's choices to the owner */

@@ -4,6 +4,10 @@
 #include "omk_hook.h"
 #include "omk_om5m2.h"
 #include "omk_power.h"
+#include "omk_look.h"
+#include "omk_log.h"
+#include "omk_svc.h"
+#include "omk_draw.h"
 #include "regions.h"
 
 #define CRASH_BASE 0x62ad5580
@@ -80,11 +84,6 @@ const char *drv_platform(void)
 u32 drv_ext_level(void)
 {
     return OM5M2_EXT_LEVEL;
-}
-
-/* om5m2 fw1100 declares no named event of its own and offers no service yet (omk_om5m2.h) */
-void drv_offers(void)
-{
 }
 
 const char *drv_name(void)
@@ -1098,3 +1097,93 @@ int drv_rtc(u32 *sec, u32 *frac1024)
     return -1;
 }
 #endif
+
+/* The service "core.draw" (omk_draw.h) on this platform: the picture mode screen only - its strip (256 x 256) or the whole
+ * screen (720 x 480, the camera's C3D kind 7), in core's Color Creator renderer on CPU 1 (editor.c) */
+int drv_edp_strip_want(void);               /* pictprof.c */
+int drv_edp_full_up(void);                  /* editor.c */
+int drv_edp_full_ending(void);
+void drv_edp_settle_key(void);
+static omk_mod *draw_owner;
+static void (*pm_repaint_fn)(void);
+static int (*pm_leaving_fn)(void);
+
+void drv_pm_repaint_want(void)              /* editor.c: the drawing changed, the panel is drawn again after the key */
+{
+    if (pm_repaint_fn)
+        pm_repaint_fn();
+}
+
+int drv_pm_leaving(void)                    /* editor.c: 1 - on the way to shooting after a whole-screen drawing */
+{
+    return pm_leaving_fn ? pm_leaving_fn() : 0;
+}
+
+static int dr_begin(omk_mod *m, u32 screen, void (*repaint)(void), int (*leaving)(void))
+{
+    if (!m || screen != OMK_SCREEN_PICTMODE || drv_cpu() != 0)
+        return -1;
+    if (draw_owner && draw_owner != m)
+        return -3;
+    draw_owner = m;
+    pm_repaint_fn = repaint;
+    pm_leaving_fn = leaving;
+    drv_edp_strip_want();
+    return 0;
+}
+
+static int dr_draw(omk_mod *m, u32 screen, const void *cani, u32 size)
+{
+    const char *why;
+
+    if (!cani || screen != OMK_SCREEN_PICTMODE || !m || m != draw_owner || drv_cpu() != 0)
+        return -1;
+    why = cani_check_lim(cani, size, DRV_DRAW_RECORDS, DRV_DRAW_BYTES, 1);
+    if (why) {
+        log_printf(OMK_LOG_WARN, "ui: drawing refused: %s", why);
+        return -1;
+    }
+    return drv_ui_draw(cani, size);
+}
+
+static void dr_off(omk_mod *m, u32 screen)
+{
+    if (m && m == draw_owner && screen == OMK_SCREEN_PICTMODE && drv_cpu() == 0)
+        drv_ui_draw_off();
+}
+
+/* module.c: the module failed to start - its callbacks go with its memory, its drawing too, the screen is free */
+void drv_draw_drop(omk_mod *m)
+{
+    if (!m || m != draw_owner)
+        return;
+    pm_repaint_fn = 0;
+    pm_leaving_fn = 0;
+    drv_ui_draw_off();
+    draw_owner = 0;
+    log_printf(OMK_LOG_WARN, "ui: core.draw's owner failed to start, the screen is free again");
+}
+
+static u32 dr_state(u32 screen)
+{
+    if (screen != OMK_SCREEN_PICTMODE)
+        return 0;
+    return (drv_edp_full_up() ? OMK_DRAW_FULL_UP : 0) | (drv_edp_full_ending() ? OMK_DRAW_FULL_ENDING : 0);
+}
+
+static void dr_settle(omk_mod *m, u32 screen)
+{
+    if (m && m == draw_owner && screen == OMK_SCREEN_PICTMODE)
+        drv_edp_settle_key();
+}
+
+static const omk_draw draw_svc = {
+    OMK_DRAW_VERSION, sizeof(omk_draw), DRV_DRAW_RECORDS, DRV_DRAW_BYTES, dr_begin, dr_draw, dr_off, dr_state, dr_settle,
+};
+
+/* The platform's offers (omk_drv.h): the drawing service. om5m2 fw1100 declares no named event of its own yet */
+void drv_offers(void)
+{
+    if (svc_offer_core(OMK_DRAW_SVC, OMK_DRAW_VERSION, &draw_svc, sizeof(draw_svc)))
+        log_printf(OMK_LOG_ERROR, "services: the platform's drawing service not offered");
+}

@@ -580,6 +580,8 @@ void core_main(void)
         ev_service(now);
         dbg_where(DBG_W_LOOK);
         look_service(now);
+        if (!prof_owned() && !look_owner())
+            drv_draw_service(now);          /* core.draw without them: its drawing's upkeep is theirs otherwise */
         dbg_where(DBG_W_ISP);
         isp_service(now);
         dbg_where(DBG_W_GRAIN);

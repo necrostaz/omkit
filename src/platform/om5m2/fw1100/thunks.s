@@ -16,7 +16,7 @@
 	.global	_drv_tramp_off, _drv_tramp_card, _drv_tramp_sleep, _drv_tramp_gate, _drv_tramp_wake
 	.global	_drv_tramp_take, _drv_ui_read, _drv_ui_write, _drv_ui_write4, _drv_ui_avail
 	.global	_drv_tramp_alloc, _drv_tramp_lvr, _drv_tramp_lva, _drv_fw_mode_changed
-	.global	_drv_item_level, _drv_item_vivid, _drv_item_curve, _drv_item_cc, _drv_tramp_c3d, _drv_c3d_swap
+	.global	_drv_item_level, _drv_item_vivid, _drv_item_curve, _drv_item_cc, _drv_tramp_c3d, _drv_c3d_swap, _drv_item_strip, _drv_tramp_c3d7, _drv_tramp_hint
 	.global	_drv_vg_create_path, _drv_vg_clear_path, _drv_vg_append, _drv_vg_draw_path, _drv_vg_destroy_path, _drv_vg_create_paint
 	.global	_drv_vg_set_color, _drv_vg_set_paint, _drv_vg_destroy_paint, _drv_vg_seti, _drv_vg_setfv, _drv_vg_setf, _drv_vg_load_identity, _drv_vg_clear
 	.global	_drv_column_color, _drv_column_look, _drv_mf0, _drv_mf1, _drv_mf2, _drv_mf3, _drv_mf4, _drv_mf5, _drv_mf6, _drv_mf7
@@ -954,6 +954,83 @@ _drv_item_cc:
 	movbu	d0,(9,a0)			# nor its button (the handler's kind 2/3; 0 as at 615 = 616 = 0)
 	movhu	d0,(2,a0)			# the rear dial's value text ("+-0", widget 0x3dc): empty
 	jmp	item_back
+
+# Item 111, the picture mode strip, in place of its stub 0x60e49e05 (a3 the panel): as the stub - its byte store into the
+# dispatcher's object, the strip's handler - then drv_edp_strip (editor.c, core.draw): 1 - a drawing is published
+# (2 - a full-screen one: then drv_edp_osd leaves the screen's own controls out of this panel update; 3 - none,
+# the screen on its way to shooting after a full one: the controls left out, the background as the handler left it):
+# the panel gets the Color Creator background as the editor items give it (no Reset hint), so the GUI orders the drawing
+# here too; 0 - the background as the handler left it
+_drv_item_strip:
+	mov	(8,sp),a0
+	mov	1,d0
+	movbu	d0,(244,a0)
+	mov	a3,a0
+	mov	a0,a1
+	call	item_strip_fw,[d2,d3,a2,a3],88
+	add	-32,sp
+	call	_drv_edp_strip,[],0		# a3 is kept by C
+	add	32,sp
+	cmp	3,d0				# 3: on the way to shooting after a full drawing - only the controls left out
+	beq	2f
+	cmp	0,d0
+	beq	1f
+	mov	d0,d1
+	mov	4278,a0
+	add	a3,a0
+	clr	d0
+	movbu	d0,(8,a0)
+	movbu	d0,(9,a0)
+	mov	0xfff8,d0
+	movhu	d0,(10,a0)
+	mov	1,d0
+	movbu	d0,(12,a0)
+	movbu	d0,(17,a3)
+	cmp	2,d1				# a full drawing - the screen's own controls left out of this update
+	bne	1f
+2:	mov	a3,d0
+	add	-32,sp
+	call	_drv_edp_osd,[],0
+	add	32,sp
+1:	jmp	item_back
+
+# Entry of the renderer's kind-7 case 0x60ccfaa7 (C3D_MAIN, CPU 1; message 10; a0 the 4 bytes of data, the caller made the
+# frame with call ...,[d2,d3,a2,a3],52). The camera's own full-screen kind: a module's full-screen drawing is started as it
+# (editor.c). drv_edp_draw_full returns 1 when it drew ours: return as that renderer does (its ret at 0x60ccfb76);
+# 0 - the native code (the 7 displaced bytes: mov a0,a3; mov 0x60f58114,a1). a2 is kept by C
+_drv_tramp_c3d7:
+	mov	a0,a2
+	add	-32,sp
+	call	_drv_edp_draw_full,[],0
+	add	32,sp
+	cmp	0,d0
+	beq	1f
+	ret	[d2,d3,a2,a3],52
+1:	mov	a2,a0
+	mov	a0,a3
+	mov	0x60f58114,a1
+	jmp	c3d7_back
+
+# The panel's layout 0x60dad4eb at 0x60dad513 (GUI task, CPU 0), a1 the published block 0x115: child 6, the editor's
+# dial hints ("Color", "Vivid" at the upper right), is shown from byte 1. drv_edp_osd keeps that byte while a full
+# drawing is up (with bytes 1 and 2 both 0 the panel drops the background the drawing is on, 0x60dad4c5) and blanks the
+# rest, byte 0 (the column) included. With our full drawing up (EDP_FULL) and the column out, the hints stay hidden too.
+# Leaves d0 and the flags as the displaced movbu and cmp would for the branch at 0x60dad518: Z - hidden
+_drv_tramp_hint:
+	movbu	(1,a1),d0
+	cmp	0,d0
+	beq	1f
+	movbu	(a1),d0
+	cmp	0,d0
+	bne	2f
+	mov	(_drv_edp_shared+0x40000000+104),d0	# EDP_FULL (editor.c), past the cache
+	cmp	0,d0
+	beq	2f
+	clr	d0
+	jmp	hint_back
+2:	mov	1,d0
+	cmp	0,d0
+1:	jmp	hint_back
 
 # Entry of the Color Creator renderer 0x60ccf4f7 (C3D_MAIN, CPU 1; a0 the 4 bytes of data, the caller made the frame with
 # call ...,[d2,d3,a2,a3],212). d0, d1, a1 are written there before they are read; d2..a3 are saved by that call. drv_edp_draw
