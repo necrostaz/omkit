@@ -195,7 +195,9 @@ next one's step. `*` is `core`'s own event hooks, and an extension's `install` i
 in a start that sets none.
 
 The writes: one per extension and module file, one for the event hooks and one for the last run's profile, each before what it covers, or it would not
-be on the card when that stops. The last one, "the start completed", comes after the `ready` line and holds up nothing.
+be on the card when that stops. The profile's step is the only card write before its hooks are in (the count of starts goes with
+it, and the log waits in memory): a write there waits while the camera uses the card, and a fast first shot would be taken
+without the profile. The last one, "the start completed", comes after the `ready` line and holds up nothing.
 
 Found unfinished at the next start, after a run that did not end with a power-off, and written by the same `core`:
 

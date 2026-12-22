@@ -199,7 +199,9 @@ CASES = {
                  "absent_run": [b"in force from the start", b"profiles: installing hooks"]},
     "profback": {"file": "good", "log": True, "reuse": "profsafe",
                  "ini": ini("[core]", "log_level = debug", "[modules]", "CREATPRF = on"),
-                 "expect": [b"profiles: the last run's colour profile 1 in force from the start, until its owner CREATPRF takes"]},
+                 "expect": [b"profiles: the last run's colour profile 1 in force from the start, until its owner CREATPRF takes"],
+                 # A fast first shot: one card write before the hooks (the start record with the run's count), no more
+                 "saves_before": (b"profiles: installing hooks", 1)},
     # CREATPRF after FILMLOOK: the GUI's first read of 111 comes before the profile's sign is set. It is answered Natural
     # until then, and the sign is on the shooting screen all the same (shooting.png); emu_load_wait makes the loading as
     # long as a camera's
@@ -2126,6 +2128,12 @@ def check(ctx, case: dict, res: dict, reads: dict, log: str, card: Card, d: Path
         last = {int(m.group(1)): int(m.group(2)) for m in re.finditer(r'"get":\{"id":(\d+),"value":(-?\d+)\}', log)}
         res["cells_wrong"] = {i: last.get(i) for i, v in case["cells_expect"].items() if last.get(i) != v % (1 << 32)}
         res["ok"] = res["ok"] and not res["cells_wrong"]
+    if case.get("saves_before") and ctx.kind == "debug":    # core's store written so often before that line, last power-on
+        line, n = case["saves_before"]
+        run = (card.get("OMKIT/LOG", "CORE.LOG") or b"").rpartition(b"======== OMKit core ")[2]
+        head, found, _ = run.partition(line)
+        res["saves_before"] = head.count(b"store CORE: saved version")
+        res["ok"] = res["ok"] and bool(found) and res["saves_before"] == n
     if case.get("absent_run"):              # lines the last power-on on this card must not have (a card used again)
         run = (card.get("OMKIT/LOG", "CORE.LOG") or b"").rpartition(b"======== OMKit core ")[2]
         res["present"] += [e.decode() for e in case["absent_run"] if e in run]

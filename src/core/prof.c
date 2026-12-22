@@ -325,10 +325,7 @@ void prof_boot(omk_store *s)
         return;
     }
     log_printf(OMK_LOG_INFO, "profiles: installing hooks");
-    log_flush();                            /* as prof_enable: on the card before the hooks go in */
-    log_hold(1);                            /* and the checkpoints between the hooks after them (log.c) */
-    rc = drv_prof_install(FW_CACHE_INV);
-    log_hold(0);
+    rc = drv_prof_install(FW_CACHE_INV);    /* the log is held (main.c): a stop in here is told by the start record */
     if (rc) {
         log_printf(OMK_LOG_ERROR, "profiles: hooks not installed, code %d", rc);
         return;

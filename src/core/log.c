@@ -77,8 +77,8 @@ static u32 last_write;                      /* when the last portion was written
 
 /* On a camera, a debug build's checkpoints wrote the log to the card one by one while the profile's hooks went in at
  * core's start - each an append to a long CORE.LOG, waiting on the camera's own use of the card - and the shooting hook
- * came 436 ms after core started, after a fast shot. While prof_boot puts them in (alone) the lines stay in the ring;
- * what came before is on the card (its log_flush) */
+ * came 436 ms after core started, after a fast shot. So the lines stay in the ring from the settings' read until the
+ * last run's profile is in; a stop in between is named by the start record (its step is on the card before) */
 void log_hold(int on)
 {
     held = on;
