@@ -1483,6 +1483,8 @@ static void test_lever(void)
     host_app = 0x5101;
 
     /* stuck: the shutter released, the state stays: the rescue */
+    host_keys = 0x15;                                       /* pressed just before the lever */
+    power_service(now = now_after(250));
     host_keys = 0x17;
     host_power_pending = 1;
     for (i = 0; i < 31 && !host_hfw_posts; i++)              /* 7.75 s: not yet */
@@ -1517,6 +1519,185 @@ static void test_lever(void)
     free(t);
 #endif
     CHECK(file_size("STORE/TEST.STA") == 512);
+}
+
+/* The rescue outside a passing state (a debug build's; a release build does nothing in any of these): a frozen lasting state
+ * after 20 s and a write that does not end after 120 s, each counted from when it began - and never while the camera has a
+ * reason to stay on with the lever off */
+static u32 lever_now;
+
+static void lever_pass(u32 ms)
+{
+    for (; ms >= 250; ms -= 250)
+        power_service(lever_now = now_after(250));
+}
+
+/* The lever on, the shooting screen, the shutter pressed and released, and off after a while (an exposure of that length) */
+static void lever_after(u32 ms)
+{
+    host_power_pending = 0;
+    host_card_busy = 0;
+    host_ui_state = 0;
+    host_app = 0x5100;
+    host_keys = 0x15;
+    lever_pass(250);
+    host_keys = 0x17;
+    lever_pass(ms);
+    host_hfw_posts = host_resets = 0;
+    host_power_pending = 1;
+}
+
+static void lever_again(void)
+{
+    lever_after(250);
+}
+
+static void test_rescue_any(void)
+{
+    static const u32 charge[] = {0x200f, 0x2010, 0x2011};
+    u32 i;
+    long len;
+    char *t;
+
+    log_setup(1, OMK_LOG_DEBUG);
+    power_install();
+
+    for (i = 0; i < 3; i++) {                               /* charging with the lever off, 10 minutes: left alone, also */
+        lever_again();                                      /* with the card busy */
+        host_ui_state = DRV_UI_CHARGE;
+        host_app = charge[i];
+        lever_pass(300000);
+        host_card_busy = 1;
+        lever_pass(300000);
+        CHECK(host_hfw_posts == 0 && host_resets == 0);
+    }
+    host_card_busy = 0;                                     /* the cable out: the normal power-off, no rescue on the way */
+    host_ui_state = DRV_UI_TRANSIENT;
+    host_app = 0x0002;
+    lever_pass(1000);
+    host_ui_state = DRV_UI_DOWN;
+    host_app = 0x200c;
+    lever_pass(3000);
+    host_app = 0x2001;
+    lever_pass(60000);
+    CHECK(host_hfw_posts == 0 && host_resets == 0);
+
+    lever_again();                                          /* the PC mode: the state is not readable */
+    host_ui_state = -1;
+    lever_pass(300000);
+    host_card_busy = 1;
+    lever_pass(300000);
+    CHECK(host_hfw_posts == 0 && host_resets == 0);
+
+    lever_again();                                          /* a half-press held, in either state */
+    host_keys = 0x15;
+    lever_pass(60000);
+    host_ui_state = DRV_UI_HALF;
+    lever_pass(60000);
+    CHECK(host_hfw_posts == 0 && host_resets == 0);
+
+    lever_again();                                          /* the state changes every 15 s: not frozen */
+    for (i = 0; i < 8; i++) {
+        host_app = i & 1 ? 0x5100 : 0x5004;
+        lever_pass(15000);
+    }
+    CHECK(host_hfw_posts == 0 && host_resets == 0);
+
+    lever_again();                                          /* many pictures written, a pause between two: not stuck, and
+                                                               the 20 s begin after the last */
+    for (i = 0; i < 4; i++) {
+        host_card_busy = 1;
+        lever_pass(100000);
+        host_card_busy = 0;
+        lever_pass(250);
+    }
+    lever_pass(15000);
+    CHECK(host_hfw_posts == 0 && host_resets == 0);
+
+    for (i = 0; i < 3; i++) {                               /* a 60 s exposure, the lever off at its end: the noise */
+        lever_after(60000);                                 /* reduction runs as long again, whatever the camera shows */
+        host_ui_state = i == 1 ? DRV_UI_HALF : 0;
+        host_card_busy = i == 2;
+        lever_pass(i == 2 ? 170000 : 65000);
+        CHECK(host_hfw_posts == 0 && host_resets == 0);
+    }
+
+    lever_again();                                          /* a write that begins late has its own 120 s */
+    host_card_busy = 1;
+    lever_pass(110000);
+    CHECK(host_hfw_posts == 0 && host_resets == 0);
+    lever_pass(20000);
+#ifdef OMK_DEBUG
+    CHECK(host_resets == 1 && host_hfw_posts == 0 && host_reset_cause == 0x4f4d4b50);
+#else
+    CHECK(host_resets == 0 && host_hfw_posts == 0 && host_probes == 0);
+#endif
+    host_power_pending = 0;
+    host_card_busy = 0;
+    lever_pass(1000);
+    log_flush();
+    t = read_file("LOG/CORE.LOG", &len);
+#ifdef OMK_DEBUG
+    CHECK(t && strstr(t, "ms without a pause (state 5100): the camera is stuck"));
+    CHECK(t && strstr(t, "power: rescue: a stuck card write: reset by the watchdog"));
+#else
+    CHECK(t && !strstr(t, "rescue") && !strstr(t, "stuck"));
+#endif
+    free(t);
+}
+
+/* The shutter not pressed for an hour: the wait for a noise reduction ends at 120 s */
+static void test_rescue_idle(void)
+{
+    log_setup(1, OMK_LOG_DEBUG);
+    power_install();
+    lever_after(3600000);
+    lever_pass(140000);
+    CHECK(host_hfw_posts == 0 && host_resets == 0);
+    lever_pass(8000);
+#ifdef OMK_DEBUG
+    CHECK(host_hfw_posts > 0);
+#else
+    CHECK(host_hfw_posts == 0 && host_resets == 0 && host_probes == 0);
+#endif
+}
+
+/* The shooting screen frozen, the shutter released: 5 s until the power-off counts as given up, then 20 s */
+static void test_rescue_frozen(void)
+{
+    omk_store *s;
+    u32 v = 7;
+    long len;
+    char *t;
+
+    log_setup(1, OMK_LOG_DEBUG);
+    power_install();
+    s = store_open("TEST", 64);
+    CHECK(s != 0);
+    lever_again();
+    lever_pass(POWER_CANCEL_MS + 500);
+    store_set(s, 1, &v, sizeof(v), OMK_STORE_PERSIST);
+    lever_pass(18000);
+    CHECK(host_hfw_posts == 0);
+    lever_pass(3000);
+#ifdef OMK_DEBUG
+    CHECK(host_hfw_posts == 1 && host_resets == 0);
+    CHECK(file_size("STORE/TEST.STA") == -1);               /* no last save: the file task may be the one that hangs */
+    lever_pass(3000);
+    CHECK(host_hfw_posts == 2 && host_resets == 1);
+#else
+    CHECK(host_hfw_posts == 0 && host_resets == 0 && host_probes == 0);
+#endif
+    host_power_pending = 0;
+    lever_pass(1000);
+    log_flush();
+    t = read_file("LOG/CORE.LOG", &len);
+#ifdef OMK_DEBUG
+    CHECK(t && strstr(t, "the application in state 5100 for ") && strstr(t, "rescue - the firmware's power-off"));
+#else
+    CHECK(t && !strstr(t, "rescue") && !strstr(t, "stuck"));
+#endif
+    free(t);
 }
 
 /* The build's kind: the log's highest level, the lines of the debug level, the sample OMKIT.INI and the sections of the
@@ -1573,6 +1754,12 @@ int main(int argc, char **argv)
         test_effects(atoi(argv[3]));
     else if (argc > 2 && !strcmp(argv[2], "lever"))
         test_lever();
+    else if (argc > 2 && !strcmp(argv[2], "rescue"))
+        test_rescue_any();
+    else if (argc > 2 && !strcmp(argv[2], "idle"))
+        test_rescue_idle();
+    else if (argc > 2 && !strcmp(argv[2], "frozen"))
+        test_rescue_frozen();
     else if (argc > 2 && !strcmp(argv[2], "uihold"))
         test_ui_hold();
 #ifdef OMK_DEBUG

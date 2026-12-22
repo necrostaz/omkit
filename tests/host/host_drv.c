@@ -1152,6 +1152,8 @@ u32 host_keys;                              /* the raw input byte of drv_ui_prob
 __attribute__((weak)) int drv_ui_probe(u32 *app, u32 *keys)
 {
     host_probes++;
+    if (host_ui_state < 0)                  /* as the driver: not readable, nothing filled in */
+        return host_ui_state;
     *app = host_ui_state == DRV_UI_HALF ? 0x5101 : host_app;
     *keys = host_keys;
     return host_ui_state;
@@ -1164,6 +1166,8 @@ u32 host_ui_reads;
 __attribute__((weak)) int drv_ui_state(u32 *app, u32 *keys)
 {
     host_ui_reads++;
+    if (host_ui_state < 0)
+        return host_ui_state;
     *app = host_ui_state == DRV_UI_HALF ? 0x5101 : host_app;
     *keys = host_keys;
     return host_ui_state;
