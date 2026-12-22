@@ -93,7 +93,7 @@ key in `[core]` that `core` does not know gets the warning `config: [core] KEY u
 
 - The order of the `NAME` lines is the load order.
 - A module name is 1-8 characters `A-Z 0-9 _`. At most 16 modules.
-- `core` keeps some names for its own folders, INI sections and store: `CORE`, `MODULES`, `LOG`, `STORE`, `GRAIN`, `LENS`, `DSP`, `FX`, `OPTICS`, `DEBUG`, `SHOOT`, `OMKIT`. A module with such a
+- `core` keeps some names for its own folders, INI sections and store: `CORE`, `MODULES`, `EXT`, `LOG`, `STORE`, `GRAIN`, `LENS`, `DSP`, `FX`, `OPTICS`, `DEBUG`, `SHOOT`, `OMKIT`. A module with such a
   name is not loaded, whatever its file: `module NAME: the name is core's (its folder, INI section or store), not
   loaded`. The other modules load as usual.
 - A value other than a switch value gets the warning `config: [modules] NAME = value, expected on or off`, and the module

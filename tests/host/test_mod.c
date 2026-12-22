@@ -1367,7 +1367,8 @@ static void test_names(void)
 
     write_bin("MODULES/GRAIN.OMM", orig, orig_len);         /* on the card: the name alone refuses it */
     write_bin("MODULES/HOST.OMM", orig, orig_len);          /* the platform driver's name ("host"): refused too */
-    write_ini("[modules]\nGRAIN = on\nHELLO = on\nDsp = on\nLOG = on\nCORE = on\nHost = on\n[HELLO]\nnumber = 42\nmemory = 64K\n");
+    write_ini("[modules]\nGRAIN = on\nHELLO = on\nDsp = on\nLOG = on\nCORE = on\nExt = on\nHost = on\n"
+              "[HELLO]\nnumber = 42\nmemory = 64K\n");
     CHECK(cfg_load() == 1);
     CHECK(modules_load() == 1);
     CHECK(calls == 1 && modules_count() == 1 && module_at(0)->state == MOD_RUNNING);
@@ -1378,6 +1379,7 @@ static void test_names(void)
     CHECK(t && strstr(t, "module HOST: the name is core's"));
     CHECK(t && strstr(t, "module LOG: the name is core's"));
     CHECK(t && strstr(t, "module CORE: the name is core's"));
+    CHECK(t && strstr(t, "module EXT: the name is core's"));
     CHECK(t && !strstr(t, "module GRAIN 1.0") && !strstr(t, "MODULES\\GRAIN.OMM"));
     CHECK(t && strstr(t, "modules: 1 running, 0 failed"));
     free(t);

@@ -31,12 +31,12 @@
 static omk_mod mods[MOD_MAX];
 static u32 nmods;
 
-/* The names core keeps for itself: its folders on the card (OMKIT\LOG, STORE, MODULES, GRAIN, LENS, DSP, FX), its
- * sections of OMKIT.INI ([core], [modules], [grain], [optics], [debug], [shoot]), its store (STORE\CORE.*) and the card's
- * folder itself. A module of such a name would share them: its folder, its section and its store are its name's
+/* The names core keeps for itself: its folders on the card (OMKIT\LOG, STORE, MODULES, EXT, GRAIN, LENS, DSP, FX),
+ * its sections of OMKIT.INI ([core], [modules], [grain], [optics], [debug], [shoot]), its store (STORE\CORE.*) and the
+ * card's folder itself. A module of such a name would share them: its folder, its section and its store are its name's
  * (tools/mkmod.py refuses them too) */
-static const char *const core_names[] = {"CORE", "MODULES", "LOG", "STORE", "GRAIN", "LENS", "DSP", "FX", "OPTICS",
-                                         "DEBUG", "SHOOT", "OMKIT"};
+static const char *const core_names[] = {"CORE", "MODULES", "EXT", "LOG", "STORE", "GRAIN", "LENS", "DSP", "FX",
+                                         "OPTICS", "DEBUG", "SHOOT", "OMKIT"};
 
 static int core_name(const char *name)
 {

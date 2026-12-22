@@ -111,13 +111,13 @@ class HelloModuleTest(unittest.TestCase):
 class NameTest(unittest.TestCase):
     def test_core_names(self):
         """A module's name: 1-8 of A-Z 0-9 _, and none of the names core keeps (refused before the ELF is read)."""
-        for bad in ("CORE", "GRAIN", "DSP", "OMKIT", "DEBUG", "lower", "TOOLONGNAME", ""):
+        for bad in ("CORE", "EXT", "GRAIN", "DSP", "OMKIT", "DEBUG", "lower", "TOOLONGNAME", ""):
             with self.assertRaises(mkmod.ModError, msg=bad):
                 mkmod.build(b"", bad, (1, 0), None, 21)
         with self.assertRaises(mkmod.ModError) as e:
             mkmod.build(b"", "LENS", (1, 0), None, 21)
         self.assertIn("core's", str(e.exception))
-        self.assertEqual(len(mkmod.CORE_NAMES), 12)
+        self.assertEqual(len(mkmod.CORE_NAMES), 13)
         with self.assertRaises(mkmod.ModError) as e:     # the platform's name: its driver's services (API 23)
             mkmod.build(b"", "OM5M2", (1, 0), None, 21)
         self.assertIn("platform driver's", str(e.exception))

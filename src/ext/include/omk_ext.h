@@ -38,7 +38,8 @@ typedef struct omk_ext_api {
      * on om5m2), the rest checked as context (the instructions it displaces). hook_word: a firmware word from stock to
      * value (value == stock: kept for word_set). hook_region: firmware RAM the extension writes later with word_set.
      * hook_commit: 0 all in; -2 a site is not its stock; -3 another owner (core, another loader) holds one of its bytes;
-     * -4 the driver refused (a cache line, a section, the range...): nothing written in each case. hook_release: a claim
+     * -4 the driver refused (a cache line, a section, the range...): nothing written in each case. -4 also when a site
+     * did not read back after the writes: that claim stays in, held (hook_release answers -3). hook_release: a claim
      * not committed dropped; -3 committed (it stays until power-off). word_set: a word of a committed claim (a word, or
      * inside a region) from expect to value, past the cache - 0; -1 not the claim's; -2 not expect. CPU 0 */
     int (*hook_begin)(omk_mod *x);
