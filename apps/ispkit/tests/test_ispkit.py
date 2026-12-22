@@ -19,6 +19,22 @@ def _presets():
     return sorted(PRESETS.glob("*.ISP"))
 
 
+def _tiff_with_color_matrix(cm):
+    """A minimal little-endian TIFF as the camera writes its MakerNote: IFD0 -> Exif IFD -> MakerNote ("OM SYSTEM"
+    header, offsets from its own start) -> ImageProcessing (0x2040) -> ColorMatrix (0x0200, nine int16)"""
+    def ifd(entries):
+        return struct.pack("<H", len(entries)) + b"".join(struct.pack("<HHII", *e) for e in entries) + struct.pack("<I", 0)
+    mn_head = b"OM SYSTEM\0\0\0II\x04\0"
+    ip_at = len(mn_head) + 2 + 12 + 4
+    cm_at = ip_at + 2 + 12 + 4
+    mn = (mn_head + ifd([(0x2040, 13, 1, ip_at)]) + ifd([(0x0200, 3, 9, cm_at)])
+          + struct.pack("<9h", *np.asarray(cm).ravel().tolist()))
+    exif_at = 8 + 2 + 12 + 4
+    mn_at = exif_at + 2 + 12 + 4
+    return (b"II*\0" + struct.pack("<I", 8) + ifd([(0x8769, 4, 1, exif_at)])
+            + ifd([(0x927C, 7, len(mn), mn_at)]) + mn)
+
+
 def _neutral_tables():
     """A plain table set: linear gamma, a gentle tone, no sectors"""
     st = model.State(gamma=np.tile(np.linspace(0, 1, model.KG) ** 0.6, (3, 1)), tone=np.linspace(0, 1, model.KT))
@@ -112,6 +128,27 @@ class Model(unittest.TestCase):
         moved = model.run_hardware(s, hw, "lin", ("sectors",))
         self.assertGreater(np.abs(moved - base).max(), 0.02)
 
+    def test_frame_matrix(self):
+        """A shot's own S+80 from its MakerNote; a look's matrix composed with it, as the camera does"""
+        m3000 = np.array([[160, -12, -20], [-40, 170, -2], [-1, -72, 201]])           # a 3000 K shot's S+80, Q7
+        data = _tiff_with_color_matrix(2 * m3000)
+        self.assertTrue(np.array_equal(camera.matrix_of_orf(data), m3000 / 128.0))
+        jpeg = b"\xff\xd8\xff\xe1" + struct.pack(">H", len(data) + 8) + b"Exif\0\0" + data
+        self.assertTrue(np.array_equal(camera.matrix_of_orf(jpeg), m3000 / 128.0))
+        self.assertIsNone(camera.matrix_of_orf(b"II*\0" + bytes(12)))
+        self.assertIs(camera.frame_matrix(b"not a shot"), camera.S80)
+        hw = _neutral_tables()
+        hw.matrix_q7 = np.array([[100, 20, 8], [10, 110, 8], [4, 24, 100]])
+        raw = np.random.default_rng(2).uniform(0, 1, (500, 3))
+        use = ("matrix", "sat", "sectors")
+        self.assertTrue(np.array_equal(model.run_hardware(camera.table_of_raw(raw), hw, "lin", use),
+                                       model.run_hardware(camera.table_of_raw(raw, camera.S80), hw, "lin", use, camera.S80)))
+        m = m3000 / 128.0
+        got = model.run_hardware(camera.table_of_raw(raw, m), hw, "lin", use, m)
+        want = model.run_hardware(raw @ (model.compose_q7(hw.matrix_q7, m3000) / 128.0).T / camera.FULL_SCALE,
+                                  hw, "lin", ("sat", "sectors"))
+        self.assertLessEqual(np.abs(got - want).max() * 255, 1.0 + 1e-9)
+
     @unittest.skipUnless(gpu.available(), "no torch with CUDA")
     def test_gpu_copy(self):
         hw = _neutral_tables()
@@ -122,6 +159,68 @@ class Model(unittest.TestCase):
         dev = gpu.run_hardware(s, hw, "lin", ("matrix", "sat", "sectors"))
         self.assertIsNotNone(dev)
         self.assertLessEqual(np.abs(cpu - dev).max() * 255, 1.0 + 1e-9)
+
+
+class CameraRender(unittest.TestCase):
+    """Renders run the tables as the camera does: with the camera's stages after them (model.run_camera), the same as
+    train.evaluate scores a fit; stages=False - the tables alone"""
+
+    USE = ("matrix", "sat", "sectors")
+
+    @staticmethod
+    def _case():
+        hw = _neutral_tables()
+        hw.a_sat[2], hw.a_hue[5], hw.k_q = 200, 1500, 170
+        rng = np.random.default_rng(4)
+        x = rng.uniform(0, 1.6, (6000, 3)) ** 2.2
+        x[:2000] *= 0.06                    # shadows of low chroma: there the stages act the most
+        return hw, x
+
+    def test_run_camera_is_evaluate(self):
+        from ispkit import cube, train
+        hw, x = self._case()
+        s = camera.table_of_scene(x)
+        ident = "LUT_3D_SIZE 2\n" + "".join(f"{r} {g} {b}\n" for b in (0, 1) for g in (0, 1) for r in (0, 1))
+        _, got = train.evaluate(cube.CubeTarget(text=ident), hw, x, use=self.USE)
+        self.assertTrue(np.array_equal(model.run_camera(s, hw, "lin", self.USE), got))
+        raw = model.run_camera(s, hw, "lin", self.USE, stages=False)
+        self.assertTrue(np.array_equal(raw, model.run_hardware(s, hw, "lin", self.USE)))
+        self.assertGreater(np.abs(raw - got).max() * 255, 10)
+        dark = (got.max(1) < 0.3) & (np.ptp(got, 1) > 0)
+        self.assertGreater(np.ptp(raw[dark], 1).mean(), np.ptp(got[dark], 1).mean())    # shadows: more chroma without
+
+    def test_explicit_stages_ignore_the_fit(self):
+        """A render while a fit on another thread holds its stages in model.STAGES is the same"""
+        from unittest import mock
+        hw, x = self._case()
+        s = camera.table_of_scene(x)
+        want = model.run_camera(s, hw, "lin", self.USE)
+        raw = model.run_camera(s, hw, "lin", self.USE, stages=False)
+        with mock.patch.object(model, "STAGES", model.common_stages()):
+            self.assertTrue(np.array_equal(model.run_camera(s, hw, "lin", self.USE), want))
+            self.assertTrue(np.array_equal(model.run_camera(s, hw, "lin", self.USE, stages=False), raw))
+            self.assertTrue(np.array_equal(model.run_hardware(s, hw, "lin", self.USE), want))  # the default: the fit's
+
+    def test_run_tables(self):
+        hw, x = self._case()
+        s = camera.table_of_scene(x)
+        mm, used = render.run_tables(s, hw, "lin", self.USE, use_gpu=False)
+        self.assertEqual(used, "cpu")
+        self.assertTrue(np.array_equal(mm, model.run_camera(s, hw, "lin", self.USE)))
+        mm, _ = render.run_tables(s, hw, "lin", self.USE, use_gpu=False, stages=False)
+        self.assertTrue(np.array_equal(mm, model.run_hardware(s, hw, "lin", self.USE)))
+
+    @unittest.skipUnless(gpu.available(), "no torch with CUDA")
+    def test_gpu_stages(self):
+        hw, x = self._case()
+        s = camera.table_of_scene(x)
+        stg = model.camera_stages()
+        dev = gpu.run_hardware(s, hw, "lin", self.USE, stages=stg)
+        self.assertIsNotNone(dev)
+        self.assertLessEqual(np.abs(dev - model.run_camera(s, hw, "lin", self.USE)).max() * 255, 1.0 + 1e-9)
+        mm, used = render.run_tables(s, hw, "lin", self.USE)
+        self.assertEqual(used, "gpu")
+        self.assertLessEqual(np.abs(mm - model.run_camera(s, hw, "lin", self.USE)).max() * 255, 1.0 + 1e-9)
 
 
 class Pictures(unittest.TestCase):

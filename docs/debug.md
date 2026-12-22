@@ -28,7 +28,7 @@ enabled = on
 |---|---|---|---|
 | `enabled` | switch | `off` | the service; everything below needs it |
 | `card_writes` | switch | `on` | `off` - `core` writes nothing to the card: no log file, no store saved, no module file written; all of it stays in RAM. The stores are still read at power-on. The next power-on then does not know how the last one ended, and changes made in the camera's OMKit menus are not kept across a power-off |
-| `write` | switch | `off` | `on` - the computer may write files of the `OMKIT` folder (section 4), restart the camera and start or stop the test scenario (section 6) |
+| `write` | switch | `off` | `on` - the computer may write files of the `OMKIT` folder and new RAW files into `DCIM` (section 4), restart the camera and start or stop the test scenario (section 6) |
 | `ring_level` | text | `debug` | how much of the log the RAM ring keeps: `error`, `warn`, `info`, `debug`. The card's log keeps `[core] log_level` as before |
 | `tasks` | text | the card and recording tasks | firmware task names whose state each snapshot records, separated by commas, at most 11 (the `core` task is always added) |
 | `window_ms` | number, ms | `1000` | 0..10000: after each write of `core` to the card, snapshots for this long ... |
@@ -57,10 +57,12 @@ Read this before you turn the service on.
   `OMKIT` and `DCIM` folders of the card. No password or pairing is asked: USB is the trust boundary, as for the
   camera's own MTP access to your pictures.
 - **With `write = on` as well, anyone connected can replace and remove the files of the `OMKIT` folder**, including
-  `CORE.BIN`, which runs at the next start (a removal spares only `CORE.BIN`, `OMKIT.INI` and the log), restart the
+  `CORE.BIN`, which runs at the next start (a removal spares only `CORE.BIN`, `OMKIT.INI` and the log), add RAW files
+  to `DCIM` and remove the RAW and JPEG files of `DCIM` named as the camera names them (section 4), restart the
   camera, and start the test scenario, which presses the shutter button.
   Keep `write` off unless you update the camera this way yourself, and turn it off again afterwards.
-- Nothing else is written: no other folder of the card, no camera memory, no firmware, no camera setting. The service
+- Nothing else is written: no other folder of the card, no file of `DCIM` replaced, no camera memory, no firmware, no
+  camera setting. The service
   runs no commands of the firmware's debug shell and changes no setting; it shoots only by the test scenario.
 - Off (the default), the service registers nothing on USB and does not touch the RAM ring.
 
@@ -116,6 +118,15 @@ run from the next power-on.
 (`debug: C:\OMKIT\... removed`). It never removes `CORE.BIN` (nor a file whose name begins with `CORE.BIN`: the loader
 takes such a name too), `OMKIT.INI`, `LOG\CORE.LOG` or a folder, and nothing while a `put` is under way.
 
+**RAW files for the camera to develop.** Into `DCIM`, `put` writes one kind of file: a new RAW in the camera's own name
+form, `DCIM\NNNOMSYS\PMDDnnnn.ORF` - the folder `100` to `999`, the month `1`-`9`, `A`, `B`, `C`, the day `01` to
+`31`, the number `0001` to `9999` - so that a test can give the camera's playback a RAW of its choice (a ui script then
+develops it, [config.md](config.md#123-ui-scripts-uiname)). Missing folders are made. A file that is already there is
+never replaced (result 13), not even when a picture comes under that name while the data is on its way; take a number
+the folder does not have. `rm` removes a file of the same form, `.ORF` or the camera's `.JPG`. The camera's own list of
+its pictures is made at its start: restart it (`restart`) before the playback shows the new file. Any other path of
+`DCIM` is refused by the tool and by the camera.
+
 **Names.** Paths are given from the card's root, with `\` or `/`; folders are 8.3 names (A-Z, 0-9, `_`, `-`, `~`, any
 case). `get` and `ls` also take a long file name as the last part: up to 39 printable characters, without
 `\ / : * ? " < > |`, not beginning with a dot or a space and not ending with one - the names the film look lists.
@@ -143,7 +154,7 @@ Responses: `0x2001` OK, `0x2002` failed, `0x2005` no such sub-command, `0x200F` 
 running, `0x201D` a parameter out of range. Job results (`STATUS` p2): 0 ok, 1 bad path, 2 cannot open, 3 card i/o, 4 size
 differs, 5 CRC differs, 6 rename failed, 7 wrong state (a file open, a power-off or a restart under way), 8 timeout, 9
 card, 10 restart not available (core 1.40-1.42), 11 a step not understood, 12 busy (a scenario runs or shoots), 13 a
-file core needs or a folder (`REMOVE`), 14 not possible with a long name.
+file core needs or a folder (`REMOVE`), or a picture of `DCIM` that is there already (`WBEGIN`, `WCOMMIT`), 14 not possible with a long name.
 
 **The DSP bench** (a debug build). A `DSP` probe of an image takes the parameters of the last `DSP_PAR`, which must
 be exactly the image's parameter bytes; every `DSP` probe uses them up. With `p3` it also gets a data buffer in the

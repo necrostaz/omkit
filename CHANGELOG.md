@@ -118,6 +118,13 @@ and OMKit uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
   screen's keys (OK, INFO, MENU, the arrows) and both dials pressed by their own paths, checks of the item under the
   cursor, the film look's entry and a setting, and pictures in between, so that a session without hands can walk the
   screen ([docs/config.md](https://github.com/necrostaz/omkit/blob/main/docs/config.md#123-ui-scripts-uiname)).
+- **Test scenario (debug build): developing a frame without hands.** A `ui:` script presses the playback button
+  (`press play`), waits for a screen (`expect gui V`, `await gui V ms`: say, the picture developed in the playback), so
+  a session over USB can have the camera develop a RAW with its RAW Data Edit; `omkdebug.py put` writes new RAW files
+  in the camera's own names into `DCIM` with `write = on`, and removes the RAW and JPEG files there named as the camera
+  names them ([docs/config.md](https://github.com/necrostaz/omkit/blob/main/docs/config.md#123-ui-scripts-uiname),
+  [docs/debug.md](https://github.com/necrostaz/omkit/blob/main/docs/debug.md#4-writing-files)). A half-press the
+  firmware drops from the key image is pressed again.
 - **The start's timing in a debug build's log:** `boot:` lines with each step, each module and the moment core is
   ready. Contributed by caduceus-omkit (xulfr) in #18.
 - **Choosing the emulator tests.** `tests/emu/emu.py run` takes `--tag`, `--changed[=BASE]`, `--smoke`, `--failed` and
@@ -141,6 +148,30 @@ and OMKit uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
 - **Versions: core 1.48 (module API 25), CREATPRF 1.8, FILMLOOK 1.15, LIVEND 1.0 (new).** The modules need the
   `core` of this release: update `CORE.BIN`, the files of `MODULES` and `OMKIT.INI` (it turns LIVEND on) together.
+- **The ISP fitter, player and neurofit render with the camera's own stages.** The camera runs stages of its own on
+  every look after the profile's tables - a hue step of greens, a lowering of low chroma in the shadows, a limit of Cb
+  and Cr - measured on synthetic RAW frames developed in the camera. The model runs them too, so frames, previews,
+  boards and accuracy numbers show what the camera will make of a profile; `"stages": false` in a render request shows
+  the tables alone ([docs/apps/isp_fitter.md](https://github.com/necrostaz/omkit/blob/main/docs/apps/isp_fitter.md#71-what-the-cameras-colour-path-offers)).
+- **The fitter fits through those stages, weighs skin tones and foliage and tries three starts** (fitter version
+  1.0-75936a1a). The tables make up 65 % of the camera's lowering of shadow chroma; skin tones, near-neutrals and foliage
+  get their own training patches - the foliage ones keep grass and leaves from going dark and olive; the best of three
+  starts is kept. On a bench of 50 looks: photographs 0.15 dE better over the corpus, shadows 0.32, greens 0.29, skin
+  tones 0.12, no look worse by more than 0.13. A fit takes about three times as long as one start would; the fit's own
+  arithmetic is about twice as fast, with the same tables to the bit
+  ([docs/apps/isp_fitter.md](https://github.com/necrostaz/omkit/blob/main/docs/apps/isp_fitter.md#75-the-cost-and-the-optimiser)).
+- **The ISP model takes each shot's own camera matrix.** A RAW frame runs through the S+80 matrix of its own MakerNote,
+  which follows the white-balance preset, instead of the matrix of one preset; after quantisation the fitter polishes the
+  curves and k once more as the camera stores them.
+- **31 of the 32 bundled FILMLOOK presets are refitted with that fitter** from the same sources, names and cassettes;
+  the black-and-white ones keep their black level as before. On nine real frames the median dE to each look falls from
+  0.96 to 0.78 (greens 1.13 to 0.89, skin tones 1.08 to 0.89), and developments of a synthetic frame in the camera
+  confirm the gain in every group. Kodak Portra 400 is refitted once more against its own development of that frame:
+  0.06 dE closer to the look over the frame, no group worse. Psychedelic Solarisation is unchanged.
+  - **Copying the new set drops the camera's edits of those 31 presets** (the tone curve, the grain, Bloom, Halation,
+    the filter) and the favourites made of them: the camera keeps edits by file name and file CRC, and every refitted
+    file is a new file ([docs/modules/filmlook/presets.md](https://github.com/necrostaz/omkit/blob/main/docs/modules/filmlook/presets.md#5-installing-the-set)).
+    Note the edits you want to keep before you copy the set; your own `.ISP` files are not touched.
 - **Sharper captions under the film look's cassette.** "n / N" under the cassette, and under the grain and lens items'
   drawings, is set in a digit face of its own (10 px high, its strokes whole pixels, 7 px under the cassette) on whole
   pixels, sharp where the small one was blurred; a preset without a cassette picture has it under its rectangle now,

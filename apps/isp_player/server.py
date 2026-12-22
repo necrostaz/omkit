@@ -210,20 +210,21 @@ def do_render(req: dict) -> dict:
     strength - CIEDE2000 between them over the pixels"""
     image, isp = req["image"], req.get("isp")
     ev = round(float(req.get("ev", 0)) * 4) / 4
-    key = (image, isp, ev)
+    stages = bool(req.get("stages", True))         # false - the tables alone, without the camera's stages after them
+    key = (image, isp, ev, stages)
     if key in RENDERS:
         RENDERS.move_to_end(key)
         return {**RENDERS[key], "cached": True}
     im = _image(image)
     inv, shape = im["inv"], im["shape"]
     t0 = time.time()
-    x, s = render.signal(im, ev)
+    x, s = render.signal(im, ev, frame=True)       # a RAW through the shot's own S+80
     plain = render.plain(x)
     out = {"plain": render.png_url(plain, inv, shape), "w": shape[1], "h": shape[0], "ev": ev,
            "version": ispkit.__version__}
     rec = _isp(isp) if isp else None
     if rec is not None and rec["hw"] is not None:
-        mm, backend = render.run_tables(s, rec["hw"], rec["domain"], rec["use"])
+        mm, backend = render.run_tables(s, rec["hw"], rec["domain"], rec["use"], base=im.get("m80"), stages=stages)
         de = render.strength(plain, mm)
         out.update(isp=render.png_url(mm, inv, shape), backend=backend, strength=render.stats(de[inv]))
     out["ms"] = round((time.time() - t0) * 1000)

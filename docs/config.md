@@ -208,7 +208,7 @@ STAGE left out: REASON`, `fx: lens: REASON`, `fx: a stage failed (STAGES): REASO
 The debug service of `core` 1.40 for developers: a log in RAM that survives a reset, read over USB in the MTP mode,
 optionally no card writes by `core` and file updates over USB. **Off by default**, not in the sample and not in a
 release's `OMKIT.INI`. With `enabled = on`, anyone who connects the camera by USB can read its RAM and the files of the
-`OMKIT` and `DCIM` folders; with `write = on` also replace the files of `OMKIT`. The keys (`enabled`, `card_writes`,
+`OMKIT` and `DCIM` folders; with `write = on` also replace the files of `OMKIT` and add RAW files to `DCIM`. The keys (`enabled`, `card_writes`,
 `write`, `ring_level`, `tasks`, `window_ms`, `window_every`, `stuck_ms`, `stuck_mem`, `restart_mtp`, `session_mtp`), the security notes and the computer's tool:
 [debug.md](debug.md). An unknown key in `[debug]` gets the warning `config: [debug] KEY unknown`.
 
@@ -417,7 +417,11 @@ first waits until the camera is in its shooting state (the cable out, or the USB
 | `write` | number | `20000` | 2000..120000 | the longest wait for a picture to be made and the camera idle again; three pictures in a row not seen made stop the scenario |
 
 A number out of range is taken at the nearest end. Every press is released on every way out - the end, a time limit,
-power-off or sleep, a stop - and a half-press the camera still shows 3 s after the release is released once more. The log
+power-off or sleep, a stop. A half-press the camera still shows 3 s after the release gets one more press and release
+(`half-press state for ... a press and a release sent`). A half-press of the scenario that the camera drops while it is
+held (seen once after the USB choice "charge only") is pressed again, at most twice a picture (`the half-press is gone
+from the key image ... pressed again`); the full press follows only once the camera shows the half-press again. A `ui:`
+step begins only once the camera is out of a half-press or a transition, at most 10 s later; then the scenario fails. The log
 has a line per step and per picture and the result: `shoot: done: N of M pictures made`. A power-off or sleep does not
 end the scenario: the camera begins a power-off also when the USB cable is taken out in the MTP mode, and cancels it
 because the power lever is on. The scenario releases the keys, waits until the camera shoots again and goes on; a
@@ -457,8 +461,9 @@ With `hands_free = on`, for that one start:
   task dump, `[core] taskdump`) - `core` writes the result to `OMKIT\SHOOT.END`, lets USB go and restarts
   the camera: an ordinary power-off for a reboot (the settings saved, the card unmounted) with a wake-up alarm of one
   second, started by a task of the firmware other than the camera's application, so that it works also while the
-  application hangs. If that power-off does not begin or stops half way, the watchdog resets the camera (nothing more
-  is saved).
+  application hangs. The restart waits up to 5 s while the camera is in a half-press or a transition (the camera does
+  not begin a power-off there). If that power-off does not begin or stops half way, the watchdog resets the camera
+  (nothing more is saved).
 - **The next start** connects to the computer in the MTP mode: with the camera's USB mode set to MTP by itself; with
   the USB dialog, `core` answers it once with MTP (`SHOOT.END` asks for it, and `core` takes the request off before it
   answers).
@@ -483,11 +488,12 @@ not press on into a screen it does not know; a power-off or sleep during a scrip
 on every way out.
 
 One action a line; `;` starts a comment; numbers are decimal or `0x` hex; at most 6 KB a file, 64 characters a line, 192
-actions in a scenario.
+actions in a scenario. The 64 characters hold for comment lines too: a longer line of any kind rejects the whole
+scenario before its first step.
 
 | Action | Effect |
 |---|---|
-| `press KEY [ms]` | KEY pressed for 150 ms and released, then a pause of ms (1500); KEY: `ok`, `info`, `menu`, `up`, `down`, `left`, `right` |
+| `press KEY [ms]` | KEY pressed for 150 ms and released, then a pause of ms (1500); KEY: `ok`, `info`, `menu`, `play`, `up`, `down`, `left`, `right` (`play`: the playback button) |
 | `hold KEY ms [ms2]` | KEY held for ms (a long OK: 2500), released, then ms2 (2000) |
 | `dial main\|sub N [ms]` | N detents (-8..8) of the front (`main`) or rear (`sub`) dial, 400 ms apart, then ms (1500) |
 | `wait ms` | a pause |
@@ -496,8 +502,10 @@ actions in a scenario.
 | `expect set ID V` | the setting ID's working value is V |
 | `find item ID KEY most` | KEY pressed (1.5 s apart) until the item under the cursor is ID, at most `most` presses |
 | `find set ID V DIAL most` | one detent of DIAL (`main`, `sub`; `most` below 0: backwards) at a time until the setting ID is V, at most \|most\| |
+| `expect gui V` | the camera's screen is V: its screen group times 256 plus the screen in the group, as the log line of `log` shows it (`0x0101` - say - the shooting screen; read the values off the log of a run) |
+| `await gui V ms` | the screen read every 100 ms until it is V, at most ms (100..60000): for a screen that comes when the camera has done its work, such as a picture developed in the playback |
 | `peek ADDR` | a word of the camera's memory into the log |
-| `log TAG` | a line with TAG, the item under the cursor, the entry and the picture mode (setting 111) |
+| `log TAG` | a line with TAG, the item under the cursor, the entry, the picture mode (setting 111) and the screen (`gui 0x....`) |
 | `shot` | a picture as the scenario takes them (the camera idle in its shooting screen), then the next action after 1.5 s |
 
 Each action has a line in the log (`shoot: ui NAME:LINE ...`, a key with the camera's answer, 0 - taken). A picture

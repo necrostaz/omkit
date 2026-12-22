@@ -619,17 +619,20 @@ int drv_ok_key(int down);                   /* the OK key, by the keys' own path
  * its code in the firmware's key names table (DRV_KEY_*; others refused), down 1 pressed, 0 released: the API's answer
  * (0 - taken), -1 a key not allowed. drv_dial: detents (-8..8, not 0) of the front (rear 0) or rear (rear 1) dial: 0; -1
  * bad arguments; -2 the dial not there. drv_look_item_now: the item under the cursor of the picture mode screen (2148,
- * the item of ours in place of the strip it stores) */
+ * the item of ours in place of the strip it stores). drv_gui_state: the GUI's screen, group << 8 | state (the GUI
+ * object's bytes 0 and 1, read past the cache) */
 #define DRV_KEY_OK 0x0004
 #define DRV_KEY_UP 0x0005
 #define DRV_KEY_DOWN 0x0006
 #define DRV_KEY_LEFT 0x0007
 #define DRV_KEY_RIGHT 0x0008
+#define DRV_KEY_PLAY 0x0087
 #define DRV_KEY_MENU 0x0089
 #define DRV_KEY_INFO 0x1205
 int drv_key(u32 code, int down);
 int drv_dial(int rear, int detents);
 u32 drv_look_item_now(void);
+u32 drv_gui_state(void);
 
 /* The DSP service (platform dspdrv.c; both builds - the phase `raw` uses it, fxraw.c): our programs on the
  * image engine as job 13 of the firmware's engine harness. All calls from a task of CPU 0; negative codes: -1 not CPU 0, -2 not ready,

@@ -217,7 +217,7 @@ mode "colour profile" builds its records from 12 user saturations and keeps the 
 | "six axes" S+100..123 | sRGB: 0, 0, 0, 0, 0, 0 / -1, 8, 0, 0, 0, 0; Adobe RGB: zeros | unknown (perhaps a six-axis colour correction); its place relative to the sectors is not established | firmware code, emulator; effect unknown |
 | second curve S+128 | identity | 24 gain/offset pairs; non-identity only in two ART filters | firmware code |
 | monochrome S+76 | off | constant Cb, Cr (Monotone, toning) | emulator |
-| shadow chroma suppression | - | below JPEG Y ~30/255 chroma is 0.6..0.7 of the model, recovering to 0.97 by Y ~47..50; straight towards grey; independent of ISO, sectors and look | camera, indirect (167 real-scene frames); the register is not identified (assumption: a curve keyed by luma in S+456..472) |
+| shadow chroma suppression | - | below JPEG Y ~30/255 chroma is 0.6..0.7 of the model, recovering to 0.97 by Y ~47..50; straight towards grey. On real scenes it looked independent of ISO, sectors and look; synthetic frames show its strength differs from look to look and it is deeper at ISO 3200 (section 6) | camera, indirect (167 real-scene frames) and measured (synthetic frames); the register is not identified: replacing the S words S+332..495 (the luma-keyed curves among them) or S+12 does not change it (measured on the camera) |
 | detail block | by sharpness, noise filter, ISO | sharpness and noise filter bands | firmware code |
 
 All camera checks of the model were shot in Natural, sRGB, default settings, so these fields enter the model as
@@ -381,23 +381,81 @@ arithmetic, including the rounded product F x S+80. This is how far the model an
 | operations | chroma addition additive; luma profile on all three; banks (one sector per bank, hue and chroma decide) |
 | amplitudes | chroma addition +0.25 and -0.5 (down to grey, within 0.005 of the model); luma +-0.125; hue up to 100 degrees |
 | whole looks | real scenes, 167 frames: median dE2000 1.30 (colour looks at ISO <= 800: 0.83, ISO 3200: 1.65; neutral black and white 0.05..0.34); the preset named in EXIF is the best of 37 candidates in 141 of 148 frames, never the previous one (no mixed or stale tables) |
+| a look's path | Natural's own tables written into a profile and applied by core give a JPEG byte for byte equal to the stock Natural (two synthetic targets, and again 18 developments later): a look runs the same path as Natural, and all that tells Natural from a look is in the tables |
+
+**Synthetic RAW frames developed in the camera.** Two synthetic RAW frames of flat colour patches (about 7,700 on the
+main target; the second one holds more of the shadows) were developed in the camera through looks and compared patch
+by patch with the model running the same tables, the frame's own S+80 and the camera's common stages
+(`ispkit/model.py`, `common_stages`). Everything here was measured at 5300 K, ISO 200, gradation Normal and sRGB;
+repeated developments of the same frame and profile were byte for byte equal.
+
+| Tables | Camera - model, mean dE2000 over the patches |
+|---|---|
+| Natural (the stock tables; the model with Natural's chroma factor 1.026, see below) | 0.88 |
+| Natural's tables run through the model as a look (no factor) | 0.94 |
+| three looks of the fitter's bench (an identity look, a colour negative, a strongly graded film look), three fits each | 0.85..0.98 |
+| three colour film presets of FILMLOOK, as released and as refitted (eight developments) | 1.07..1.23 |
+| a black-and-white film preset, as released and as refitted | 0.09 |
+
+- For the colour presets the error is about 1.0 at L* >= 30 (0.93..1.24) and 1.2..1.7 in the shadows below L* 20,
+  where the camera is 0.2..0.5 L* darker than the model. The black-and-white preset runs the same path without colour
+  and is exact there (its shadows 0.12 dE): the extra error of the colour presets is the colour of the dark patches
+  (measured on the camera).
+- Against the look, the camera's error is about the model's error and the model's own error together: for the
+  refitted presets the model differs from the look by 0.90..0.96, the camera by 1.31..1.44. Improvements the model
+  predicts between two fits of a look came with the right sign in every group of patches, at 34..73 % of the predicted
+  size over all patches and least in the shadows (measured on the camera).
+- **The chroma factor 1.026 holds on every look** (inference): the camera's path is one (row "a look's path" above),
+  and in the light (Y 96..230 of 255, where the shadow stage does nothing) the camera's chroma is 1.019..1.028 of the
+  model's for looks without sector changes (measured on the camera). The model does not apply it.
+- **Sector chroma additions act 5..8 % stronger** than modelled, for both signs: +0.29 C gave x1.074..1.079, -0.29 C
+  x1.051..1.058 (chroma above about 12/255; measured on the camera). At low chroma it depends on the shape of the
+  chroma profile: x1.15..1.21 with a ramp from 0, about 1.0 or less with a steep profile (measured on the camera;
+  assumption: the hardware weighs the profile's first node differently from linear interpolation).
+- **Sector luma additions act at full strength** in a clean test: +0.125 on all sectors of the identity look gave
+  0.93..1.10 of the model at every Y, the shadows included (measured on the camera). A negative addition was not tested
+  this way.
+- **A black offset at the gamma's input**: about (0.85, 1.09, 0.08) / 4096 of the input scale for R, G, B with
+  Natural's tables; G about 1 / 4096 on every look, R and B differ from look to look (they take up chroma errors of the
+  dark patches too). It adds to a shift built into the gamma curves: a deliberate shift of +-2 / 4096 was predicted
+  exactly (measured on the camera). It explains the slightly darker deep greys of black-and-white looks and the bluish
+  Cb of Natural's dark greys. The model has no such offset.
+- These three corrections together (the factor on every look, the sectors x1.06, the offset) bring the model closer to
+  the camera by 0.03..0.04 dE (the bench looks 0.91 -> 0.88, the presets 1.14 -> 1.10) but the shadows only 1.30 ->
+  1.27; the fitter does not use them, since refitting three presets with them gave no clear gain (inference).
+- **The shadow chroma suppression differs from look to look.** Written as g' = 1 - s (1 - g) over the modelled g, its
+  strength s is 0.33..1.6 (median about 0.75 over the presets; 1.4..1.6 with a steep chroma profile). One released
+  preset gives 0.57..0.58 on both targets, so it is a property of the tables. It is not explained by a raised black in
+  the gamma (that makes it deeper), by k (k 0.7 gives the same g as k 1) or by the sign of the sector additions (that
+  acts through the additions at low chroma); no simple law over the tables was found (measured on the camera,
+  inference). Even an ideal strength per look would gain at most 0.06 dE in the shadows: the error is in the stage's
+  shape, different from patch to patch. Replacing the S words S+332..495 (the curves and keys the firmware's builder
+  writes there) or S+12 changes the JPEG but not the chroma of dark patches (change of g at most 0.014): the stage is
+  not set by those words and cannot be turned off or set through S (measured on the camera).
+- At ISO 3200 (one frame) the camera's chroma is lower by 0.05..0.1 at every Y, also outside the shadows; it is not the
+  noise filter (measured on the camera, inference). The model holds the ISO 200 table: an ISO term did not improve it
+  on RAW+JPEG pairs of real scenes.
 
 **Discrepancies** (most important first):
 
 | What | Camera | Model | Basis |
 |---|---|---|---|
-| shadow chroma | 0.6..0.7 of the model below JPEG Y ~30/255, 0.97 above ~50 | no such stage | camera, indirect; register not identified |
-| negative sector luma | acts at 25..65 % of the model in one preset with strong negative luma additions in blues; positive luma 0.9..1.07; over all presets the sector luma strength is 0.78 | full strength | camera, indirect; cause not found (assumption: a steep chroma profile of luma with a negative amplitude and a large k) |
+| shadow chroma | real scenes: 0.6..0.7 of the tables' chroma below JPEG Y ~30/255, 0.97 above ~50; synthetic frames: the strength differs from look to look, 0.33..1.6 of the model's, and the colour presets come out 1.2..1.7 dE off below L* 20 | modelled since: one chroma gain g(Y, C) after the sectors for every look, measured with Natural's tables at ISO 200, with the G axis' hue step and the Cb/Cr limit 125 (`ispkit/model.py`, `common_stages`) | camera, measured; no law over the tables found; not set by the S words S+332..495 or S+12 |
+| overall chroma | synthetic frames: 2.6 % higher than the model on every look (1.019..1.028 in the light), sector chroma additions x1.05..1.08 for both signs. Real scenes: 2..3 % lower on saturated colours (strength of k 0.93, sector chroma 1.21; together consistent with one factor ~0.975) | 1.0 | synthetic: measured on the camera; real scenes: camera, indirect. The two disagree on k (both find the sector chroma stronger); the synthetic frames are the cleaner measurement (one light, flat patches), while the real-scene value fits k and the sectors together over mixed lights and ISO; the cause of the difference is not established |
+| sector luma | real scenes: negative luma additions in blues of one preset act at 25..65 %, positive at 0.9..1.07, all presets together at 0.78. Synthetic frames: a look with luma additions at the +-0.125 limit in blues comes out 1.0..1.4 L* lighter in hues 210..270 degrees (x0.78 fits it), refitted presets at 0.7..0.8 below Y 96/255; but a clean +0.125 on all sectors acts at full strength at every Y (0.93..1.10) | full strength | camera, measured and indirect; the weakening comes with the presets' tables, not with the luma operation as such (assumption: the profiles' weight at low chroma, as for the chroma addition); a negative addition was not tested cleanly |
+| black at the gamma's input | an offset of about (0.85, 1.09, 0.08) / 4096 (Natural's tables); G ~1 / 4096 on every look, R, B per look | none | measured on the camera (synthetic frames) |
 | hue shift | about 96 % of the request (+60 -> +55.9, +100 -> +95.8 degrees) | 98 % (the 63/64 profile ceiling) | measured on the camera; the extra ~2 % is not modelled |
 | luma addition at high Y | +0.10 instead of +0.12 Y for Y > 0.7 | +0.12 | measured on the camera; assumption: compression after the block |
-| overall chroma | 2..3 % lower on saturated colours (strength of k 0.93, sector chroma 1.21; together consistent with one factor ~0.975) | 1.0 | camera, indirect; cause not found |
 | radial luma residual | +0.1 L* in the centre to +0.6..0.7 in the corners at 12..18 mm (shading compensation was off) | none | camera, indirect |
-| high ISO | larger scatter (ISO 3200 1.65) | - | inference: measurement noise of small blocks, not the tables |
+| high ISO | real scenes: larger scatter (ISO 3200 1.65); synthetic frames at ISO 3200: chroma 0.05..0.1 lower at every Y | the ISO 200 stages | real scenes: inference, mostly measurement noise of small blocks; synthetic: measured on the camera |
 
 **Not verified:** saturated colours outside the sRGB gamut (clipping between matrix and gamma); whether the luma
 window takes part in choosing a sector; the role of the "six axes" fields; the camera's tone at extended ISO; a torn
 latch read on the camera (the emulator does not produce one); the matrix bookkeeping is kept per CPU, so a persistent S
-that moved to another CPU without a rebuild of S+80 would get F twice (driver code; not seen in the data).
+that moved to another CPU without a rebuild of S+80 would get F twice (driver code; not seen in the data). The
+synthetic frames cover one light (5300 K), ISO 200 (one frame at 3200), gradation Normal and sRGB only: other
+lights, ISO settings, gradations and Adobe RGB under a look were not measured this way; nor was a negative sector luma
+addition in a clean test.
 
 **Emulator coverage.** The full-system emulator does not execute the colour chain at all (no ISP registers mapped),
 so the hooks never run there. The narrow bench runs the firmware's own builders, dispatcher, writer and loader: there
@@ -418,8 +476,11 @@ towards a colour by a map (vignetting, shading of the profiles). All of these ac
 
 ## 8. Open questions
 
-- The stage behind the shadow chroma suppression and its depth.
-- Why negative sector luma acts weaker than modelled.
+- The stage behind the shadow chroma suppression, and why its strength differs from look to look (it is not set by
+  the S words S+332..495 or S+12).
+- Why the sector additions act differently from the model at low chroma (stronger with a ramp profile, weaker with a
+  steep one) and why the luma additions of some presets act weaker than modelled (assumption: the weight of a
+  profile's first node).
 - Whether the luma window takes part in choosing a sector within a bank.
 - What the "six axes" fields do and where they sit relative to the sectors.
-- The camera's colour at extended ISO and with the gradation Auto under a look.
+- The camera's colour under a look at other lights than 5300 K, at high and extended ISO and with the gradation Auto.

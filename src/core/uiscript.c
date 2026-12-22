@@ -7,17 +7,20 @@
  * it does not know.
  *
  * One action a line, ';' starts a comment, words separated by spaces, numbers decimal or 0x hex:
- *   press KEY [ms]             KEY pressed for 150 ms and released, then ms (1500); ok info menu up down left right
+ *   press KEY [ms]             KEY pressed for 150 ms and released, then ms (1500); ok info menu up down left right play
  *   hold KEY ms [ms2]          held ms, released, then ms2 (2000)
  *   dial main|sub N [ms]       N detents (-8..8) one by one, 400 ms apart, then ms (1500); main the front dial, sub the rear
  *   wait ms
  *   expect item ID             the item under the cursor (2148, the driver's item of ours in its place) is ID
  *   expect entry N             the look's entry (from 1) is N
  *   expect set ID V            the setting's working value is V
+ *   expect gui V               the GUI's screen (drv_gui_state: group << 8 | state) is V
+ *   await gui V ms             the GUI's screen checked every 100 ms until it is V, at most ms (up to 60000): the end of
+ *                              something the camera does at its own pace (a RAW development and its file)
  *   find item ID KEY most      KEY pressed (1500 ms apart) until the item is ID, at most `most` presses
  *   find set ID V DIAL most    one detent of DIAL at a time (most < 0: back) until the setting is V, at most |most|
  *   peek ADDR                  a word of RAM into the log (0x60000000..0x63ffffff cached, 0xa0000000..0xa3ffffff not)
- *   log TAG                    a line with the item, the entry and setting 111
+ *   log TAG                    a line with the item, the entry, setting 111 and the GUI's screen
  *   shot                       a picture, as the scenario's (then the next action after `shot`'s 1500 ms) */
 #include "omk_core.h"
 #include "omk_log.h"
@@ -34,11 +37,13 @@
 #define WAIT_PRESS 1500
 #define WAIT_HOLD 2000
 #define WAIT_MAX 60000
+#define AWAIT_POLL 100                      /* ms between two reads of the GUI's screen by `await gui` */
 #define SETTING_111 111                     /* the picture mode, for `log` */
 
-enum { A_PRESS, A_HOLD, A_DIAL, A_WAIT, A_ITEM, A_ENTRY, A_SET, A_FIND_ITEM, A_FIND_SET, A_PEEK, A_LOG, A_SHOT };
+enum { A_PRESS, A_HOLD, A_DIAL, A_WAIT, A_ITEM, A_ENTRY, A_SET, A_FIND_ITEM, A_FIND_SET, A_PEEK, A_LOG, A_SHOT, A_GUI,
+       A_AWAIT };
 static const char *const op_names[] = {"press", "hold", "dial", "wait", "expect item", "expect entry", "expect set",
-                                       "find item", "find set", "peek", "log", "shot"};
+                                       "find item", "find set", "peek", "log", "shot", "expect gui", "await gui"};
 typedef struct {
     u8 op, key;                             /* A_*; a key's index in keys[] or a dial (0 main, 1 sub) */
     u16 line;
@@ -52,7 +57,7 @@ static const struct {
     const char *name;
     u32 code;
 } keys[] = {{"ok", DRV_KEY_OK}, {"info", DRV_KEY_INFO}, {"menu", DRV_KEY_MENU}, {"up", DRV_KEY_UP},
-            {"down", DRV_KEY_DOWN}, {"left", DRV_KEY_LEFT}, {"right", DRV_KEY_RIGHT}};
+            {"down", DRV_KEY_DOWN}, {"left", DRV_KEY_LEFT}, {"right", DRV_KEY_RIGHT}, {"play", DRV_KEY_PLAY}};
 #define KEYS (sizeof(keys) / sizeof(keys[0]))
 
 static struct {
@@ -66,8 +71,8 @@ static struct {
     } scripts[SHOOT_STEPS];
     u32 nscripts;
     /* the run: the script, its action, the phase in it (0 not begun), the presses or detents done, when the next thing is
-     * due, the key held (0 - none) */
-    u32 script, pc, phase, done, due, held;
+     * due, the key held (0 - none), when an `await` began */
+    u32 script, pc, phase, done, due, held, since;
 } u;
 
 static int word_eq(const char *w, const char *s)
@@ -182,7 +187,18 @@ static int parse_line(char **w, u32 n, act_t *a)
             a->b = (u32)x;
             return 1;
         }
+        if (word_eq(w[1], "gui") && n == 3 && v <= 0xffff) {
+            a->op = A_GUI;
+            return 1;
+        }
         return -1;
+    }
+    if (word_eq(w[0], "await") && n == 4 && word_eq(w[1], "gui") && num(w[2], &v) && v >= 0 && v <= 0xffff &&
+        num(w[3], &x) && x >= AWAIT_POLL && x <= WAIT_MAX) {
+        a->op = A_AWAIT;
+        a->a = (u32)v;
+        a->b = (u32)x;
+        return 1;
     }
     if (word_eq(w[0], "find") && n >= 5 && num(w[2], &v) && v >= 0) {
         a->a = (u32)v;
@@ -490,13 +506,35 @@ int shoot_ui_service(u32 now, u32 *again)
             return fail(a, "value", a->b, v);
         log_printf(OMK_LOG_INFO, "shoot: ui %s:%u expect set %u = %u: ok", u.scripts[u.script].name, a->line, a->a, a->b);
         break;
+    case A_GUI:
+        if ((v = drv_gui_state()) != a->a)
+            return fail(a, "gui", a->a, v);
+        log_printf(OMK_LOG_INFO, "shoot: ui %s:%u expect gui 0x%04x: ok", u.scripts[u.script].name, a->line, a->a);
+        break;
+    case A_AWAIT:
+        if (u.phase == 0) {
+            u.phase = 1;
+            u.since = now;
+        }
+        v = drv_gui_state();
+        if (v != a->a) {
+            if (now - u.since >= a->b)      /* unsigned: the ms counter's wrap is harmless */
+                return fail(a, "not in the time asked for, gui", a->a, v);
+            u.due = now + AWAIT_POLL;
+            *again = AWAIT_POLL;
+            return SHOOT_UI_WAIT;
+        }
+        log_printf(OMK_LOG_INFO, "shoot: ui %s:%u await gui 0x%04x: after %u ms", u.scripts[u.script].name, a->line, a->a,
+                   now - u.since);
+        break;
     case A_PEEK:
         v = *(volatile const u32 *)(uptr)a->a;  /* the core task on CPU 0, as the GUI that writes the words read */
         log_printf(OMK_LOG_INFO, "shoot: ui %s:%u peek 0x%08x = %u (0x%x)", u.scripts[u.script].name, a->line, a->a, v, v);
         break;
     case A_LOG:
-        log_printf(OMK_LOG_INFO, "shoot: ui %s:%u %s: item %u, entry %u, 111 = %u", u.scripts[u.script].name, a->line,
-                   u.tags + a->n, drv_look_item_now(), entry_now(), drv_setting_read(SETTING_111));
+        log_printf(OMK_LOG_INFO, "shoot: ui %s:%u %s: item %u, entry %u, 111 = %u, gui 0x%04x", u.scripts[u.script].name,
+                   a->line, u.tags + a->n, drv_look_item_now(), entry_now(), drv_setting_read(SETTING_111),
+                   drv_gui_state());
         break;
     case A_SHOT:
         log_printf(OMK_LOG_INFO, "shoot: ui %s:%u shot", u.scripts[u.script].name, a->line);

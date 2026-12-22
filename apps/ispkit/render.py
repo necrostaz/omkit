@@ -2,8 +2,10 @@
 
 The picture becomes the camera's table signal (camera.py): a RAW straight from its sensor values (clipped at the sensor's
 white after the white balance, as the camera does), any other picture as a metered scene within what the sensor
-delivers. The tables run on it with model.run_hardware - on the GPU when torch with CUDA is there and its copy of the model
-renders these tables as model.py does (gpu.py), else on the CPU in chunks of CHUNK rows on THREADS threads.
+delivers. The tables run on it as the camera runs them - with the camera's stages after them (model.run_camera: the G
+axis, the chroma gain in the shadows, the |Cb|, |Cr| limit), as train.evaluate scores a fit - on the GPU when torch with
+CUDA is there and its copy of the model renders these tables as model.py does (gpu.py), else on the CPU in chunks of
+CHUNK rows on THREADS threads.
 
 Everything works per distinct colour of the picture; inv (the record's) gives the pixels. Chunks of this size stay in the
 cache: one thread on 64k chunks runs the tables 2.4 times faster than on the whole picture; above 4 threads the GIL eats
@@ -73,13 +75,15 @@ def stats(de):
     return {"mean": round(float(de.mean()), 2), "p95": round(float(np.percentile(de, 95)), 2), "max": round(float(de.max()), 2)}
 
 
-def signal(rec: dict, ev: float):
+def signal(rec: dict, ev: float, frame=False):
     """The picture at this exposure: the linear scene x and the table signal s, per distinct colour (a RAW straight from
-    its sensor values clipped at the sensor's white; a developed picture as a metered scene)."""
+    its sensor values clipped at the sensor's white; a developed picture as a metered scene). frame - a RAW's s through
+    the shot's own S+80 (rec["m80"]: what the tables get, run_tables(..., base=rec["m80"])); otherwise through S80 (the
+    scene's signal, on which a look is defined)."""
     gain = 2.0 ** ev
     x = np.maximum(rec["lin"] * gain, 0)          # a RAW keeps its headroom above the scene's 1
     if rec.get("raw") is not None:
-        s = camera.table_of_raw(np.minimum(rec["raw"] * gain, 1.0))
+        s = camera.table_of_raw(np.minimum(rec["raw"] * gain, 1.0), rec.get("m80") if frame else None)
     else:
         s = camera.sensor(camera.table_of_scene(x))
     return x, s
@@ -89,13 +93,16 @@ def backend_name() -> str:
     return "gpu" if gpu.available() else "cpu"
 
 
-def run_tables(s, hw: model.Hardware, domain, use, use_gpu=True):
-    """The tables on the table signal s: the GPU copy when it is there and checked, else model.run_hardware in row chunks
-    on the pool. Returns (display RGB with 8-bit values, "gpu" or "cpu")."""
-    mm = gpu.run_hardware(s, hw, domain, use) if use_gpu and gpu.available() else None
+def run_tables(s, hw: model.Hardware, domain, use, use_gpu=True, base=None, stages=True):
+    """The tables on the table signal s as the camera runs them: with the camera's stages after the tables
+    (model.run_camera; stages=False - the tables alone), the GPU copy when it is there and checked, else
+    model.run_hardware in row chunks on the pool; base - the shot's S+80 that s was made with (signal(..., frame=True)).
+    Returns (display RGB with 8-bit values, "gpu" or "cpu")."""
+    stg = model.camera_stages(stages)
+    mm = gpu.run_hardware(s, hw, domain, use, base, stages=stg) if use_gpu and gpu.available() else None
     if mm is not None:
         return mm, "gpu"
-    return rows(lambda a: model.run_hardware(a, hw, domain, use), s), "cpu"
+    return rows(lambda a: model.run_hardware(a, hw, domain, use, base, stages=stg), s), "cpu"
 
 
 def plain(x):

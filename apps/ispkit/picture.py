@@ -99,16 +99,17 @@ def orf_model(head: bytes) -> str:
 
 def load_orf(data: bytes, name: str):
     """The camera's own RAW: the shot's white balance, the camera's matrix S+80 and the metered grey (camera.py) give the
-    scene it stands for, the headroom above the scene's 1 kept - the tables get exactly what the camera would give them.
-    Returns (record, info)."""
+    scene it stands for, the headroom above the scene's 1 kept - the tables get exactly what the camera would give them
+    (through the shot's own S+80 from its MakerNote, camera.frame_matrix). Returns (record, info)."""
     raw = camera.raw_of_orf(data)
+    m80 = camera.frame_matrix(data)
     step = max(1, int(np.ceil(max(raw.shape[:2]) / MAX_SIDE)))
     raw = raw[::step, ::step]
     lin = camera.scene_of_raw(raw)
     key = hashlib.sha256(data).hexdigest()[:12]
     y = lin @ color.M709[1]
     raw_u, inv, first = distinct(raw.reshape(-1, 3))      # the scene of a distinct RAW colour as computed above
-    rec = {"lin": lin.reshape(-1, 3)[first], "raw": raw_u, "inv": inv, "shape": lin.shape, "name": name}
+    rec = {"lin": lin.reshape(-1, 3)[first], "raw": raw_u, "m80": m80, "inv": inv, "shape": lin.shape, "name": name}
     info = {"id": key, "w": lin.shape[1], "h": lin.shape[0], "name": name, "space": "raw",
             "space_label": "Camera RAW (ORF)",
             "how": "the shot's white balance, the camera's matrix S+80, metered grey = 0.18 of the scene; highlights "

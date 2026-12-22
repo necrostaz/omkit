@@ -330,7 +330,11 @@ def do_render(req: dict) -> dict:
     ev = round(float(req.get("ev", 0)) * 4) / 4
     x, s = render.signal(im, ev)
     view = look_view(f, req["image"], ev, x, s)
-    mm, used = render.run_tables(s, f["hw"], train.DOMAIN, f["use"])
+    # the look is defined on the scene (s, through S80); the tables get a RAW through the shot's own S+80
+    s_isp = render.signal(im, ev, frame=True)[1] if im.get("raw") is not None else s
+    # the tables as the camera runs them, with its stages after them ("stages": false in the request - the tables alone)
+    mm, used = render.run_tables(s_isp, f["hw"], train.DOMAIN, f["use"], base=im.get("m80"),
+                                 stages=bool(req.get("stages", True)))
     de_u = render.rows(color.de2000, view["lab"], render.rows(color.lab, mm))
     return {"plain": view["plain"], "look": view["look"], "isp": render.png_url(mm, inv, shape),
             "heat": render.png_url(heat(de_u), inv, shape), "image_de": render.stats(de_u[inv]),

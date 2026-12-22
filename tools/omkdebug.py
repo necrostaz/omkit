@@ -20,9 +20,11 @@ run anywhere (tests/test_omkdebug.py, tests/test_omkdebug_session.py).
     python tools/omkdebug.py ls PATH                  a folder of the card (OMKIT\\..., DCIM\\...)
     python tools/omkdebug.py get PATH [-o FILE]       a file of the card
     python tools/omkdebug.py pictures [-n N] [-o DIR] the last N pictures of DCIM (JPEG and ORF)
-    python tools/omkdebug.py put FILE PATH            write a file into the OMKit folder ([debug] write = on)
-    python tools/omkdebug.py rm PATH                  remove a file of the OMKit folder ([debug] write = on); never
-                                                      CORE.BIN, OMKIT.INI, LOG\\CORE.LOG or a folder
+    python tools/omkdebug.py put FILE PATH            write a file into the OMKit folder ([debug] write = on), or a
+                                                      new RAW into DCIM (DCIM\\NNNOMSYS\\PMDDnnnn.ORF, never replaced)
+    python tools/omkdebug.py rm PATH                  remove a file of the OMKit folder ([debug] write = on), or such
+                                                      a RAW or JPEG of DCIM; never CORE.BIN, OMKIT.INI, LOG\\CORE.LOG
+                                                      or a folder
     python tools/omkdebug.py info                     the build of core (branch@commit), the run, the scenario
     python tools/omkdebug.py shoot status|stop        the test scenario ([shoot] in docs/config.md)
     python tools/omkdebug.py shoot start [STEPS]      ... started: it waits until the camera shoots (cable out)
@@ -77,7 +79,8 @@ FLAGS = {1: "ring", 2: "run-before", 4: "write", 8: "no-card-writes", 16: "usb-o
          128: "shoot", 256: "info", 512: "hands-free", 1024: "dsp", 2048: "usb-mtp", 4096: "files"}
 RESULTS = ["ok", "bad path", "cannot open", "card i/o", "size differs", "CRC differs", "rename failed", "wrong state",
            "timeout", "card", "restart not available", "a step not understood", "a scenario runs already",
-           "a file core needs, or a folder", "the camera cannot do this with a long name"]
+           "a file core needs, or a folder; or a picture of DCIM there already",
+           "the camera cannot do this with a long name"]
 RESPONSES = {0x2001: "OK", 0x2002: "GeneralError", 0x2005: "OperationNotSupported", 0x200F: "AccessDenied (no write key)",
              0x2019: "DeviceBusy", 0x201D: "InvalidParameter"}
 LEVELS = "-EWID"
@@ -500,11 +503,31 @@ def card_path(path: str) -> str:
     return "\\".join(x.upper() if is_83(x) else x for x in parts)
 
 
-def write_problem(target: str) -> str | None:
-    """Why core would not write or remove this card path (card_path's form), or None. The camera's firmware makes, renames
+def dcf_raw(target: str, jpg: bool = False) -> bool:
+    """A RAW of DCIM in the camera's own name forms (card_path's form): DCIM\\NNNOMSYS\\PMDDnnnn.ORF - the folder 100..999,
+    the month 1-9 A B C, the day 01..31, the number 0001..9999; with jpg a JPEG of that form too (a removal). Core writes
+    such a file only where none is (a picture of DCIM is never replaced)"""
+    p = target.split("\\")
+    if len(p) != 3 or p[0] != "DCIM" or len(p[1]) != 8 or len(p[2]) != 12:
+        return False
+    d, f = p[1], p[2]
+    if not (d[:3].isdigit() and d[0] != "0" and d[3:] == "OMSYS"):
+        return False
+    if not (f[0] == "P" and f[1] in "123456789ABC" and f[2:8].isdigit() and f[8] == "."):
+        return False
+    return 1 <= int(f[2:4]) <= 31 and f[4:8] != "0000" and (f[9:] == "ORF" or (jpg and f[9:] == "JPG"))
+
+
+def write_problem(target: str, remove: bool = False) -> str | None:
+    """Why core would not write (remove) this card path (card_path's form), or None. The camera's firmware makes, renames
     and removes files by 8.3 names alone (its long-name open reads only), so a long name is refused before the camera"""
+    if target.startswith("DCIM\\"):
+        if dcf_raw(target, remove):
+            return None
+        return ("of DCIM only a new RAW in the camera's name form, DCIM\\NNNOMSYS\\PMDDnnnn.ORF (NNN 100..999, M 1-9 A B "
+                "C, DD 01..31, nnnn 0001..9999)" + ("; rm also its .JPG" if remove else ""))
     if not target.startswith("OMKIT\\"):
-        return "only files of the OMKit folder (OMKIT\\...)"
+        return "only files of the OMKit folder (OMKIT\\...), or a new RAW of DCIM"
     if not is_83(target.rsplit("\\", 1)[1]):
         return ("the camera makes, replaces and removes files by 8.3 names only (up to 8 characters, a dot, up to 3: "
                 "A-Z 0-9 _ - ~); a long name is read and listed only - write or remove it with a card reader")
@@ -706,7 +729,8 @@ def read_file(cam, path: str) -> bytes:
 
 
 def put_file(cam, data: bytes, target: str) -> list[int]:
-    """A file of the OMKit folder: written to a temporary file, checked by its CRC-32 read back, then renamed"""
+    """A file of the OMKit folder, or a new RAW of DCIM (dcf_raw): written to a temporary file, checked by its CRC-32
+    read back, then renamed"""
     target = card_path(target)
     why = write_problem(target)
     if why:
@@ -906,7 +930,7 @@ def run(cam, a) -> int:
         return 0
     if a.cmd == "rm":
         target = card_path(a.path)
-        why = write_problem(target)
+        why = write_problem(target, remove=True)
         if why:
             print(f"rm: {why}", file=sys.stderr)
             return 2

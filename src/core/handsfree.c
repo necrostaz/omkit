@@ -8,7 +8,8 @@
  *    not changed. If the camera shows its USB dialog, core answers it with OK and the hook takes the answer;
  *  - the end - the scenario done, failed or stopped, or its time limits, or the application stuck: the result goes to
  *    OMKIT\SHOOT.END (a fixed length, rewritten in place), the hold is let go, and core restarts the camera past the
- *    application (a power-off job of the firmware, as its factory reset makes one), the watchdog as the last resort;
+ *    application (a power-off job of the firmware, as its factory reset makes one; posted once the application is out
+ *    of a half-press or a transition, or after CALM_WAIT_MS anyway), the watchdog as the last resort;
  *  - the next start: SHOOT.END asks once (connect=mtp) for the MTP mode, so a camera whose USB mode is "ask" connects
  *    to the computer without a hand; one whose USB mode is MTP does so by itself.
  * Every failure on the way lets the hold go (fail-safe): the next start is an ordinary one. The flag is one-shot -
@@ -34,6 +35,9 @@
                                                the USB dialog, as at the end of every scenario: the restart known to work) */
 #define STUCK_RESTART_MS 30000              /* the application stuck: this long after its task dump, the scenario ends */
 #define CARD_WAIT_MS 10000                  /* the camera writes a picture: the restart waits at most this long */
+#define CALM_WAIT_MS 5000                   /* the application in a half-press or a transition (0x5101, 0x0002): the restart
+                                               waits at most this long - in such a state the firmware's power-off does not
+                                               begin (seen on a camera), the watchdog would follow */
 #define OFF_WAIT_MS 1000                    /* the power-off job: its hook within this, ... */
 #define OFF_POSTS 2                         /* ... posted at most this many times */
 #define FLASH_WAIT_MS 3000                  /* power-off begun: the settings' write (K3) begins within this */
@@ -49,6 +53,7 @@ enum { R_POST, R_OFF, R_FLASH, R_CARD, R_CUT };
 
 static struct {
     u32 state, t0, since, ok_t, oks, stage, stage_t, posts, offs0, cards0, missed_t, last_hits, shoot_t;
+    u32 calm, calm_t;                       /* the restart's wait for a passing state to end: 1 waiting (since calm_t), 2 over */
     int started, stuck, restart;
     int debug;                              /* HF_MTP for the start after core's RESTART over USB (debug.c) */
     u32 usb_auto, age;                      /* UA_*: the MTP answer after that restart, for INFO; the request's age, s */
@@ -322,6 +327,7 @@ static void end(u32 now, int restart)
     hf.stage = R_POST;
     hf.stage_t = now;
     hf.posts = 0;
+    hf.calm = 0;
     if (restart)
         log_flush();
 }
@@ -336,13 +342,30 @@ static void reset(const char *why)
 
 static void restart_service(u32 now)
 {
-    u32 dt = now - hf.stage_t, w[2];
+    u32 dt = now - hf.stage_t, w[2], app = 0, keys = 0;
     int rc;
 
     switch (hf.stage) {
     case R_POST:
         if (drv_card_busy() && dt < CARD_WAIT_MS)
             return;                         /* a picture being written: after it */
+        if (hf.calm < 2) {                  /* a half-press or a transition: after it, once a restart */
+            rc = drv_ui_probe(&app, &keys);
+            if (rc == DRV_UI_HALF || rc == DRV_UI_TRANSIENT) {
+                if (!hf.calm) {
+                    hf.calm = 1;
+                    hf.calm_t = now;
+                }
+                if (now - hf.calm_t < CALM_WAIT_MS)
+                    return;
+                log_printf(OMK_LOG_WARN, "hands-free: restart: the application still in app %04x after %u ms (keys %02x): "
+                           "the power-off job posted anyway", app, now - hf.calm_t, keys);
+            } else if (hf.calm) {
+                log_printf(OMK_LOG_INFO, "hands-free: restart: the application out of a half-press or a transition after "
+                           "%u ms (app %04x)", now - hf.calm_t, app);
+            }
+            hf.calm = 2;
+        }
         hf.offs0 = power_hook_count(POWER_HOOK_OFF);
         hf.cards0 = power_hook_count(POWER_HOOK_CARD_OFF);
         rc = drv_restart_hfw();

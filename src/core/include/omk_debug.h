@@ -46,7 +46,7 @@ enum { DBG_J_IDLE, DBG_J_QUEUED, DBG_J_RUNNING, DBG_J_DONE, DBG_J_FAILED };   /*
 enum {                                      /* job results (STATUS p2) */
     DBG_E_OK, DBG_E_PATH, DBG_E_OPEN, DBG_E_IO, DBG_E_SIZE, DBG_E_CRC, DBG_E_RENAME, DBG_E_STATE, DBG_E_TIMEOUT,
     DBG_E_CARD, DBG_E_RESTART, DBG_E_STEPS, DBG_E_BUSY,  /* DBG_E_RESTART: kept (core 1.40-1.42: no restart) */
-    DBG_E_KEPT,                             /* REMOVE: a file core needs, or a folder */
+    DBG_E_KEPT,                             /* REMOVE: a file core needs, or a folder; a write: a picture of DCIM there */
     DBG_E_LONG                              /* the firmware cannot do this with a long name */
 };
 enum {                                      /* HELLO's p4 */

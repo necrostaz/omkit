@@ -213,7 +213,8 @@ the camera's formats - see [fitter section 7](isp_fitter.md#7-the-fitting-model)
 black-and-white looks, and [section 8](isp_fitter.md#8-the-photo-colour-prior-how-the-weights-were-obtained) for the
 prior. A look without colour (scans of black-and-white film: `sat` 0) becomes a black-and-white profile
 ([fitter, 7.4](isp_fitter.md#74-black-and-white-looks)); `fit` says so. The boards and the measures are computed from
-the rounded tables, as the camera would use them.
+the rounded tables, as the camera would use them, with the camera's own stages after them (the lowering of low chroma
+in the shadows among them, [fitter, 7.1](isp_fitter.md#71-what-the-cameras-colour-path-offers)).
 
 ## 6. The measures, and when to stop
 
