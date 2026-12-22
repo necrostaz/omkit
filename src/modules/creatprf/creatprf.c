@@ -380,6 +380,12 @@ int module_init(const omk_api *a, omk_mod *m)
         } else {
             api->log(self, OMK_LOG_INFO, "%s %u restored", kind(active), OMK_PROF_NUM(active));
         }
+    } else if (api->prof_get() != OMK_PROF_NONE) {
+        /* core set the last run's from its own store, and ours has none (removed from the card, or the power went between
+         * the two writes): ours counts, or that profile would come back at every start */
+        api->log(self, OMK_LOG_INFO, "no saved profile, %s %u of core's start is off", kind(api->prof_get()),
+                 OMK_PROF_NUM(api->prof_get()));
+        api->prof_set(self, OMK_PROF_NONE);
     }
     pictures_start(colors, monos);
     if (pictures_later()) {

@@ -96,6 +96,9 @@ def fill_card(ctx, case: dict, card: Card) -> None:
         card.put("OMKIT", "OMKIT.INI", case["ini"])
     for folder in case.get("dirs", []):
         card.dir_cluster(folder, True)
+    for where in case.get("card_rm", []):   # files a card of an earlier case has, gone before this one
+        folder, _, fname = where.rpartition("/")
+        assert card.rm(folder, fname), where
     for where, src in case.get("card_files", {}).items():
         folder, _, fname = where.rpartition("/")
         card.put(folder, fname, source(src))
@@ -216,6 +219,13 @@ CASES = {
                  "expect": [b"profiles: the last run's colour profile 1 in force from the start, until its owner CREATPRF takes"],
                  # A fast first shot: one card write before the hooks (the start record with the run's count), no more
                  "saves_before": (b"profiles: installing hooks", 1)},
+    # CREATPRF's store gone from the card, core's still names the profile: the module's word counts, the profile goes off
+    # (one write of it in prof, so no .STB yet)
+    "profgone": {"file": "good", "log": True, "reuse": "prof", "card_rm": ["OMKIT/STORE/CREATPRF.STA"],
+                 "ini": ini("[core]", "log_level = debug", "[modules]", "CREATPRF = on"),
+                 "expect": [b"profiles: the last run's colour profile 1 in force from the start, until its owner CREATPRF takes",
+                            b"CREATPRF: no saved profile, colour profile 1 of core's start is off", b"profiles: stock profile 0 set by CREATPRF"],
+                 "absent_run": [b"colour profile 1 restored"]},
     # CREATPRF after FILMLOOK: the GUI's first read of 111 comes before the profile's sign is set. It is answered Natural
     # until then, and the sign is on the shooting screen all the same (shooting.png); emu_load_wait makes the loading as
     # long as a camera's
