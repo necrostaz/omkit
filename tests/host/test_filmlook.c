@@ -1047,6 +1047,21 @@ static void run_favs(const char *what)
         CHECK(f_store_get(0, KEY_FAVON, &r, sizeof(r)) == (int)sizeof(r) && !memcmp(&r, &favs->slot[0], sizeof(r)));
         on_look(OMK_LOOK_EDIT, OMK_EDIT_EVENT(OMK_EDIT_FAV, OMK_FAV_LEAVE, 0), 0);
         CHECK(fav_on == 0 && current == 0 && presets[CHOSEN].key && presets[CHOSEN].e.tone[1] == 3);   /* its own, stored */
+        /* the look off with a slot in force, the cursor's leaving told after it: the working set is the state and the
+           record is gone, no tables with the look off; at "on" the working set's tables, never the slot's */
+        on_look(OMK_LOOK_EDIT, OMK_EDIT_EVENT(OMK_EDIT_FAV, OMK_FAV_CHOSEN, 1), 0);
+        CHECK(fav_on == 1 && base_of == CHOSEN);
+        look_active = 0;
+        on_look(OMK_LOOK_OFF, 0, 0);
+        tick_fn(0);
+        n = count_of(T_OVERRIDE);
+        on_look(OMK_LOOK_EDIT, OMK_EDIT_EVENT(OMK_EDIT_FAV, OMK_FAV_LEAVE, 0), 0);
+        tick_fn(0);
+        CHECK(fav_on == 0 && count_of(T_OVERRIDE) == n && f_store_get(0, KEY_FAVON, &r, sizeof(r)) < 0);
+        look_active = 1;
+        on_look(OMK_LOOK_ON, 0, 0);
+        tick_fn(0);
+        CHECK(count_of(T_OVERRIDE) == n + 1 && base_of == 0 && last_edits.entry == 0 && last_edits.tone[0] == -2);
     }
     on_look(OMK_LOOK_ENTRY, CHOSEN, 0);     /* the chosen preset the working one again: the card of the next power-ons */
     tick_fn(0);

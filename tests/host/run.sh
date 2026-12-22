@@ -176,6 +176,10 @@ else
     echo "$out" | sed 's/^/        /'
 fi
 
+# core's film look service (tests/host/test_look.c): what the look's owner hears in a core loop, a favourite's event also
+# with the look off
+if out=$("$BIN/test_look" 2>&1) && [ "$out" = ok ]; then pass "core: film look service"; else fail "core: film look service"; echo "$out" | sed 's/^/        /'; fi
+
 # FILMLOOK's start (tests/host/test_filmlook.c): the module's own code against a stand-in for core, with the bundled
 # presets. "first" leaves the look on with an edited preset in the store kept in the folder; the others are later
 # power-ons from that store

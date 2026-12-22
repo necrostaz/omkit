@@ -437,11 +437,12 @@ for one pass - after the menu language changed, once the new font is loaded.
 | The emulator (om-emu) models the touch panel of this camera (steps `touch down`, `touch up`) | emulator |
 
 The favourites row is an item of OMKit's own (5354) above the look's item. The cursor keys are wrapped: the screen object's
-up and down handlers (the native ones, then the driver) let the driver put the favourite the row shows in force when the
+up and down handlers (the native ones, then the driver) let the driver show a favourite when the
 cursor comes onto it, bring the working set back when the cursor leaves it, and rebuild the column when the row has come
 or gone meanwhile. A favourite is an overlay: the driver keeps the working entry apart from the entry shown, and the
-other rows show the favourite's values only while the cursor is on the row. A dial's click on the row only shows the
-next favourite; it is put in force when no click has come for 0.3 s, from the core's loop. The screen opened off the row
+other rows show the favourite's values only while the cursor is on the row. The cursor's coming
+onto the row and a dial's click on it only show a favourite; it is put in force when the cursor has stayed and no click
+has come for 0.3 s, from the core's loop (emulator: the case `filmfavpass`, the row passed over in 0.12 s). The screen opened off the row
 with a favourite in force (the row memory 2148 keeps the strip 111 for OMKit's rows) brings the working set back too
 (OMKit code; emulator).
 

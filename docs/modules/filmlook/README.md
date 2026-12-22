@@ -172,8 +172,9 @@ edits.
   INFO key, built on the camera by `core`; where that is not possible (a check of the font fails, a word does not
   fit) they are the module's own pictures, the same words (the log says which). A touch on the hint does nothing.
 - **The row.** Once there is a favourite, a row with a heart comes in above the look's item (at once, the cursor stays on
-  the look's item). The cursor moved onto the row puts the favourite it shows in force: the one equal to the working
-  set, else the one chosen last, else the first. Both dials step the favourites as the look's item steps the presets:
+  the look's item). The cursor moved onto the row shows a favourite at once - the one equal to the working set, else the
+  one chosen last, else the first - and puts it in force after 0.3 s on the row: passing over the row, between the strip
+  and the look's item, loads nothing and changes nothing. Both dials step the favourites as the look's item steps the presets:
   the next or the previous one, round. Each click shows the favourite at once; the one the dial stops on (0.3 s after
   the last click) is put in force - its preset and its edits - so a fast turn passes the others by. While the cursor is
   on the row the other rows show the favourite's values. Under the preset's cassette, two lines: a heart (filled - a

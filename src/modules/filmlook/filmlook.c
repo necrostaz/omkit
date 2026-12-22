@@ -1326,8 +1326,9 @@ static void on_look(u32 event, u32 arg, void *ctx)
             return;
         }
         if (favs && OMK_EDIT_GROUP_OF(arg) == OMK_EDIT_FAV) {
-            if (!fav_event(arg))
-                return;
+            if (!fav_event(arg) || !active)
+                return;                     /* the look off meanwhile: the state is kept right, its tables come with
+                                               OMK_LOOK_ON */
             edit_only = 0;
             pending = APPLY;
             tick(0);                        /* a slot in force or the working set back: applied at once (the working

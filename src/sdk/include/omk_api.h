@@ -422,9 +422,10 @@ typedef struct {
 
     /* API 23. The favourites row (OMK_EDIT_FAV in look_edits' groups): its slots, the one shown and the one equal to the
      * entry with its edits now (the hint on the look's item: Add, Full or Added), given again after every change. The
-     * row is over the look's item while count > 0. The cursor coming onto it puts the slot shown in force, a dial on it
-     * steps the slots as the presets (the slot's entry and values shown at once) and puts the one it stops on in force
-     * (OMK_FAV_CHOSEN); the cursor leaving it brings the working set back (OMK_FAV_LEAVE): the module applies the slot's
+     * row is over the look's item while count > 0. The cursor coming onto it shows a slot, a dial on it
+     * steps the slots as the presets (the slot's entry and values shown at once); the one shown is put in force when the
+     * hand has stopped for 0.3 s (OMK_FAV_CHOSEN); the cursor leaving it brings the working set back (OMK_FAV_LEAVE).
+     * These events come with the look off too: the module keeps the state, without tables. It applies the slot's
      * entry with the slot's edits meanwhile, and gives the editors, the grain, the optics and the lens of that state
      * (as of the slot's entry) - core keeps them for the stills as ever. INFO sends OMK_FAV_ADD (the look's item) or
      * OMK_FAV_REMOVE (the row): the module keeps the slots and answers with look_favs. Only the owner of the look;

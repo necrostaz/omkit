@@ -27,9 +27,10 @@ and OMKit uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
     the look's item nor any preset's own edits. Moving the cursor to any other row brings that working set back
     exactly as it was; the other rows show the favourite's values while the cursor is on the row and the working set's
     after.
-  - The cursor onto the row puts the favourite shown in force: the one equal to the working set, else the one chosen
-    last, else the first. A dial's click shows the next favourite at once; the one the dial stops on is put in force
-    0.3 s after the last click, so a fast turn passes the others by.
+  - The cursor onto the row shows a favourite at once - the one equal to the working set, else the one chosen last, else
+    the first - and puts it in force after 0.3 s on the row, so passing over the row to the strip or back changes
+    nothing. A dial's click shows the next favourite at once; the one the dial stops on is put in force 0.3 s after the
+    last click, so a fast turn passes the others by.
   - The menu closed or the camera turned off with the cursor on the row: the pictures are taken with the favourite and
     its name is in the EXIF text; after power-on it is in force again while the cursor is still on the row.
   - Under the cassette, two lines: the heart with "n / N", and a summary of the edits in large type

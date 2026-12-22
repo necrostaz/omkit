@@ -278,10 +278,10 @@ typedef struct {
     omk_look_favs fv;
     fav_state fs;
     u32 fav_hold;                           /* the last step or INFO (drv_ticks | 1), 0 - none */
-    u32 fav_pend_t;                         /* the last step on the row while its slot waits for the dial to stop (fs.pend;
-                                               drv_ticks | 1), 0 - none */
+    u32 fav_pend_t;                         /* the cursor's coming onto the row or the last step on it, while the slot
+                                               shown waits to be loaded (fs.pend; drv_ticks | 1), 0 - none */
     u32 fav_in;                             /* the cursor is on the row (the up and down keys' wrappers): coming onto it
-                                               loads the slot it shows */
+                                               shows a slot, loaded when the cursor has stayed */
     /* A slot is an overlay (the owner, 2026-12-14): in force only while the cursor is on the row. look_work is the working
      * entry - the one chosen on the look's item (its dial, the module's list, the test scenario), the module's own
      * choice and its OMK_LOOK_ENTRY's; look_index is the entry shown, the slot's while one is in force. fav_live: a slot
@@ -2786,11 +2786,19 @@ static int lens_shown(volatile shared_t *sh)
     return sh->look && look_groups(sh) >> OMK_EDIT_LENS & 1 && sh->ed.l.count && row_ready(ITEMS_LENS);
 }
 
-/* The Color + Level row is in the column: the look is active, its entry is black and white (look_flags: known at a
- * dial's step, before the module answers) and everything of the row is in place. GUI task */
+static void fav_get(volatile shared_t *sh, fav_state *f);
+
+/* The Color + Level row is in the column: the look is active, the entry shown - on the favourites row the slot's, also
+ * while the slot is not loaded yet - is black and white (look_flags: known at a dial's step, before the module answers)
+ * and everything of the row is in place. GUI task */
 static int filter_shown(volatile shared_t *sh)
 {
-    u32 i = sh->look_index;
+    fav_state f;
+    u32 i, k;
+
+    fav_get(sh, &f);                        /* before look_index: the core task's load sets it and ends the wait at once */
+    k = f.pend ? fav_src(&f, f.pend) : 0;
+    i = k && k <= sh->fv.count ? sh->fv.slot[k - 1].entry : sh->look_index;
 
     return sh->look && sh->filter_ok && i < sh->flags_n && sh->look_flags[i] & OMK_LOOK_FLAG_MONO &&
            row_ready(ITEMS_FILTER);
@@ -2854,7 +2862,7 @@ u32 drv_look_column(void)
 
 static u32 item_now(volatile shared_t *sh);
 static int fav_commit(volatile shared_t *sh);
-static void fav_get(volatile shared_t *sh, fav_state *f);
+static void fav_rows(volatile shared_t *sh, u32 src);
 static void fav_set(volatile shared_t *sh, const fav_state *f);
 static int fav_load(volatile shared_t *sh, fav_state *f, u32 k, int gui);
 static int fav_settle(volatile shared_t *sh, int now, int gui);
@@ -2889,9 +2897,11 @@ u32 drv_look_col_check(void)
 }
 
 /* After the up and down keys' action of the picture mode screen (thunks.s, the wrappers of the screen's +44 and +48;
- * GUI task): the cursor has moved, its item is 2148's. Coming onto the favourites row puts the slot it shows in force -
- * the one equal to the working set, else the one chosen last, else the first (the owner, 2026-12-11); leaving it for any
- * other row brings the working set back, a step not loaded yet dropped (the owner, 2026-12-14: a slot is an overlay).
+ * GUI task): the cursor has moved, its item is 2148's. Coming onto the favourites row shows a slot at once - the one
+ * equal to the working set, else the one chosen last, else the first (the owner, 2026-12-11) - and puts it in force when
+ * the cursor has stayed FAV_SETTLE_US (the owner, 2026-12-22: passing over the row reads no preset, changes no tables and
+ * writes nothing to the card); leaving it for any other row brings the working set back, a slot not loaded yet dropped
+ * (the owner, 2026-12-14: a slot is an overlay).
  * 1 - the look's column is not the one given (the slot's or the working entry brought or took the Color + Level row, the
  * module's slots came or went since the column was made): the wrapper makes it again before the screen makes the child
  * under the cursor (0x60e3cc61 follows in the keys' set). Only while the cursor is on the look's item or the row, or on
@@ -2900,7 +2910,7 @@ u32 drv_look_move_check(void)
 {
     volatile shared_t *sh = shared();
     fav_state f;
-    u32 item, st, on, k, left = 0;
+    u32 item, st, on, left = 0;
     int ev = 0;
 
     if (!sh || !sh->look || drv_cpu() || sh->col_bits == LC_NONE || !ed_screen())
@@ -2914,9 +2924,11 @@ u32 drv_look_move_check(void)
             left = 1;
         } else if (on && !sh->fav_in) {
             fav_get(sh, &f);
-            if ((k = fav_enter(&f)) != 0) {
-                ev = fav_load(sh, &f, k, 1);
+            if (fav_enter(&f)) {            /* loaded by the core task (fav_settle), as a slot a dial stopped on */
                 fav_set(sh, &f);
+                sh->fav_pend_t = drv_ticks() | 1;
+                fav_rows(sh, fav_src(&f, f.pend));
+                ev = 1;                     /* its next wait ends when the slot is due (drv_look_due_ms) */
             }
         }
     }
@@ -2960,8 +2972,9 @@ void drv_screen_open(u32 screen)
         if (w[k] == scr_native[k])
             w[k] = (u32)wrap[k];
     on = sh->look && item_now(sh) == ITEM_FAV;  /* opened on the row: no "coming onto it" */
-    if (!on && sh->fav_live && fav_on(sh)) {    /* a slot in force, the screen opened elsewhere (the row memory changed
-                                                   meanwhile): the working set, as the cursor left the row */
+    if (!on && (sh->fav_live || sh->fs.pend) && fav_on(sh)) {   /* a slot in force or waiting, the screen opened elsewhere
+                                                   (the row memory changed meanwhile): the working set, as the cursor
+                                                   left the row */
         st = drv_lock();
         ev = fav_leave(sh, 1);
         drv_unlock(st);
@@ -3333,10 +3346,12 @@ static int look_ed_write(volatile shared_t *sh, u32 id, u32 kind, u32 value)
     return 1;
 }
 
-#define FAV_SETTLE_US 300000                /* the favourites row: a dial still this long after its last step has stopped -
-                                               the slot shown is loaded (the owner, 2026-12-11: only the slot the dial
-                                               stopped on). The camera's dial gives a click every 30..100 ms turned by a
-                                               hand (hypothesis, to be measured): a pause of 0.3 s is a stop, and the load
+#define FAV_SETTLE_US 300000                /* the favourites row: a dial still this long after its last step has stopped,
+                                               a cursor this long on the row has come to stay - the slot shown is loaded
+                                               (the owner, 2026-12-11: only the slot the dial stopped on; 2026-12-22: the
+                                               same for the cursor's coming). The camera's dial
+                                               gives a click every 30..100 ms turned by a hand
+                                               (hypothesis, to be measured): a pause of 0.3 s is a stop, and the load
                                                (a preset's tables, about 0.1 s) follows it unnoticed */
 
 /* The optics rows show slot src's strengths (the module's list) - they are drawn in this step and nothing draws them
@@ -3387,8 +3402,8 @@ static int fav_load(volatile shared_t *sh, fav_state *f, u32 k, int gui)
 
 /* The favourites row (API 23, item 5354): its writes since the last step (favstep.h) put the next or the previous slot on
  * the row at once - the row, its summary and the optics rows' strengths - and the slot is loaded when the dial stops
- * (fav_settle: FAV_SETTLE_US after the last step, or when the cursor leaves the row), so a fast hand loads the slot it
- * stopped on, not each one it passed (the owner, 2026-12-11; review B7). A step back to the look's state loads nothing.
+ * (fav_settle: FAV_SETTLE_US after the last step), so a fast hand loads the slot it stopped on, not each one it passed
+ * (the owner, 2026-12-11; review B7). A step back to the slot in force loads nothing.
  * Under drv_lock (GUI task; the core task for writes no action took). 1 - the row shows another slot */
 static int fav_commit(volatile shared_t *sh)
 {
@@ -3406,7 +3421,7 @@ static int fav_commit(volatile shared_t *sh)
     return 1;
 }
 
-/* The slot a step put on the row, loaded now if the dial has stopped (now: whatever the time - the cursor left the row).
+/* The slot put on the row and not loaded yet, loaded now if the hand has stopped (now: whatever the time).
  * Under drv_lock. 1 - an event queued */
 static int fav_settle(volatile shared_t *sh, int now, int gui)
 {
@@ -3424,17 +3439,24 @@ static int fav_settle(volatile shared_t *sh, int now, int gui)
 /* The cursor left the favourites row, or the row went (the last slot removed; the screen opened elsewhere): the working
  * set back - the working entry shown, the optics rows its strengths kept from the module (o_ent: never a slot's, see
  * drv_look_optics), the editors stale until the module's values, the hint on the look's item from match_of - and
- * OMK_FAV_LEAVE to the module (the owner, 2026-12-14). A step not loaded yet is dropped: no slot is put in force on the
- * way out. Under drv_lock. 1 - the event queued; 0 - no slot in force, or the ring full (lost: the slot stays in force
- * until the cursor leaves the row again) */
+ * OMK_FAV_LEAVE to the module (the owner, 2026-12-14). A slot not loaded yet is dropped: none is put in force on the way
+ * out; with none in force before it the module knows of nothing, only the optics rows get the working entry's strengths
+ * back (the slot's were shown). Under drv_lock. 1 - the event queued; 0 - no slot in force, or the ring
+ * full (lost: the slot stays in force until the cursor leaves the row again) */
 static int fav_leave(volatile shared_t *sh, int gui)
 {
+    volatile u8 *c;
     u32 m;
 
     sh->fs.pend = 0;
     sh->fav_pend_t = 0;
-    if (!sh->fav_live)
+    if (!sh->fav_live) {
+        c = sh->o_ent[sh->look_index];
+        for (m = 0; m < OMK_OPTICS_ROWS; m++)
+            if (c[m])
+                sh->ed.o_val[m] = c[m] - 1u;
         return 0;
+    }
     if (sh->ed.head - sh->ed.tail >= ED_RING) {
         sh->ed.lost++;
         return 0;
@@ -3469,13 +3491,14 @@ void drv_look_settle(void)
     drv_unlock(st);
 }
 
-/* Core task: how soon the loop is to run again for a slot waiting for the dial to stop, ms; 0 - nothing waits */
+/* Core task: how soon the loop is to run again for a slot waiting to be loaded, ms; 0 - nothing waits (the look off
+ * meanwhile: the slot waits for it, not the loop) */
 u32 drv_look_due_ms(void)
 {
     volatile shared_t *sh = shared();
     u32 t, at;
 
-    if (!sh || !sh->fs.pend || !(at = sh->fav_pend_t))
+    if (!sh || !sh->fs.pend || !fav_on(sh) || !(at = sh->fav_pend_t))
         return 0;
     t = drv_ticks_since(at);
     return t >= FAV_SETTLE_US ? 1 : (FAV_SETTLE_US - t) / 1000 + 1;
@@ -3489,6 +3512,7 @@ static void fav_get(volatile shared_t *sh, fav_state *f)
     f->last = sh->fs.last;
     f->pend = sh->fs.pend;
     f->gap = sh->fs.gap;
+    f->live = sh->fav_live;
 }
 
 static void fav_set(volatile shared_t *sh, const fav_state *f)
@@ -3641,7 +3665,7 @@ u32 drv_look_fav_view(u32 *v, u32 *sum)
 
     for (i = 0; i < sizeof(b); i++)
         b[i] = 0;
-    f.count = f.max = f.match = f.last = f.pend = f.gap = 0;
+    f.count = f.max = f.match = f.last = f.pend = f.gap = f.live = 0;
     k = 0;
     if (sh && !drv_cpu()) {
         st = drv_lock();
@@ -4869,8 +4893,8 @@ int drv_look_choose(int on, u32 index)
     if (sh->prof)
         ui_changed(sh, OMK_PROF_NONE);
     st = drv_lock();
-    if (sh->fav_live)
-        fav_leave(sh, 0);                   /* a choice on the look's item: no slot in force */
+    if (sh->fav_live || sh->fs.pend)
+        fav_leave(sh, 0);                   /* a choice on the look's item: no slot in force, none waiting */
     sh->look_work = index;
     if (sh->look_index != index) {
         sh->look_index = index;

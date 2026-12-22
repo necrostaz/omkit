@@ -763,6 +763,30 @@ CASES = {
                                  b"FILMLOOK: favourite 1 in force: PORTRA400.ISP",
                                  b"FILMLOOK: working set back: preset 3 TRIX.ISP"],
                     "absent": [b"favourites not given", b"not among the slots"]},
+    # The cursor passing over the favourites row (the owner, 2026-12-22: a slot is loaded when the cursor has stayed 0.3 s):
+    # Ektar with Bloom 1 is slot 1, the working set Ektar with Bloom 0. From the look's item up over the row to the strip
+    # and down again, 0.12 s a row: nothing in force, nothing brought back, and the Bloom row has the working set's 0 again
+    # (the row showed the slot's 1): a step gives 1, not 2. Portra 400 is slot 2 and the working set: onto the row, a step
+    # away and back within the 0.3 s - its slot is loaded all the same; a step - slot 1. Then up to the
+    # strip and at once a step off the look: the working set is the state when the look is back (Portra 400's own tables)
+    "filmfavpass": {"file": "good", "log": True, "modules": {"FILMLOOK": "good"}, "dirs": ["OMKIT/FILMLOOK", "OMKIT/DSP"],
+                    "filmfavpass": True, "timeout": 300,
+                    "card_files": {**FX_PROGRAMS, **{f"OMKIT/FILMLOOK/{n}.ISP": f"resources/modules/filmlook/presets/{n}.ISP"
+                                                     for n in ("EKTAR", "PORTRA400", "TRIX")}},
+                    "ini": ini("[core]", "log_level = debug", "[modules]", "FILMLOOK = on", "[FILMLOOK]", "favorites = 5"),
+                    "expect": [b"look: favourites row in place: 5354", b"modules: 1 running, 0 failed"],
+                    "sequence": [b"FILMLOOK: preset 1: bloom 1", b"FILMLOOK: favourite 1 added: EKTAR.ISP (B1)",
+                                 b"FILMLOOK: preset 1: bloom 0", b"FILMLOOK: preset 1: bloom 1",
+                                 b"FILMLOOK: favourite 2 added: PORTRA400.ISP",
+                                 b"FILMLOOK: favourite 2 in force: PORTRA400.ISP", b"FILMLOOK: favourite 1 in force: EKTAR.ISP",
+                                 b"FILMLOOK: working set back: preset 2 PORTRA400.ISP", b"look: the user turned it off",
+                                 b"FILMLOOK: look on, preset 2 of 3"],
+                    "counts": {b"FILMLOOK: favourite 1 in force": 1, b"FILMLOOK: favourite 2 in force": 1,
+                               b"a favourite's edits": 1,
+                               b"FILMLOOK: preset 1: bloom": 3, b"FILMLOOK: working set back": 1,
+                               b"look: the user turned it off": 1},
+                    "absent": [b"bloom 2", b"favourites not given", b"favourites not stored", b"editor changes lost",
+                               b"not installed"]},
     # The captions under the cassettes (the owner's design, 2026-12-14): the lens in a slot's summary by its type's code
     # from core - soft "So" (sieve, in core's table but not on this card, shares its first letter); Ektar not edited
     # takes lens_default soft 2, added (INFO): the summary "LSo2". What the look's item and the row draw: the entry, the
@@ -2883,9 +2907,8 @@ def film_fav_over_check(res: dict, log: str, reads: dict, card: Card, d: Path) -
                     if len(x) > EDP_FAV}
     res["drawn_ok"] = (all(len(x) > EDP_FAV for x in w.values()) and
                        w["work"][EDP_MODE] == EDP_LOOK and w["work"][EDP_INDEX] & 0xffff == 2 and
-                       # on the row: the slot (Portra, 1 of 1) and the look's item behind it shows the slot's entry
+                       # on the row: the slot (Portra, 1 of 1)
                        w["on"][EDP_MODE] == EDP_LOOK_FAV and w["on"][EDP_FAV] == fav_word(1, 1, 1) and
-                       w["on"][EDP_INDEX] & 0xffff == 1 and
                        w["back"][EDP_MODE] == EDP_LOOK and w["back"][EDP_INDEX] & 0xffff == 2 and
                        w["flt"][EDP_MODE] == EDP_LOOK_LEVEL and w["flt"][EDP_VALUE] & 0xffff == 1 | 2 << 8 and
                        w["portra"][EDP_MODE] == EDP_LOOK and w["portra"][EDP_INDEX] & 0xffff == 1 and
@@ -2906,6 +2929,38 @@ def film_fav_over_check(res: dict, log: str, reads: dict, card: Card, d: Path) -
     else:
         res["exif_ok"] = bool(exif) and exif[-1].startswith("FILMLOOK PORTRA400.ISP CRC ") and " o=1,0" in exif[-1]
     res["ok"] = res["ok"] and res["drawn_ok"] and res["items_ok"] and res["hints_ok"] and res["exif_ok"]
+
+
+def film_fav_pass(ctx, d: Path) -> list[dict]:
+    """filmfavpass: over the favourites row without a stop, then a step away and back before its slot is loaded"""
+    fast = lambda key: [{"input": {"type": "key", "id": key, "action": "down"}}, {"token": "WAIT:60"},
+                        {"input": {"type": "key", "id": key, "action": "up"}}, {"token": "WAIT:60"}]
+    get = [{"token": "GET:2148", "max": 2000}]
+    s = press("ok", 1500) + press("ok", 1500) + turn("sub", 1, 900) + turn("sub", 1, 2500)   # the slot (Ektar)
+    s += press("down", 1500) + optics_row("bloom") + turn("main", 1, 2000) + goto(5029, "up")   # Bloom 1
+    s += press("info", 2500)                                                       # slot 1
+    s += optics_row("bloom") + turn("main", -1, 2000) + goto(5029, "up")           # Bloom 0: the working set, no slot
+    s += fast("up") + fast("up") + fast("down") + edp(ctx, "passed") + fast("down")   # to the strip and back
+    s += [{"token": "WAIT:2000"}] + get + edp(ctx, "look")
+    s += optics_row("bloom") + turn("main", 1, 2000) + goto(5029, "up")            # Bloom from 0: 1
+    s += turn("sub", -1, 2500) + press("info", 2500)                               # Portra 400: slot 2
+    s += fast("up") + turn("main", 1, 40) + turn("main", -1, 2500) + edp(ctx, "stay")   # its slot, away and back at once
+    s += turn("main", 1, 2500) + edp(ctx, "slot1")                                 # slot 1 in force
+    s += fast("up") + turn("sub", -1, 2000) + turn("sub", 1, 3000)                 # the strip, off the look at once; back
+    s += press("ok", 2000) + [{"token": "WAIT:2000"}]
+    return s
+
+
+def film_fav_pass_check(res: dict, log: str, reads: dict) -> None:
+    """filmfavpass: the row drawn while passed over (slot 1 of 1), the look's item after it, the row's slots"""
+    w = {t: edp_words(reads, t) for t in ("passed", "look", "stay", "slot1")}
+    res["drawn"] = {t: [x[EDP_MODE], hex(x[EDP_INDEX]), hex(x[EDP_FAV])] for t, x in w.items() if len(x) > EDP_FAV}
+    res["items"] = [int(m.group(1)) for m in re.finditer(r'"get":\{"id":2148,"value":(-?\d+)\}', log)]
+    res["ok"] = (res["ok"] and all(len(x) > EDP_FAV for x in w.values()) and res["items"][-1:] == [5029] and
+                 w["passed"][EDP_MODE] == EDP_LOOK_FAV and w["passed"][EDP_FAV] == fav_word(0, 1, 1) and
+                 w["look"][EDP_MODE] == EDP_LOOK and w["look"][EDP_INDEX] & 0xffff == 0 and
+                 w["stay"][EDP_MODE] == EDP_LOOK_FAV and w["stay"][EDP_FAV] == fav_word(1, 2, 2) and
+                 w["slot1"][EDP_FAV] == fav_word(0, 1, 2))
 
 
 def film_fav_boot(ctx, d: Path) -> list[dict]:
@@ -3293,6 +3348,8 @@ def scenario(ctx, case: dict) -> dict:
         steps += film_fav_over(ctx, case["_dir"])
     if case.get("filmfavboot"):
         steps += film_fav_boot(ctx, case["_dir"])
+    if case.get("filmfavpass"):
+        steps += film_fav_pass(ctx, case["_dir"])
     if case.get("filmfavlens"):
         steps += film_fav_lens(ctx, case["_dir"])
     if case.get("profhint"):
@@ -3453,6 +3510,8 @@ def check(ctx, case: dict, res: dict, reads: dict, log: str, card: Card, d: Path
         film_fav_draw_check(res, log, reads, d)
     if case.get("filmfavover"):
         film_fav_over_check(res, log, reads, card, d)
+    if case.get("filmfavpass"):
+        film_fav_pass_check(res, log, reads)
     if case.get("filmfavlens"):
         w = {t: edp_words(reads, t) for t in ("look", "added", "row")}
         res["drawn"] = {t: [x[EDP_MODE], hex(x[EDP_INDEX]), hex(x[EDP_FAV]), fav_sum_text(x)] for t, x in w.items()
@@ -3465,7 +3524,7 @@ def check(ctx, case: dict, res: dict, reads: dict, log: str, card: Card, d: Path
         w = {t: edp_words(reads, t) for t in ("down1", "down2")}
         res["drawn"] = {t: [x[EDP_MODE], hex(x[EDP_INDEX]), hex(x[EDP_FAV])] for t, x in w.items() if len(x) > EDP_FAV}
         res["ok"] = (res["ok"] and all(len(x) > EDP_FAV for x in w.values()) and w["down1"][EDP_MODE] == EDP_LOOK_FAV and
-                     w["down1"][EDP_FAV] == fav_word(1, 1, 1) and w["down1"][EDP_INDEX] & 0xffff == 1 and
+                     w["down1"][EDP_FAV] == fav_word(1, 1, 1) and
                      w["down2"][EDP_MODE] == EDP_LOOK and w["down2"][EDP_INDEX] & 0xffff == 2)
     if case.get("filmhint"):
         # INFO answered as handled: the views' update redraws the item and its hint at once (filmfavdraw). The optics

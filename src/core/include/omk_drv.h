@@ -199,9 +199,9 @@ u32 drv_look_trace(u32 *from, u32 *lost, u32 *t, u32 *w, u32 max);    /* the dia
 struct omk_look_edits;
 int drv_look_edits(const struct omk_look_edits *e);
 u32 drv_look_edit_take(u32 *ev, u32 max, u32 *lost);
-/* API 23, the favourites row (core task): drv_look_settle - the slot a dial's steps left on the row, put in force once
- * the dial has stopped (its event for the module); drv_look_due_ms - how soon the core loop is to run again for it, ms
- * (0 - nothing waits) */
+/* API 23, the favourites row (core task): drv_look_settle - the slot the cursor's coming or a dial's steps left on the
+ * row, put in force once the hand has stopped (its event for the module); drv_look_due_ms - how soon the core loop is to
+ * run again for it, ms (0 - nothing waits) */
 void drv_look_settle(void);
 u32 drv_look_due_ms(void);
 /* The look's grain item (API 17): drv_look_grain_tiles - the tiles' names (copied), how many (0..OMK_GRAIN_TILES);
