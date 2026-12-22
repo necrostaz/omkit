@@ -22,6 +22,9 @@
  *    (DRV_UI_CHARGE), in the PC mode of USB (the state is not readable) or on its way down (DRV_UI_DOWN), and not while a
  *    power-off or a sleep of ours is still open. Every time runs from the moment all of that became true, not from the
  *    lever: a camera that charged for minutes and then goes off gets its normal power-off.
+ *    All three wait longer by the time from the last press of the shutter to the lever (at most RESCUE_NR_MAX_MS): the
+ *    camera may be at a long exposure's noise reduction, a dark frame as long as the exposure, and the exposure began at
+ *    that press or later. Which state the camera is in then is not known, so the wait does not ask.
  *
  * A release build (omk_types.h) has the hooks, the lever's flag (one word of RAM, drv_power_pending), the hold of card
  * writes at the lever and the hold in a half-press or a transition (power_ui_hold: RAM words, drv_ui_state, once a
@@ -57,6 +60,7 @@ static u32 cancels;                         /* power-offs and sleeps that did no
 #define RESCUE_ANY_MS 20000                 /* the same in a lasting state (not a half-press or a transition) */
 #define RESCUE_CARD_MS 120000               /* a picture being written all this time: longer than a full buffer of a burst
                                                should take on a slow card (an estimate) */
+#define RESCUE_NR_MAX_MS 120000             /* the wait for a noise reduction at most: twice the longest timed exposure */
 #define RESCUE_OFF_WAIT_MS 1000             /* the power-off job: its hook within this, ... */
 #define RESCUE_POSTS 2                      /* ... posted at most this many times */
 #define RESCUE_DONE_WAIT_MS 20000           /* the power-off begun: the power goes within this (a settings write takes up
@@ -68,6 +72,9 @@ static int lever_off, stuck;                /* the lever seen off (since lever_s
                                                stuck_since, in stuck_app) */
 static u32 lever_since, stuck_since, stuck_app, rescue_t, rescue_posts, rescue_offs;
 static u32 card_since;                      /* the card busy without a pause (card_long) since then */
+static u32 press_ms, rescue_more;           /* the shutter's last press seen with the lever on (0: none, the start); the
+                                               wait for a noise reduction, set when the lever goes off */
+static int pressed;
 static int rescue_on = 1, rescue_stage, card_long;
 #endif
 static volatile int in_step;                /* a step of the start record runs (power_step) */
@@ -316,6 +323,21 @@ static void rescue_reset(const char *why)
     drv_reset(RESCUE_CAUSE);
 }
 
+/* The lever on, every pass: when was the shutter last pressed. A press between two passes is missed: the one before it
+ * counts then, and the wait is longer, not shorter */
+static void rescue_press(u32 now)
+{
+    u32 app, keys;
+    int down;
+
+    if (drv_ui_probe(&app, &keys) < 0)
+        return;
+    down = !(keys & DRV_KEYS_S1_UP);
+    if (down && !pressed)
+        press_ms = now;
+    pressed = down;
+}
+
 /* The lever off: is the application stuck? One state all the while, the shutter released (a half-press held keeps the
  * firmware's power-off waiting by design) and no picture being written; or one picture's write that does not end */
 static void rescue_service(u32 now)
@@ -337,7 +359,7 @@ static void rescue_service(u32 now)
             } else if (!card_long) {
                 card_long = 1;
                 card_since = now;
-            } else if (now - card_since >= RESCUE_CARD_MS) {
+            } else if (now - card_since >= RESCUE_CARD_MS + rescue_more) {
                 log_printf(OMK_LOG_WARN, "power: the lever off %u ms, a picture being written for %u ms without a pause "
                            "(state %x): the camera is stuck", now - lever_since, now - card_since, app);
                 rescue_reset("a stuck card write");
@@ -354,7 +376,7 @@ static void rescue_service(u32 now)
             stuck_since = now;
             stuck_app = app;
         }
-        if (now - stuck_since < (passing ? RESCUE_MS : RESCUE_ANY_MS))
+        if (now - stuck_since < (passing ? RESCUE_MS : RESCUE_ANY_MS) + rescue_more)
             return;
         log_printf(OMK_LOG_WARN, "power: the lever off %u ms, the application in state %x for %u ms: the camera is stuck; "
                    "rescue - %sthe firmware's power-off with a restart", now - lever_since, app, now - stuck_since,
@@ -411,6 +433,8 @@ static void lever_service(u32 now)
         lever_off = stuck = card_long = 0;
         if (rescue_stage == R_POST)
             rescue_stage = R_WATCH;
+        if (rescue_on)
+            rescue_press(now);
 #endif
         return;
     }
@@ -418,6 +442,7 @@ static void lever_service(u32 now)
     if (!lever_off) {
         lever_off = 1;
         lever_since = now;
+        rescue_more = now - press_ms < RESCUE_NR_MAX_MS ? now - press_ms : RESCUE_NR_MAX_MS;
     }
 #endif
     if (!lever_hold && power_running()) {   /* a power-off that did not happen (or never began), the lever still off */

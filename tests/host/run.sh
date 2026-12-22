@@ -27,7 +27,7 @@ trap 'rm -rf "$tmp"' EXIT INT TERM
 # core parts (tests/host/test_core.c): the default group, then cfg, mem, power, the lever off without a power-off, the
 # rescue outside a passing state and its exceptions, the
 # hold of card writes in a half-press and the build's kind, each on its own empty "card"
-for group in all cfg mem spare power lever rescue frozen uihold kind; do
+for group in all cfg mem spare power lever rescue frozen idle uihold kind; do
     mkdir "$tmp/$group"
     arg=$group
     [ "$group" = all ] && arg=

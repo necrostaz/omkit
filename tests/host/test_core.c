@@ -1483,6 +1483,8 @@ static void test_lever(void)
     host_app = 0x5101;
 
     /* stuck: the shutter released, the state stays: the rescue */
+    host_keys = 0x15;                                       /* pressed just before the lever */
+    power_service(now = now_after(250));
     host_keys = 0x17;
     host_power_pending = 1;
     for (i = 0; i < 31 && !host_hfw_posts; i++)              /* 7.75 s: not yet */
@@ -1530,17 +1532,24 @@ static void lever_pass(u32 ms)
         power_service(lever_now = now_after(250));
 }
 
-/* The lever on, everything released, the shooting screen; then off and the power-off given up: running again */
-static void lever_again(void)
+/* The lever on, the shooting screen, the shutter pressed and released, and off after a while (an exposure of that length) */
+static void lever_after(u32 ms)
 {
     host_power_pending = 0;
     host_card_busy = 0;
     host_ui_state = 0;
     host_app = 0x5100;
+    host_keys = 0x15;
+    lever_pass(250);
     host_keys = 0x17;
-    lever_pass(500);
+    lever_pass(ms);
     host_hfw_posts = host_resets = 0;
     host_power_pending = 1;
+}
+
+static void lever_again(void)
+{
+    lever_after(250);
 }
 
 static void test_rescue_any(void)
@@ -1605,6 +1614,14 @@ static void test_rescue_any(void)
     lever_pass(15000);
     CHECK(host_hfw_posts == 0 && host_resets == 0);
 
+    for (i = 0; i < 3; i++) {                               /* a 60 s exposure, the lever off at its end: the noise */
+        lever_after(60000);                                 /* reduction runs as long again, whatever the camera shows */
+        host_ui_state = i == 1 ? DRV_UI_HALF : 0;
+        host_card_busy = i == 2;
+        lever_pass(i == 2 ? 170000 : 65000);
+        CHECK(host_hfw_posts == 0 && host_resets == 0);
+    }
+
     lever_again();                                          /* a write that begins late has its own 120 s */
     host_card_busy = 1;
     lever_pass(110000);
@@ -1627,6 +1644,22 @@ static void test_rescue_any(void)
     CHECK(t && !strstr(t, "rescue") && !strstr(t, "stuck"));
 #endif
     free(t);
+}
+
+/* The shutter not pressed for an hour: the wait for a noise reduction ends at 120 s */
+static void test_rescue_idle(void)
+{
+    log_setup(1, OMK_LOG_DEBUG);
+    power_install();
+    lever_after(3600000);
+    lever_pass(140000);
+    CHECK(host_hfw_posts == 0 && host_resets == 0);
+    lever_pass(8000);
+#ifdef OMK_DEBUG
+    CHECK(host_hfw_posts > 0);
+#else
+    CHECK(host_hfw_posts == 0 && host_resets == 0 && host_probes == 0);
+#endif
 }
 
 /* The shooting screen frozen, the shutter released: 5 s until the power-off counts as given up, then 20 s */
@@ -1723,6 +1756,8 @@ int main(int argc, char **argv)
         test_lever();
     else if (argc > 2 && !strcmp(argv[2], "rescue"))
         test_rescue_any();
+    else if (argc > 2 && !strcmp(argv[2], "idle"))
+        test_rescue_idle();
     else if (argc > 2 && !strcmp(argv[2], "frozen"))
         test_rescue_frozen();
     else if (argc > 2 && !strcmp(argv[2], "uihold"))
