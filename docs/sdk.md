@@ -344,13 +344,27 @@ ND16 and works as it always did ([modules/livend/README.md](modules/livend/READM
 | `int isp_scope(omk_mod *m, u32 scope)` | 13 | which jobs get the tables: `OMK_ISP_LIVE` (live view, also what the camera meters and focuses on) and/or `OMK_ISP_STILLS` (the default). Call before `isp_override` |
 | `int isp_override(omk_mod *m, const void *block, u32 size)` | 13 | publishes the platform's ISP block (the `ISPB` section of an `.isp` file, [formats/isp.md](formats/isp.md), layout in `omk_ispb.h`); copied, may be freed after the call. `block` 0 - back to the camera's own tables |
 | `int isp_census(omk_mod *m, int on)` | 13 | 1 - log the jobs of the colour path at debug level; 0 - stop. A debug build of `core` only: a release build returns -1 |
+| `int isp_camera_gamma(omk_mod *m, u32 kind, u16 *gamma, u32 *id)` | 25 | the camera's own gamma R, G, B (3 x 256, 0..4095) of the last live view or still job, before any override; `*id` names the tables |
+| `int isp_camera_tone(omk_mod *m, u32 kind, u16 *tone, u32 *id)` | 25 | the camera's own tone on Y (256, 0..1023, the ISPB tone form) of that job; the linear tone when its tone is off |
+| `int isp_mode_base(omk_mod *m, u32 kind, u32 mode, u16 *tone, u16 *gains, u32 *code)` | 25 | the tone and Cb/Cr gains the camera would choose for that job with picture mode `mode` (`OMK_BASE_*`); `gains[2]`, `[3]` the job's own Cb, Cr; -6 the job's mode is no picture mode |
 
-- The first module to call any of the three owns the service; that first call must come from `module_init` (the hooks
+- The first module to call any of the six owns the service; that first call must come from `module_init` (the hooks
   go in then).
 - Codes: 0; -1 - a bad block; -2 - too soon; -3 - no service (another firmware, or the hooks failed); -4 - the first
   call not from `module_init`; -5 - another module owns it.
 - Rates: a change of the gamma or the sector weight tables (another preset) at most once a second; a change of only the
   matrix, the Cb/Cr gains, the sector records or the tone (an edit) every 40 ms, applied at once in live view.
+- From API 25: a block may carry only the sector records' hue shifts and luma additions (`OMK_ISPB_P_SHIFTS`) over the
+  camera's own; a matrix row may sum to 32..512 (its channel's gain, 128 keeps white); no new tables during a half-press
+  or a transition of the camera (-2: the owner tries again) - a table change there restarted the camera. `isp_override`
+  answers 0 there all the same for the first tables of the run (a shot with the camera switched on half-pressed has the
+  look), for the block already in force, and once the camera has been in such a state for 6 s (it is taken for stuck).
+  Nothing waits after the half-press: the owner's next try is taken. What remains: a shot taken in the very half-press
+  that ended the choice of a preset, before the owner's step gave its tables, or right after two choices within a second
+  (the rate above), has the preset before it. Keep what
+  belongs to the tables (an EXIF text) as it was until the call answers 0.
+- The camera's own gamma, tone and mode base answer -2 until the camera has developed a picture or live view since
+  start (the emulator never has one).
 
 ### 4.14a. Services between modules
 
@@ -384,6 +398,43 @@ A module can offer a table of functions to the other modules under a name, and f
 | `int on_named(omk_mod *m, const char *name, u32 phase, int priority, omk_handler fn, void *ctx)` | 24 | **init only**. A handler for an event declared by name: a platform extension's (`"<extension>.<event>"`, its header gives the data and the phases) or the platform driver's (`"<platform>.<event>"`). The same phases, priorities, `next()` and `[NAME] event_<name>` overrides as `on`. 0; -1 - no such event (or its extension failed); -2 - the phase is not allowed; -3 - not from `module_init`; -4 - no handler slots |
 
 Names, not numbers: a new event needs no new `core` code and no event id ([extensions.md](extensions.md), named events).
+
+### 4.14c. Drawing on a screen (`core.draw`)
+
+A platform that can draw on a screen of the camera offers the service `core.draw` (`omk_draw.h`, version 1) from core's
+start; find it with `svc_find(self, OMK_DRAW_SVC, OMK_DRAW_VERSION, ...)`. A platform that can't doesn't offer it.
+
+- A drawing is a `CANI` ([formats/isp.md](formats/isp.md)), checked whole before the renderer sees it, and drawn in core's
+  own renderer: no module code runs there.
+- One owner per screen: `begin` makes the caller the owner (once, from its init or the core task). An owner whose init
+  fails is dropped with its callbacks and its drawing.
+- om5m2 fw1100: the picture mode screen (`OMK_SCREEN_PICTMODE`), its strip (256 x 256) or the whole screen (720 x 480,
+  the camera's own full-screen kind), at most 512 records and 96 KB. The first `draw` takes two buffers of 96 KB from the
+  arena (192 KB, `core`'s, for the run).
+
+| Function | Where | Meaning |
+|---|---|---|
+| `begin(m, screen, repaint, leaving)` | CPU 0, init or core task | 0; -1 no such screen, or not CPU 0; -3 another owner |
+| `draw(m, screen, cani, size)` | CPU 0, a task | copies the drawing and publishes it: 0; -1 refused (the log says why), not the owner, not CPU 0, or the other size while one is up (`off` first); -3 not now (the renderer reads the other buffer, or a drawing of the other size is still ending): again at the next repaint; -4 no memory, or this firmware can't |
+| `off(m, screen)` | CPU 0, a task | the drawing off, the screen's own picture back |
+| `state(screen)` | any task on CPU 0 | `OMK_DRAW_FULL_UP` a whole-screen drawing is up; `OMK_DRAW_FULL_ENDING` it went down and the camera's own display is not back yet (at most 1.5 s is reported) |
+| `settle(m, screen)` | GUI task | at the owner's handling of a key, while `OMK_DRAW_FULL_ENDING`: the display put back there if it can be (about 0.4 s after the drawing's end), then `state` no longer says so. At the screen's own timeout key the screen leaves at once with it; at a key the owner would keep, the key can go through |
+
+The owner's callbacks, either may be 0: `repaint()` is called in the task of the owner's own `draw` or `off`, on CPU 0,
+and should only note that the panel must be drawn again. `leaving()` is called in the GUI task and the core task, on CPU
+0, often: return a flag, do not wait or log.
+
+Keys: `core` has no key hook on this screen, the owner has. While a whole-screen drawing is up or ending, the owner
+keeps the keys that move the strip or change the item away from the screen. If one gets through nothing breaks: `core`
+takes the drawing down when the strip is no longer the current item (`state` then says so, and the owner draws again when
+the strip is back), and until the camera's display is back that item's drawing (a Color Creator ring, an editor) is
+blank, which can last for as long as the cursor stays on that item: the display goes back when the screen draws an item
+again. So a module without a key hook, which only an extension can have, should draw on the strip alone. The half-press is
+never one of the kept keys while the drawing is up: it leaves the screen, and `core` takes the drawing down.
+
+The service needs no other module: without `CREATPRF` and `FILMLOOK` `core` puts in the renderer's hook and the two items of
+the screen it needs at the first `begin`. `begin` answers 0 also when that did not work (the log says why); every `draw`
+then answers -4. A sample owner: `src/platform/om5m2/fw1100/ext/drawx/`.
 
 ### 4.15. Other
 

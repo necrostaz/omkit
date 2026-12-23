@@ -24,6 +24,7 @@ AREAS = {
     "ini": ["src/core/cfg.c", "tools/cardini.py"],
     "modules": ["src/core/module.c", "src/core/api.c", "src/modules/hello/*", "src/modules/Makefile",
                 "src/modules/module.ld", "src/sdk/*", "tools/mkmod.py"],
+    "ext": ["src/ext/*", "src/platform/*/ext/*", "src/core/hook.c", "src/core/svc.c", "src/sdk/include/omk_draw.h"],
     "creatprf": ["src/modules/creatprf/*", "resources/modules/creatprf/*", "src/core/prof.c", "tools/mkicons_creatprf.py"],
     "filmlook": ["src/modules/filmlook/*", "resources/modules/filmlook/*", "resources/presets/*", "src/core/look.c",
                  "src/core/isp.c", "tools/presetset.py", "tools/mkicons_film.py"],

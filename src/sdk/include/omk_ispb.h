@@ -12,6 +12,8 @@
 #define OMK_ISPB_P_TONE 4                   /* the tone on Y */
 #define OMK_ISPB_P_GAINS 8                  /* the Cb/Cr gains */
 #define OMK_ISPB_P_SECTORS 16               /* the sector records and profiles */
+#define OMK_ISPB_P_SHIFTS 32                /* API 25: only the hue shift and luma addition of each record, over the camera's
+                                               own records (windows, chroma additions, profiles, mask stay); P_SECTORS wins */
 #define OMK_ISPB_MATRIX 8                   /* s16[9], Q7, rows sum to 128 */
 #define OMK_ISPB_CB 28                      /* u16 k_Cb, Q8 */
 #define OMK_ISPB_CR 30                      /* u16 k_Cr, Q8 */
@@ -20,6 +22,10 @@
 #define OMK_ISPB_SECTOR_MASK 2080           /* u16: the sectors enabled */
 #define OMK_ISPB_SECTORS 2088               /* 12 records of 24 bytes */
 #define OMK_ISPB_PROFILES 2376              /* s16[12][7][16] */
+#define OMK_ISPB_REC_SIZE 24                /* a sector record */
+#define OMK_ISPB_REC_HUE 18                 /* s16 in a record: the hue shift, 32768 = one turn */
+#define OMK_ISPB_REC_CHROMA 20              /* s16: the chroma addition */
+#define OMK_ISPB_REC_LUMA 22                /* s16: the luma addition */
 #define OMK_ISPB_SIZE 5064
 #define OMK_ISPB_MONO_ROWS 2                /* matrix rows this close (Q7 steps, every column) make a black-and-white block */
 

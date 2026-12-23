@@ -16,8 +16,7 @@
 /* The button frame around the hint (widget 0x3d6 of the Color Creator layout: 10180; the panel's byte +4278+9, its kind).
  * The camera's own Color Creator item sets it itself (its handler 0x60e4ab3a: 3 while its Reset shows and the touch
  * panel is on, setting 425; 2 in a state of the touch button; else 0). On our items it is the look of every hint, the
- * camera's Reset as well: always HINT_FRAME_ON with a hint shown, whatever the touch panel; none without one. A touch
- * on it does nothing there (thunks.s _drv_tramp_touch) */
+ * camera's Reset as well: always HINT_FRAME_ON with a hint shown, whatever the touch panel; none without one */
 #define HINT_FRAME_NONE 0
 #define HINT_FRAME_ON 3
 

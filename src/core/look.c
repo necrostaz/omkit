@@ -311,7 +311,13 @@ static u32 rd32(const u8 *p)
 
 const char *cani_check(const u8 *b, u32 n)
 {
-    u32 count, size, o, r, i, op, width, nseg, npts, pts, s;
+    return cani_check_lim(b, n, CANI_RECORDS, CANI_BYTES, 0);
+}
+
+/* full: a 720 x 480 drawing is also taken (core.draw); the points then within 0..2880 x 0..1920 */
+const char *cani_check_lim(const u8 *b, u32 n, u32 records, u32 bytes, int full)
+{
+    u32 count, size, o, r, i, op, width, nseg, npts, pts, s, w, h;
 
     if (n < CANI_HEAD)
         return "shorter than its header";
@@ -319,11 +325,13 @@ const char *cani_check(const u8 *b, u32 n)
         return "not version 1";
     if (rd16(b + 2) != 1)
         return "not a drawing (kind 1)";
-    if (rd16(b + 4) != 256 || rd16(b + 6) != 256)
-        return "not for a 256 x 256 surface";
+    w = rd16(b + 4);
+    h = rd16(b + 6);
+    if (!(w == 256 && h == 256) && !(full && w == 720 && h == 480))
+        return full ? "not for a 256 x 256 or 720 x 480 surface" : "not for a 256 x 256 surface";
     count = rd16(b + 8);
     size = rd32(b + 12);
-    if (!count || count > CANI_RECORDS || size > CANI_BYTES || n != CANI_HEAD + size)
+    if (!count || count > records || size > bytes || n != CANI_HEAD + size)
         return "records or size outside the limits";
     for (r = 0, o = CANI_HEAD; r < count; r++) {
         if (o + 16 > n)
@@ -357,7 +365,7 @@ const char *cani_check(const u8 *b, u32 n)
         for (i = 0; i < 2 * npts; i++, o += 2) {
             s32 v = (s16)rd16(b + o);
 
-            if (v < 0 || v > 1024)
+            if (v < 0 || v > (s32)(4 * (i & 1 ? h : w)))
                 return "a point outside the surface";
         }
     }
@@ -401,7 +409,7 @@ void look_service(u32 now)
 
     if (!owner)
         return;
-    if (!prof_owned()) {                    /* the hooks are shared: without a profiles' owner the upkeep is here */
+    if (!prof_keeps()) {                    /* the hooks are shared: without the profiles' upkeep it is here */
         drv_edp_service();
         if (now - upkeep_ms >= 1000) {
             int rc = drv_prof_service();

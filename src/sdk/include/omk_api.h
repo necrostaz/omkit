@@ -294,7 +294,11 @@ typedef struct {
      * module_init (the hooks go in then). isp_override: the platform's ISP block - for OM5M2 the ISPB section of an .isp
      * file (OMKit/docs/formats/isp.md, section 5), copied, may be freed after the call; 0 - back to the camera's own tables.
      * A change of the gamma or the sector weight tables (another preset) once a second at most; from core 1.02 a change
-     * of only the matrix, Cb/Cr, the sector records or the tone (an edit) every 40 ms, at once in live view. isp_census: the jobs of the colour path to the log at debug level (1 on, 0 off).
+     * of only the matrix, Cb/Cr, the sector records or the tone (an edit) every 40 ms, at once in live view. From API 25 a
+     * block may carry only the sector records' hue shifts and luma additions (OMK_ISPB_P_SHIFTS) over the camera's own, and a
+     * matrix row may sum to 32..512 (its channel's gain). No new tables while the camera is in a half-press or a
+     * transition (-2, too soon: the owner tries again), but 0 there for the first tables of the run, for the block already in
+     * force and after 6 s of it. isp_census: the jobs of the colour path to the log at debug level (1 on, 0 off).
      * 0; -1 a bad block; -2 too soon; -3 no service (other firmware, hooks failed); -4 the first call not from module_init;
      * -5 another module owns it */
     int (*isp_override)(omk_mod *m, const void *block, u32 size);
@@ -434,6 +438,21 @@ typedef struct {
      * such event (or its extension failed); -2 the phase is not allowed; -3 not from module_init; -4 no handler slots */
     int (*on_named)(omk_mod *m, const char *name, u32 phase, int priority, omk_handler fn, void *ctx);
 
+    /* API 25. The ISP owner's view of what the camera itself builds, before any override - the base for a module's own
+     * curves over the camera's. Only the ISP service's owner (as isp_override); `kind` OMK_ISP_LIVE or OMK_ISP_STILLS: the
+     * last live view or still development job. *id names the tables: another id - the camera now uses other ones.
+     * isp_camera_gamma: its gamma R, G, B (3 x 256 u16, 0..4095, gamma[256 * channel + node]).
+     * isp_camera_tone: its tone on Y (256 u16, 0..1023, the ISPB tone part's form; the tone off - the linear tone).
+     * isp_mode_base: the camera's own choice of the tone and the Cb/Cr gains for that job's block with picture mode `mode`
+     * (OMK_BASE_*) in place of its own (its contrast, gradation and saturation stay): tone as above, the mode's curve
+     * before the camera's highlights and shadows; gains[0], [1] the mode's Cb, Cr (256 - 1x); gains[2], [3] the camera's
+     * own Cb, Cr of that job; *code (may be 0) that job's own mode. All: 0; -1 bad arguments; -2 no such job seen yet (no
+     * picture or live view since start; the emulator never has one); -3, -4, -5 as isp_override; isp_mode_base also -6:
+     * that job's mode is no picture mode */
+    int (*isp_camera_gamma)(omk_mod *m, u32 kind, u16 *gamma, u32 *id);
+    int (*isp_camera_tone)(omk_mod *m, u32 kind, u16 *tone, u32 *id);
+    int (*isp_mode_base)(omk_mod *m, u32 kind, u32 mode, u16 *tone, u16 *gains, u32 *code);
+
     /* API 26. What the UI must know of every entry before the module answers a dial's step (the column is built in that
      * step): flags[i] for entry i of look_list, count of them, OMK_LOOK_FLAG_* bits. OMK_LOOK_FLAG_MONO - a black-and-white
      * entry: its column has the Color + Level row (OMK_EDIT_LEVEL) right after the look's item, and a dial's step onto or
@@ -468,6 +487,15 @@ typedef struct {
 
 #define OMK_ISP_LIVE 1
 #define OMK_ISP_STILLS 2
+/* API 25. The camera's picture modes as a base (isp_mode_base): the firmware's own mode codes */
+#define OMK_BASE_VIVID 1
+#define OMK_BASE_NATURAL 2
+#define OMK_BASE_MUTED 3
+#define OMK_BASE_PORTRAIT 4
+#define OMK_BASE_MONOTONE 5
+#define OMK_BASE_EPORTRAIT 8
+#define OMK_BASE_UNDERWATER 10
+#define OMK_BASE_OK(m) ((m) >= 1 && (m) <= 10 && (m) != 6 && (m) != 7 && (m) != 9)
 
 /* Pictures of profiles (API 8). prof: OMK_PROF_COLOR(n) or OMK_PROF_MONO(n) */
 #define OMK_PROF_ICON_NORMAL 0              /* mode icon: the picture mode strip */

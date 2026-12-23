@@ -31,6 +31,8 @@
 #include "omk_drv.h"
 #include "omk_core.h"
 #include "omk_log.h"
+#include "omk_ev.h"
+#include "omk_om5m2.h"
 #include "omk_hook.h"
 #include "rowsw.h"
 #include "dial2.h"
@@ -125,8 +127,10 @@
 #define ITEM_CC_KEY 0x611b7aa0              /* 5029 - 6 */
 #define ITEM_CC_STUB 0x60e49e1f
 #define C3D_SITE 0x60ccf4f7
-#define TOUCH_SITE 0x60e3d3c0               /* the picture mode screen's touch handler 0x60e3d38d after it logged the action */
-#define TOUCH_OUT 0x60e3daea                /* its end: mov (24,sp),d0; ret [d2,d3,a2,a3],96 (fw.ld touch_out) */
+#define ITEM_STRIP_KEY 0x611b79f0           /* 111 - 6: the picture mode strip (core.draw; editor.c) */
+#define ITEM_STRIP_STUB 0x60e49e05
+#define C3D7_SITE 0x60ccfaa7                /* the renderer's kind-7 case (a whole-screen drawing) */
+#define HINT_SITE 0x60dad513                /* the panel's layout: child 6's (the dial hints') visibility from block 0x115 */
 #define TAKE_RECENT_MS 3000                 /* the camera is writing a picture for a while after the reader ran */
 /* Profile cells (settings): colour profile k (0..2), monochrome k */
 #define CELL_C_SHARP 904                    /* + k */
@@ -240,6 +244,7 @@ typedef struct {
     u32 takes, applied, skip_mode, skip_cam, skip_bkt;
     u32 other_cpu;                          /* hook calls on CPUs 1 and 2 */
     u32 recalc, in_recalc, recalcs;         /* the picture mode must be rebuilt for a profile change (GUI task) */
+    u32 ui_hide;                            /* drv_prof_ui_hide: the UI reads the stored mode, not the profile */
     u32 last_take;                          /* drv_ticks of the last shooting parameter build */
     u32 first_take;                         /* drv_ticks of the first one since power-on, | 1 (0 - none yet): a debug build's boot timing */
     u32 alloc_sub, skip_alloc, skip_block;
@@ -366,13 +371,17 @@ static int column_set;                      /* the colour profile column without
 static u32 shading_rects(void);
 static int editor_put(void);
 static int editor_set;                      /* the Color/Level item orders the Color Creator drawing */
+static int strip_wanted;                    /* core.draw's owner draws on the picture mode strip (drv_edp_strip_want) */
 static int editor_ok;                       /* the renderer hook is in place */
 void drv_item_level(void);                  /* thunks.s: the Color/Level item handler with the "background" */
 void drv_item_vivid(void);                  /* thunks.s: the Color/Vivid item handler with the "background" */
 void drv_item_curve(void);                  /* thunks.s: the tone curve item handler with the "background" */
 void drv_item_cc(void);                     /* thunks.s: the Color Creator item: our drawing off */
 void drv_tramp_c3d(void);                   /* thunks.s: entry of the Color Creator renderer, CPU 1 */
-void drv_tramp_touch(void);                 /* thunks.s: the picture mode screen's touch handler, GUI task */
+void drv_item_strip(void);                  /* thunks.s: the picture mode strip (item 111): core.draw's drawing */
+void drv_tramp_c3d7(void);                  /* thunks.s: entry of the renderer's kind-7 case, CPU 1 */
+void drv_tramp_hint(void);                  /* thunks.s: the dial hints left out with the column during a full drawing */
+void drv_edp_full_check(int hook_ok);       /* editor.c: full-screen drawings possible */
 void drv_tramp_lva(void);
 void drv_fw_mode_changed(void);             /* thunks.s: the stock callback of 111 0x602dd18d, GUI task only */
 void drv_ui_read(void);
@@ -448,6 +457,7 @@ static void ui_changed(volatile shared_t *sh, u32 prof)
         look_changed_ui(sh, 0);             /* a profile and the film look exclude each other */
     if (lv()[LV_MODE] && prof != sh->prof && lv_drop(sh->prof, prof))
         lv()[LV_MODE] = 0;
+    sh->ui_hide = 0;
     sh->prof = prof;
     sh->ui_prof = prof;
     sh->ui_seq++;
@@ -457,6 +467,8 @@ static void ui_changed(volatile shared_t *sh, u32 prof)
 /* The profile changed while 111 stays Natural, so the firmware does not rebuild the picture mode by itself: call its
  * callback of 111, in the GUI task, where the firmware calls it after a real change. The allocator filter then sees the
  * profile. Not nested: the rebuild reads settings and may come back through the UI hooks */
+static int still_variant_now(void);
+static void publish_lv(volatile shared_t *sh);
 static void recalc_if_needed(volatile shared_t *sh)
 {
     u32 st;
@@ -474,9 +486,23 @@ static void recalc_if_needed(volatile shared_t *sh)
     drv_fw_mode_changed();
     sh->recalcs++;
     sh->in_recalc = 0;
-    drv_wake();                             /* the core task publishes the new live view block now, after the rebuild (the
-                                               allocator's layout of a monochrome profile is set by it), not at the end of its
-                                               250 ms wait */
+    /* The live view block now, here: the allocator's layout of a monochrome profile is set by the rebuild, and until the
+     * block says the profile's mode, live view - and the stills' request, which follows the image module's read of 111
+     * (LVR) - stay Natural. The core task's loop does not run before core is ready (about 5 s): a profile restored at
+     * core's start was rebuilt at about 2.5 s but published only by the owner's prof_set (4.7 s), and live view turned
+     * monochrome at its next context fill, about 6 s; a shot then came out in colour (a camera log: the shot at 6.9 s
+     * after a half-press while live view was still Natural). The block was prepared at core's start (prof_boot) */
+    sh->still = still_variant_now();
+    if (sh->prof && sh->blk_prof == sh->prof)
+        publish_lv(sh);
+    drv_wake();                             /* and the core task publishes again at once if it runs */
+}
+
+/* The platform's events (omk_om5m2.h) are notifications: nothing of the firmware's to call in between */
+static void ev_none(void *data, void *ctx)
+{
+    (void)data;
+    (void)ctx;
 }
 
 /* After the UI write method returned (thunks.s) */
@@ -486,6 +512,8 @@ void drv_ui_after_write(void)
 
     if (sh)
         recalc_if_needed(sh);
+    if (drv_ev_ui_after_write_id && !drv_cpu())     /* "om5m2.ui_after_write": after the rebuild, no data */
+        ev_dispatch(drv_ev_ui_after_write_id, 0, ev_none, 0);
 }
 
 static void look_ed_read(volatile shared_t *sh, u32 id, u32 ret, u32 *where);
@@ -544,6 +572,11 @@ void drv_ui_read_fix(u32 id, u32 *where, u32 ret)
         *where = drv_nd_ui_read(id, *where);
         return;
     }
+    if (id == ID_COLORTONE && drv_ev_ui_read_id && !drv_cpu()) {  /* "om5m2.ui_read": the UI's own value of 111 */
+        om5m2_ui_read d = {id, *where};
+
+        ev_dispatch(drv_ev_ui_read_id, &d, ev_none, 0);
+    }
     if (!sh)
         return;
     if ((r = row_of_id(sh, id)) != 0) {     /* an optics row's virtual setting, or its item on the screen (read as 111 by
@@ -556,6 +589,11 @@ void drv_ui_read_fix(u32 id, u32 *where, u32 ret)
     }
     if (drv_cpu())
         sh->other_cpu++;
+    else if (sh->recalc && sh->prof && !sh->look && id != ID_COLORTONE)
+        recalc_if_needed(sh);               /* a profile set before the GUI's first read of 111 (core's start, about
+                                               1.9 s): rebuilt at the GUI's first read of any setting, not at its first
+                                               read of 111 (about 2.5-3 s on the camera) - until then the allocator kept
+                                               Natural's layout and a monochrome shot was made in Natural (a camera log) */
     if (sh->look) {                         /* the film look: the slot's mode and the virtual dial cells */
         if (id == ID_ITEM_NOW) {
             /* the row memory: the strip stored in place of an optics row's item (drv_ui_write_fix), the row given back
@@ -590,9 +628,13 @@ void drv_ui_read_fix(u32 id, u32 *where, u32 ret)
             ui_changed(sh, OMK_PROF_NONE);
             return;
         }
-        *where = ui_mode(p);
-        sh->reads++;
+        if (!sh->ui_hide) {
+            *where = ui_mode(p);
+            sh->reads++;
+        }
         recalc_if_needed(sh);               /* a profile restored at power-on: rebuilt at the first UI read */
+    } else if (sh->ui_hide) {
+        return;
     } else if (id == ID_COLOR_SET && !OMK_PROF_IS_MONO(p)) {
         *where = n;
     } else if (id == ID_MONO_SET && OMK_PROF_IS_MONO(p)) {
@@ -602,9 +644,27 @@ void drv_ui_read_fix(u32 id, u32 *where, u32 ret)
 
 /* Before the UI write methods: the value to store. 111 = 54..59 - the profile, Natural stored; other 111 - profile off;
  * 2149 never gets a profile mode */
+static u32 ui_write_fix(volatile shared_t *sh, u32 id, u32 value);
+
+/* "om5m2.ui_write" (CPU 0): after the fix, a write of 111 and the profile in force before and after it */
 u32 drv_ui_write_fix(u32 id, u32 value)
 {
     volatile shared_t *sh = shared();
+    om5m2_ui_write d;
+
+    if (!drv_ev_ui_write_id || !sh || id != ID_COLORTONE || drv_cpu())
+        return ui_write_fix(sh, id, value);
+    d.id = id;
+    d.value = value;
+    d.from = sh->prof;
+    d.stored = ui_write_fix(sh, id, value);
+    d.to = sh->prof;
+    ev_dispatch(drv_ev_ui_write_id, &d, ev_none, 0);
+    return d.stored;
+}
+
+static u32 ui_write_fix(volatile shared_t *sh, u32 id, u32 value)
+{
     u32 p = prof_of_mode(value);
 
     if (id == DRV_ND_ID_NUMBER || id == DRV_ND_ID_CP)       /* Live ND32 and ND64 (nddrv.c): theirs alone */
@@ -733,6 +793,63 @@ u32 drv_exif_count(void)
 }
 #endif
 
+/* The service "om5m2.still" (omk_om5m2.h): values put into a profile's still parameters at the take. The table is read
+ * on any CPU, so it lives in a line of its own and is read and written only past the cache (as shared_slot) */
+static s32 still_val[OM5M2_STILL_PARAMS][32] __attribute__((aligned(64), section(".data.cpu_shared"))) = {{0}};
+static omk_mod *still_owner[OM5M2_STILL_PARAMS];
+
+static s32 still_read(u32 prof, u32 param)
+{
+    if (param >= OM5M2_STILL_PARAMS || prof >= 32)
+        return 0;
+    return *(volatile s32 *)((u32)&still_val[param][prof] + UNCACHED);
+}
+
+static int still_set(omk_mod *m, u32 prof, u32 param, s32 value)
+{
+    u32 i, any = 0;
+
+    if (!m || param >= OM5M2_STILL_PARAMS || prof == OMK_PROF_NONE || prof >= 32 || drv_cpu() ||
+        !OMK_PROF_NUM(prof) || value < -32768 || value > 32767)
+        return -1;
+    if (still_owner[param] && still_owner[param] != m)
+        return -3;
+    *(volatile s32 *)((u32)&still_val[param][prof] + UNCACHED) = value;
+    for (i = 0; i < 32; i++)
+        any |= still_read(i, param) != 0;
+    still_owner[param] = any ? m : 0;
+    return 0;
+}
+
+static s32 still_get(u32 prof, u32 param)
+{
+    return still_read(prof, param);
+}
+
+static const om5m2_still still_svc = {OM5M2_STILL_VERSION, sizeof(om5m2_still), still_set, still_get};
+
+/* module.c: the module or extension failed to start - its values go with it, the parameters are free */
+void drv_still_drop(omk_mod *m)
+{
+    u32 i, param, n = 0;
+
+    for (param = 0; m && param < OM5M2_STILL_PARAMS; param++) {
+        if (still_owner[param] != m)
+            continue;
+        for (i = 0; i < 32; i++)
+            *(volatile s32 *)((u32)&still_val[param][i] + UNCACHED) = 0;
+        still_owner[param] = 0;
+        n++;
+    }
+    if (n)
+        log_printf(OMK_LOG_WARN, "profiles: om5m2.still's owner failed to start, its values are dropped");
+}
+
+const om5m2_still *drv_still_svc(void)
+{
+    return &still_svc;
+}
+
 /* Shooting parameter reader, before its last two fields (any task, maybe another CPU) */
 void drv_take_filter(u8 *s)
 {
@@ -783,6 +900,12 @@ void drv_take_filter(u8 *s)
     }
     shot_fields(s, &b, mono, OMK_PROF_NUM(p));
     sh->applied++;
+    {                                       /* "om5m2.still": the owner's values, after core's fields (any CPU) */
+        s32 v = still_read(p, OM5M2_STILL_SHARP);
+
+        if (v)
+            put16(s, S_SHARP, (u16)v);
+    }
 }
 
 /* The raw 111 the allocator setup has just read (GUI task): the profile's type while a profile is active */
@@ -816,7 +939,7 @@ u32 drv_alloc_mode(void)
 
 /* The live view block from the published profile block: mode only for a still variant, monochrome only with the large
  * memory layout (as for a shot). Written only when it changes, under its sequence counter */
-static void publish_lv(volatile shared_t *sh)
+static void publish_lv_now(volatile shared_t *sh)
 {
     volatile u8 *l = lv();
     u8 v[LV_SAT12 + 24];
@@ -856,6 +979,16 @@ static void publish_lv(volatile shared_t *sh)
         l[i] = v[i];
     l[LV_MODE] = v[LV_MODE];
     ((volatile u32 *)l)[LV_SEQ / 4]++;
+}
+
+/* Two writers: the core task (drv_prof_prepare) and the GUI task right after a picture mode rebuild
+ * (recalc_if_needed): one at a time, the block's sequence counter is theirs together */
+static void publish_lv(volatile shared_t *sh)
+{
+    u32 st = drv_lock();
+
+    publish_lv_now(sh);
+    drv_unlock(st);
 }
 
 /* Core task, every step of its loop: read the cells of the active profile; publish them to the hooks under the sequence
@@ -1023,6 +1156,53 @@ static int install_shared(void)
     return 0;
 }
 
+/* The dial hints (child 6 of the picture mode panel, "Color" / "Vivid" at the upper right) during a full drawing. The
+ * camera shows them over the drawing: drv_edp_osd must keep byte 1 of block 0x115 for the background, and that byte is
+ * also the hints' visibility. The hook is optional: without it the hints stay (logged). Its context: child_get with 6
+ * before it, the branch and mov 1,d0 after it */
+static void install_hint(void)
+{
+    static const u8 hint_site[5] = {0xf8, 0x41, 0x01, 0xa0, 0x00};    /* movbu (1,a1),d0; cmp 0,d0 */
+    static const u8 before[3] = {0x9c, 0x80, 0x06};                    /* mov a3,a0; mov 6,d0 (0x60dad509) */
+    static const u8 after[4] = {0xc8, 0x04, 0x80, 0x01};               /* beq +4; mov 1,d0 (0x60dad518) */
+    int rc = 0;
+    u32 k;
+
+    for (k = 0; k < sizeof(before); k++)
+        if (*(const volatile u8 *)(0x60dad509 + k + UNCACHED) != before[k])
+            rc = 10;
+    for (k = 0; k < sizeof(after); k++)
+        if (*(const volatile u8 *)(HINT_SITE + 5 + k + UNCACHED) != after[k])
+            rc = 10;
+    log_checkpoint("ui: dial hint hook at %x", HINT_SITE);
+    if (!rc)
+        rc = drv_code_jump(HINT_SITE, hint_site, (void *)drv_tramp_hint);
+    if (rc)
+        log_printf(OMK_LOG_WARN, "ui: full screen: the screen's dial hints may show over it (hook %d)", rc);
+}
+
+/* The full-screen kind's renderer hook and the dial hints', once, for core.draw's owner alone (drv_edp_strip_want): a
+ * camera with no such module keeps both places stock (their sites are reserved all the same, sites.c) */
+static void install_full(void)
+{
+    static const u8 c3d7_site[5] = {0x93, 0xfc, 0xdd, 0x14, 0x81};    /* mov a0,a3; mov 0x60f58114,a1 (the last two
+                                                                         bytes are checked apart) */
+    static int tried;
+    int rc;
+
+    if (tried || !editor_ok)
+        return;
+    tried = 1;
+    log_checkpoint("ui: full-screen renderer hook at %x", C3D7_SITE);
+    rc = *(volatile u8 *)(C3D7_SITE + 5 + UNCACHED) == 0xf5 && *(volatile u8 *)(C3D7_SITE + 6 + UNCACHED) == 0x60 ?
+         drv_code_jump(C3D7_SITE, c3d7_site, (void *)drv_tramp_c3d7) : 10;
+    if (rc)
+        log_printf(OMK_LOG_WARN, "ui: no full-screen renderer hook: %d", rc);
+    drv_edp_full_check(!rc);
+    if (!rc)
+        install_hint();
+}
+
 /* The graphic editors' renderer hook, once: not needed for the profiles or the look themselves - without it only the drawing
  * is missing. The hook goes first, the item words (put_pointers) only with it in place */
 static int editor_tried;
@@ -1031,7 +1211,6 @@ static void install_editor(void)
 {
     static const u8 c3d_site[5] = {0x92, 0xfc, 0xdd, 0xa8, 0x80};     /* mov a0,a2; mov 0x60f580a8,a1 (the last two bytes
                                                                          are checked apart) */
-    static const u8 touch_site[5] = {0xf8, 0xbc, 0x36, 0xa0, 0x01};   /* movhu (54,sp),d0; cmp 1,d0 */
     int rc;
 
     if (editor_tried)
@@ -1047,16 +1226,8 @@ static void install_editor(void)
         log_printf(OMK_LOG_WARN, "profiles: no graphic editors: %d", rc);
         return;
     }
-    /* The picture mode screen's touch handler: a touch on the hint of our items does nothing (editor.c drv_touch_hint).
-     * Its end 0x60e3daea (the trampoline leaves there) is checked too. Without it the editors stay; the camera's touch
-     * Reset then acts on our items as well */
-    rc = *(volatile u8 *)(TOUCH_OUT + UNCACHED) == 0x58 && *(volatile u8 *)(TOUCH_OUT + 1 + UNCACHED) == 0x18 &&
-         *(volatile u8 *)(TOUCH_OUT + 2 + UNCACHED) == 0xdf && *(volatile u8 *)(TOUCH_OUT + 3 + UNCACHED) == 0xf0 &&
-         *(volatile u8 *)(TOUCH_OUT + 4 + UNCACHED) == 0x60 ? drv_code_jump(TOUCH_SITE, touch_site, (void *)drv_tramp_touch)
-                                                            : 10;
-    if (rc)
-        log_printf(OMK_LOG_WARN, "profiles: no touch hook at %x: %d (a touch on our hints acts as the camera's Reset)",
-                   TOUCH_SITE, rc);
+    if (strip_wanted)
+        install_full();
 }
 
 /* The allocator setup hook, once: for the profiles and for the grain texture. 0, or drv_code_jump's code */
@@ -1221,6 +1392,17 @@ void drv_prof_set(u32 prof)
         lv()[LV_MODE] = 0;
     sh->prof = prof;
     sh->recalc = 1;                         /* rebuilt at the next UI read or write, in the GUI task */
+}
+
+void drv_prof_ui_hide(int on)
+{
+    volatile shared_t *sh = shared();
+
+    if (!sh || !sh->ui_hide == !on)
+        return;
+    sh->ui_hide = on != 0;
+    if (!on && sh->prof)
+        sh->recalc = 1;                     /* the UI reads 111 again in the rebuild and draws what depends on it */
 }
 
 u32 drv_prof_get(void)
@@ -1710,16 +1892,79 @@ static int item_put(u32 key, u32 item, u32 stub, void (*ours)(void))
 /* The Color Creator item first: our drawing must never stay on for its ring. 0, 1 (put), -1 */
 static int editor_put(void)
 {
-    int a = item_put(ITEM_CC_KEY, 5029, ITEM_CC_STUB, drv_item_cc), b, c, d;
+    int a = item_put(ITEM_CC_KEY, 5029, ITEM_CC_STUB, drv_item_cc), b, c, d, s;
 
     if (a < 0)
         return -1;
     b = item_put(ITEM_LEVEL_KEY, 5373, ITEM_LEVEL_STUB, drv_item_level);
     c = item_put(ITEM_VIVID_KEY, 5374, ITEM_VIVID_STUB, drv_item_vivid);
     d = item_put(ITEM_CURVE_KEY, 5375, ITEM_CURVE_STUB, drv_item_curve);
-    if (b < 0 || c < 0 || d < 0)
+    s = strip_wanted ? item_put(ITEM_STRIP_KEY, 111, ITEM_STRIP_STUB, drv_item_strip) : 0;
+    if (b < 0 || c < 0 || d < 0 || s < 0)
         return -1;
-    return a | b | c | d;
+    return a | b | c | d | s;
+}
+
+/* The picture mode strip's drawing (editor.c, core.draw in drv.c): the strip's item handler is ours only once core.draw's
+ * owner asked for it. Core task. 1 - the editor items and the strip are ours */
+int drv_edp_items_on(void);
+
+/* The items core.draw needs: the strip's, and the Color Creator's before it (our drawing must be off for its ring). With
+ * the profiles or the look the editors' too, as put_pointers put them. 0, 1 (put), -1 */
+static int strip_put(void)
+{
+    int a, s;
+
+    if (editor_set)
+        return editor_put();
+    a = item_put(ITEM_CC_KEY, 5029, ITEM_CC_STUB, drv_item_cc);
+    if (a < 0)
+        return -1;
+    s = item_put(ITEM_STRIP_KEY, 111, ITEM_STRIP_STUB, drv_item_strip);
+    return s < 0 ? -1 : a | s;
+}
+
+int drv_edp_strip_want(void)
+{
+    int rc;
+
+    if (!strip_wanted) {
+        strip_wanted = 1;
+        rc = install_shared();              /* no profiles and no film look yet, or on this card at all: the renderer's */
+        if (rc) {                           /* hook and its memory are not theirs alone */
+            log_printf(OMK_LOG_WARN, "ui: no drawing on the strip: %d", rc);
+            return 0;
+        }
+        install_editor();
+        install_full();
+        rc = editor_ok ? strip_put() : 0;
+        if (rc < 0)
+            log_printf(OMK_LOG_WARN, "ui: item table not as expected, no drawing on the strip");
+        else if (rc)
+            drv_dcache_evict();             /* the GUI reads the table through this CPU's cache */
+    }
+    return drv_edp_items_on();
+}
+
+int drv_edp_items_on(void)
+{
+    return editor_ok && strip_wanted && *word(ITEM_STRIP_KEY + 4) == (u32)drv_item_strip;
+}
+
+/* Core task: core.draw's upkeep on a card where neither the profiles nor the film look have an owner (theirs does it
+ * otherwise): a drawing off outside its item, the kind tables back, the items' words after the firmware unpacked them */
+void drv_draw_service(u32 now)
+{
+    static u32 at;
+
+    if (!strip_wanted || !editor_ok)
+        return;
+    drv_edp_service();
+    if (now - at < 1000)
+        return;
+    at = now;
+    if (strip_put() > 0)
+        drv_dcache_evict();
 }
 
 /* ------------------------------------------------------------------------------------------------------------------
@@ -3025,15 +3270,13 @@ static int ed_screen(void)
     return g[0] == 0x04 && g[1] == 0x18;
 }
 
-/* The item under the cursor on the picture mode screen: the row memory 2148, the lens item or the Color + Level row where
- * the strip is stored in its place while the column has it (drv_ui_write_fix; the optics rows have no editor). CPU 0
- * only (the settings getter) */
+/* The item under the cursor on the picture mode screen: the row memory 2148, or the item of ours the strip is
+ * stored in place of while the column has it (drv_ui_write_fix), an optics row too. CPU 0 only (the settings getter) */
 static u32 item_now(volatile shared_t *sh)
 {
     u32 item = drv_setting_read(ID_ITEM_NOW);
 
-    return item == ID_COLORTONE && (sh->row_item == ITEM_LENS || sh->row_item == ITEM_FILTER || sh->row_item == ITEM_FAV ||
-                                    sh->row_item == ITEM_CC_ID) && own_shown(sh, sh->row_item) ? sh->row_item : item;
+    return item == ID_COLORTONE && sh->row_item && own_shown(sh, sh->row_item) ? sh->row_item : item;
 }
 
 /* For editor.c (core task): the item under the cursor, as above */
@@ -4413,14 +4656,6 @@ static int row_of_item(u32 item)
         if (item == row_item[r])
             return (int)r;
     return -1;
-}
-
-/* 1 - an optics row of the look under the cursor (editor.c drv_touch_hint: the GUI task, CPU 0) */
-int drv_look_row_now(void)
-{
-    volatile shared_t *sh = shared();
-
-    return sh && sh->rows_ok && !drv_cpu() && row_of_item(item_now(sh)) >= 0;
 }
 
 /* The target of key in switch i, 0 - absent. The switches are section 7 data (0x611a..., 0x611b...), outside the

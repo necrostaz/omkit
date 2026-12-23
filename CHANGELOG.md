@@ -6,7 +6,7 @@ and OMKit uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-## [0.4.0] - 2026-12-22
+## [0.4.0] - 2026-12-23
 
 ### Added
 
@@ -70,6 +70,18 @@ and OMKit uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
   file or of `core`, or one start with INFO held from switching on until the normal screen is there, brings it back
   ([docs/extensions.md](https://github.com/necrostaz/omkit/blob/main/docs/extensions.md#6-safe-mode-the-start-record)).
   Contributed by caduceus-omkit (xulfr) in #19.
+- **Drawing on the picture mode screen (the service `core.draw`).** A module or an extension shows a drawing of its own
+  (a `CANI`, checked whole first) on the picture mode strip or on the whole screen; `core` draws it, takes it down when
+  the strip is left and puts the camera's own display back. The whole screen needs an extension that keeps the screen's
+  keys: the sample is DRAWX
+  ([docs/sdk.md](https://github.com/necrostaz/omkit/blob/main/docs/sdk.md#414c-drawing-on-a-screen-coredraw)).
+  Contributed by caduceus-omkit (xulfr) in #20.
+- **The picture mode's events, settings and still values for extensions and modules (om5m2).** The events
+  `om5m2.ui_write`, `om5m2.ui_after_write` and `om5m2.ui_read` tell what the camera's own screens do with the picture
+  mode; the service `om5m2.settings` writes the picture and white balance settings as the camera's editors do, only
+  listed ones with values the camera allows; `om5m2.still` gives a profile's shots a sharpness of their own
+  ([docs/platform/om5m2/events.md](https://github.com/necrostaz/omkit/blob/main/docs/platform/om5m2/events.md)).
+  Contributed by caduceus-omkit (xulfr) in #21.
 - **SDK, API 22:** `nd_steps` gives one module the Live ND steps above ND16
   ([docs/sdk.md](https://github.com/necrostaz/omkit/blob/main/docs/sdk.md#413b-live-nd-steps-one-owner)); LIVEND uses it.
   Contributed by Sebastien (sgirard84) in #4.
@@ -84,6 +96,11 @@ and OMKit uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
   (`<extension>.<event>`), and modules take it with `on_named`, with the phases, priorities and `next()` of `on`
   ([docs/sdk.md](https://github.com/necrostaz/omkit/blob/main/docs/sdk.md)). Contributed by caduceus-omkit (xulfr) in
   #15.
+- **SDK, API 25: more for the owner of the ISP tables.** `isp_camera_gamma`, `isp_camera_tone` and `isp_mode_base` give
+  the camera's own gamma, tone and picture mode choice, the base for a module's curves; a block may carry only the
+  sector records' hue shifts and luma additions, and a row of its matrix may sum to 32..512
+  ([docs/sdk.md](https://github.com/necrostaz/omkit/blob/main/docs/sdk.md)). Contributed by caduceus-omkit (xulfr) in
+  #21.
 - **SDK, API 26:** `look_favs` gives the favourites row its slots (`omk_look_favs`, with `match_of` - the slot equal to
   each entry with its edits, so a dial's step shows the new entry's hint at once), the group `OMK_EDIT_FAV` brings its
   events (chosen, add, remove, leave: a favourite is an overlay that `OMK_FAV_LEAVE` takes away; `on` tells core at
@@ -137,17 +154,21 @@ and OMKit uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
   `summary.json` say so (docs/emulator.md 8.1).
 - **Cases of your own module.** An extension file (`OMK_EMU_EXT` or `--ext`) adds cases, card sources, modules, checks
   and tools to the emulator tests without a change to `cases.py` (docs/emulator.md 7.1).
-- **More emulator cases.** 116 cases now (88 before): the image engine's service bench (`dsp`, `dspoff`, `dsppost`,
+- **More emulator cases.** 130 cases now (88 before): the image engine's service bench (`dsp`, `dspoff`, `dsppost`,
   `dspnew`, `dspgone`, on a copy of a release program), the test scenario (`shoot`, `shootwifi`,
   `shootsensors`), a restart request without USB (`mtprestart`), a profile's Sharpness and Contrast (`profsliders`),
   cassette pictures missing or refused (`filmart`), the optics rows across a preset change (`filmopticsswitch`), the
-  hints' frame with the touch panel off (`filmframe`), the hints from the module's pictures (`filmhintfb`) and a touch
-  on the hint (`filmtouch`, `proftouch`, `stocktouch`).
+  hints' frame with the touch panel off (`filmframe`), the hints from the module's pictures (`filmhintfb`), a touch
+  on the hint (`filmtouch`) and a whole-screen drawing left for a row of the look (`drawrow`).
 
 ### Changed
 
 - **Versions: core 1.48 (module API 26), CREATPRF 1.8, FILMLOOK 1.15, LIVEND 1.0 (new).** The modules need the
   `core` of this release: update `CORE.BIN`, the files of `MODULES` and `OMKIT.INI` (it turns LIVEND on) together.
+- **The last profile is in force from `core`'s start.** `core` keeps the picture profile in force itself and sets it
+  before the extensions and modules load, so a quick first shot after power-on has it (on a camera from 1.4 to 2.1 s
+  on; an earlier shot still has the camera's own picture mode). Not in safe mode, nor with CREATPRF off. Contributed by
+  caduceus-omkit (xulfr) in #21.
 - **The ISP fitter, player and neurofit render with the camera's own stages.** The camera runs stages of its own on
   every look after the profile's tables - a hue step of greens, a lowering of low chroma in the shadows, a limit of Cb
   and Cr - measured on synthetic RAW frames developed in the camera. The model runs them too, so frames, previews,
@@ -209,10 +230,9 @@ and OMKit uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
-- **A touch on the Reset button's place** on a colour or monochrome profile's editors and on the film look's items does
-  nothing now (OMKit's items have nothing for the camera's Reset to do). Before, a second touch on a colour profile's
-  Color/Vivid closed the picture mode screen and set the picture mode as OK does (seen in the emulator). The camera's own
-  Color Creator keeps its Reset by touch ([docs/platform/om5m2/ui.md](https://github.com/necrostaz/omkit/blob/main/docs/platform/om5m2/ui.md#46-hints)).
+- **No new colour tables during a half-press.** `isp_override` answers -2 while the camera is in a half-press or a
+  transition, where a change of the tables restarted the camera; FILMLOOK tries again right after it and keeps the EXIF
+  text of the look that is still on the pictures. Contributed by caduceus-omkit (xulfr) in #21.
 - **Contrast of the picture profiles.** A colour or monochrome profile's **Contrast** row had no effect, neither in the
   picture nor in live view: OMKit gave the profile's shot the gradation High Key, whose fixed tone curve the camera takes
   whatever the contrast is (the JPEG's MakerNote also named it High Key). The profile's shot now has the gradation

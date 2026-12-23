@@ -45,7 +45,7 @@ u32 drv_look_due_ms(void)
     return due;
 }
 
-int prof_owned(void)                        /* the hooks' upkeep is the profiles' service's */
+int prof_keeps(void)                        /* the hooks' upkeep is the profiles' service's */
 {
     return 1;
 }

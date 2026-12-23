@@ -6,6 +6,7 @@
 
 # the settings: the settings server writes and runs its followers (the camera saves the cells to flash itself)
 f_setting_write
+f_setting_edit
 imp_*_put
 # a restart, a power-off, the flash
 f_reset_request
@@ -77,5 +78,4 @@ fac_kind0
 lens_*_editor
 lens_info_child
 lens_info_done
-touch_out
 item_cc_fw

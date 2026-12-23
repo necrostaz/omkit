@@ -42,7 +42,7 @@ want() {
 if want "core parts" core ini power; then
 # core parts (tests/host/test_core.c): the default group, then cfg, mem, power, the lever off without a power-off, the
 # hold of card writes in a half-press and the build's kind, each on its own empty "card"
-for group in all cfg mem spare power lever uihold kind; do
+for group in all cfg mem spare power lever uihold ispx kind; do
     mkdir "$tmp/$group"
     arg=$group
     [ "$group" = all ] && arg=
@@ -52,7 +52,7 @@ for group in all cfg mem spare power lever uihold kind; do
 done
 fi
 
-if want "the hook broker" core modules; then
+if want "the hook broker" core modules ext; then
 # The hook broker (tests/host/test_hook.c): claims all or nothing, sites held by core or another owner, release, declared sites, saved cells
 mkdir "$tmp/hook"
 out=$("$BIN/test_hook" "$tmp/hook" 2>&1)
@@ -231,8 +231,8 @@ if want "the driver's parts" core; then
 # dump header; the column's switches; the two-dial items' steps (the grain item, the lens item); the favourites row's
 # steps, hints and INFO; the counters' font and the favourites row's lines; the hints' frame and the hints built from a
 # font (one the test makes); the look's column; a picture profile's shot fields (gradation Normal, so that the contrast
-# chooses the tone); Live ND32's and ND64's virtual values
-for t in test_texfill test_edtrig test_optprobe test_dspwork test_fxprobe test_fxraw test_rowsw test_dial2 test_favstep test_capfont test_hintfont test_filtrow test_lookcol test_profshot test_ndvirt; do
+# chooses the tone); Live ND32's and ND64's virtual values; the shifts of the sectors' data (ISP extras)
+for t in test_texfill test_edtrig test_optprobe test_dspwork test_fxprobe test_fxraw test_rowsw test_dial2 test_favstep test_capfont test_hintfont test_filtrow test_lookcol test_profshot test_ndvirt test_ispshift; do
     if out=$("$BIN/$t" 2>&1) && [ "$out" = ok ]; then pass "driver: ${t#test_}"; else fail "driver: ${t#test_}"; echo "$out" | sed 's/^/        /'; fi
 done
 fi
@@ -281,6 +281,16 @@ for c in none empty bad tile fail off; do
 done
 fi
 
+if want "a module's drawing" core modules ext; then
+# core.draw's check of a drawing (look.c cani_check_lim): 256 x 256, 720 x 480 only when asked, the limits given
+if out=$("$BIN/test_cani" 2>&1) && [ "$out" = ok ]; then pass "core: drawings checked (core.draw)"; else fail "core: drawings checked (core.draw)"; echo "$out" | sed 's/^/        /'; fi
+fi
+
+if want "the settings list" core modules ext; then
+# om5m2.settings' list (setlist.h): listed ids only, stock values only
+if out=$("$BIN/test_setlist" 2>&1) && [ "$out" = ok ]; then pass "om5m2: settings list"; else fail "om5m2: settings list"; echo "$out" | sed 's/^/        /'; fi
+fi
+
 if want "the grain index" grain; then
 # The grain headers' index (tests/host/test_grain.c index<n>, a debug build's test hook): seven power-ons in one folder
 if [ "$KIND" = debug ]; then
@@ -315,6 +325,20 @@ for what in load fail power names; do
     mkdir "$tmp/mod_$what"
     out=$("$BIN/test_mod" "$tmp/mod_$what" "$MODS/HELLO.OMM" "$what" 2>&1)
     if [ "$out" = ok ]; then pass "loader: $what"; else fail "loader: $what"; echo "$out" | sed 's/^/        /'; fi
+done
+
+# The last run's profile from core's start (tests/host/test_mod.c prof1..prof5): five power-ons, one folder
+mkdir "$tmp/mod_prof"
+for what in prof1 prof2 prof3 prof4 prof5; do
+    out=$("$BIN/test_mod" "$tmp/mod_prof" "$MODS/HELLO.OMM" "$what" 2>&1)
+    if [ "$out" = ok ]; then pass "loader: profile from the start, $what"; else fail "loader: profile from the start, $what"; echo "$out" | sed 's/^/        /'; fi
+done
+
+# The safe key, the start record and the last run's profile (tests/host/test_mod.c psafe1..psafe8): power-ons in one folder
+mkdir "$tmp/mod_psafe"
+for what in psafe1 psafe2 psafe3 psafe4 psafe5 psafe6 psafe7 psafe8; do
+    out=$("$BIN/test_mod" "$tmp/mod_psafe" "$MODS/HELLO.OMM" "$what" 2>&1)
+    if [ "$out" = ok ]; then pass "loader: safe key and the profile, $what"; else fail "loader: safe key and the profile, $what"; echo "$out" | sed 's/^/        /'; fi
 done
 
 # The start record, safe mode (tests/host/test_mod.c rec1..rec9): nine power-ons, one folder; an extension's, each its own

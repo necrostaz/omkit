@@ -170,7 +170,7 @@ edits.
   all slots are taken) or **Full** (all `favorites` slots taken and this set is none of them: INFO adds nothing).
   The hints are framed as the camera's Reset button and set in the camera's own font of the menu language with its
   INFO key, built on the camera by `core`; where that is not possible (a check of the font fails, a word does not
-  fit) they are the module's own pictures, the same words (the log says which). A touch on the hint does nothing.
+  fit) they are the module's own pictures, the same words (the log says which). A touch on the hint changes nothing.
 - **The row.** Once there is a favourite, a row with a heart comes in above the look's item (at once, the cursor stays on
   the look's item). The cursor moved onto the row shows a favourite at once - the one equal to the working set, else the
   one chosen last, else the first - and puts it in force after 0.3 s on the row: passing over the row, between the strip

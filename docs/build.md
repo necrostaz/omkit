@@ -287,8 +287,8 @@ Each part prints its result; the target fails on the first failing part and ends
 parts can be run alone: `make -C OMKit test-kinds`, `test-tools`, `test-data`, `test-apps`; `make -C OMKit test-host
 BUILD=debug` and `test-image BUILD=release` run one kind.
 
-The host tests come in groups by topic, the topics of `tests/areas.py` (`core`, `ini`, `power`, `modules`, `debugsvc`,
-`filmlook`, `creatprf`, `grain`, `fx`, `dsp`). `make test ONLY=filmlook,fx` runs the groups of those topics alone and
+The host tests come in groups by topic, the topics of `tests/areas.py` (`core`, `ini`, `power`, `modules`, `ext`,
+`debugsvc`, `filmlook`, `creatprf`, `grain`, `fx`, `dsp`). `make test ONLY=filmlook,fx` runs the groups of those topics alone and
 says which ones it skipped; `make test CHANGED=develop` runs the groups of the topics the changes since the branch
 `develop` touch (its commits, the work tree and new files; every group when a host test itself changed, none when no
 topic was touched). The other parts of `make test` run in full either way; before a merge run it without them.

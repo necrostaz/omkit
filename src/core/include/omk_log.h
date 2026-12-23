@@ -30,6 +30,8 @@ void log_vprintf(int level, const char *fmt, va_list ap);
 void log_vprintf_from(int level, const char *who, const char *fmt, va_list ap);   /* line "who: text" */
 
 int log_flush(void);                    /* service loop only: file calls. 1 - the log file has the text logged so far */
+void log_hold(int on);                  /* main.c at start: 1 - no card write from the log (log_flush, a checkpoint) until
+                                           0, so nothing of the log's waits on the card before the profile is in */
 /* The log file is kept open between writes (log.c): closed by the core task when the camera leaves the running state,
  * before a file job of the debug service, and by the card-off gate after its last flush */
 void log_close(void);

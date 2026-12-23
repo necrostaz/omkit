@@ -28,6 +28,8 @@
 #include "omk_core.h"
 #include "omk_log.h"
 #include "omk_mem.h"
+#include "ispshift.h"
+#include "memread.h"
 
 #define H2_SITE 0x6037c519
 #define H1_SITE 0x603e8fba
@@ -50,7 +52,8 @@
 #define P_TONE 4
 #define P_SECTORS 16
 #define P_MATRIX 1
-#define P_ALL (P_MATRIX | P_SAT | P_GAMMA | P_TONE | P_SECTORS)
+#define P_SHIFTS 32                         /* API 25: the records' hue shifts and luma additions only (ispshift.h) */
+#define P_ALL (P_MATRIX | P_SAT | P_GAMMA | P_TONE | P_SECTORS | P_SHIFTS)
 #define FULL_TURN 32767                     /* the widest hue window: the whole circle (15-bit field) */
 
 /* The colour structure S and the job */
@@ -75,6 +78,12 @@
 #define B_KIND_LIVE 0x01                    /* the low byte of B+28 in live view (0x07 in a still, T0 census) */
 #define SCOPE_LIVE 1
 #define SCOPE_STILLS 2
+#define B_MODE 8                            /* the picture mode's code: u8 +8 << 24 | u8 +9 << 16 | u16 +10 (1 Vivid, 2 Natural,
+                                               3 Muted, 4 Portrait, 5 Monotone, 8 e-Portrait, 10 Underwater...) */
+#define B_TAIL 1792                         /* +1796 contrast, +1797 gradation, +1798 saturation (s8), +1808, +1809 below */
+#define CAMB_HEAD 52                        /* API 25: what the firmware's tone and gain choice reads of the job block */
+#define CAMB_TAIL 48
+#define CAMB (CAMB_HEAD + CAMB_TAIL)
 #define B_LOG 1808                          /* u8: not 0 - a log gamma */
 #define B_HLG 1809                          /* u8: not 0 - HLG */
 
@@ -135,6 +144,13 @@ typedef struct {
     mkeep_t keep[CPUS][MASK_KEEP];
     u32 keep_next[CPUS];
     u32 evicted[CPUS];                      /* track(): a remembered S gave its place to a new one (all TRACK in use) */
+    u32 camg[2][3];                         /* API 25: the camera's own gamma R, G, B of the last development job, before
+                                               ours: [0] live view, [1] stills (drv_isp_camera_gamma) */
+    u32 camt[2];                            /* API 25: the camera's own tone (S+2608) of the last development job, before
+                                               ours: [0] live view, [1] stills; 1 - the tone off (linear); 0 - none yet */
+    u32 camb_n[2];                          /* API 25: the count of camb: odd - a job writes it, even - whole, 0 - none yet */
+    u8 camb[2][CAMB];                       /* API 25: their job block's mode fields, B+0..51 and B+1792..1839 */
+    u32 camk[2];                            /* API 25: the camera's own Cb | Cr << 16 (S+124, S+126) of those jobs */
 } isp_t;
 /* The hooks' counters for the log (drv_isp_service, a debug build's lines): a release build neither writes nor reads
  * them - the latch's seq and the tracks are functional, not counters */
@@ -251,6 +267,22 @@ static int is_mask(u32 p)
     return ring && p >= ring && p < ring + MASK_RING * 512;
 }
 
+/* Is this tone pointer one of the tone ring's (a published tone) */
+static int is_ring(u32 p)
+{
+    u32 ring = slot()[3];
+
+    return ring && p >= ring && p < ring + TONE_RING * 512;
+}
+
+/* Is this gamma pointer one of ours (a published table set): an S the builder did not rebuild still holds it */
+static int is_ours_gamma(u32 p)
+{
+    u32 tab = slot()[2];
+
+    return tab && p >= tab && p < tab + 2 * sizeof(tables_t);
+}
+
 /* The grain mask at the writer's entry (after the look's tables): the mask pass of the grain's jobs gets our table as its
  * tone, the S's own tone kept; on another pass of an S that still holds our table, that tone goes back (the firmware's
  * builder rebuilds S+2608 only when its change mask says so) */
@@ -297,7 +329,7 @@ void drv_isp_writer(u32 base, u8 *S, u8 *ctx, u32 mask)
     volatile track_t *e;
     volatile desc_t *d;
     u8 *B;
-    u32 cpu, ext, gen, sgen, seq, type, code, i, n, want, did = 0;
+    u32 cpu, ext, gen, sgen, seq, type, code, i, n, want, cur, whole, did = 0;
     s16 mat0[9];
 
     if (!s || !S || !ctx)
@@ -342,6 +374,40 @@ void drv_isp_writer(u32 base, u8 *S, u8 *ctx, u32 mask)
     (void)base;
     (void)mask;
 #endif
+    /* The camera's own gamma, as the builder made it for this job (it writes the pointers in every build), before ours:
+     * the base a module may need for curves of its own (drv_isp_camera_gamma). Every development job, any scope */
+    if (B && ((type & 0xff) == 0 || (type & 0xff) == 16) && code < 100 && !B[B_LOG] && !B[B_HLG]) {
+        volatile u32 *g = s->camg[(type >> 16 & 0xff) == B_KIND_LIVE ? 0 : 1];
+
+        /* not ours: an S the builder did not rebuild still points at the gamma we gave it, and taking that as the
+           camera's made a module lay its curve over its own again at each publish (on a camera, Blacks crept down a step
+           a second, on after the module's screen closed). The last camera gamma seen then stays */
+        if (!is_ours_gamma(((u32 *)(S + S_GAMMA))[0]) && !is_ours_gamma(((u32 *)(S + S_GAMMA))[1]) &&
+            !is_ours_gamma(((u32 *)(S + S_GAMMA))[2]))
+            for (i = 0; i < 3; i++)
+                g[i] = ((u32 *)(S + S_GAMMA))[i];
+        /* The tone too (drv_isp_camera_tone): not one of ours - an S the builder did not rebuild still holds the tone
+         * we gave it (the ring) or the grain's mask, and then the last one seen stays */
+        cur = *(u32 *)(S + S_TONE);
+        if (*(u32 *)(S + S_FLAGS) & 0x100)
+            s->camt[(type >> 16 & 0xff) == B_KIND_LIVE ? 0 : 1] = 1;
+        else if (cur && !is_mask(cur) && !is_ring(cur))
+            s->camt[(type >> 16 & 0xff) == B_KIND_LIVE ? 0 : 1] = cur;
+        /* The job block's mode fields and the camera's own Cb/Cr gains (drv_isp_mode_base). An S the builder did not
+         * rebuild may still hold the gains we gave it: those equal to the ones published are not taken */
+        n = (type >> 16 & 0xff) == B_KIND_LIVE ? 0 : 1;
+        whole = (s->camb_n[n] | 1) + 1;     /* two CPUs at once: both leave an even count */
+        s->camb_n[n] = whole - 1;
+        for (i = 0; i < CAMB_HEAD; i++)
+            s->camb[n][i] = B[i];
+        for (i = 0; i < CAMB_TAIL; i++)
+            s->camb[n][CAMB_HEAD + i] = B[B_TAIL + i];
+        d = &s->desc[s->seq & 1];
+        want = (u32)*(u16 *)(S + S_CB) | (u32)*(u16 *)(S + S_CR) << 16;
+        if (!s->gen || !(d->present & P_SAT) || want != ((u32)d->cb | (u32)d->cr << 16))
+            s->camk[n] = want;
+        s->camb_n[n] = whole;
+    }
     gen = s->gen;
     sgen = s->sgen;
     if (gen && eligible(s, B, type, code)) {
@@ -369,7 +435,8 @@ void drv_isp_writer(u32 base, u8 *S, u8 *ctx, u32 mask)
                 *(u32 *)(S + S_MASK) = d->mask;
                 for (i = 0; i < 10; i++)
                     ((u32 *)(S + S_LUT))[i] = d->lut[i];
-            }
+            } else if (d->present & P_SHIFTS)
+                isp_shifts_put(S + S_RECORDS, d->rec);
             if (d->present & P_GAMMA)
                 for (i = 0; i < 3; i++)
                     ((u32 *)(S + S_GAMMA))[i] = d->gamma[i];
@@ -542,11 +609,15 @@ static int block_bad(const u8 *b, u32 present)
                                            get16(r + 6) > 1023 || get16(r + 8) > 1023 || get16(r + 10) > 1023))
             return -1;
     }
-    /* the look's matrix F: Q7, every row sums to 128 (white stays white) */
+    /* the look's matrix F: Q7. A row's sum is its channel's gain: 128 keeps white white; a white balance moves it
+     * (a module's white balance tool on the camera: every WB shift was refused while the sums had to be 128). Gains
+     * 0.25 .. 4 */
     if (present & P_MATRIX)
-        for (k = 0; k < 3; k++)
-            if ((s16)get16(b + 8 + 6 * k) + (s16)get16(b + 10 + 6 * k) + (s16)get16(b + 12 + 6 * k) != 128)
+        for (k = 0; k < 3; k++) {
+            s32 sum = (s16)get16(b + 8 + 6 * k) + (s16)get16(b + 10 + 6 * k) + (s16)get16(b + 12 + 6 * k);
+            if (sum < 32 || sum > 512)
                 return -1;
+        }
     /* weight profiles: node values s16 Q14 within -1.0..16383/16384 (the hardware holds 1/64 steps up to 63/64) */
     for (k = 0; k < 12 * 7 * 16; k++) {
         n = get16(b + 2376 + 2 * k);
@@ -729,6 +800,120 @@ int drv_isp_grain_mask(u32 key, const u16 *w)
 }
 
 /* Core task: the pacing stamps; in a debug build also the census and the counters to the log, every 5 s */
+/* Core task: the camera's own gamma R, G, B (3 x 256 u16, 0..4095) of the last live view (still 0) or still (1) development
+ * job, read past the cache; *id names the three tables (another id - other tables). 0; -1 no such job seen yet (or a table
+ * outside RAM); -3 no service */
+int drv_isp_camera_gamma(u32 still, u16 *out, u32 *id)
+{
+    volatile isp_t *s = isp();
+    u32 p[3], at, c, k;
+
+    if (!installed || !s)
+        return -3;
+    for (c = 0; c < 3; c++)
+        p[c] = s->camg[still ? 1 : 0][c];
+    for (c = 0; c < 3; c++)
+        if (!p[c] || mem_read_ok(p[c], 512, &at))
+            return -1;
+    for (c = 0; c < 3; c++) {
+        mem_read_ok(p[c], 512, &at);
+        for (k = 0; k < 256; k++)
+            out[256 * c + k] = ((const volatile u16 *)at)[k];
+    }
+    *id = p[0] ^ (p[1] << 1 | p[1] >> 31) ^ (p[2] << 2 | p[2] >> 30);
+    return 0;
+}
+
+/* Core task: the camera's own tone (256 u16, 0..1023) of the last live view (still 0) or still (1) development job, read
+ * past the cache; the tone off - the linear one, round(i * 1023 / 255); *id names the table (another id - another table).
+ * 0; -1 no such job seen yet (or a table outside RAM); -3 no service */
+int drv_isp_camera_tone(u32 still, u16 *out, u32 *id)
+{
+    volatile isp_t *s = isp();
+    u32 p, at, k;
+
+    if (!installed || !s)
+        return -3;
+    p = s->camt[still ? 1 : 0];
+    if (p == 1) {
+        for (k = 0; k < 256; k++)
+            out[k] = (u16)((k * 1023 + 127) / 255);
+        *id = 1;
+        return 0;
+    }
+    if (!p || mem_read_ok(p, 512, &at))
+        return -1;
+    for (k = 0; k < 256; k++)
+        out[k] = ((const volatile u16 *)at)[k];
+    *id = p;
+    return 0;
+}
+
+u32 drv_fw_mode_tone(u8 *B, u8 *flag);     /* thunks.s: the firmware's tone choice (0x603e7f72): the table, 0 none */
+void drv_fw_mode_k(u8 *B, u16 *cb, u16 *cr); /* thunks.s: the firmware's Cb/Cr gain choice (0x603e6f79), 256 1x */
+
+/* Core task: the tone (256 u16, as drv_isp_camera_tone) and the Cb/Cr gains that the camera's own choice (the tone of
+ * e148, 0x603e85e4; the gains, 0x603e73d3) gives picture mode `mode` for the last live view (still 0) or still (1)
+ * development job's block as it was, its mode code replaced: that job's contrast, gradation and saturation stay. The
+ * block's stage and its +1838 are cleared (the passes that take no tone). gains[2], gains[3]: the camera's own Cb and Cr
+ * of that job; *code: its own mode. Both choices only read the block and ROM tables (fw 1.1). 0; -1 no job yet (or a
+ * table outside RAM); -3 no service; -4 the job's mode is no picture mode or Colour Profile */
+int drv_isp_mode_base(u32 still, u32 mode, u16 *tone, u16 *gains, u32 *code)
+{
+    static u8 fb[B_TAIL + CAMB_TAIL + 16] __attribute__((aligned(4)));   /* static: the core task's stack */
+    volatile isp_t *s = isp();
+    u32 w = still ? 1 : 0, i, n, seen, own, p, at, k;
+    u8 flag = 0;
+    u16 cb = 256, cr = 256;
+
+    if (!installed || !s)
+        return -3;
+    for (n = 0; ; n++) {                    /* a job may write it meanwhile: the copy again until it stays */
+        if (n == 3)
+            return -1;                      /* never a block half of one job, half of another: the caller tries again */
+        seen = s->camb_n[w];
+        if (!seen)
+            return -1;
+        if (seen & 1)
+            continue;
+        for (i = 0; i < sizeof(fb); i++)
+            fb[i] = 0;
+        for (i = 0; i < CAMB_HEAD; i++)
+            fb[i] = s->camb[w][i];
+        for (i = 0; i < CAMB_TAIL; i++)
+            fb[B_TAIL + i] = s->camb[w][CAMB_HEAD + i];
+        k = s->camk[w];
+        if (s->camb_n[w] == seen)
+            break;
+    }
+    own = (u32)fb[B_MODE] << 24 | (u32)fb[B_MODE + 1] << 16 | *(u16 *)(fb + B_MODE + 2);
+    if (code)
+        *code = own;
+    if (!(own >= 1 && own <= 11) && !(own >= 2000 && own <= 2003))
+        return -4;
+    *(u16 *)(fb + B_STAGE) = 0;
+    *(u16 *)(fb + 1838) = 0;
+    fb[B_MODE] = 0;
+    fb[B_MODE + 1] = 0;
+    *(u16 *)(fb + B_MODE + 2) = (u16)mode;
+    p = drv_fw_mode_tone(fb, &flag);
+    if (!p) {
+        for (i = 0; i < 256; i++)
+            tone[i] = (u16)((i * 1023 + 127) / 255);
+    } else {
+        if (mem_read_ok(p, 512, &at))
+            return -1;
+        for (i = 0; i < 256; i++)
+            tone[i] = ((const volatile u16 *)at)[i];
+    }
+    drv_fw_mode_k(fb, &cb, &cr);
+    gains[0] = cb;
+    gains[1] = cr;
+    gains[2] = k ? (u16)k : 256;
+    gains[3] = k ? (u16)(k >> 16) : 256;
+    return 0;
+}
+
 void drv_isp_service(u32 now)
 {
 #ifdef OMK_DEBUG

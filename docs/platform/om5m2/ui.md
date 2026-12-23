@@ -12,6 +12,17 @@ OMKit does not draw over the screen itself. Everything the user sees is drawn by
 reads (words of the picture table, of the item handler table, of widget state lists and rectangles, a string pointer) and
 borrows the firmware's own Color Creator drawing order for its editors.
 
+`core.draw` ([sdk.md](../../sdk.md) 4.14c) uses the same order for a module's drawing on the picture mode screen. On the
+strip (item 111) the strip's handler gives the panel the Color Creator background, so the GUI orders the drawing there
+too. For the whole screen (720 x 480), mode 1's entries of the five display tables (plane geometry, start, frame
+request, frame data, end) point at their kind-7 case while the drawing is up, so the drawing is the camera's own
+full-screen kind in every part, and the kind-7 renderer entry draws it. The entries go over at the
+strip's handler (GUI task), with no C3D drawing running, and go back only once no kind-7 drawing of ours runs, at one of
+those handlers or, from the core task, with the camera calm in shooting. While they are over, any drawing of mode 1
+comes to the kind-7 renderer; a frame that is not the module's is drawn blank there, never by the stock renderer. When
+the strip stops being the current item `core` takes the whole-screen drawing down itself. While a full drawing is up, the panel's own controls and dial hints are
+left out of its updates.
+
 ## 1. Layers and tasks
 
 | Part | What it is | Who draws | Basis |
@@ -362,13 +373,11 @@ frame is part of the hint's look: kind 3 with every hint shown, whatever setting
 mode screen's touch handler (`0x60e3d38d`, "direct_picturemode_art_operate"; the action a u16 at (54, sp), 1..21, by
 the table `0x611a0b98`), which sends the Reset event `0x9755` to the column's parent. Its zone answers whether a hint
 and its frame are shown or not, also with the frame's byte 0; with setting 425 = 0 no touch reaches the handler
-(emulator). On the camera's Color Creator item it is the camera's Reset; on OMKit's items there is nothing for it to
-do, and the native path did harm or nothing useful: on a colour profile's Color/Vivid a second touch wrote 2149 and
-closed the screen; on the look's item it wrote 0 to its dials' cells, which the driver takes as no step (emulator).
-So the driver hooks the handler right after it reads the action (`0x60e3d3c0`, `thunks.s` `_drv_tramp_touch`): action 9 with an editor of OMKit's under the cursor (core's editor
-mode on: a profile's items, the look's item and its editors, the favourites row, the grain and lens items; or an optics
-row) returns as the handler does for no action, and the log says "editor: touch on the hint swallowed: item N" (level I).
-Every other touch, and every touch on the camera's own items, goes the firmware's way.
+(emulator). On the camera's Color Creator item it is the camera's Reset; on OMKit's items the firmware's way changes
+nothing: a touch on the hint wrote no setting and left the item, its values and the entry as they were (the look's item,
+the favourites row, the curve, a Bloom row, a profile's Color/Vivid; emulator, case `filmtouch` for the look's item).
+`core` does not hook touches and leaves all of them to the firmware, also under a drawing of `core.draw`, whose
+whole-screen form hides the camera's buttons but does not turn them off.
 
 After a touch the column stays in its touch state until the next key: in the emulator the next key is lost and the one
 after it closes the screen (event `0x972b`, setting 2149 written), on the camera's own Color Creator as on OMKit's items
@@ -402,7 +411,7 @@ decoded picture; the owner's rules of 2026-12-11 and 2026-12-15):
   0x3d6 (`0x610c1830`, `0x610c1840`, `0x610c1850`) keep the camera's pictures on every item.
 - **No hint is the flag off** - no blank picture, no frame: the GUI then draws nothing of the widget, and no other
   item's hint is left on the screen (emulator: no picture of the widget read).
-- **A touch on it does nothing** on OMKit's items (section 4.6).
+- **A touch on it changes nothing** on OMKit's items (section 4.6).
 
 #### 4.6.2. The camera's font and the INFO key icon
 
@@ -434,6 +443,7 @@ for one pass - after the menu language changed, once the new font is loaded.
 | A touch is the event `0x971d` (down) and `0x9755` (the action, once or twice a touch); a touch on the live view beside the panel (at (300, 240)) is action 11, which writes 2149 and closes the screen | emulator traces |
 | The Reset zone answers with any frame kind (also 0, and with no hint shown); with setting 425 = 0 no touch reaches the handler | emulator |
 | After a touch the next key is lost and the one after it is the event `0x972b`, which writes 2149 and closes the screen; the same on the camera's Color Creator item | emulator; not seen on the camera |
+| The picture mode screen closes by itself 8 s after the last key or dial and applies the mode as OK does (2149 written), with no touch at all as well | emulator |
 | The emulator (om-emu) models the touch panel of this camera (steps `touch down`, `touch up`) | emulator |
 
 The favourites row is an item of OMKit's own (5354) above the look's item. The cursor keys are wrapped: the screen object's

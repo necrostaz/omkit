@@ -95,6 +95,9 @@ def fill_card(ctx, case: dict, card: Card) -> None:
         card.put("OMKIT", "OMKIT.INI", case["ini"])
     for folder in case.get("dirs", []):
         card.dir_cluster(folder, True)
+    for where in case.get("card_rm", []):   # files a card of an earlier case has, gone before this one
+        folder, _, fname = where.rpartition("/")
+        assert card.rm(folder, fname), where
     for where, src in case.get("card_files", {}).items():
         folder, _, fname = where.rpartition("/")
         card.put(folder, fname, source(ctx, src))
@@ -104,6 +107,8 @@ def fill_card(ctx, case: dict, card: Card) -> None:
     for where, data in case.get("card_bytes", {}).items():
         folder, _, fname = where.rpartition("/")
         card.put(folder, fname, data)
+    for ext_name in case.get("extensions", []):     # the build's (build/emu/<kind>/ext)
+        card.put("OMKIT/EXT", ext_name + ".OMX", (ctx.out / "ext" / f"{ext_name}.OMX").read_bytes())
     for mod_name, what in case.get("modules", {}).items():
         card.put("OMKIT/MODULES", mod_name + ".OMM", module(ctx, "HELLO" if mod_name == "BAD" else mod_name, what))
     if case["file"] is not None:
@@ -129,6 +134,18 @@ SECTIONS = 0xA26E2698
 # them the look's Bloom and Halation rows) off without them; a debug build for the emulator does not need them
 FX_PROGRAMS = {f"OMKIT/DSP/{n}.DSP": f"bundle:DSP/{n}.DSP"
                for n in ("FXA", "FXB", "FXC", "FXD", "FXG", "FXGM", "FXH", "FXK", "FXL", "FXM", "FXO", "FXP", "FXU", "FXW")}
+
+# core.draw's cases: what a snapshot of the picture mode screen must show (draw_check). kind: every one of the five display
+# tables on this C3D kind for the strip; list: a drawing published; mode: the renderer's (EDP_MODE: 11 core.draw's); item:
+# the item under the cursor (-111: not the strip); state: the GUI's
+STOCK_STRIP = {"kind": 1, "list": 0, "mode": 0, "full": 0, "item": 111, "state": 0x418}
+OURS_STRIP = {"kind": 1, "list": 1, "mode": 11, "full": 0, "item": 111, "state": 0x418}
+OURS_FULL = {"kind": 7, "list": 1, "mode": 11, "full": 1, "item": 111, "state": 0x418}
+LEFT = {"kind": 1, "list": 0, "full": 0, "state": 0x108}
+
+
+def draw_ini(screen: str, *more: str) -> bytes:
+    return ini("[core]", "log_level = debug", "[extensions]", "DRAWX = on", "[DRAWX]", f"screen = {screen}", *more)
 
 
 # The DSP cases' release run: the service is a debug build's alone - no line, no symbol, no string of it
@@ -276,6 +293,33 @@ CASES = {
              "ini": ini("[core]", "log_level = debug", "[modules]", "CREATPRF = on"),
              "expect": [b"profiles: 3 colour and 3 monochrome, owned by CREATPRF; stored picture mode", b"profiles: the user chose colour 1",
                         b"CREATPRF: colour profile 1 chosen", b"CREATPRF: 40 pictures set, 1 not in the module file, 0 failed"]},
+    # more power-ons of prof's card (run prof first): INFO held - safe mode, the last run's profile not set, no hook of its
+    # own, nothing loaded; then without INFO - the profile in force from the start again, taken over by CREATPRF
+    "profsafe": {"file": "good", "log": True, "sessions": ["prof"], "hold": "info",
+                 "ini": ini("[core]", "log_level = debug", "[modules]", "CREATPRF = on"),
+                 "expect": [b"safe mode: the last run's profile not set at the start (kept for the next)",
+                            b"modules: none loaded this start (safe mode)"],
+                 "absent_run": [b"in force from the start", b"profiles: installing hooks"]},
+    "profback": {"file": "good", "log": True, "sessions": ["profsafe"],
+                 "ini": ini("[core]", "log_level = debug", "[modules]", "CREATPRF = on"),
+                 "expect": [b"profiles: the last run's colour profile 1 in force from the start, until its owner CREATPRF takes"],
+                 # A fast first shot: one card write before the hooks (the start record with the run's count), no more
+                 "saves_before": (b"profiles: installing hooks", 1)},
+    # CREATPRF's store gone from the card, core's still names the profile: the module's word counts, the profile goes off
+    # (one write of it in prof, so no .STB yet)
+    "profgone": {"file": "good", "log": True, "sessions": ["prof"], "card_rm": ["OMKIT/STORE/CREATPRF.STA"],
+                 "ini": ini("[core]", "log_level = debug", "[modules]", "CREATPRF = on"),
+                 "expect": [b"profiles: the last run's colour profile 1 in force from the start, until its owner CREATPRF takes",
+                            b"CREATPRF: no saved profile, colour profile 1 of core's start is off", b"profiles: stock profile 0 set by CREATPRF"],
+                 "absent_run": [b"colour profile 1 restored"]},
+    # CREATPRF after FILMLOOK: the GUI's first read of 111 comes before the profile's sign is set. It is answered Natural
+    # until then, and the sign is on the shooting screen all the same (shooting.png); emu_load_wait makes the loading as
+    # long as a camera's
+    "proforder": {"kinds": ["debug"], "file": "good", "shooting": True, "log": True, "sessions": ["prof"], "modules": {"CREATPRF": "good", "FILMLOOK": "good"},
+                  "dirs": ["OMKIT/FILMLOOK"], "ini": ini("[core]", "log_level = debug", "[modules]", "FILMLOOK = on", "CREATPRF = on",
+                             "[debug]", "emu_load_wait = 2000"),
+                  "expect": [b"profiles: the last run's colour profile 1 in force from the start, until its owner CREATPRF takes",
+                             b"CREATPRF: colour profile 1 restored", b"modules: 2 running, 0 failed"]},
     # [CREATPRF] pictures = later: no profile active at start, so every picture from the core loop after ready, from the
     # copy in memory (no read of the module file then); the picture mode screen opened right after loading sees the first
     # sets go through (a first set never waits), and the count line comes once all are set
@@ -363,6 +407,102 @@ CASES = {
                            b"config: [core] taskdump unknown", b"config: [core] power_rescue unknown", b"module HELLO 1.0:",
                            b"modules: 1 running, 0 failed"],
                 "files_absent": [("OMKIT", "SHOOT.END")]},
+    # An extension (HELLOX): loaded before the modules, its firmware call, its memory
+    "ext": {"file": "good", "log": True, "extensions": ["HELLOX"],
+            "ini": ini("[extensions]", "HELLOX = on", "[HELLOX]", "nap = 20"),
+            "expect": [b"extension HELLOX 1.0:", b"the firmware slept ", b"hello from a platform extension on CPU 0",
+                       b"extensions: 1 running, 0 failed"]},
+    # core.draw (DRAWX on the picture mode screen). The emulator has no CPU 1, so no C3D drawing runs: its running id
+    # (C3D_ID) stays as the case writes it, and what is checked is the side of CPU 0 - the drawing published and taken
+    # down, the renderer's mode, the five kind tables. tests/emu "draw": draw_steps(), draw_check()
+    "drawstrip": {"file": "good", "log": True, "extensions": ["DRAWX"], "ini": draw_ini("strip"),
+                  "draw": [("open",), ("snap", "before", STOCK_STRIP), ("key", "info", 800), ("snap", "on", OURS_STRIP),
+                           ("key", "right", 800), ("snap", "moved", OURS_STRIP), ("key", "info", 800),
+                           ("snap", "off", STOCK_STRIP), ("key", "info", 800), ("key", "down", 1200),
+                           ("snap", "away", {"mode": 0, "kind": 1, "item": -111}), ("key", "up", 1200),
+                           ("snap", "back", OURS_STRIP), ("key", "ok", 2500), ("snap", "left", LEFT)],
+                  "expect": [b"DRAWX: strip drawing: 0", b"DRAWX: drawing off, 0 key events kept", b"DRAWX: the screen was left"],
+                  "absent": [b"ui: full screen"]},
+    # A key soon after the drawing went down, its own C3D drawing over: DRAWX has the display put back at that key and
+    # gives it to the screen, not only 1.5 s later
+    "drawkey": {"file": "good", "log": True, "extensions": ["DRAWX"], "ini": draw_ini("full"),
+                "draw": [("open",), ("key", "info", 300), ("c3d", 8), ("wait", 500), ("snap", "on", OURS_FULL),
+                         ("key", "info", 100), ("c3d", 0), ("wait", 700), ("key", "right", 300), ("snap", "off", STOCK_STRIP),
+                         ("key", "ok", 3000), ("snap", "left", LEFT)],
+                "sequence": [b"DRAWX: whole-screen drawing: 0", b"DRAWX: drawing off", b"ui: full screen over: kind tables back"]},
+    "drawfull": {"file": "good", "log": True, "extensions": ["DRAWX"], "ini": draw_ini("full"),
+                 "draw": [("open",), ("snap", "before", STOCK_STRIP), ("key", "info", 300), ("c3d", 8), ("wait", 500),
+                          ("snap", "on", OURS_FULL), ("key", "right", 500), ("key", "down", 500),
+                          ("snap", "kept", OURS_FULL), ("key", "info", 300),
+                          ("snap", "ending", {"list": 0, "kind": 7, "item": 111}),       # its kind-7 drawing still runs
+                          ("c3d", 0), ("wait", 2000), ("key", "right", 800), ("snap", "off", STOCK_STRIP),
+                          ("key", "info", 800), ("snap", "again", OURS_FULL), ("key", "info", 2500),
+                          ("key", "ok", 3000), ("snap", "left", LEFT)],
+                 "sequence": [b"DRAWX: whole-screen drawing: 0", b"DRAWX: drawing off, 4 key events kept",
+                              b"ui: full screen over: kind tables back", b"DRAWX: whole-screen drawing: 0",
+                              b"ui: full screen over: kind tables back"],
+                 "absent": [b"taken down"]},
+    # The same with the profiles on the card: their hooks go in after core.draw's (an extension starts first)
+    "drawprof": {"file": "good", "log": True, "extensions": ["DRAWX"], "modules": {"CREATPRF": "good"},
+                 "ini": draw_ini("full", "[modules]", "CREATPRF = on"),
+                 "draw": [("open",), ("snap", "before", STOCK_STRIP), ("key", "info", 300), ("c3d", 8), ("wait", 500),
+                          ("snap", "on", OURS_FULL), ("key", "info", 300), ("c3d", 0), ("wait", 2000), ("key", "right", 800),
+                          ("snap", "off", STOCK_STRIP), ("key", "ok", 2500), ("snap", "left", LEFT)],
+                 "expect": [b"module CREATPRF ", b"DRAWX: whole-screen drawing: 0", b"modules: 1 running, 0 failed"],
+                 "absent": [b"no graphic editors", b"not as expected", b"no drawing on the strip"]},
+    # Another C3D drawing runs: the whole-screen one is refused (-3) and the tables stay; later, up,
+    # it goes down at the screen's own timeout
+    "drawbusy": {"file": "good", "log": True, "extensions": ["DRAWX"], "ini": draw_ini("full"),
+                 "draw": [("open",), ("c3d", 2), ("key", "info", 800), ("snap", "refused", STOCK_STRIP), ("c3d", 0),
+                          ("key", "info", 800), ("snap", "on", OURS_FULL), ("wait", 11500), ("snap", "left", LEFT)],
+                 "sequence": [b"DRAWX: whole-screen drawing: -3", b"DRAWX: whole-screen drawing: 0",
+                              b"DRAWX: drawing off, 0 key events kept", b"ui: full screen over: kind tables back"]},
+    # A second whole-screen drawing while the tables are still over from the first, and off before its start was seen: what
+    # was seen of the first must not end the wait of the second (it did, "0 ms after the end"). The waits are short: the
+    # screen closes itself 8 s after the last key it saw, and DRAWX keeps the keys. A half-press right after
+    # the drawing went down leaves the screen (drawendhalf)
+    "drawtwice": {"file": "good", "log": True, "extensions": ["DRAWX"], "ini": draw_ini("full"),
+                  "draw": [("open",), ("key", "info", 300), ("c3d", 8), ("wait", 200), ("snap", "first", OURS_FULL),
+                           ("key", "info", 1600), ("snap", "over", {"list": 0, "kind": 7, "item": 111}), ("c3d", 0),
+                           ("wait", 450), ("key", "info", 500), ("snap", "second", OURS_FULL), ("key", "info", 500),
+                           ("snap", "waits", {"list": 0, "kind": 7, "item": 111}), ("wait", 1700), ("key", "right", 800),
+                           ("snap", "off", STOCK_STRIP), ("key", "ok", 3000), ("snap", "left", LEFT)],
+                  "sequence": [b"DRAWX: whole-screen drawing: 0", b"DRAWX: drawing off, 0 key events kept",
+                               b"DRAWX: whole-screen drawing: 0", b"DRAWX: drawing off, 0 key events kept",
+                               b"ui: full screen over: kind tables back"],
+                  "absent": [b" 0 ms after the end"]},
+    "drawendhalf": {"file": "good", "log": True, "extensions": ["DRAWX"], "ini": draw_ini("full"),
+                    "draw": [("open",), ("key", "info", 300), ("c3d", 8), ("wait", 500), ("snap", "on", OURS_FULL),
+                             ("key", "info", 100), ("hold", "s1", 700, 200), ("c3d", 0), ("wait", 4000),
+                             ("snap", "left", LEFT), ("open",), ("snap", "reopened", STOCK_STRIP)],
+                    "sequence": [b"DRAWX: drawing off, 0 key events kept", b"ui: full screen over: kind tables back"]},
+    # The cursor leaves the strip under a whole-screen drawing (an owner that lets the keys through): core takes it down
+    "drawfocus": {"file": "good", "log": True, "extensions": ["DRAWX"], "ini": draw_ini("full", "keys = off"),
+                  "draw": [("open",), ("key", "info", 300), ("c3d", 8), ("wait", 500), ("snap", "on", OURS_FULL),
+                           ("key", "down", 1000), ("snap", "away", {"list": 0, "kind": 7, "item": -111}), ("c3d", 0),
+                           ("wait", 2000), ("key", "up", 1000), ("snap", "back", STOCK_STRIP), ("key", "info", 800),
+                           ("snap", "again", OURS_FULL), ("key", "info", 2500), ("key", "ok", 3000), ("snap", "left", LEFT)],
+                  "sequence": [b"ui: full screen: taken down, the strip is not the current item any more",
+                               b"ui: full screen over: kind tables back"]},
+    # The same onto the column's last item, the look's Halation row: 2148 stores the strip (111) for a row of ours
+    "drawrow": {"file": "good", "log": True, "extensions": ["DRAWX"], "modules": {"FILMLOOK": "good"},
+                "dirs": ["OMKIT/FILMLOOK", "OMKIT/DSP"],
+                "card_files": {**FX_PROGRAMS, **{f"OMKIT/FILMLOOK/{n}.ISP": f"resources/modules/filmlook/presets/{n}.ISP"
+                                                 for n in ("EKTAR", "PORTRA400", "TRIX")}},
+                "ini": draw_ini("full", "keys = off", "[modules]", "FILMLOOK = on"),
+                "draw": [("open",), ("turn", "sub", 1, 900), ("turn", "sub", 1, 2500), ("key", "info", 300), ("c3d", 8), ("wait", 500),
+                         ("snap", "on", OURS_FULL), ("key", "up", 1000), ("snap", "away", {"list": 0, "kind": 7, "mode": 0, "item": 111}),
+                         ("c3d", 0), ("wait", 2000), ("key", "down", 1000), ("snap", "back", STOCK_STRIP), ("key", "ok", 3000),
+                         ("snap", "left", LEFT)],
+                "expect": [b"look: optics rows in place", b"look: the user turned it on", b"modules: 1 running, 0 failed"],
+                "sequence": [b"ui: full screen: taken down, the strip is not the current item any more",
+                             b"ui: full screen over: kind tables back"]},
+    # A half-press leaves the screen under a whole-screen drawing: the tables go back in shooting (the core task)
+    "drawhalf": {"file": "good", "log": True, "extensions": ["DRAWX"], "ini": draw_ini("full"),
+                 "draw": [("open",), ("key", "info", 300), ("c3d", 8), ("wait", 500), ("snap", "on", OURS_FULL),
+                          ("hold", "s1", 1200, 200), ("c3d", 0), ("wait", 4000), ("snap", "left", LEFT), ("open",),
+                          ("snap", "reopened", STOCK_STRIP)],
+                 "sequence": [b"DRAWX: the screen was left: drawing off", b"ui: full screen over: kind tables back"]},
     # the film look (API 14, FILMLOOK): the slot i-Enhance shows the look, its column is the Color Creator's [111, 5029], the
     # dials on the item step the presets (615/616 swallowed, the stored mode stays Natural)
     "film": {"file": "good", "log": True, "modules": {"FILMLOOK": "good"}, "dirs": ["OMKIT/FILMLOOK"], "film": True,
@@ -711,19 +851,14 @@ CASES = {
                                                    for n in ("EKTAR", "PORTRA400", "TRIX")}},
                   "ini": ini("[core]", "log_level = debug", "[modules]", "FILMLOOK = on", "[FILMLOOK]", "favorites = 2"),
                   "expect": [b"modules: 1 running, 0 failed", HINTS_CAMERA], "absent": [b"not installed"]},
-    # A touch on the hint (the camera's Reset button) does nothing on our items (thunks.s _drv_tramp_touch): the look's
-    # item with Add, a colour profile's Color/Vivid with Reset (two touches each); on the camera's Color Creator it is its
-    # Reset (both modules loaded: the camera's item is the firmware's own all the same). The profiles' case without the
-    # look (its entries come before the profiles' on the strip)
-    **{name: {"file": "good", "log": True, "modules": {"CREATPRF": "good", "FILMLOOK": "good"} if look else {"CREATPRF": "good"},
-              "dirs": ["OMKIT/FILMLOOK", "OMKIT/DSP"], "filmtouch": where, "timeout": 300,
-              "card_files": {**FX_PROGRAMS, **{f"OMKIT/FILMLOOK/{n}.ISP": f"resources/modules/filmlook/presets/{n}.ISP"
-                                               for n in ("EKTAR", "PORTRA400", "TRIX")}},
-              "ini": ini("[core]", "log_level = debug", "[modules]", "CREATPRF = on", *(("FILMLOOK = on", "[FILMLOOK]",
-                         "favorites = 2") if look else ())),
-              "expect": [f"modules: {2 if look else 1} running, 0 failed".encode()],
-              "absent": [b"no touch hook", b"not installed"]}
-       for name, where, look in (("filmtouch", "look", 1), ("proftouch", "prof", 0), ("stocktouch", "stock", 1))},
+    # A touch on the hint of the look's item (the camera's Reset button there; core leaves touches to the firmware):
+    # nothing written, the item and the entry as before
+    "filmtouch": {"file": "good", "log": True, "modules": {"FILMLOOK": "good"}, "dirs": ["OMKIT/FILMLOOK", "OMKIT/DSP"],
+                  "filmtouch": True, "timeout": 300,
+                  "card_files": {**FX_PROGRAMS, **{f"OMKIT/FILMLOOK/{n}.ISP": f"resources/modules/filmlook/presets/{n}.ISP"
+                                                   for n in ("EKTAR", "PORTRA400", "TRIX")}},
+                  "ini": ini("[core]", "log_level = debug", "[modules]", "FILMLOOK = on", "[FILMLOOK]", "favorites = 2"),
+                  "expect": [b"modules: 1 running, 0 failed", b"look: the user turned it on"], "absent": [b"not installed"]},
     # The screen after INFO with no other key or dial (the owner's camera, 2026-12-11: the row came, went and changed
     # only with the next move): the first slot added on the look's item - the column with the favourites row redrawn at
     # once, its heart filled (1 / 1) and Added; on the row, slot 2 of 2 removed - the row redrawn with the next slot
@@ -2585,79 +2720,45 @@ def film_frame_check(res: dict, reads: dict, d: Path) -> None:
     res["ok"] = res["ok"] and f["cc0"][0] == 0 and f["cc0"][1] > 0 and f["cc1"][0] > 0
 
 
-# A touch on the place of the hint (the camera's Reset button: the touch handler's action 9) and what it wrote
+# The place of the hint (the camera's Reset button: the touch handler's action 9)
 TOUCH_XY = (551, 401)
 
 
-def tap(ctx, d: Path, tag: str) -> list[dict]:
-    """A touch on the hint's place, the UI's writes traced (writes_<tag>.jsonl), the screen before and after, then the
-    item under the cursor, the rear and front dials' cells and editor.c's block"""
-    wsl = d.resolve().as_posix()
+def film_touch(ctx, d: Path) -> list[dict]:
+    """filmtouch: the look's item with the hint Add, a touch on it with the UI's writes traced (writes.jsonl), then two
+    keys down. Short: the screen closes by itself 8 s after the last key"""
     x, y = TOUCH_XY
-    return ([{"frame": f"tap_{tag}_before.png"},
-             {"debug": {"id": f"tw_{tag}", "op": "trace", "exec": f"{wsl}/writes_{tag}.jsonl", "format": "jsonl",
-                        "filter": {"exec": {"pcs": UI_WRITES}}}, "max": 200},
-             {"input": {"type": "touch", "action": "down", "x": x, "y": y}, "max": 1500}, {"token": "WAIT:150"},
-             {"input": {"type": "touch", "action": "up", "x": x, "y": y}, "max": 1500}, {"token": "WAIT:2500"},
-             {"debug": {"id": f"twoff_{tag}", "op": "trace", "off": True}, "max": 200}, {"frame": f"tap_{tag}.png"}] +
-            [{"token": f"GET:{i}", "max": 2000} for i in (ITEM, 615, 616)] + edp(ctx, f"t_{tag}"))
+    get = [{"token": f"GET:{i}", "max": 2000} for i in (ITEM, 615, 616)]
+    s = press("ok", 1500) + press("ok", 1500) + turn("sub", 1, 900) + turn("sub", 1, 2500) + goto(5029, "down")
+    s += get + edp(ctx, "t_start")
+    s += [{"debug": {"id": "tw", "op": "trace", "exec": f"{d.resolve().as_posix()}/writes.jsonl", "format": "jsonl",
+                     "filter": {"exec": {"pcs": UI_WRITES}}}, "max": 200},
+          {"input": {"type": "touch", "action": "down", "x": x, "y": y}, "max": 1500}, {"token": "WAIT:150"},
+          {"input": {"type": "touch", "action": "up", "x": x, "y": y}, "max": 1500}, {"token": "WAIT:1500"},
+          {"debug": {"id": "twoff", "op": "trace", "off": True}, "max": 200}, {"frame": "touched.png"}]
+    s += get + edp(ctx, "t_after") + press("down", 1000) + get[:1] + press("down", 1000) + get[:1]
+    return s + press("ok", 2000)
 
 
-def film_touch(ctx, d: Path, where: str) -> list[dict]:
-    """filmtouch, proftouch, stocktouch: two touches on the hint's place - the look's item with Add, a colour profile's
-    Color/Vivid with the camera's Reset (before the hook its second touch closed the screen, 2149 written), the camera's
-    Color Creator item edited (its Reset). No key after a touch: in the firmware (the emulator; the same on the camera's
-    Color Creator) the touch leaves the column in its touch state - the next key is lost, the one after it closes the
-    screen (event 0x972b, 2149 written) - so a case touches one item"""
-    s = press("ok", 1500) + press("ok", 1500)
-    if where == "look":
-        s += turn("sub", 1, 900) + turn("sub", 1, 2500) + goto(5029, "down")           # the look's slot (Ektar): Add
-    elif where == "prof":
-        s += [x for _ in range(8) for x in turn("sub", -1, 700)]                       # colour profile 1 (as "prof")
-        s += goto(5374, "down") + turn("main", 1, 1500)                                # Color/Vivid, a hue +1: Reset
-    else:
-        s += pick(111, 21, "sub", -1, 900) + goto(5029, "down") + turn("sub", 2, 2000) + turn("main", 1, 2000)
-    s += [{"token": f"GET:{i}", "max": 2000} for i in (ITEM, 615, 616)] + edp(ctx, "t_start")
-    s += tap(ctx, d, "1") + tap(ctx, d, "2")
-    return s + [{"token": "WAIT:1500"}]
-
-
-def film_touch_check(ctx, res: dict, where: str, log: str, card, reads: dict, d: Path) -> None:
-    """The touches: no UI write on our items and the screen open, the item and the dials' cells as before (the camera's
-    Color Creator: its Reset, 615 = 616 = 0, written), editor.c's count of the touches swallowed and the log's
-    lines"""
+def film_touch_check(res: dict, log: str, reads: dict, d: Path) -> None:
+    """filmtouch: the screen open, nothing written, the item, the dials' cells and the entry drawn as before; the
+    items after the keys are only reported (the firmware's column in its touch state takes them, docs/platform/om5m2/ui.md)"""
     gets = [(int(a), int(b)) for a, b in re.findall(r'"get":\{"id":(\d+),"value":(-?\d+)\}', log)]
     states = re.findall(r'"token":"GET:2148".*?"state_after":"([^"]*)"', log)
-    seq = [v for i, v in gets if i in (ITEM, 615, 616)][-9:]
-    out = {"cells": seq, "states": [x.split("/")[-1] for x in states[-3:]]}
-    for t in ("start", "1", "2"):
-        w = edp_words(reads, f"t_{t}")
-        out[t] = [w[EDP_TOUCHES], w[EDP_TOUCH_ITEM] & 0xffff] if len(w) > EDP_TOUCH_ITEM else None
-    for t in ("1", "2"):
-        f = d / f"writes_{t}.jsonl"
-        out[f"writes_{t}"] = sorted({int(json.loads(x)["d0"], 16) & 0xffff
-                                     for x in (f.read_text().splitlines() if f.exists() else [])})
-    text = (card.get("OMKIT/LOG", "CORE.LOG") or b"").split(b"======== OMKit core")[-1]
-    out["logged"] = text.count(b"editor: touch on the hint swallowed")
-    res["touch"] = out
-    item = {"look": 5029, "prof": 5374, "stock": 5029}[where]
-    open_ = len(states) >= 3 and all("DIRECT_PICTUREMODE_ART" in x for x in states[-3:])
-    if len(seq) != 9 or None in (out["start"], out["1"], out["2"]):
-        ok = False
-    elif where == "stock":                  # the firmware's Reset: the dials' cells written back to 0, nothing counted
-        ok = (open_ and seq[0] == item and seq[1:3] != [0, 0] and seq[3:6] == [item, 0, 0] and
-              {615, 616} <= set(out["writes_1"]) and out["1"][0] == out["start"][0] == out["2"][0] and out["logged"] == 0)
-    else:                                   # ours: nothing written, the cells as before, each touch counted
-        n0, n1, n2 = out["start"][0], out["1"][0], out["2"][0]
-        ok = (open_ and seq[0:3] == seq[3:6] == seq[6:9] and seq[0] == item and
-              out["writes_1"] == out["writes_2"] == [] and n0 < n1 < n2 and out["1"][1] == out["2"][1] == item and
-              out["logged"] == n2 - n0)
+    seq = [v for i, v in gets if i in (ITEM, 615, 616)][-8:]
+    f = d / "writes.jsonl"
+    wrote = sorted({int(json.loads(x)["d0"], 16) & 0xffff for x in (f.read_text().splitlines() if f.exists() else [])})
+    a, b = (edp_words(reads, f"t_{t}") for t in ("start", "after"))
+    drawn = [[w[EDP_MODE], hex(w[EDP_INDEX])] if len(w) > EDP_INDEX else None for w in (a, b)]
+    res["touch"] = {"cells": seq, "states": [x.split("/")[-1] for x in states[-4:]], "wrote": wrote, "drawn": drawn}
+    ok = (f.exists() and len(seq) == 8 and seq[0:3] == seq[3:6] and seq[0] == 5029 and wrote == [] and None not in drawn and
+          drawn[0] == drawn[1] and all("DIRECT_PICTUREMODE_ART" in x for x in states[-4:]))
     res["touch_ok"] = ok
     res["ok"] = res["ok"] and ok
 
 
 EDP_WORDS = 48                                             # editor.c's block: its words
-EDP_TOUCHES, EDP_TOUCH_ITEM = 32, 33                       # ... the touches on our hints swallowed, the last one's item
+EDP_MLIST, EDP_FULL = 32, 35                              # ... core.draw's: the drawing published, the kind tables swapped
 EDP_FSUM = 25                                              # ... the slot's summary (6 words with its zero)
 EDP_MODE, EDP_VALUE, EDP_INDEX, EDP_FAV = 4, 5, 14, 24    # editor.c's drv_edp_shared words: the mode, the editor's
 EDP_LOOK, EDP_LOOK_LEVEL, EDP_LOOK_CURVE, EDP_LOOK_FAV = 4, 5, 7, 10   # value, the entry | count << 16, the favourites row
@@ -3270,9 +3371,87 @@ def read(name: str, addr: int, size: int) -> dict:
     return {"debug": {"id": name, "op": "read", "addr": hex(addr), "size": size}, "max": 2000}
 
 
+SIGN_BOX = (670, 285, 718, 325)             # the picture mode's sign on the shooting screen, in a screenshot
+
+
+def lit(png: Path, box: tuple[int, int, int, int]) -> int:
+    """How many pixels of a screenshot's box (left, top, right, bottom) are white or nearly so"""
+    data, at, idat, head = png.read_bytes(), 8, b"", None
+    while at < len(data):
+        n, kind = struct.unpack(">I4s", data[at:at + 8])
+        if kind == b"IHDR":
+            head = struct.unpack(">IIBBBBB", data[at + 8:at + 21])
+        elif kind == b"IDAT":
+            idat += data[at + 8:at + 8 + n]
+        at += n + 12
+    w, _, depth, colour, *_ = head
+    bpp = {2: 3, 6: 4}[colour] * depth // 8
+    raw, stride, prev, count = zlib.decompress(idat), w * bpp, bytes(w * bpp), 0
+    for y in range(box[3]):
+        f, line = raw[y * (stride + 1)], bytearray(raw[y * (stride + 1) + 1:(y + 1) * (stride + 1)])
+        for i in range(stride) if f else ():
+            a, b, c = line[i - bpp] if i >= bpp else 0, prev[i], prev[i - bpp] if i >= bpp else 0
+            p = a + b - c
+            paeth = min((abs(p - a), 0, a), (abs(p - b), 1, b), (abs(p - c), 2, c))[2]
+            line[i] = (line[i] + (0, a, b, (a + b) // 2, paeth)[f]) & 255
+        if y >= box[1]:
+            count += sum(min(line[x * bpp:x * bpp + 3]) > 200 for x in range(box[0], box[2]))
+        prev = line
+    return count
+
+
 def path_addr(ctx) -> int:
     """The address of the loader's path of CORE.BIN in its body (the emulator's loader patch)"""
     return ctx.loader_addr(b"C:\\OMKIT")
+
+
+C3D_ID = 0xA26439E8                         # the running C3D drawing's id (CPU 1's bridge): 0 none, 8 a kind-7 one
+# The strip's word of the five display tables (editor.c kt): its address, its target as kind 1 and as kind 7
+KIND_TABLES = [(0x6051CCCC, 0x6030ED92, 0x6030EDAC), (0x6051CCF8, 0x6030F19C, 0x6030F1B7), (0x6051CD24, 0x6030F3D1, 0x6030F439),
+               (0x6051CD50, 0x6030F5B2, 0x6030F627), (0x6051CD7C, 0x6030F7F3, 0x6030F80D)]
+
+
+def draw_steps(ctx, todo: list[tuple]) -> list[dict]:
+    """open: the picture mode screen; key: a press and a wait (ms); hold: a key held, then a wait; turn: a dial; c3d: what CPU 1 would
+    say runs; snap: the words draw_check() looks at"""
+    steps = []
+    for what, *a in todo:
+        if what == "open":
+            steps += press("ok", 1500) + press("ok", 1500)
+        elif what == "key":
+            steps += press(*a)
+        elif what == "hold":
+            steps += hold(*a)
+        elif what == "turn":
+            steps += turn(*a)
+        elif what == "wait":
+            steps += [{"token": f"WAIT:{a[0]}"}]
+        elif what == "c3d":
+            steps += [{"debug": {"id": "c3d", "op": "write", "addr": hex(C3D_ID), "hex": struct.pack("<I", a[0]).hex()}, "max": 80}]
+        else:
+            steps += [read(f"{a[0]}_edp", ctx.symbol("drv_edp_shared") + 0x40000000, 4 * EDP_WORDS), read(f"{a[0]}_state", GUI_STATE, 4)]
+            steps += [read(f"{a[0]}_kt{k}", t[0] + 0x40000000, 4) for k, t in enumerate(KIND_TABLES)]
+            steps += [{"token": "GET:2148", "max": 400}, {"frame": f"draw_{a[0]}.png"}]
+    return steps
+
+
+def draw_check(todo: list[tuple], reads: dict, log: str) -> dict:
+    """Every snapshot of draw_steps against what it must show: {snapshot: {word: (seen, wanted)}} of what differs"""
+    items = [int(m.group(1)) for m in re.finditer(r'"get":\{"id":2148,"value":(-?\d+)\}', log)]
+    wrong = {}
+    for k, (_, tag, want) in enumerate(t for t in todo if t[0] == "snap"):
+        words = struct.unpack(f"<{EDP_WORDS}I", bytes.fromhex(reads.get(f"{tag}_edp") or "ff" * 4 * EDP_WORDS))
+        at = [int.from_bytes(bytes.fromhex(reads.get(f"{tag}_kt{i}") or "00" * 4), "little") for i in range(len(KIND_TABLES))]
+        state = bytes.fromhex(reads.get(f"{tag}_state") or "00" * 4)
+        item = items[k] if k < len(items) else None
+        seen = {"kind": 1 if at == [t[1] for t in KIND_TABLES] else 7 if at == [t[2] for t in KIND_TABLES] else at,
+                "list": int(words[EDP_MLIST] != 0), "mode": words[EDP_MODE], "full": words[EDP_FULL], "state": state[0] << 8 | state[1], "item": item}
+        if want.get("item", 0) < 0:
+            seen["item"] = item if item is None or item == -want["item"] else want["item"]
+        bad = {w: (seen[w], v) for w, v in want.items() if seen[w] != v}
+        if bad:
+            wrong[tag] = bad
+    return wrong
 
 
 def scenario(ctx, case: dict) -> dict:
@@ -3293,9 +3472,12 @@ def scenario(ctx, case: dict) -> dict:
         data = ctx.blob(blob)
         steps.append({"debug": {"id": "pb", "op": "write", "addr": hex(addr), "hex": data.hex()}, "max": 80})
     steps.append({"debug": {"id": "r", "op": "resume"}, "max": 60})
-    if case.get("hold_ok"):
-        steps += [{"input": {"type": "key", "id": "ok", "action": "down"}}, {"token": "WAIT:300"}]
+    held = "ok" if case.get("hold_ok") else case.get("hold")   # a key down from before the start
+    if held:
+        steps += [{"input": {"type": "key", "id": held, "action": "down"}}, {"token": "WAIT:300"}]
     steps += press("s1", 1500)                                  # in the emulator build the hook is on S1
+    if case.get("shooting"):
+        steps += [{"frame": "loading1.png"}, {"token": "WAIT:1500"}, {"frame": "loading2.png"}]
     for delay, addr, value in case.get("post_write", []):      # words changed later, the firmware halted meanwhile
         steps += [{"token": f"WAIT:{delay}"}, {"debug": {"id": "h", "op": "halt"}, "max": 80},
                   {"debug": {"id": "qw", "op": "write", "addr": hex(addr), "hex": struct.pack("<I", value).hex()}, "max": 80},
@@ -3354,6 +3536,8 @@ def scenario(ctx, case: dict) -> dict:
                   read("comma", 0x610C1808, 4), read("frame", 0x610C1830, 4)]
         steps += press("ok", 2000) + [{"frame": "film_closed.png"}, {"token": "GET:111", "max": 2000}, {"token": "WAIT:1500"},
                                       read("comma_end", 0x610C1808, 4), read("frame_end", 0x610C1830, 4)]
+    if case.get("draw"):
+        steps += draw_steps(ctx, case["draw"])
     if case.get("filmcurve"):
         steps += film_curve(ctx, case["_dir"])
     if case.get("filmfilter"):
@@ -3371,7 +3555,7 @@ def scenario(ctx, case: dict) -> dict:
     if case.get("filmframe"):
         steps += film_frame(ctx, case["_dir"])
     if case.get("filmtouch"):
-        steps += film_touch(ctx, case["_dir"], case["filmtouch"])
+        steps += film_touch(ctx, case["_dir"])
     if case.get("filmfavdraw"):
         steps += film_fav_draw(ctx, case["_dir"])
     if case.get("filmfavover"):
@@ -3403,8 +3587,8 @@ def scenario(ctx, case: dict) -> dict:
     steps += [read(n, a, size) for n, a, size in case.get("reads", [])]
     if case.get("screen"):
         steps += press("ok", 1200) + press("ok", 2500) + [{"frame": "screen.png"}] + press("menu", 1500) + press("menu", 1500) + [{"token": "WAIT:4000"}]
-    if case.get("hold_ok"):
-        steps += [{"input": {"type": "key", "id": "ok", "action": "up"}}]
+    if held:
+        steps += [{"input": {"type": "key", "id": held, "action": "up"}}]
     if case.get("shoot_real"):              # the emulator's own S1, S2 (its picture), while our half-press waits
         steps += [read("evbyte", 0xA2638E48, 8), {"token": "WAIT:500"},
                   {"input": {"type": "key", "id": "s1", "action": "down"}}, {"token": "WAIT:1500"},
@@ -3414,6 +3598,8 @@ def scenario(ctx, case: dict) -> dict:
     if case.get("shoot_wait"):              # the scenario runs to its end; then the shooting screen and K2
         steps += [{"token": f"WAIT:{case['shoot_wait']}", "max": 4000}, {"frame": "after.png"},
                   read("gui_after", GUI_STATE, 4), read("k2p_after", K2_CHAIN, 4)]
+    if case.get("shooting"):
+        steps += [{"frame": "shooting.png"}]
     steps += press("menu", 1500) + [{"frame": "end.png"}, read("done3", LOADER_DONE, 4)]
     # main: the .BIN itself, for the emulator's --main; patch: its manifest, for the old copy (drive.mjs takes the one
     # the emulator in use understands)
@@ -3434,6 +3620,22 @@ def check(ctx, case: dict, res: dict, reads: dict, log: str, card: Card, d: Path
         last = {int(m.group(1)): int(m.group(2)) for m in re.finditer(r'"get":\{"id":(\d+),"value":(-?\d+)\}', log)}
         res["cells_wrong"] = {i: last.get(i) for i, v in case["cells_expect"].items() if last.get(i) != v % (1 << 32)}
         res["ok"] = res["ok"] and not res["cells_wrong"]
+    if case.get("draw"):
+        res["snapshots"] = draw_check(case["draw"], reads, log)
+        res["ok"] = res["ok"] and not res["snapshots"]
+    if case.get("saves_before") and ctx.kind == "debug":    # core's store written so often before that line, last power-on
+        line, n = case["saves_before"]
+        run = (card.get("OMKIT/LOG", "CORE.LOG") or b"").rpartition(b"======== OMKit core ")[2]
+        head, found, _ = run.partition(line)
+        res["saves_before"] = head.count(b"store CORE: saved version")
+        res["ok"] = res["ok"] and bool(found) and res["saves_before"] == n
+    if case.get("absent_run"):              # lines the last power-on on this card must not have (a card used again)
+        run = (card.get("OMKIT/LOG", "CORE.LOG") or b"").rpartition(b"======== OMKit core ")[2]
+        res["present"] += [e.decode() for e in case["absent_run"] if e in run]
+        res["ok"] = res["ok"] and bool(run) and not res["present"]
+    if case.get("shooting"):                # the picture mode's sign: there while the modules load, there at the end
+        res["sign"] = [lit(d / f"{f}.png", SIGN_BOX) for f in ("loading1", "loading2", "shooting")]
+        res["ok"] = res["ok"] and all(res["sign"])
     if "jpegs" in case:                     # the pictures the camera wrote; None - listed only
         try:
             files = [e for e in card.ls("DCIM/100OMSYS") if str(e[0]).rstrip().upper().endswith("JPG")]
@@ -3568,7 +3770,7 @@ def check(ctx, case: dict, res: dict, reads: dict, log: str, card: Card, d: Path
     if case.get("filmframe"):
         film_frame_check(res, reads, d)
     if case.get("filmtouch"):
-        film_touch_check(ctx, res, case["filmtouch"], log, card, reads, d)
+        film_touch_check(res, log, reads, d)
     if case.get("profhint"):
         hints_check(res, reads, d, {"vivid0": (KIND_NONE, 0, None), "vivid1": (KIND_RESET, HINT_STOCK, None),
                                     "vivid0b": (KIND_NONE, 0, None), "curve0": (KIND_NONE, 0, None),

@@ -1195,8 +1195,6 @@ static void tick(void *ctx)
     (void)ctx;
     if (pending == NOTHING)
         return;
-    if (pending == STOCK && exif)
-        api->exif_comment(self, 0);
     /* An edit sooner than FAST_MS after the tables went last: the ISP service would refuse it as too soon (-2), so the
      * wait comes first and the tables are built and given once - not built, refused, and built again after the wait.
      * The edit goes 40 ms after the one before, not at the next loop */
@@ -1207,6 +1205,8 @@ static void tick(void *ctx)
     }
     rc = pending == APPLY ? apply() : api->isp_override(self, 0, 0);
     if (rc != -2) {
+        if (pending == STOCK && exif)
+            api->exif_comment(self, 0);     /* not while the look's tables are still on the pictures (-2) */
         pending = NOTHING;
         edit_only = 0;
         applied_ms = api->ms();

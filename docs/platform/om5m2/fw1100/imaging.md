@@ -214,6 +214,11 @@ loader) is in [system.md](system.md) and [patch.md](patch.md).
 | Address | What | Basis | Used by |
 |---|---|---|---|
 | `0x60ccf4f7` (back `0x60ccf4fe`) | entry of the Color Creator renderer (`C3D_MAIN` task, CPU 1) | camera | `thunks.s` (`drv_tramp_c3d`: our editor drawn instead of the ring) |
+| `0x60ccfaa7` (back `0x60ccfaae`) | entry of the renderer's kind-7 case, the camera's own full-screen C3D drawing (`C3D_MAIN`, CPU 1) | camera | `thunks.s` (`drv_tramp_c3d7`: the drawing of `core.draw`; hooked at its first `begin`) |
+| `0x60dad513` (back `0x60dad518`) | the panel's layout: the visibility of child 6 (the dial hints) from byte 1 of block `0x115` | camera | `thunks.s` (`drv_tramp_hint`: hidden during a whole-screen drawing) |
+| `0x6051cccc`, `0x6051ccf8`, `0x6051cd24`, `0x6051cd50`, `0x6051cd7c` | the five display tables' word of mode 1: plane geometry, start, frame request, frame data, end; 9 words further, mode 10's. Mode 1 is C3D kind 1, mode 10 kind 7 | camera | `editor.c` (`kt[]`: mode 1's words point at mode 10's targets while a whole-screen drawing is up) |
+| `0x611b79f0` | the picture mode screen's item table: the handler of the strip, item 111 (`+4`, stock `0x60e49e05`) | camera | `pictprof.c` (`drv_item_strip`) |
+| `0xa26439e8`, `0xa26439e0` | the C3D bridge: the running drawing's id (0 none, 8 kind 7); its last start, u16 width, height | camera | `editor.c` (read) |
 | `0x60ccf0f8` | the C3D renderers' `eglSwapBuffers(display, surface)` | camera | `editor.c` |
 | `0x625b475c` / `0x625b4760` | `C3D_MAIN` surface width / height | camera | `editor.c` |
 | `0x625b4744` / `0x625b4748` / `0x625b4750` | `C3D_MAIN` EGL display / context / surface | code | - |

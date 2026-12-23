@@ -5,6 +5,8 @@ f_fopen = 0x606aa3bd;
  * widens the bytes to UTF-16 (up to 260) and opens through 0x606bd524 -> 0x606bd2f9, the walk findfirst uses for its mask */
 f_fopen_flags = 0x606ab771;
 f_fread = 0x606aa54e;
+fw_mode_tone = 0x603e7f72;                  /* API 25: the tone choice of a job block */
+fw_mode_k = 0x603e6f79;                     /* API 25: its Cb/Cr gain choice */
 f_fwrite = 0x606aa444;
 f_fclose = 0x606aa3c6;
 f_findfirst = 0x606ab917;                 /* a0 mask "X:\DIR\*.EXT", a1 entry (280 bytes) -> d0 handle, -1 none */
@@ -30,6 +32,8 @@ f_ftell = 0x606aa5dc;
 f_sleep = 0x60051a2b;
 f_setting_read = 0x602f4c5b;
 f_setting_write = 0x602cfd76;             /* the settings server: d0 id, d1 value; stores and runs the setting's followers */
+f_setting_edit = 0x60855cdc;              /* the setter the camera's own editors call: d0 id, d1 value (signed), a0 1 (om5m2.settings) */
+f_setting_get = 0x602d000d;               /* the settings getter (the WB shifts too; om5m2.settings) */
 /* the test scenario (drv.c drv_shutter): API 0xD0002, a key of the key task's image (d0 the key's event, d1 state 0 pressed,
  * 1 released; the shell's "ui key skey" -> 0x601310b8); posting an event to the application's queue (d0 event, d1 0) */
 f_key_api = 0x6032b57f;
@@ -72,9 +76,10 @@ lva_back = 0x6033e139;                  /* past mov (8,sp),a0; mov (4,sp),a1; mo
 /* graphic profile editors, pictprof.c */
 item_level_fw = 0x60e4af24;             /* handler of the editor item Color/Level 5373, as its dispatcher stub 0x60e49e3a calls it */
 item_back = 0x60e49e4a;                 /* the item dispatcher after the handlers */
+item_strip_fw = 0x60e4a60d;             /* handler of the picture mode strip 111, as its dispatcher stub 0x60e49e05 calls it */
+c3d7_back = 0x60ccfaae;                 /* past mov a0,a3; mov 0x60f58114,a1 at the renderer's kind-7 case 0x60ccfaa7 */
+hint_back = 0x60dad518;                 /* past movbu (1,a1),d0; cmp 0,d0 in the panel's layout 0x60dad4eb (child 6) */
 c3d_back = 0x60ccf4fe;                  /* past mov a0,a2; mov 0x60f580a8,a1 at the Color Creator renderer 0x60ccf4f7 */
-touch_back = 0x60e3d3c5;                /* past movhu (54,sp),d0; cmp 1,d0 at 0x60e3d3c0 of the picture mode screen's touch handler */
-touch_out = 0x60e3daea;                 /* ... its end: mov (24,sp),d0 (the result); ret [d2,d3,a2,a3],96 */
 item_vivid_fw = 0x60e4ac9b;             /* handler of the editor item Color/Vivid 5374, as its stub 0x60e49e31 calls it */
 item_curve_fw = 0x60e4b018;             /* handler of the editor item tone curve 5375, as its stub 0x60e49e43 calls it */
 item_cc_handler = 0x60e4ab3a;            /* handler of the Color Creator item 5029, as the branch item_cc_fw calls it */

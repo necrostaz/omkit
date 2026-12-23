@@ -308,7 +308,6 @@ static void count_boot(omk_store *s)
     store_set(s, KEY_BOOTS, &boots, sizeof(boots), OMK_STORE_PERSIST);
     store_set(s, KEY_ENDED, &zero, sizeof(zero), OMK_STORE_PERSIST);
     store_set(s, KEY_RUN, run_id, 8, OMK_STORE_PERSIST);
-    store_save_now(s);                      /* "not ended" on the card now: a crash while modules load or hooks go in counts */
     prev_ended = ended != 0;
     log_printf(OMK_LOG_INFO, "boot %u since the store was created", boots);
     if (!ended)
@@ -355,13 +354,32 @@ void core_mark_ended(void)
 static u32 bt_entry, bt_log, bt_store, bt_mods, bt_ready;
 static u32 bt_half;                         /* the first half-press seen, ms; 0 - none yet */
 static int bt_half_told, bt_still_told;
+static u32 bt_app, bt_keys;                 /* the camera's state and keys at the first look, just after core's entry */
+static int bt_looked;
 
 void boot_poll(void)
 {
-    u32 app, keys;
+    u32 app = 0, keys = 0;
+    int st = drv_ui_state(&app, &keys);
 
-    if (!bt_half && drv_ui_state(&app, &keys) == DRV_UI_HALF)
+    if (!bt_looked) {
+        bt_looked = 1;
+        bt_app = app;
+        bt_keys = keys;
+    }
+    if (!bt_half && st == DRV_UI_HALF)
         bt_half = omk_ms() | 1;
+}
+
+/* What a still before the profile's hooks looks like: the shutter's keys and the camera's state at core's first look and
+ * now, with the hooks in */
+static void boot_state(void)
+{
+    u32 app = 0, keys = 0;
+
+    drv_ui_state(&app, &keys);
+    log_printf(OMK_LOG_DEBUG, "boot: at core's start app %x, keys %02x; now, the last run's profile done, app %x, keys %02x",
+               bt_app, bt_keys, app, keys);
 }
 
 static const char *before_after(u32 t)
@@ -444,6 +462,8 @@ void core_main(void)
     dbg_setup(run_id);                      /* before the log's first line: its RAM ring gets the start too */
     dirs_ok = !core_card_ok() || (!omk_dir(LOG_DIR) & !omk_dir(STORE_DIR));   /* before the first log write and store */
     setup_log(cfg_state);
+    log_hold(1);                            /* until the last run's profile is in: a card write waits for as long as the camera
+                                               itself uses the card, and a fast first shot goes by meanwhile */
 #ifdef OMK_DEBUG
     bt_log = omk_ms();
 #endif
@@ -459,6 +479,16 @@ void core_main(void)
     bt_store = omk_ms();
 #endif
     boot_poll();
+    if (mod_start_safe())                   /* before the last run's profile and its hooks: safe mode has none of them */
+        log_printf(OMK_LOG_WARN, "safe mode: the last run's profile not set at the start (kept for the next)");
+    else
+        prof_boot(core_store);              /* the last run's profile in force at once: the first shot has it */
+    store_save_now(core_store);             /* "not ended" (count_boot) on the card now, unless the profile's step of the start
+                                               record took it along: a crash while modules load or hooks go in counts */
+    log_hold(0);
+#ifdef OMK_DEBUG
+    boot_state();
+#endif
     log_checkpoint("boot: config, log and store ready");
     /* SHOOT.RUN now, not after the modules: a scenario without hands must hold USB before the firmware applies its USB
      * choice - in the start with the cable in that is the card's mount, about when core starts (handsfree.c) */
@@ -580,6 +610,8 @@ void core_main(void)
         ev_service(now);
         dbg_where(DBG_W_LOOK);
         look_service(now);
+        if (!prof_owned() && !look_owner())
+            drv_draw_service(now);          /* core.draw without them: its drawing's upkeep is theirs otherwise */
         dbg_where(DBG_W_ISP);
         isp_service(now);
         dbg_where(DBG_W_GRAIN);

@@ -1,0 +1,3 @@
+# DRAWX's claims (tools/mkmod.py, docs/extensions.md)
+jump   0x60ed5c18  cf f0 f8 fe c8          # the picture mode screen's key action: movm [d2,d3,a2,a3],(sp); add -56,sp
+memory 16384

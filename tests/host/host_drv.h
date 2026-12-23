@@ -16,6 +16,7 @@ extern const char *host_dir;
 extern int host_canvas_ok;               /* 0 - no screen */
 extern u32 host_prof, host_prof_seq, host_prof_ui, host_prof_base, host_prof_installs;   /* drv_prof_* */
 extern u32 host_prof_takes;              /* drv_prof_stats: the pictures counted */
+extern u32 host_prof_services;            /* drv_prof_service calls */
 extern int host_prof_install_rc;
 extern int host_power_pending;            /* 1 - the firmware lever flag is set */
 extern int host_canvas_evf;              /* 1 - viewfinder: canvas 639 x 479 in the same buffers */
@@ -31,8 +32,13 @@ extern int host_fclose_rc;               /* drv_fclose's answer */
 extern int host_no_card;                 /* 1 - drv_fopen fails, as without a card */
 extern int host_wakes;                   /* drv_wake calls */
 extern int host_isp_ok, host_isp_busy;   /* drv_isp_install works; drv_isp_set answers -2 this many times */
+extern u32 host_isp_camt;                /* drv_isp_camera_tone: the id; 0 - no job seen yet */
+extern u32 host_isp_modeb;               /* drv_isp_mode_base: the last job's own mode; 0 - none yet; 99 - none of the modes */
+extern u32 host_isp_camg;                /* drv_isp_camera_gamma: the id; 0 - no job seen yet */
 extern u32 host_isp_stock;               /* drv_isp_set(0, 0) calls */
 
+extern struct omk_mod *host_draw_dropped;  /* drv_draw_drop's last */
+extern struct omk_mod *host_still_dropped; /* drv_still_drop's last */
 extern void (*host_in_write)(void);      /* called inside drv_fwrite */
 extern int host_core_store;              /* core_store_handle: 1 - core's store open (0: none) */
 extern int host_prev_ended;              /* what core_prev_ended returns */

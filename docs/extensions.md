@@ -39,7 +39,8 @@ HELLOX = on          ; OMKIT\EXT\HELLOX.OMX
   `OMKIT\NAME`, a memory owner (`[NAME] memory`), like a module's. A module of the same name is refused.
 - Before the first extension the platform's driver may declare **named events of its own** (`ev_declare_drv`, names
   `<platform>.<event>`) and `core` may offer **services for the platform** (`svc_offer_core`, `core.*` or
-  `<platform>.*`); extensions and modules find them by name. om5m2 declares none yet (`omk_om5m2.h`).
+  `<platform>.*`); extensions and modules find them by name. om5m2's are in
+  [platform/om5m2/events.md](platform/om5m2/events.md) (`omk_om5m2.h`).
 - The log: `extension NAME 1.0: image ...`, then `extensions: N running, M failed` and the broker's census (one line
   per owner of hook sites, one per other loader's claim).
 
@@ -171,12 +172,14 @@ make -C OMKit/src/ext EXT=hellox                                   # -> OMKit/bu
 make -C OMKit/src/ext EXT=mine EXTDIR=/path/to/mine OUT=/path/to/out
 ```
 
-The sources are the folder's `*.c` and `*.s`; `EXTDIR` defaults to `src/platform/<platform>/ext/<name>`. `BUILD=debug`
+The sources are the folder's `*.c` and `*.s`, linked with its `*.ld` when it has one: firmware addresses that `fw.ld` does
+not name belong there. An address set in a `.s` file (`.set`) is taken for a place in the extension, and a jump to it goes
+astray. `EXTDIR` defaults to `src/platform/<platform>/ext/<name>`. `BUILD=debug`
 compiles `OMK_DEBUG` in, as for modules. `res/claims.txt` is required (section 2.1). The file format: `omk_mod.h` (magic
 `OMKX`, the platform tag after the header, `reserved[0]` the firmware-call relocations, `reserved[1]` the extension API
 level).
 
-## 5. The sample
+## 5. The samples
 
 `src/platform/om5m2/fw1100/ext/hellox/` (HELLOX) offers a service `hellox.greet` to the modules and, with
 `[HELLOX] nap = 1..100`, calls the firmware's sleep at start to show a firmware call; it changes nothing in the camera,
@@ -184,15 +187,25 @@ so its `res/claims.txt` declares only its memory. Its `ext_init` checks the tabl
 keeps them, as every extension should.
 The host tests load it (`tests/host/test_mod.c`, `ext`).
 
+`src/platform/om5m2/fw1100/ext/drawx/` (DRAWX) is the sample user of `core.draw` ([sdk.md](sdk.md) 4.14c): INFO on the
+picture mode strip puts a drawing on the strip, or with `[DRAWX] screen = full` on the whole screen, and takes it off
+again. It holds the one hook such an owner needs, the screen's keys, keeps the strip's keys while a whole-screen drawing is
+up and lets a half-press through. The emulator's `draw...` cases run it ([emulator.md](emulator.md)).
+
 ## 6. Safe mode: the start record
 
-`core` keeps one start record for the extensions and the modules, in its own store (`OMKIT\STORE\CORE.STA` and
-`.STB`: two copies with a CRC, rewritten in place). Before each one's file is read past its header, `core` writes its
-name and the file's CRC there; the step covers the rest of the file, its declarations, its init and the time until the
-next one's step. `*` is `core`'s own event hooks, and an extension's `install` is a step of that extension.
+`core` keeps one start record for the extensions and the modules, in its own store (`OMKIT\STORE\CORE.STA` and `.STB`:
+two copies with a CRC, rewritten in place). Before each one's file is read past its header, `core` writes its name and
+the file's CRC there; the step covers the rest of the file, its declarations, its init and the time until the next one's
+step. `*` is `core`'s own event hooks, and an extension's `install` is a step of that extension. `*PROF` is the last
+run's profile set at the start (om5m2: [events.md](platform/om5m2/events.md)): its hooks and the time until the first
+file's step. There is no such step in a start that sets none.
 
-The writes: one per extension and module file and one for the event hooks, each before what it covers, or it would not
-be on the card when that stops. The last one, "the start completed", comes after the `ready` line and holds up nothing.
+The writes: one per extension and module file, one for the event hooks and one for the last run's profile, each before
+what it covers, or it would not be on the card when that stops. The profile's step is the only card write before its
+hooks are in (the count of starts goes with it, and the log waits in memory): a write there waits while the camera uses
+the card, and a fast first shot would be taken without the profile. The last one, "the start completed", comes after the
+`ready` line and holds up nothing.
 
 Found unfinished at the next start, after a run that did not end with a power-off, and written by the same `core`:
 
@@ -200,15 +213,18 @@ Found unfinished at the next start, after a run that did not end with a power-of
   (`start record: the last start stopped in NAME: tried again`);
 - a second stop in it, with no completed start in between: that file is left out from then on (`start record: a second
   start stopped in NAME: off from now on`, then `module NAME: off (the start record), not loaded`; for `*`, `core`'s
-  event hooks stay out and the modules run without their events). A stop in another file between the two does not
+  event hooks stay out and the modules run without their events; for `*PROF`, the profile comes with its owner, as
+  without this step). A stop in another file between the two does not
   clear the first. Every start says what is off.
 
 A file is on again when a new version of it is copied (another CRC), when another `core` is copied (its version, its
 kind and its build are in the record; a record another `core` wrote starts again), or after one start with the
 platform's **safe key** held (om5m2: INFO, `drv_safe_held`). Hold it from switching on until the normal screen is there:
-`core` asks once, when it is about to load the first file. That start loads no extension or module and forgets
-every "off". Deleting `CORE.STA` and `CORE.STB` on a computer forgets them too, with all else `core` keeps there. With
-`[debug] card_writes = off` the record is neither read nor kept.
+`core` asks before it sets the last run's profile, and once more when it is about to load the first file. That start
+sets no profile, loads no extension or module and forgets every "off". A key seen only the second time has the profile
+taken back; the profiles' places in the picture mode list then stay for that run, without an owner. The profile stays in
+the store for the next start. Deleting `CORE.STA` and `CORE.STB` on a computer forgets them too, with all else `core`
+keeps there. With `[debug] card_writes = off` the record is neither read nor kept.
 
 What it does not tell apart, or does not catch:
 
