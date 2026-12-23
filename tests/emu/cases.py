@@ -144,6 +144,12 @@ OURS_FULL = {"kind": 7, "list": 1, "mode": 11, "full": 1, "item": 111, "state": 
 LEFT = {"kind": 1, "list": 0, "full": 0, "state": 0x108}
 
 
+def preset_crc(name: str) -> bytes:
+    """The CRC FILMLOOK logs of a bundled preset: of the whole file"""
+    path = Path(__file__).resolve().parents[2] / "resources/modules/filmlook/presets" / f"{name}.ISP"
+    return b"%08x" % zlib.crc32(path.read_bytes())
+
+
 def draw_ini(screen: str, *more: str) -> bytes:
     return ini("[core]", "log_level = debug", "[extensions]", "DRAWX = on", "[DRAWX]", f"screen = {screen}", *more)
 
@@ -691,8 +697,8 @@ CASES = {
                  "expect": [b"grain: mask_test: 'bogus' is not off, list, flat, step, film or chroma - left out",
                             b"grain: mask test run 1 starts", b"grain: mask test: this run tests step 1 of 2 (off), 0 of 2 jobs",
                             b"grain: the look's stills: route GF, level off, chroma 50 (mask test)",
-                            b"grain: mask test step 1 (off) armed", b"FILMLOOK: preset 1 'Kodak Portra 400' (PORTRA400.ISP, CRC c0b41c3c) on, colour",
-                            b"FILMLOOK: preset 2 'Kodak Tri-X 400' (TRIX.ISP, CRC 613cec15) on, black and white (no colour grain)",
+                            b"grain: mask test step 1 (off) armed", b"FILMLOOK: preset 1 'Kodak Portra 400' (PORTRA400.ISP, CRC %s) on, colour" % preset_crc("PORTRA400"),
+                            b"FILMLOOK: preset 2 'Kodak Tri-X 400' (TRIX.ISP, CRC %s) on, black and white (no colour grain)" % preset_crc("TRIX"),
                             b"grain: the look's stills: route GF, level off, chroma 0 (mask test)",
                             b"modules: 1 running, 0 failed"],
                  "absent": [b"not installed", b"grain not given", b"mask test: no store"]},
