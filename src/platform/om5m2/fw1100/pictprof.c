@@ -272,7 +272,7 @@ typedef struct {
     u32 rows_ok;                            /* the optics rows were installed whole (written by the core task) */
     u32 lens_ok;                            /* the lens item was installed whole (written by the core task) */
     u32 filter_ok;                          /* the Color + Level row was installed whole (written by the core task) */
-    /* The favourites row (API 25, item 5354): installed whole (the core task); the module's slots as it gave them last
+    /* The favourites row (API 26, item 5354): installed whole (the core task); the module's slots as it gave them last
      * (look_favs, the core task under drv_lock); what the row and the hints show (GUI task: a dial's step and INFO change it
      * at once, predicted; the module's values replace it when they agree or when fav_hold is over); the native code's
      * cells on the row (dial2.h, the shadow) */
@@ -292,7 +292,7 @@ typedef struct {
     u32 look_work;
     u32 fav_live;
     dial2_t f;
-    /* The entries' OMK_LOOK_FLAG_* (API 25, look_flags; the core task writes them once a list): the column at a dial's
+    /* The entries' OMK_LOOK_FLAG_* (API 26, look_flags; the core task writes them once a list): the column at a dial's
      * step knows the new entry's rows before the module answers; flags_n - how many given, 0 none */
     u8 look_flags[OMK_LOOK_MAX];
     u32 flags_n;
@@ -501,7 +501,7 @@ static int lens_shown(volatile shared_t *sh);
 #define ITEMS_LENS 2
 #define ITEMS_FILTER 4
 #define ITEMS_FAV 8
-#define ITEM_FAV 5354                       /* the favourites row (the look's column only, API 25): as ITEM_FILTER, home index 4 */
+#define ITEM_FAV 5354                       /* the favourites row (the look's column only, API 26): as ITEM_FILTER, home index 4 */
 #define ITEM_FILTER 5356                    /* the Color + Level row of a black-and-white entry (the look's column only, API
                                                23): an id no stock list has, its home index (6) free in every switch of the
                                                column (no probing, no clash with the rows' and the lens item's) */
@@ -2740,7 +2740,7 @@ u32 drv_look_trace(u32 *from, u32 *lost, u32 *t, u32 *w, u32 max)
  * The column (lookcol.h). The firmware builds its list when the picture mode screen opens and at a step of the strip:
  * both make a new column object (0x60e3cc23, "make the screen's column again": a0 the screen) whose builder calls the
  * column function. A dial's step from a colour preset to a black-and-white one (the Color + Level row 5356 comes or goes,
- * API 25) asks for the same remake: the screen's four "default" actions (+52..+64, what the look's item's dial sets call
+ * API 26) asks for the same remake: the screen's four "default" actions (+52..+64, what the look's item's dial sets call
  * for its child) are wrapped when the screen is made (drv_screen_open); after the native action, which stepped the entry,
  * drv_look_col_check compares the column the look would have now with the one given, and the wrapper remakes it - in
  * the GUI task, in the screen's event, before anything is drawn (emulator: the frame shows the new column at once, the
@@ -3058,7 +3058,7 @@ static u32 ed_item(volatile shared_t *sh)
 }
 
 /* Item 5374 is the grain item: the module shows the grain and not Color/Vivid (until it published, whenever core has
- * tiles: the column's default). Color/Level is the row 5356 of its own (API 25) */
+ * tiles: the column's default). Color/Level is the row 5356 of its own (API 26) */
 static int ed_grain(volatile look_ed_t *e)
 {
     u32 g = e->known ? e->groups : 1u << OMK_EDIT_GRAIN;
@@ -3434,7 +3434,7 @@ static int fav_load(volatile shared_t *sh, fav_state *f, u32 k, int gui)
     return ed_push(&sh->ed, OMK_EDIT_EVENT(OMK_EDIT_FAV, OMK_FAV_CHOSEN, k));
 }
 
-/* The favourites row (API 25, item 5354): its writes since the last step (favstep.h) put the next or the previous slot on
+/* The favourites row (API 26, item 5354): its writes since the last step (favstep.h) put the next or the previous slot on
  * the row at once - the row, its summary and the optics rows' strengths - and the slot is loaded when the dial stops
  * (fav_settle: FAV_SETTLE_US after the last step), so a fast hand loads the slot it stopped on, not each one it passed
  * (the owner, 2026-12-11; review B7). A step back to the slot in force loads nothing.
@@ -4333,11 +4333,11 @@ extern void drv_item_filter(void), drv_item_fav(void);
  * item (0x60e3c4be: +84 = 0), the long OK (drv_row_hold: 0x903e to the child) and the left cell's number tables
  * (drv_row_sign, drv_row_digit). Not taken: 0x60e377ca - the column function's flag of the Color Creator modes 21, 51..53
  * (never the look's slot).
- * The Color + Level row (API 25) is a second copy of the same kind, id ITEM_FILTER: its descriptor the fourth of
+ * The Color + Level row (API 26) is a second copy of the same kind, id ITEM_FILTER: its descriptor the fourth of
  * drv_row_desc with the picture record {u16 3, u16 IMG_LOOK_LEVEL, u32 5374's text}, 5374's cases in the same seven
  * switches with our redraw case drv_item_filter, and every comparison above that takes ITEM_LENS takes ITEM_FILTER too
  * (the same hooks: thunks.s). It is installed when the module gives look_flags (filter_service).
- * The favourites row (API 25) is the third copy, id ITEM_FAV: the fifth descriptor (IMG_LOOK_FAV), redraw case
+ * The favourites row (API 26) is the third copy, id ITEM_FAV: the fifth descriptor (IMG_LOOK_FAV), redraw case
  * drv_item_fav, the same comparisons - but its INFO is not the child's: the column's INFO trampoline takes it
  * (drv_look_info_key). It is installed when the module first gives look_favs (fav_service) */
 #define DESC_VIVID 0x611b52d8               /* item 5374's descriptor: {u16 5374, 0 x 6, u32 picture record, 0, 0} */

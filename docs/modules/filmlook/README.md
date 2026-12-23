@@ -1,6 +1,6 @@
 # FILMLOOK: film looks in the picture mode screen
 
-FILMLOOK (version 1.15, needs core API 25: it is built with that SDK level) puts a film look into the
+FILMLOOK (version 1.15, needs core API 26: it is built with that SDK level) puts a film look into the
 camera's picture mode screen. One stock picture mode of the strip - the **slot**, i-Enhance by default - is replaced by
 the look. In its place the user steps with the dials through **presets**: `.ISP` files on the card, each a set of colour
 tables for the camera's image processor, usually made to look like one film. Live view and the pictures take the chosen
@@ -372,8 +372,8 @@ FILMLOOK writes its lines to `OMKIT\LOG\CORE.LOG` with the prefix `FILMLOOK:`. T
 | `look on, preset N of M`, `look off` | the user chose the look or left it |
 | `preset N 'NAME' (FILE, CRC xxxxxxxx) on, colour` | a preset was applied; `edited` when it has edits; `black and white (no colour grain)` for a black-and-white one |
 | `preset N: grain TILE, strength L` | a grain choice (strength 0 Off .. 3 High) |
-| `filter row: on, N black-and-white presets` | the Color + Level row is shown for those presets; `core before API 25` - not, and why; `filter row not available, code N` (a warning) - the firmware cannot show it |
-| `favourites: N of M restored` | the favourites found at power-on and the slots (`favorites`); `off (favorites = 0)`, `core before API 25` - none, and why; `favourites not available, code N` (a warning) - the firmware cannot show the row; `favourites not given to core, code N` (a warning) - a later change of the row was refused |
+| `filter row: on, N black-and-white presets` | the Color + Level row is shown for those presets; `core before API 26` - not, and why; `filter row not available, code N` (a warning) - the firmware cannot show it |
+| `favourites: N of M restored` | the favourites found at power-on and the slots (`favorites`); `off (favorites = 0)`, `core before API 26` - none, and why; `favourites not available, code N` (a warning) - the firmware cannot show the row; `favourites not given to core, code N` (a warning) - a later change of the row was refused |
 | `favourite N added: FILE (SUMMARY)` | INFO on the look's item added a favourite (`no edits` for a preset as its file) |
 | `already favourite N`, `favourites full (M), not added` | INFO on the look's item added nothing |
 | `favourite N in force: FILE` | a favourite was put in force: the dial stopped on it, the cursor came onto the row, or the one before was removed; `(the cursor on its row at power-off)` - at power-on |

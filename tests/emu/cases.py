@@ -589,7 +589,7 @@ CASES = {
                                b"group 0 index 0 value -1", b"look: entry 1 of 2 chosen", b"group 0 index 0 value 1"],
                   "counts": {b"look: edit group 0 reset": 1, b"look: edit group 1": 0, b"look: edit group 2": 0,
                              b"editor changes lost": 0}},
-    # The Color + Level row of black-and-white presets (API 25): Ektar, Portra 400, Tri-X. On the look's item a step from a
+    # The Color + Level row of black-and-white presets (API 26): Ektar, Portra 400, Tri-X. On the look's item a step from a
     # colour preset to Tri-X brings row 5356 right after it at once and a step back takes it away, the cursor staying on
     # the look's item; the column is made again once a step that changes it and never on a step that does not, and the
     # item is redrawn as often as on a step without it. On the row the rear dial (sub) steps the filter, the front (main)
@@ -608,7 +608,7 @@ CASES = {
                                 b"FILMLOOK: preset 3: filter none, level 0", b"FILMLOOK: preset 3: filter GY, level 2",
                                 b"FILMLOOK: preset 3: filter GY, level 3"],
                    "absent": [b"filter not applied", b"filter row not available", b"editor changes lost", b"not installed"]},
-    # The favourites row (API 25; favorites = 2): Ektar, Portra 400, Tri-X. INFO on the look's item adds (the row 5354
+    # The favourites row (API 26; favorites = 2): Ektar, Portra 400, Tri-X. INFO on the look's item adds (the row 5354
     # comes above it at once, the column made again once, the cursor staying on the look's item), again - already; a
     # second preset - added, then full; the cursor onto the row puts the slot it shows in force (the working set Tri-X is
     # no slot: the first), both dials step the slots (in force when the dial stops), INFO removes the slot shown and puts

@@ -204,7 +204,7 @@ for what in lens nolens; do
     if [ "$out" = ok ]; then pass "filmlook lens: $what"; else fail "filmlook lens: $what"; echo "$out" | sed 's/^/        /'; fi
 done
 
-# FILMLOOK's favourites (API 25): the list itself (tests/host/test_favs.c), then the module with it - an empty "card",
+# FILMLOOK's favourites (API 26): the list itself (tests/host/test_favs.c), then the module with it - an empty "card",
 # the power-on after it, favorites lowered below its slots (a copy of that card), a power-on with a slot in force (a copy
 # too), the files of its slots changed or not listed, favorites = 0, core without the row
 if out=$("$BIN/test_favs" 2>&1) && [ "$out" = ok ]; then pass "filmlook: favourites list"; else fail "filmlook: favourites list"; echo "$out" | sed 's/^/        /'; fi

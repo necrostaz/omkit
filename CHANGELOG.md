@@ -84,19 +84,19 @@ and OMKit uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
   (`<extension>.<event>`), and modules take it with `on_named`, with the phases, priorities and `next()` of `on`
   ([docs/sdk.md](https://github.com/necrostaz/omkit/blob/main/docs/sdk.md)). Contributed by caduceus-omkit (xulfr) in
   #15.
-- **SDK, API 25:** `look_favs` gives the favourites row its slots (`omk_look_favs`, with `match_of` - the slot equal to
+- **SDK, API 26:** `look_favs` gives the favourites row its slots (`omk_look_favs`, with `match_of` - the slot equal to
   each entry with its edits, so a dial's step shows the new entry's hint at once), the group `OMK_EDIT_FAV` brings its
   events (chosen, add, remove, leave: a favourite is an overlay that `OMK_FAV_LEAVE` takes away; `on` tells core at
   power-on which one was in force), and the pictures `OMK_LOOK_PIC_FAV` and the hints 17..20 are new
   ([docs/sdk.md](https://github.com/necrostaz/omkit/blob/main/docs/sdk.md#412-film-look-one-owner)).
-- **SDK, API 25:** `lens_codes` gives the lens types' short codes for showing, in `lens_list`'s order: the shortest
+- **SDK, API 26:** `lens_codes` gives the lens types' short codes for showing, in `lens_list`'s order: the shortest
   start of a type's name that no other type of `core` shares (`M`, `K`, `So`, `P`, `Z`, `Si`), the same whatever lens
   tables are on the card ([docs/sdk.md](https://github.com/necrostaz/omkit/blob/main/docs/sdk.md#413a-lens-the-looks-owner)).
   A favourite's summary (`OMK_FAV_SUM`) is 21 bytes now, `omk_look_favs` 552.
-- **SDK, API 25:** `look_flags` tells the UI which entries of the look are black and white before the module answers a
+- **SDK, API 26:** `look_flags` tells the UI which entries of the look are black and white before the module answers a
   dial's step (`OMK_LOOK_FLAG_MONO`); with it the bit `OMK_EDIT_LEVEL` in `look_edits` shows the Color + Level row of such
   an entry right after the look's item ([docs/sdk.md](https://github.com/necrostaz/omkit/blob/main/docs/sdk.md#412-film-look-one-owner)).
-  Modules built with this SDK need a `core` with API 25.
+  Modules built with this SDK need a `core` with API 26.
 - **SDK: `prof_picture` may answer -4, "not now".** A picture set again while the camera is not on its plain shooting
   screen (or, on it, the active profile's sign or control panel cell) is refused instead of being rewritten under a
   screen that may draw it; a first set is never refused
@@ -146,7 +146,7 @@ and OMKit uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
-- **Versions: core 1.48 (module API 25), CREATPRF 1.8, FILMLOOK 1.15, LIVEND 1.0 (new).** The modules need the
+- **Versions: core 1.48 (module API 26), CREATPRF 1.8, FILMLOOK 1.15, LIVEND 1.0 (new).** The modules need the
   `core` of this release: update `CORE.BIN`, the files of `MODULES` and `OMKIT.INI` (it turns LIVEND on) together.
 - **The ISP fitter, player and neurofit render with the camera's own stages.** The camera runs stages of its own on
   every look after the profile's tables - a hue step of greens, a lowering of low chroma in the shadows, a limit of Cb
