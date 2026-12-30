@@ -1,0 +1,18 @@
+{
+ "format": 1,
+ "platform": "om5m1",
+ "firmware": "fw1200",
+ "camera": "OM-5",
+ "model_code": "E144",
+ "container_model": "1440",
+ "hard_code": "OLYE144000000000",
+ "server_model": {"hardware_kind": "E", "model_id": "1440"},
+ "firmware_version": "1200",
+ "firmware_version_text": "1.2",
+ "official_file": {
+  "name": "OLY_E_144_1200_0000_0000.BIN",
+  "size": 92274688,
+  "sha256": "a0c91f3ac7caaf0925b2af609e711183cf3b5982b3333224bcef26c0c5943d11"
+ },
+ "card": {"update_folder": "DCOLYMP", "update_file": "E1449999.BIN", "omkit_folder": "OMKIT"}
+}

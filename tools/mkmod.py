@@ -53,7 +53,7 @@ EXT_TAG = 16                            # the platform tag after an extension's 
 CORE_NAMES = ("CORE", "MODULES", "EXT", "LOG", "STORE", "GRAIN", "LENS", "DSP", "FX", "OPTICS", "DEBUG", "SHOOT",
               "OMKIT")
 # The platforms' names: "<platform>.*" services are the platform driver's own (core/svc.c), so no module takes one
-PLATFORM_NAMES = ("OM5M2",)
+PLATFORM_NAMES = ("OM5M2", "OM5M1")
 EM_MN10300 = 89
 SHT_SYMTAB, SHT_RELA, SHT_NOBITS = 2, 4, 8
 SHF_ALLOC = 2

@@ -102,7 +102,7 @@ def map_symbols(text: str) -> set[str]:
     return {m.group(1).lstrip("_") for m in re.finditer(r"^\s+0x[0-9a-f]+\s+(_?[A-Za-z]\w*)$", text, re.M)}
 
 
-def check_core(data: bytes, kind: str | None, map_text: str | None) -> tuple[str | None, list[str]]:
+def check_core(data: bytes, kind: str | None, map_text: str | None, check_raw: bool = True) -> tuple[str | None, list[str]]:
     faults = []
     kinds = {m.group(2).decode() for m in KIND_RE.finditer(data)}
     if len(kinds) != 1:
@@ -130,7 +130,8 @@ def check_core(data: bytes, kind: str | None, map_text: str | None) -> tuple[str
             objs = [o for o in DEBUG_OBJECTS if re.search(r"[/\\]" + re.escape(o) + r"\b", map_text)]
             if objs:
                 faults.append("object files of the debug build: " + ", ".join(objs))
-            faults += check_required(symbols)
+            if check_raw:
+                faults += check_required(symbols)
     elif symbols is not None and "dbg_service" not in symbols:
         faults.append("a debug build without the debug service (dbg_service is not in the map)")
     return found, faults
@@ -291,6 +292,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description="Check the build kind of CORE.BIN and of modules")
     ap.add_argument("--kind", choices=("release", "debug"))
     ap.add_argument("--map", help="the linker's map of the core build (core.map)")
+    ap.add_argument("--no-raw", action="store_true", help="skip om5m2 RAW-phase required-symbol check")
     ap.add_argument("--same", nargs=2, metavar=("RELEASE.map", "DEBUG.map"),
                     help="compare the RAW phase's stage functions of two builds")
     ap.add_argument("files", nargs="*")
@@ -306,7 +308,7 @@ def main() -> int:
         data = Path(name).read_bytes()
         if name.upper().endswith(".BIN"):
             map_text = Path(args.map).read_text(encoding="utf-8", errors="replace") if args.map else None
-            found, faults = check_core(data, kind, map_text)
+            found, faults = check_core(data, kind, map_text, check_raw=not args.no_raw)
             kind = kind or found
             what = f"{found or '?'} build, {len(data)} bytes" + ("" if args.map else " (no map: texts and words only)")
         else:

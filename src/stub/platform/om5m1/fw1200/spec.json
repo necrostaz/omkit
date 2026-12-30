@@ -1,0 +1,48 @@
+{
+ "model": "E144",
+ "name": "omkit_stub",
+ "comment": "OMKit loader v2 for stock OM-5 Mk1 (E144) firmware 1.2 (OLY_E_144_1200_0000_0000.BIN). Verified in om-emu; flash at your own risk.",
+ "symbols": {
+  "omk_done": "0x615e9f00",
+  "omk_sections": "0xa2693fa0",
+  "f_keyup": "0x60130882",
+  "f_acre": "0x60051d5c",
+  "f_sleep": "0x60051a2b",
+  "f_ext": "0x6003167e",
+  "f_fopen": "0x606ab541",
+  "f_fread": "0x606ab6d0",
+  "f_fclose": "0x606ab54a",
+  "OMK_MAGIC": "0x434b4d4f",
+  "OMK_ABI": "0x1",
+  "OMK_MAX": "0x100000",
+  "OMK_BUF": "0xa3670000",
+  "OMK_ENTRY": "0x63670010",
+  "OMK_STACK_LEN": "0x800",
+  "OMK_PRIO": "0x42",
+  "OMK_TRIES": "0xa",
+  "OMK_DELAY": "0x3e8",
+  "OMK_SEC_TRIES": "0x12c",
+  "OMK_SEC_DELAY": "0x64"
+ },
+ "blobs": [
+  {
+   "name": "omk_hook",
+   "at": "0x60620610",
+   "asm": "stub.s"
+  },
+  {
+   "name": "omk_data",
+   "at": "0x615e9f00",
+   "bytes": "00000000"
+  }
+ ],
+ "hooks": [
+  {
+   "name": "omk_site",
+   "site": "0x601afcb2",
+   "tramp": "0x606205c0",
+   "body": "omk_hook",
+   "frame": 16
+  }
+ ]
+}

@@ -78,10 +78,23 @@ def core_version() -> str:
     return m.group(1)
 
 
-def release_modules() -> dict[str, str]:
-    m = re.search(r"^RELEASE_MODULES\s*:=\s*(.+)$", (OMKIT / "Makefile").read_text("utf-8"), re.M)
+def has_raw_phase(platform: str) -> bool:
+    return platform != "om5m1/fw1200"
+
+
+def release_modules(platform: str = "om5m2/fw1100") -> dict[str, str]:
+    text = (OMKIT / "Makefile").read_text("utf-8")
+    m = None
+    for b1, b2 in re.findall(r"ifeq \(\$\(PLATFORM\),om5m1/fw1200\)(.*?)else(.*?)endif", text, re.S):
+        section = b1 if platform == "om5m1/fw1200" else b2
+        found = re.search(r"^RELEASE_MODULES\s*:=\s*(.+)$", section, re.M)
+        if found:
+            m = found
+            break
     if not m:
-        fail("RELEASE_MODULES not found in the Makefile")
+        m = re.search(r"^RELEASE_MODULES\s*:=\s*(.+)$", text, re.M)
+    if not m:
+        fail(f"RELEASE_MODULES not found in the Makefile for {platform}")
     return {name.upper(): ver for name, _, ver in (w.partition(":") for w in m.group(1).split())}
 
 
@@ -92,14 +105,20 @@ def wsl_path(p: Path) -> str:
     return r.stdout.strip()
 
 
-def build_card(work: Path) -> Path:
+def build_card(work: Path, platform: str = "om5m2/fw1100") -> Path:
     """make -C OMKit card into the folder work: core build in work/core, card in work/card/OMKIT."""
     core, card = work / "core", work / "card" / "OMKIT"
+    extra = [f"PLATFORM={platform}"]
+    if os.environ.get("TC"):
+        extra.append(f"TC={os.environ['TC']}")
+    if os.environ.get("PYTHON"):
+        extra.append(f"PYTHON={os.environ['PYTHON']}")
     if os.name == "nt":
         q = lambda p: "'" + wsl_path(p) + "'"
-        cmd = ["wsl", "bash", "-lc", f"make -C {q(OMKIT)} card BUILD=release OUT={q(core)} CARD={q(card)}"]
+        ex = " ".join(extra)
+        cmd = ["wsl", "bash", "-lc", f"make -C {q(OMKIT)} card BUILD=release {ex} OUT={q(core)} CARD={q(card)}"]
     else:
-        cmd = ["make", "-C", str(OMKIT), "card", "BUILD=release", f"OUT={core}", f"CARD={card}"]
+        cmd = ["make", "-C", str(OMKIT), "card", "BUILD=release", *extra, f"OUT={core}", f"CARD={card}"]
     print("building the card:", " ".join(cmd), flush=True)
     if subprocess.run(cmd).returncode:
         fail("make card failed")
@@ -139,15 +158,16 @@ def check_set(card_dir: Path, entries: list[dict], ext: str, what: str) -> None:
             fail(f"{card_dir.name}/{name}: differs from the manifest")
 
 
-def check_card(card: Path) -> dict:
+def check_card(card: Path, platform: str = "om5m2/fw1100") -> dict:
     """Every check of the card folder; returns the contents for the release notes."""
     if card.name != "OMKIT" or not card.is_dir():
         fail(f"{card}: not an OMKIT folder")
-    core_ver, modules = core_version(), release_modules()
+    core_ver, modules = core_version(), release_modules(platform)
+    raw = has_raw_phase(platform)
+    want_top = {"CORE.BIN", "MODULES", "GRAIN", "FILMLOOK", "OMKIT.INI"} | ({"DSP", "LENS"} if raw else set())
     top = {p.name for p in card.iterdir()}
-    if top != {"CORE.BIN", "MODULES", "GRAIN", "FILMLOOK", "DSP", "LENS", "OMKIT.INI"}:
-        fail(f"{card}: expected CORE.BIN, MODULES, GRAIN, FILMLOOK, DSP, LENS, OMKIT.INI and nothing else, "
-             f"found {sorted(top)}")
+    if top != want_top:
+        fail(f"{card}: expected {', '.join(sorted(want_top))} and nothing else, found {sorted(top)}")
     check_core((card / "CORE.BIN").read_bytes(), core_ver)
     mods = {p.name for p in (card / "MODULES").iterdir()}
     if mods != {f"{m}.OMM" for m in modules}:
@@ -163,9 +183,12 @@ def check_card(card: Path) -> dict:
     tiles, presets = grainset.check(), presetset.check()
     check_set(card / "GRAIN", tiles, ".GRN", "grain tiles")
     check_set(card / "FILMLOOK", presets, ".ISP", "presets")
-    programs, lenses = dspset.check("dsp"), dspset.check("lens")
-    check_set(card / "DSP", programs, ".DSP", "raw phase programs")
-    check_set(card / "LENS", lenses, ".LNS", "lens tables")
+    if raw:
+        programs, lenses = dspset.check("dsp"), dspset.check("lens")
+        check_set(card / "DSP", programs, ".DSP", "raw phase programs")
+        check_set(card / "LENS", lenses, ".LNS", "lens tables")
+    else:
+        programs, lenses = [], []
     return {"core": core_ver, "modules": modules, "grain_tiles": len(tiles), "presets": len(presets),
             "programs": len(programs), "lens_tables": len(lenses)}
 
@@ -291,6 +314,19 @@ def github_notes(info: dict, digest: str) -> str:
 def release_notes(info: dict) -> str:
     mods = "\n".join(f"| `{m}` | {v} |" for m, v in info["modules"].items())
     test = "\n**TEST BUILD - not for publishing.**\n" if info["test"] else ""
+    if info["programs"] or info["lens_tables"]:
+        contents = (
+            f"The card folder `OMKIT/` holds `CORE.BIN`, the modules above in `MODULES/`, {info['grain_tiles']} grain tiles in\n"
+            f"`GRAIN/`, {info['presets']} FILMLOOK presets in `FILMLOOK/`, {info['programs']} image engine programs of the raw phase in\n"
+            f"`DSP/`, {info['lens_tables']} lens tables in `LENS/` and the settings file `OMKIT.INI`, in which the modules above are\n"
+            f"on."
+        )
+    else:
+        contents = (
+            f"The card folder `OMKIT/` holds `CORE.BIN`, the modules above in `MODULES/`, {info['grain_tiles']} grain tiles in\n"
+            f"`GRAIN/`, {info['presets']} FILMLOOK presets in `FILMLOOK/`, and the settings file `OMKIT.INI`, in which the modules above are\n"
+            f"on."
+        )
     return f"""# OMKit {info['version']} for the {info['camera']}, firmware {info['firmware_version']}
 {test}
 Install guide: `INSTALL.txt`. Changes: `CHANGELOG.md`. Checksums of every file: `SHA256SUMS.txt`.
@@ -300,10 +336,7 @@ Install guide: `INSTALL.txt`. Changes: `CHANGELOG.md`. Checksums of every file: 
 | `core` | {info['core']} |
 {mods}
 
-The card folder `OMKIT/` holds `CORE.BIN`, the modules above in `MODULES/`, {info['grain_tiles']} grain tiles in
-`GRAIN/`, {info['presets']} FILMLOOK presets in `FILMLOOK/`, {info['programs']} image engine programs of the raw phase in
-`DSP/`, {info['lens_tables']} lens tables in `LENS/` and the settings file `OMKIT.INI`, in which the modules above are
-on. Updating an earlier OMKit release for this firmware needs no firmware tool and no firmware update: copy these
+{contents} Updating an earlier OMKit release for this firmware needs no firmware tool and no firmware update: copy these
 files into the card's `OMKIT` folder, `OMKIT.INI` too: it may have new settings and no longer have old ones, so
 save your own `OMKIT.INI` first and make your changes again in the new one (`INSTALL.txt`, part B).
 
@@ -354,7 +387,7 @@ LICENCE_FILES = ("LICENSE", "LICENSE-CC-BY-4.0", "NOTICE")   # OMKit/: Apache-2.
 
 def collect(args, platform_dir: Path, card: Path) -> tuple[dict[str, bytes], dict]:
     platform, patch = check_platform(platform_dir)
-    content = check_card(card)
+    content = check_card(card, args.platform)
     commit, clean, when = git_state()
     if not args.test and not clean:
         fail("the OMKit tree has uncommitted changes (or is not a git checkout); commit first, or use --test")
@@ -437,7 +470,7 @@ def main(argv: list[str] | None = None) -> int:
     top = f"OMKit-{args.version}-{plat}-{fw}" + ("-TEST" if args.test else "")
     out = args.out.resolve()
     out.mkdir(parents=True, exist_ok=True)
-    card = args.card.resolve() if args.card else build_card(out / f"{top}.build")
+    card = args.card.resolve() if args.card else build_card(out / f"{top}.build", args.platform)
     files, info = collect(args, platform_dir, card)
     zpath = out / f"{top}.zip"
     write_zip(zpath, top, files, info["time"])

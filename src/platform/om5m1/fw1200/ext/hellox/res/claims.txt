@@ -1,0 +1,3 @@
+# HELLOX's claims (tools/mkmod.py, docs/extensions.md): it changes nothing in the camera, so it declares no site - only
+# the memory it takes (its image and the module API's allocations)
+memory 16384

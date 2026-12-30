@@ -1,0 +1,65 @@
+# The firmware symbols of fw.ld that an extension may not use: core keeps them to itself (CONTRIBUTING 5.5). tools/mkmod.py
+# --ext refuses an extension that links one. One name a line; * and ? match as in a shell, against fw.ld's names only (an
+# extension's own symbols are its own); # comments. A list of what is closed, not of what is safe: a name not here is open,
+# and an address an extension writes as a number is not seen (docs/extensions.md, section 3). A new symbol of fw.ld that
+# writes settings, allocates, runs an engine or is a way back from a trampoline of core's goes here too.
+
+# the settings: the settings writer runs followers (the camera saves the cells to flash itself)
+f_setting_write
+# a restart, shutdown, the caches
+f_reset_request
+f_shutdown
+f_dcache_*
+# debug automation, HFW callback executor and USB choice internals
+f_scheap_alloc
+f_camera_common
+f_hfw_*
+f_dial_*
+f_key_api
+f_app_event
+f_usb_choice_get
+# the card and files: core's log, store and module files go through these, under core's card rules (busy, USB, power)
+f_fopen
+f_fopen_flags
+f_fread
+f_fwrite
+f_fclose
+f_fflush
+f_fseek
+f_ftell
+f_findfirst
+f_findnext
+f_findclose
+f_remove
+f_rename
+f_mkdir
+f_exists
+# memory: the arena and the firmware heaps are core's (mem_*, the module API's alloc)
+f_phyalloc
+f_phyfree
+f_buf_*
+# the image engine, Live ND, grain and picture mode rebuild
+f_nd_*
+fw_tex_*
+fw_art_plan
+fw_plain_plan
+f_mode_changed
+f_gui_blk_write
+# USB PTP debug service
+f_ptp_post
+imp_ptp_reg
+ptp_*
+# OpenVG / C3D renderer internals
+c3d_swap
+vg_*
+# where core's own hooks go back to the firmware, and the firmware's originals they replace
+*_back
+*_ret
+*_after
+orig_*
+# ... the same, by names the patterns miss
+nd_three
+nd_four
+nd_bad
+nd_done
+nd_slow_store
