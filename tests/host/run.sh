@@ -327,6 +327,11 @@ for what in load fail power names; do
     if [ "$out" = ok ]; then pass "loader: $what"; else fail "loader: $what"; echo "$out" | sed 's/^/        /'; fi
 done
 
+# OMKIT.INI's switches rewritten by core
+if want "core: the switches of OMKIT.INI" core ini; then
+    if out=$("$BIN"/test_ini 2>&1); then pass "core: the switches of OMKIT.INI"; else fail "core: the switches of OMKIT.INI"; echo "$out" | head -20 | sed 's/^/        /'; fi
+fi
+
 # The last run's profile from core's start (tests/host/test_mod.c prof1..prof5): five power-ons, one folder
 mkdir "$tmp/mod_prof"
 for what in prof1 prof2 prof3 prof4 prof5; do

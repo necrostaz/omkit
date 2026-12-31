@@ -21,7 +21,7 @@ AREAS = {
     "debugsvc": ["src/core/debug.c", "src/core/dring.c", "src/core/taskdump.c", "src/core/memprobe.c",
                  "src/core/handsfree.c", "src/core/include/omk_debug*.h", "tools/omkdebug.py"],
     "power": ["src/core/power.c", "src/core/store.c"],
-    "ini": ["src/core/cfg.c", "tools/cardini.py"],
+    "ini": ["src/core/cfg.c", "src/core/ini.c", "tools/cardini.py"],
     "modules": ["src/core/module.c", "src/core/api.c", "src/modules/hello/*", "src/modules/Makefile",
                 "src/modules/module.ld", "src/sdk/*", "tools/mkmod.py"],
     "ext": ["src/ext/*", "src/platform/*/ext/*", "src/core/hook.c", "src/core/svc.c", "src/sdk/include/omk_draw.h"],

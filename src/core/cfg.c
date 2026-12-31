@@ -1,9 +1,8 @@
 /* OMKIT.INI is parsed in place: lines are cut with zeros, the table points into the text. One pass at startup. */
 #include "omk_core.h"
+#include "omk_ini.h"
 #include "omk_log.h"
 
-#define CFG_MAX 8192
-#define CFG_ENTRIES 128
 #define CFG_ONCE_MAX 1024                   /* a one-shot file of one section's keys (cfg_once) */
 
 /* The sample: one text for both build kinds, a plain sequence of string literals (tools/cardini.py reads it out of this
@@ -49,6 +48,7 @@ static struct {
     const char *section, *key, *value;
 } entries[CFG_ENTRIES];
 static u32 count, bad, first_bad;
+static u32 raw_len, raw_crc;                /* the bytes of the file read at start (cfg_raw) */
 #ifdef OMK_DEBUG                            /* the one-shot file (the test scenario's SHOOT.RUN) */
 static char once_text[CFG_ONCE_MAX + 1];
 static u32 once_from;
@@ -140,6 +140,7 @@ int cfg_load(void)
     char path[OMK_PATH_MAX];
     void *fp;
 
+    ini_start();                            /* a save of core's that the power cut short, first */
     omk_path(path, 0, CFG_NAME);
     fp = drv_fopen(path, "r");
     u32 len;
@@ -149,8 +150,12 @@ int cfg_load(void)
         if (!omk_file_len(path))            /* there and not opening is no reason to write over it */
             fp = drv_fopen(path, "wb");
         if (fp) {
-            drv_fwrite(cfg_template, 1, len, fp);
-            drv_fclose(fp);
+            u32 w = drv_fwrite(cfg_template, 1, len, fp);
+
+            if (!drv_fclose(fp) && w == len) {
+                raw_len = len;
+                raw_crc = crc32_update(0, cfg_template, len);
+            }
         }
         mem_copy(text, cfg_template, len);
         bad = parse(text, len, 0);
@@ -158,12 +163,21 @@ int cfg_load(void)
     }
     len = drv_fread(text, 1, CFG_MAX + 1, fp);  /* one byte more: to tell a full file from a longer one */
     drv_fclose(fp);
+    raw_len = len;
+    raw_crc = crc32_update(0, text, len);   /* before parse cuts the lines */
     if (len > CFG_MAX) {
         len = CFG_MAX;
         log_printf(OMK_LOG_WARN, "config: OMKIT.INI longer than %u bytes, the rest is ignored", CFG_MAX);
     }
     bad = parse(text, len, 0);
     return 1;
+}
+
+const char *cfg_raw(u32 *len, u32 *crc)
+{
+    *len = raw_len;
+    *crc = raw_crc;
+    return text;
 }
 
 #ifdef OMK_DEBUG

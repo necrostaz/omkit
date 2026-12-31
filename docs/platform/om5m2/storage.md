@@ -58,7 +58,8 @@ by OMKit on the camera except `stat`).
 | Path | What | Written how |
 |---|---|---|
 | `C:\OMKIT\CORE.BIN` | `core`, read by the loader | Never written by the camera |
-| `C:\OMKIT\OMKIT.INI` | Configuration | Created with defaults if missing (one that is there, is not empty and does not open is left alone); otherwise only read |
+| `C:\OMKIT\OMKIT.INI` | Configuration | Created with defaults if missing (one that is there, is not empty and does not open is left alone). The switches of `[modules]` that `core` sets are written in place (`r+b`, the same length), after the new text is in the journal |
+| `C:\OMKIT\STORE\OMKIT.SAV` | The journal of that write | 8704 bytes: a sector of its own (length, CRCs, the changed switches' old words, pending or done), then the new text. Made once per card, while the camera runs and never at a power-off; from then on rewritten in place. Read at start: a pending save is finished before `OMKIT.INI` is read |
 | `C:\OMKIT\MODULES\NAME.OMM` | Module files | Only read |
 | `C:\OMKIT\NAME\` | Files of module `NAME` (for example the grain tiles in `GRAIN\`) | Through the module file API |
 | `C:\OMKIT\LOG\CORE.LOG` | Log of all power-ons, each from its header line | Appended (`ab`); never removed by `core` |
