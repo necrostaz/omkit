@@ -46,6 +46,7 @@ int omk_path(char *out, const char *dir, const char *name);   /* OMKit root + [d
 #define LOG_DIR "LOG"                       /* CORE.LOG, the log of the runs one after another */
 #define LOG_NAME "CORE.LOG"
 #define STORE_DIR "STORE"                   /* the stores of core and the modules */
+u32 omk_file_len(const char *path);         /* the length its folder has for the file, 0 - no such file (or an empty one) */
 int omk_dir(const char *dir);               /* OMKit root + dir made if missing: 0, or -1 */
 void api_res_batch(int on);                 /* api.c: 1 - module_init runs, its resource reads share one open file */
 int omk_name83(char *out, const char *in, int ext);           /* 8.3 name in upper case; -1 - invalid */

@@ -34,7 +34,7 @@ was:
 |---|---|
 | `config OMKIT.INI` | the file was read |
 | `config: no OMKIT.INI, template written, defaults used` | there was none; the sample is now on the card |
-| `config: no OMKIT.INI and cannot write template, defaults used` | there was none and the card could not be written |
+| `config: no OMKIT.INI and cannot write template, defaults used` | there was none and the card could not be written, or it is there, is not empty and does not open (it is not written over) |
 
 ## 2. File rules
 

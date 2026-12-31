@@ -146,7 +146,8 @@ int cfg_load(void)
 
     if (!fp) {
         len = sizeof(cfg_template) - 1;
-        fp = drv_fopen(path, "wb");
+        if (!omk_file_len(path))            /* there and not opening is no reason to write over it */
+            fp = drv_fopen(path, "wb");
         if (fp) {
             drv_fwrite(cfg_template, 1, len, fp);
             drv_fclose(fp);

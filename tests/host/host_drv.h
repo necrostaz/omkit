@@ -30,6 +30,7 @@ void host_files_stale(void);              /* every file open now fails from now 
 extern int host_unmounted;                /* drv_card_mounted gives 0 */
 extern int host_fclose_rc;               /* drv_fclose's answer */
 extern int host_no_card;                 /* 1 - drv_fopen fails, as without a card */
+extern int host_no_read;                 /* 1 - drv_fopen fails for reading only */
 extern int host_wakes;                   /* drv_wake calls */
 extern int host_isp_ok, host_isp_busy;   /* drv_isp_install works; drv_isp_set answers -2 this many times */
 extern u32 host_isp_camt;                /* drv_isp_camera_tone: the id; 0 - no job seen yet */

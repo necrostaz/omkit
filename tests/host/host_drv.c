@@ -42,6 +42,7 @@ static void host_path(char *out, const char *path)
 
 u32 host_written, host_fopens, host_removes, host_inplace;
 int host_no_card;                       /* 1 - no file opens, as without a card */
+int host_no_read;                       /* 1 - no file opens for reading; the folder still lists it and writing works */
 
 u32 host_fopen_us;
 
@@ -107,7 +108,7 @@ static FILE *host_fopen(const char *path, const char *mode)
     host_path(p, path);
     host_fopens++;
     host_ticks = (host_ticks + host_fopen_us) & 0x3fffffff;   /* a card operation takes time, as on the camera */
-    if (host_no_card)
+    if (host_no_card || (host_no_read && mode[0] == 'r'))
         return 0;
     if (mode[0] == 'r' && mode[1] == '+') {   /* the firmware: no truncation, made if not there */
         host_inplace++;
