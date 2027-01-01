@@ -701,7 +701,7 @@ static void test_load(void)
         /* after the modules: a running provider is found by anyone, an offer is refused */
         const void *t = 0;
 
-        CHECK(svc_count() == 2 && svc_find(module_at(0), "hello.greet", 1, &t, 0) == 0 && !memcmp(t, svc_tab, sizeof(svc_tab)));
+        CHECK(svc_count() == 3 && svc_find(module_at(0), "hello.greet", 1, &t, 0) == 0 && !memcmp(t, svc_tab, sizeof(svc_tab)));
         CHECK(svc_offer(module_at(0), "hello.late", 1, svc_tab, sizeof(svc_tab)) == -3);
         log_flush();
         t = read_text("LOG/CORE.LOG");
@@ -835,7 +835,7 @@ static void test_fail(void)
     CHECK(t && strstr(t, "module HELLO: module_init returned 5, unloaded"));
     CHECK(t && strstr(t, "isp: HELLO failed to start, the service is free"));
     CHECK(t && strstr(t, "modules: 0 running, 1 failed"));
-    CHECK(t && strstr(t, "services: hello.greet withdrawn (HELLO)") && svc_count() == 1);   /* API 23 */
+    CHECK(t && strstr(t, "services: hello.greet withdrawn (HELLO)") && svc_count() == 2);   /* API 23 */
     CHECK(t && strstr(t, "services: hello.fn withdrawn (HELLO): 1 functions refuse from now on"));
     /* the kept copy: the function in the failed module's image now refuses */
     CHECK(kept_fn && ((int (*)(void))kept_fn[0])() == -3);

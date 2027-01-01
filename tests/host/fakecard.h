@@ -1,4 +1,4 @@
-/* The fake card of test_ini.c: the driver's file calls over files in shared memory, each start of core a
+/* The fake card of test_ini.c and test_modsw.c: the driver's file calls over files in shared memory, each start of core a
  * process of its own. A write reaches the card at fclose, one sector of 512 bytes after another, and the power can go at
  * each: before the sector, or with that sector half new, zeros, 0xff or not readable. Making, removing or resizing a file
  * is counted apart (sh->folder): on a card that is several writes of its own, and a cut between them breaks the volume,
@@ -34,6 +34,7 @@ struct shared {
     struct file files[FILES];
     int writes, cut_at, torn;               /* sectors written so far, the one the power goes at (0 none), how */
     int calls, fault_at, fault;             /* the same for any card call */
+    int fault2_at;                          /* a second one that fails the same way */
     int folder;                             /* files made, removed or resized */
     int no_write;                           /* no file opens to be written */
     int finished, left;                     /* the log said a cut save is finished, the file is a person's */
@@ -84,7 +85,8 @@ static int fault(void)
 {
     if (on_call)
         on_call();
-    return ++sh->calls == sh->fault_at ? sh->fault : F_NONE;
+    sh->calls++;
+    return sh->calls == sh->fault_at || sh->calls == sh->fault2_at ? sh->fault : F_NONE;
 }
 
 const char *drv_platform(void) { return "om5m2"; }

@@ -102,6 +102,28 @@ u32 omk_file_len(const char *path)
     return size;
 }
 
+/* The names core keeps for itself: its folders on the card (OMKIT\LOG, STORE, MODULES, EXT, GRAIN, LENS, DSP, FX),
+ * its sections of OMKIT.INI ([core], [modules], [grain], [optics], [debug], [shoot]), its store (STORE\CORE.*) and the
+ * card's folder itself. A module of such a name would share them: its folder, its section and its store are its name's
+ * (tools/mkmod.py refuses them too) */
+static const char *const core_names[] = {"CORE", "MODULES", "EXT", "LOG", "STORE", "GRAIN", "LENS", "DSP", "FX",
+                                         "OPTICS", "DEBUG", "SHOOT", "OMKIT"};
+
+int omk_name_core(const char *name)
+{
+    u32 i;
+
+    for (i = 0; i < sizeof(core_names) / sizeof(core_names[0]); i++)
+        if (str_ieq(name, core_names[i]))
+            return 1;
+    return str_ieq(name, drv_platform());   /* "om5m2.*" events and services are the driver's */
+}
+
+int omk_name_mod(char *out, const char *key)
+{
+    return omk_name83(out, key, 0) || str_ieq(out, "enabled") || omk_name_core(out) ? -1 : 0;
+}
+
 /* A long card name (FAT LFN) as the firmware's findfirst gives it and its long-name walk opens it: 1 to OMK_NAME_MAX - 1
  * printable ASCII characters (the walk copies only 0x20..0x7e), none of \ / : * ? " < > |, not starting with a dot or a
  * space (macOS "._" files) and not ending with a dot or a space. Copied as is: the walk compares without case. 0 or -1 */

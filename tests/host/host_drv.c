@@ -1685,3 +1685,8 @@ void boot_poll(void)
 {
 }
 #endif
+
+/* power.c calls it beside store_save_all; a test with modsw.c has the real one */
+__attribute__((weak)) void modsw_save_now(void)
+{
+}

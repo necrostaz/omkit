@@ -55,6 +55,8 @@ u32 omk_file_len(const char *path);         /* the length its folder has for the
 int omk_dir(const char *dir);               /* OMKit root + dir made if missing: 0, or -1 */
 void api_res_batch(int on);                 /* api.c: 1 - module_init runs, its resource reads share one open file */
 int omk_name83(char *out, const char *in, int ext);           /* 8.3 name in upper case; -1 - invalid */
+int omk_name_core(const char *name);            /* 1 - a name core keeps for itself: no module's */
+int omk_name_mod(char *out, const char *key);   /* the module a key of [modules] names, in upper case; -1 - none core loads */
 int omk_name_ext(char *out, const char *base, const char *ext);   /* base.ext into out[13]; -1 - not a valid 8.3 name */
 int omk_name_long(char *out, const char *in);   /* a long card name as is into out[OMK_NAME_MAX]; -1 - invalid */
 u32 crc32_update(u32 crc, const void *data, u32 n);           /* start with 0 */

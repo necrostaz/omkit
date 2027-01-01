@@ -327,9 +327,11 @@ for what in load fail power names; do
     if [ "$out" = ok ]; then pass "loader: $what"; else fail "loader: $what"; echo "$out" | sed 's/^/        /'; fi
 done
 
-# OMKIT.INI's switches rewritten by core
-if want "core: the switches of OMKIT.INI" core ini; then
-    if out=$("$BIN"/test_ini 2>&1); then pass "core: the switches of OMKIT.INI"; else fail "core: the switches of OMKIT.INI"; echo "$out" | head -20 | sed 's/^/        /'; fi
+# OMKIT.INI's switches saved by core, and the service core.modules over that
+if want "core: the module switches" core ini modules ext; then
+for t in test_ini test_modsw; do
+    if out=$("$BIN"/$t 2>&1); then pass "core: the module switches ($t)"; else fail "core: the module switches ($t)"; echo "$out" | head -20 | sed 's/^/        /'; fi
+done
 fi
 
 # The last run's profile from core's start (tests/host/test_mod.c prof1..prof5): five power-ons, one folder

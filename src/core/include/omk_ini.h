@@ -32,4 +32,9 @@ const char *ini_save(const ini_switch *sw, u32 count, int last);
 int ini_block(void);                        /* INI_*, as the start or the last save found it */
 int ini_open(void);                         /* 1 - a save failed and may still take effect at the next start: ini_save once more */
 
+/* modsw.c, the service "core.modules" (omk_modsw.h) over it */
+void modsw_offer(void);                     /* before any extension or module loads */
+void modsw_service(u32 now_ms);             /* the service loop, while core may write to the card */
+void modsw_save_now(void);                  /* beside store_save_all: the last save before the card goes */
+
 #endif

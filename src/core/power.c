@@ -19,6 +19,7 @@
  * writes at the lever and the hold in a half-press or a transition (power_ui_hold: RAM words, drv_ui_state, once a
  * pass): no probe line, no rescue, no register read, no read of the subprocessor clock at a sleep. */
 #include "omk_core.h"
+#include "omk_ini.h"
 #include "omk_log.h"
 #include "omk_mod.h"
 #include "omk_power.h"
@@ -179,6 +180,7 @@ void power_hook(u32 kind, u32 arg)
             if (state == POWER_OFF) {
                 core_mark_ended();
                 store_save_all();
+                modsw_save_now();
                 log_flush();
                 log_close();
             }
@@ -330,6 +332,7 @@ static void rescue_service(u32 now)
                    "rescue - the last save, then the firmware's power-off with a restart", now - lever_since, app,
                    now - stuck_since);
         store_save_all();                   /* as at the card-off gate: the camera is still and the card idle */
+        modsw_save_now();
         log_flush();
         log_close();
         rescue_posts = 0;

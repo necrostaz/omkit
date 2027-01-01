@@ -37,7 +37,7 @@ CFLAGS := -Os -ffreestanding -fno-builtin -fno-tree-loop-distribute-patterns -fn
 # report are its debug parts)
 DEBUG_OBJS := taskdump.o dring.o debug.o shoot.o uiscript.o handsfree.o memprobe.o
 DEBUG_DRV_OBJS := fxprobe.o
-OBJS := $(addprefix $(OUT)/,main.o clock.o mem.o cfg.o ini.o log.o store.o util.o module.o svc.o hook.o ext.o event.o api.o power.o prof.o look.o isp.o grain.o dsp.o lens.o nd.o fxphase.o $(if $(filter debug,$(BUILD)),$(DEBUG_OBJS)) drv.o sites.o pictprof.o editor.o import.o ptp.o ispdrv.o graindrv.o nddrv.o fxlease.o fxraw.o $(if $(filter debug,$(BUILD)),$(DEBUG_DRV_OBJS)) dspdrv.o kernel.o thunks.o)
+OBJS := $(addprefix $(OUT)/,main.o clock.o mem.o cfg.o ini.o modsw.o log.o store.o util.o module.o svc.o hook.o ext.o event.o api.o power.o prof.o look.o isp.o grain.o dsp.o lens.o nd.o fxphase.o $(if $(filter debug,$(BUILD)),$(DEBUG_OBJS)) drv.o sites.o pictprof.o editor.o import.o ptp.o ispdrv.o graindrv.o nddrv.o fxlease.o fxraw.o $(if $(filter debug,$(BUILD)),$(DEBUG_DRV_OBJS)) dspdrv.o kernel.o thunks.o)
 LD_SCRIPTS := src/core/core.ld src/platform/$(PLATFORM)/fw.ld
 
 all: $(OUT)/CORE.BIN
@@ -206,6 +206,13 @@ $(TEST)/test_ini: src/core/ini.c src/core/cfg.c src/core/util.c tests/host/test_
 	@mkdir -p $(TEST)
 	$(HOST_CC) $(HOST_CFLAGS) $(HOST_INC) src/core/ini.c src/core/cfg.c src/core/util.c tests/host/test_ini.c -o $@
 
+# The service core.modules over it: the choices, when they are saved, what is said when they cannot be
+$(TEST)/test_modsw: src/core/modsw.c src/core/ini.c src/core/cfg.c src/core/util.c tests/host/test_modsw.c \
+		tests/host/fakecard.h $(HOST_DEPS)
+	@mkdir -p $(TEST)
+	$(HOST_CC) $(HOST_CFLAGS) $(HOST_INC) src/core/modsw.c src/core/ini.c src/core/cfg.c src/core/util.c \
+		tests/host/test_modsw.c -o $@
+
 $(TEST)/test_hook: $(HOST_CORE) tests/host/test_hook.c $(HOST_DEPS)
 	@mkdir -p $(TEST)
 	$(HOST_CC) $(HOST_CFLAGS) $(HOST_INC) $(HOST_CORE) tests/host/host_drv.c tests/host/test_hook.c -o $@
@@ -225,10 +232,10 @@ $(TEST)/test_shoot: $(HOST_CORE) tests/host/test_shoot.c $(HOST_DEPS)
 	@mkdir -p $(TEST)
 	$(HOST_CC) $(HOST_CFLAGS) $(HOST_INC) $(HOST_CORE) tests/host/host_drv.c tests/host/test_shoot.c -o $@
 
-$(TEST)/test_mod: $(HOST_CORE) src/core/module.c src/core/ext.c src/core/svc.c src/core/api.c src/core/event.c src/core/lens.c src/core/nd.c tests/host/test_mod.c \
+$(TEST)/test_mod: $(HOST_CORE) src/core/modsw.c src/core/module.c src/core/ext.c src/core/svc.c src/core/api.c src/core/event.c src/core/lens.c src/core/nd.c tests/host/test_mod.c \
 		$(HOST_DEPS)
 	@mkdir -p $(TEST)
-	$(HOST_CC) $(HOST_CFLAGS) $(HOST_INC) $(HOST_CORE) src/core/module.c src/core/ext.c src/core/svc.c src/core/api.c src/core/event.c src/core/lens.c src/core/nd.c \
+	$(HOST_CC) $(HOST_CFLAGS) $(HOST_INC) $(HOST_CORE) src/core/modsw.c src/core/module.c src/core/ext.c src/core/svc.c src/core/api.c src/core/event.c src/core/lens.c src/core/nd.c \
 		tests/host/host_drv.c tests/host/test_mod.c -o $@
 
 $(TEST)/test_ispb: src/modules/filmlook/edits.c src/modules/filmlook/*.h tests/host/test_ispb.c src/sdk/include/*.h
@@ -369,7 +376,7 @@ test-hello:
 	$(if $(HAVE_TC),@$(MAKE) -s -C src/ext EXT=hellox BUILD=$(BUILD) OUT=$(abspath $(TEST))/modules >/dev/null)
 	$(if $(HAVE_TC),@$(MAKE) -s -C src/ext EXT=drawx BUILD=$(BUILD) OUT=$(abspath $(TEST))/modules >/dev/null)
 
-HOST_TESTS := $(TEST)/test_core $(TEST)/test_ini $(TEST)/test_cani $(TEST)/test_setlist $(TEST)/test_hook $(TEST)/test_packbits $(TEST)/test_mod $(TEST)/test_ispb $(TEST)/test_ispfile $(TEST)/test_filmlook $(TEST)/test_filter $(TEST)/test_favs $(TEST)/test_lookcol \
+HOST_TESTS := $(TEST)/test_core $(TEST)/test_ini $(TEST)/test_modsw $(TEST)/test_cani $(TEST)/test_setlist $(TEST)/test_hook $(TEST)/test_packbits $(TEST)/test_mod $(TEST)/test_ispb $(TEST)/test_ispfile $(TEST)/test_filmlook $(TEST)/test_filter $(TEST)/test_favs $(TEST)/test_lookcol \
               $(TEST)/test_texfill $(TEST)/test_edtrig $(TEST)/test_optprobe $(TEST)/test_dspwork $(TEST)/test_fxprobe $(TEST)/test_fxraw \
               $(TEST)/test_dspimg $(TEST)/test_lens $(TEST)/test_grain $(TEST)/test_fx $(TEST)/test_fxbh $(TEST)/test_fxh2 $(TEST)/test_fxlens \
               $(TEST)/test_rowsw $(TEST)/test_dial2 $(TEST)/test_favstep $(TEST)/test_look $(TEST)/test_capfont $(TEST)/test_hintfont $(TEST)/test_filtrow $(TEST)/test_profshot $(TEST)/test_ndvirt $(TEST)/test_ispshift $(if $(filter debug,$(BUILD)),$(TEST)/test_shoot $(TEST)/test_debug)

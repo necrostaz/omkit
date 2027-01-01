@@ -12,6 +12,7 @@
 #include "omk_look.h"
 #include "omk_isp.h"
 #include "omk_ext.h"
+#include "omk_ini.h"
 #include "omk_svc.h"
 #include "omk_hook.h"
 
@@ -30,23 +31,6 @@
 
 static omk_mod mods[MOD_MAX];
 static u32 nmods;
-
-/* The names core keeps for itself: its folders on the card (OMKIT\LOG, STORE, MODULES, EXT, GRAIN, LENS, DSP, FX),
- * its sections of OMKIT.INI ([core], [modules], [grain], [optics], [debug], [shoot]), its store (STORE\CORE.*) and the
- * card's folder itself. A module of such a name would share them: its folder, its section and its store are its name's
- * (tools/mkmod.py refuses them too) */
-static const char *const core_names[] = {"CORE", "MODULES", "EXT", "LOG", "STORE", "GRAIN", "LENS", "DSP", "FX",
-                                         "OPTICS", "DEBUG", "SHOOT", "OMKIT"};
-
-static int core_name(const char *name)
-{
-    u32 i;
-
-    for (i = 0; i < sizeof(core_names) / sizeof(core_names[0]); i++)
-        if (str_ieq(name, core_names[i]))
-            return 1;
-    return str_ieq(name, drv_platform());   /* "om5m2.*" events and services are the driver's */
-}
 
 static int call_entry(void *entry, const omk_api *api, omk_mod *m)
 {
@@ -657,7 +641,7 @@ static void load_one(const char *key, int ext)
         log_printf(OMK_LOG_WARN, "%s %s: name must be 1-8 of A-Z 0-9 _", kind, key);
         return;
     }
-    if (core_name(name)) {                  /* before its file is read: nothing of it runs */
+    if (omk_name_core(name)) {              /* before its file is read: nothing of it runs */
         log_printf(OMK_LOG_WARN, "%s %s: the name is core's (its folder, INI section or store) or its platform driver's, "
                    "not loaded", kind, name);
         return;
@@ -853,6 +837,7 @@ static int extensions_load(void)
             return 1;
         }
         hook_core_sites();
+        modsw_offer();
         drv_offers();                       /* the platform's events and core's services for it, before anyone looks */
         foreign_claims();
     }
@@ -886,6 +871,16 @@ static int extensions_load(void)
     log_printf(OMK_LOG_INFO, "extensions: %u running, %u failed", running, nexts - running);
     hook_census();
     return 1;
+}
+
+int mod_runs(const char *name)
+{
+    u32 i;
+
+    for (i = 0; i < nmods; i++)
+        if (!mods[i].ext && mods[i].state == MOD_RUNNING && str_ieq(mods[i].name, name))
+            return 1;
+    return 0;
 }
 
 /* First the extensions (extensions_load), then [modules]: enabled = off disables everything; NAME = on | off, line order is load order, on a repeat the last value wins.

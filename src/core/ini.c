@@ -22,7 +22,7 @@
 #include "omk_ini.h"
 #include "omk_log.h"
 
-#define SAV_NAME "OMKIT.SAV"                /* in STORE_DIR; OMKIT is no module's name (module.c) */
+#define SAV_NAME "OMKIT.SAV"                /* in STORE_DIR; OMKIT is no module's name (omk_name_core) */
 #define SAV_MAGIC 0x4a4b4d4f                /* 'OMKJ' */
 #define SAV_VERSION 1
 #define SECTOR 512
