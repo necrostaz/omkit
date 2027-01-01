@@ -86,6 +86,22 @@ int omk_name83(char *out, const char *in, int ext)
     return 0;
 }
 
+/* Asks the folder, not the file: it answers for a file that does not open */
+u32 omk_file_len(const char *path)
+{
+    static u8 e[DRV_FIND_ENTRY];            /* off the stack: the card-off gate runs in a task of the firmware */
+    u32 size = 0;
+    int h;
+
+    mem_set(e, 0, sizeof(e));
+    h = drv_findfirst(path, e);
+    if (h == -1)
+        return 0;
+    drv_findclose(h);
+    mem_copy(&size, e + 16, 4);
+    return size;
+}
+
 /* A long card name (FAT LFN) as the firmware's findfirst gives it and its long-name walk opens it: 1 to OMK_NAME_MAX - 1
  * printable ASCII characters (the walk copies only 0x20..0x7e), none of \ / : * ? " < > |, not starting with a dot or a
  * space (macOS "._" files) and not ending with a dot or a space. Copied as is: the walk compares without case. 0 or -1 */

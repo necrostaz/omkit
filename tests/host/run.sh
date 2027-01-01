@@ -40,9 +40,9 @@ want() {
 }
 
 if want "core parts" core ini power; then
-# core parts (tests/host/test_core.c): the default group, then cfg, mem, power, the lever off without a power-off, the
-# hold of card writes in a half-press and the build's kind, each on its own empty "card"
-for group in all cfg mem spare power lever uihold ispx kind; do
+# core parts (tests/host/test_core.c): the default group, then cfg, an OMKIT.INI that does not open, mem, power, the lever
+# off without a power-off, the hold of card writes in a half-press and the build's kind, each on its own empty "card"
+for group in all cfg noread mem spare power lever uihold ispx kind; do
     mkdir "$tmp/$group"
     arg=$group
     [ "$group" = all ] && arg=
@@ -326,6 +326,11 @@ for what in load fail power names; do
     out=$("$BIN/test_mod" "$tmp/mod_$what" "$MODS/HELLO.OMM" "$what" 2>&1)
     if [ "$out" = ok ]; then pass "loader: $what"; else fail "loader: $what"; echo "$out" | sed 's/^/        /'; fi
 done
+
+# OMKIT.INI's switches rewritten by core
+if want "core: the switches of OMKIT.INI" core ini; then
+    if out=$("$BIN"/test_ini 2>&1); then pass "core: the switches of OMKIT.INI"; else fail "core: the switches of OMKIT.INI"; echo "$out" | head -20 | sed 's/^/        /'; fi
+fi
 
 # The last run's profile from core's start (tests/host/test_mod.c prof1..prof5): five power-ons, one folder
 mkdir "$tmp/mod_prof"

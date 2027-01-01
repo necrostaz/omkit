@@ -18,10 +18,15 @@ void omk_ms_add(u32 ms);                    /* clock.c: time the tick counter co
 #endif
 
 /* Config C:\OMKIT\OMKIT.INI: sections, key = value, comments ; and #. Names are case-insensitive */
+#define CFG_MAX 8192                        /* bytes read of it */
+#define CFG_ENTRIES 128                     /* keys */
 int cfg_load(void);                     /* 1 - read, 0 - did not exist, sample created, -1 - failed */
 const char *cfg_str(const char *section, const char *key, const char *def);
 int cfg_int(const char *section, const char *key, int def);
 int cfg_bool(const char *section, const char *key, int def);
+/* The text the file was parsed in, in place: the table's words point into it, at the file's own offsets. len: the bytes
+ * read (more than CFG_MAX: a longer file; 0: no file), crc: their CRC-32 */
+const char *cfg_raw(u32 *len, u32 *crc);
 int cfg_size(const char *section, const char *key, u32 *out);   /* bytes, suffixes K and M: 1 - present, 0 - no such key, -1 - not a number */
 u32 cfg_count(void);
 void cfg_entry(u32 i, const char **section, const char **key, const char **value);
@@ -46,6 +51,7 @@ int omk_path(char *out, const char *dir, const char *name);   /* OMKit root + [d
 #define LOG_DIR "LOG"                       /* CORE.LOG, the log of the runs one after another */
 #define LOG_NAME "CORE.LOG"
 #define STORE_DIR "STORE"                   /* the stores of core and the modules */
+u32 omk_file_len(const char *path);         /* the length its folder has for the file, 0 - no such file (or an empty one) */
 int omk_dir(const char *dir);               /* OMKit root + dir made if missing: 0, or -1 */
 void api_res_batch(int on);                 /* api.c: 1 - module_init runs, its resource reads share one open file */
 int omk_name83(char *out, const char *in, int ext);           /* 8.3 name in upper case; -1 - invalid */

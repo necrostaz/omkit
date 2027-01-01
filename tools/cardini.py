@@ -23,6 +23,7 @@ import sys
 from pathlib import Path
 
 CFG_C = Path(__file__).resolve().parent.parent / "src" / "core" / "cfg.c"
+CORE_H = CFG_C.parent / "include" / "omk_core.h"       # the limits
 MODULE_NAME = re.compile(r"^[A-Z0-9_]{1,8}$")    # core: 1-8 characters A-Z 0-9 _, an 8.3 file name, not CORE
 MAX_MODULES = 16                                 # core: at most 16 modules
 NOTE = "; ON: the bundled modules of this OMKit card (the example above is only a comment; without this file, core writes its sample, which loads none)"
@@ -34,9 +35,9 @@ class IniError(ValueError):
 
 
 def _define(src: str, name: str) -> int:
-    m = re.search(rf"^#define\s+{name}\s+(\d+)\s*$", src, re.M)
+    m = re.search(rf"^#define\s+{name}\s+(\d+)\s*(?:/\*.*)?$", src, re.M)
     if not m:
-        raise IniError(f"{name} not found in {CFG_C.name}")
+        raise IniError(f"{name} not found in {CORE_H.name}")
     return int(m.group(1))
 
 
@@ -59,9 +60,9 @@ def _c_string(body: str) -> str:
     return "".join(out)
 
 
-def limits(cfg_c: Path = CFG_C) -> tuple[int, int]:
+def limits(core_h: Path = CORE_H) -> tuple[int, int]:
     """(CFG_MAX, CFG_ENTRIES) of core."""
-    src = cfg_c.read_text("utf-8")
+    src = core_h.read_text("utf-8")
     return _define(src, "CFG_MAX"), _define(src, "CFG_ENTRIES")
 
 
@@ -139,7 +140,7 @@ def make(words: list[str], cfg_c: Path = CFG_C) -> bytes:
 
 def check_text(text: str, names: list[str], cfg_c: Path = CFG_C) -> None:
     """core would read every line of text, and every module of names is on."""
-    cfg_max, cfg_entries = limits(cfg_c)
+    cfg_max, cfg_entries = limits()
     data = text.encode("ascii")
     if len(data) > cfg_max:
         raise IniError(f"{len(data)} bytes: core reads at most {cfg_max}")
