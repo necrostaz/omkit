@@ -40,9 +40,9 @@ want() {
 }
 
 if want "core parts" core ini power; then
-# core parts (tests/host/test_core.c): the default group, then cfg, mem, power, the lever off without a power-off, the
-# hold of card writes in a half-press and the build's kind, each on its own empty "card"
-for group in all cfg mem spare power lever uihold ispx kind; do
+# core parts (tests/host/test_core.c): the default group, then cfg, an OMKIT.INI that does not open, mem, power, the lever
+# off without a power-off, the hold of card writes in a half-press and the build's kind, each on its own empty "card"
+for group in all cfg noread mem spare power lever uihold ispx kind; do
     mkdir "$tmp/$group"
     arg=$group
     [ "$group" = all ] && arg=
@@ -327,6 +327,13 @@ for what in load fail power names; do
     if [ "$out" = ok ]; then pass "loader: $what"; else fail "loader: $what"; echo "$out" | sed 's/^/        /'; fi
 done
 
+# OMKIT.INI's switches saved by core, and the service core.modules over that
+if want "core: the module switches" core ini modules ext; then
+for t in test_ini test_modsw; do
+    if out=$("$BIN"/$t 2>&1); then pass "core: the module switches ($t)"; else fail "core: the module switches ($t)"; echo "$out" | head -20 | sed 's/^/        /'; fi
+done
+fi
+
 # The last run's profile from core's start (tests/host/test_mod.c prof1..prof5): five power-ons, one folder
 mkdir "$tmp/mod_prof"
 for what in prof1 prof2 prof3 prof4 prof5; do
@@ -354,15 +361,16 @@ for what in recx1 recx2; do
 done
 
 # Platform extensions (tests/host/test_mod.c ext): HELLOX.OMX loaded before the modules, its firmware calls relocated,
-# claims and services, refusals; then the same with ext_init failing, with [modules] enabled = off, and with a power-off
-# while the first extension starts (the rest at the next run)
-for what in ext extfail extoff extpower; do
+# claims and services, refusals; then the same with ext_init failing, with [modules] enabled = off (then one set
+# to always), and with a power-off while the first extension starts (the rest at the next run)
+for what in ext extfail extoff extalways extpower; do
     mkdir "$tmp/mod_$what"
-    f=; o=; p=; name="loader: extension"
+    f=; o=; p=; a=; name="loader: extension"
     if [ "$what" = extfail ]; then f=1; name="loader: extension failing"; fi
     if [ "$what" = extoff ]; then o=1; name="loader: extensions off with [modules] enabled = off"; fi
+    if [ "$what" = extalways ]; then a=1; name="loader: an extension set to always, with [modules] enabled = off"; fi
     if [ "$what" = extpower ]; then p=1; name="loader: extensions, a power-off between two files"; fi
-    out=$(EXT_FAIL=$f EXT_OFF=$o EXT_POWER=$p "$BIN/test_mod" "$tmp/mod_$what" "$MODS/HELLO.OMM" ext "$MODS/HELLOX.OMX" 2>&1)
+    out=$(EXT_FAIL=$f EXT_OFF=$o EXT_ALWAYS=$a EXT_POWER=$p "$BIN/test_mod" "$tmp/mod_$what" "$MODS/HELLO.OMM" ext "$MODS/HELLOX.OMX" 2>&1)
     if [ "$out" = ok ]; then pass "$name"; else fail "$name"; echo "$out" | sed 's/^/        /'; fi
 done
 

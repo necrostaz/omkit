@@ -34,7 +34,17 @@ was:
 |---|---|
 | `config OMKIT.INI` | the file was read |
 | `config: no OMKIT.INI, template written, defaults used` | there was none; the sample is now on the card |
-| `config: no OMKIT.INI and cannot write template, defaults used` | there was none and the card could not be written |
+| `config: no OMKIT.INI and cannot write template, defaults used` | there was none and the card could not be written, or it is there, is not empty and does not open (it is not written over) |
+
+`core` can set the switches of `[modules]` itself, for the next start (the service `core.modules`, [sdk.md](sdk.md)
+4.14d). It writes `1` or `0` and spaces over the old word: the file keeps its length, its comments and everything else,
+and is rewritten in place. The new text goes to a journal first, `OMKIT\STORE\OMKIT.SAV`. If the power goes during a
+save, the next start finishes it from the journal before reading the file (`config: a save of OMKIT.INI was cut short;
+finished from the journal`); if the journal was not complete yet, `OMKIT.INI` is still as it was. A file changed on a
+computer since then stays as it is, unless it is exactly what an interrupted save could have left. The log has `config:
+OMKIT.INI saved in N ms` for each save (`saved at the power-off in N ms` for the last one), or `config: OMKIT.INI not
+saved: REASON`. A save that fails is tried up to three times, then once more after each later change and at the
+power-off. The journal may be deleted; `core` makes it again at the next save.
 
 ## 2. File rules
 
@@ -113,13 +123,14 @@ FILMLOOK = on
 
 | Key | Type | Default | Effect |
 |---|---|---|---|
-| `NAME` | switch | (none) | `NAME = on` loads the platform extension `OMKIT\EXT\NAME.OMX` (docs/extensions.md); `off` or no line - it is not loaded |
+| `NAME` | switch or `always` | (none) | `NAME = on` loads the platform extension `OMKIT\EXT\NAME.OMX` (docs/extensions.md); `always` - also with `[modules] enabled = off`; `off` or no line - it is not loaded |
 
 - The order of the lines is the load order. At most 4. Extensions load once, before the first module.
-- `[modules] enabled = off` turns the extensions off too.
+- `[modules] enabled = off` turns the extensions off too, except one with `NAME = always`.
 - An extension's name follows the module rules above and shares their name space: a config section `[NAME]` (with
   `memory`, section 8), a store, a folder `OMKIT\NAME`. A module of the same name is refused.
-- A value other than a switch value gets the warning `config: [extensions] NAME = value, expected on or off`.
+- A value other than a switch value or `always` gets the warning `config: [extensions] NAME = value, expected on, off or
+  always`.
 
 ## 5. `[grain]`
 

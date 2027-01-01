@@ -24,7 +24,9 @@ HELLOX = on          ; OMKIT\EXT\HELLOX.OMX
 - A power-off or a sleep that begins during the pass stops it before the next file (`extensions: a power-off or a sleep
   began, ...`): the camera does not wait for the card. If the camera runs on, the pass goes on from there; no extension
   is started twice.
-- `[modules] enabled = off` turns the extensions off too (`extensions: none loaded ([modules] enabled = off)`).
+- `[modules] enabled = off` turns the extensions off too (`extensions: none loaded ([modules] enabled = off)`), but for one
+  set to `NAME = always`: for an extension that must not go with the modules, as a menu page that turns them on again. Safe
+  mode and the start record (section 6) leave it out as any other.
 - The file is checked as a module's is (header, sizes, CRC) and, first, its **platform tag** - the driver's name, for
   example `om5m2 fw1100` - and the **extension API level** it was built for: the platform's own number
   (`<PLATFORM>_EXT_LEVEL` in `src/ext/include/omk_<platform>.h`, om5m2: 1), not newer than the driver's. The log says
