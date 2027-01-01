@@ -213,6 +213,13 @@ $(TEST)/test_modsw: src/core/modsw.c src/core/ini.c src/core/cfg.c src/core/util
 	$(HOST_CC) $(HOST_CFLAGS) $(HOST_INC) src/core/modsw.c src/core/ini.c src/core/cfg.c src/core/util.c \
 		tests/host/test_modsw.c -o $@
 
+# MODPAGE, the menu page over that service: its rows, and the page followed through the changed menu tables. Below 4 GB: the
+# tables hold 32-bit addresses
+MODPAGE := src/platform/om5m2/fw1100/ext/modpage
+$(TEST)/test_modpage: $(wildcard $(MODPAGE)/*.c $(MODPAGE)/*.h) tests/host/test_modpage.c src/ext/include/*.h $(HOST_DEPS)
+	@mkdir -p $(TEST)
+	$(HOST_CC) $(HOST_CFLAGS) $(HOST_INC) -I$(MODPAGE) -static -no-pie tests/host/test_modpage.c -o $@
+
 $(TEST)/test_hook: $(HOST_CORE) tests/host/test_hook.c $(HOST_DEPS)
 	@mkdir -p $(TEST)
 	$(HOST_CC) $(HOST_CFLAGS) $(HOST_INC) $(HOST_CORE) tests/host/host_drv.c tests/host/test_hook.c -o $@
@@ -375,8 +382,9 @@ test-hello:
 	$(if $(HAVE_TC),@$(MAKE) -s -C src/modules MOD=hello BUILD=$(BUILD) OUT=$(abspath $(TEST))/modules >/dev/null)
 	$(if $(HAVE_TC),@$(MAKE) -s -C src/ext EXT=hellox BUILD=$(BUILD) OUT=$(abspath $(TEST))/modules >/dev/null)
 	$(if $(HAVE_TC),@$(MAKE) -s -C src/ext EXT=drawx BUILD=$(BUILD) OUT=$(abspath $(TEST))/modules >/dev/null)
+	$(if $(HAVE_TC),@$(MAKE) -s -C src/ext EXT=modpage BUILD=$(BUILD) OUT=$(abspath $(TEST))/modules >/dev/null)
 
-HOST_TESTS := $(TEST)/test_core $(TEST)/test_ini $(TEST)/test_modsw $(TEST)/test_cani $(TEST)/test_setlist $(TEST)/test_hook $(TEST)/test_packbits $(TEST)/test_mod $(TEST)/test_ispb $(TEST)/test_ispfile $(TEST)/test_filmlook $(TEST)/test_filter $(TEST)/test_favs $(TEST)/test_lookcol \
+HOST_TESTS := $(TEST)/test_core $(TEST)/test_ini $(TEST)/test_modsw $(TEST)/test_modpage $(TEST)/test_cani $(TEST)/test_setlist $(TEST)/test_hook $(TEST)/test_packbits $(TEST)/test_mod $(TEST)/test_ispb $(TEST)/test_ispfile $(TEST)/test_filmlook $(TEST)/test_filter $(TEST)/test_favs $(TEST)/test_lookcol \
               $(TEST)/test_texfill $(TEST)/test_edtrig $(TEST)/test_optprobe $(TEST)/test_dspwork $(TEST)/test_fxprobe $(TEST)/test_fxraw \
               $(TEST)/test_dspimg $(TEST)/test_lens $(TEST)/test_grain $(TEST)/test_fx $(TEST)/test_fxbh $(TEST)/test_fxh2 $(TEST)/test_fxlens \
               $(TEST)/test_rowsw $(TEST)/test_dial2 $(TEST)/test_favstep $(TEST)/test_look $(TEST)/test_capfont $(TEST)/test_hintfont $(TEST)/test_filtrow $(TEST)/test_profshot $(TEST)/test_ndvirt $(TEST)/test_ispshift $(if $(filter debug,$(BUILD)),$(TEST)/test_shoot $(TEST)/test_debug)

@@ -327,10 +327,13 @@ for what in load fail power names; do
     if [ "$out" = ok ]; then pass "loader: $what"; else fail "loader: $what"; echo "$out" | sed 's/^/        /'; fi
 done
 
-# OMKIT.INI's switches saved by core, and the service core.modules over that
+# OMKIT.INI's switches saved by core, the service core.modules over that, and the menu page over it (MODPAGE)
 if want "core: the module switches" core ini modules ext; then
-for t in test_ini test_modsw; do
-    if out=$("$BIN"/$t 2>&1); then pass "core: the module switches ($t)"; else fail "core: the module switches ($t)"; echo "$out" | head -20 | sed 's/^/        /'; fi
+modpage=src/platform/om5m2/fw1100/ext/modpage
+for t in test_ini test_modsw "test_modpage $modpage/res/claims.txt"; do
+    name=${t%% *}
+    # shellcheck disable=SC2086  # the program and its argument
+    if out=$("$BIN"/$t 2>&1); then pass "core: the module switches ($name)"; else fail "core: the module switches ($name)"; echo "$out" | head -20 | sed 's/^/        /'; fi
 done
 fi
 
