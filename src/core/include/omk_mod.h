@@ -85,6 +85,7 @@ struct omk_mod {
     u32 load_ms, init_ms;                   /* a debug build's boot timing: open, read and check of the file; module_init */
 };
 
+int mod_runs(const char *name);              /* 1 - a module of that name runs */
 int modules_load(void);                     /* from [modules] in OMKIT.INI, in the core task; 0 - stopped by a power-off or
                                                a sleep: call again when the camera runs */
 u32 modules_count(void);

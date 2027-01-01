@@ -24,7 +24,9 @@ HELLOX = on          ; OMKIT\EXT\HELLOX.OMX
 - A power-off or a sleep that begins during the pass stops it before the next file (`extensions: a power-off or a sleep
   began, ...`): the camera does not wait for the card. If the camera runs on, the pass goes on from there; no extension
   is started twice.
-- `[modules] enabled = off` turns the extensions off too (`extensions: none loaded ([modules] enabled = off)`).
+- `[modules] enabled = off` turns the extensions off too (`extensions: none loaded ([modules] enabled = off)`), but for one
+  set to `NAME = always`: for an extension that must not go with the modules, as a menu page that turns them on again. Safe
+  mode and the start record (section 6) leave it out as any other.
 - The file is checked as a module's is (header, sizes, CRC) and, first, its **platform tag** - the driver's name, for
   example `om5m2 fw1100` - and the **extension API level** it was built for: the platform's own number
   (`<PLATFORM>_EXT_LEVEL` in `src/ext/include/omk_<platform>.h`, om5m2: 1), not newer than the driver's. The log says
@@ -191,6 +193,31 @@ The host tests load it (`tests/host/test_mod.c`, `ext`).
 picture mode strip puts a drawing on the strip, or with `[DRAWX] screen = full` on the whole screen, and takes it off
 again. It holds the one hook such an owner needs, the screen's keys, keeps the strip's keys while a whole-screen drawing is
 up and lets a half-press through. The emulator's `draw...` cases run it ([emulator.md](emulator.md)).
+
+`src/platform/om5m2/fw1100/ext/modpage/` (MODPAGE) adds a page "OMKit" at the end of the menu's Gear tab: a line that
+says what runs or what is wrong, "Load at startup" (`[modules] enabled`) and "Choose modules", a list with a row per
+module of `[modules]`. OK switches a row for the next start and `core` saves it by itself (the service `core.modules`,
+[sdk.md](sdk.md) 4.14d). The firmware draws the page with its own code: MODPAGE copies nine menu tables, adds its entries
+and points the readers at the copies, 40 words in one claim.
+
+The camera remembers the page its menu was closed on, also over a power-off, and opens it again without a valid page
+being there: stock 1.1 with such a page stored stopped in the emulator when MENU was pressed. So two jumps in the closing
+code store the Gear tab's last own page instead of ours, and a third in the opening code opens the menu on ours again
+until the power-off. The cursor's row on our page is kept in the setting of that last page (1941), which has more rows than
+ours: every value is one the firmware can have itself.
+
+Name it
+
+```ini
+[extensions]
+MODPAGE = always
+```
+
+With `on` it would go with the modules when "Load at startup" is off, and there would be no page to turn them on again.
+What it knows of the firmware - where the tables are, their lengths and CRCs, the free ids - is in one header,
+`modpage_fw.h`, with `res/claims.txt`: a build of the firmware with other tables takes a folder of its own with these two
+(`EXTDIR`). On any other firmware it refuses to start and changes nothing. `tests/host/test_modpage.c` follows the page
+and the list through the changed tables.
 
 ## 6. Safe mode: the start record
 

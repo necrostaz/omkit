@@ -118,6 +118,27 @@ def fill_card(ctx, case: dict, card: Card) -> None:
         card.dir_cluster("OMKIT", True)
 
 
+def page_ini(load: str, hello: str) -> bytes:
+    """OMKIT.INI of the cases of MODPAGE: the page always there, these two switches"""
+    return ini("[core]", "log_level = debug", "[modules]", f"enabled = {load}", f"HELLO = {hello}", "[extensions]", "MODPAGE = always")
+
+
+def page_words() -> list[int]:
+    """The firmware words MODPAGE changes (its claim, modpage.c plan()): the readers' code words, and the words of the
+    Gear tab, the record and the text descriptors and the shared list. A code word that only takes the high byte of a
+    16-bit count (a reader's last byte in its word) keeps its value: claimed, but core has nothing to write there"""
+    d = TREE / "src/platform/om5m2/fw1100/ext/modpage"
+    fw, c = ((d / n).read_text(encoding="utf-8") for n in ("modpage_fw.h", "modpage.c"))
+    num = lambda text, name: int(re.search(rf"#define {name} (0x[0-9a-f]+|\d+)u?\b", text)[1], 0)
+    code = [int(a, 16) for a in re.findall(r"\{(0x[0-9a-f]{8}), 0x[0-9a-f]{8}\}", fw.split("#define CODE_WORDS")[1])]
+    counts = [int(a, 16) for a in re.findall(r"\{(0x[0-9a-f]{8}), 2, \w+, \w+ \+ \d\}", c.split("readers[] = {")[1].split("};")[0])]
+    high = {a + 1 for a in counts if a & 3 == 3}
+    code = [a for a in code if a not in high]
+    tab, rec, trans = (num(c, n) for n in ("GEAR_TAB", "REC_DESC", "TRANS_DESC"))
+    entry = num(c, "SUB_LISTS") + 12 * num(fw, "LIST_ENTRY") + 4
+    return code + [tab, tab + 4, tab + 8, rec, rec + 4, trans + 4, trans + 8, entry, entry + 4]
+
+
 # The image engine's safe program (emu.py SAFE): where a case puts it before core starts - a debug build built with
 # OMK_EMU takes it from 0xa375f900 (its mailbox), a release build's flash read answers 0xa377fa00 (emu.py emu_flash_read)
 SAFE_DEBUG = (0xA375F900, "safe")
@@ -260,6 +281,40 @@ CASES = {
                        b"HELLO: disk resource 2/1: 5000 bytes, in memory no, at 4000: 8 bytes 63 6a 94",
                        b"HELLO: disk resource tail: 3 bytes",
                        b"belongs to nobody", b"an 8.3 name of A-Z 0-9 _ (r or w) or a long name (r)", b"modules: 1 running, 0 failed"]},
+    # MODPAGE: the page after the Gear tab's last (MENU, left; the cursor on its first row). HELLO off in the list, then
+    # Load at startup off, each saved by itself: only the switches' words change in OMKIT.INI, in their length
+    # (the rows are logged as the page loads, before any module runs; the frames show them as they are later)
+    "modpage": {"file": "good", "log": True, "extensions": ["MODPAGE"], "modules": {"HELLO": "good"}, "dirs": ["OMKIT/HELLO"],
+                "ini": page_ini("on ", "on "), "ini_after": page_ini("0  ", "0  "), "cache_words": page_words,
+                "keys": [("menu", 1500), ("left", 1500), ("down", 800), ("down", 800), ("ok", 1500), ("ok", 3000), ("menu", 1500),
+                         ("up", 800), ("ok", 3000), ("menu", 1500)],
+                "expect": [b" of the Gear tab: 3 rows, 1 modules, ", b"MODPAGE: row 0: Now: HELLO not running", b"MODPAGE: row 1: Load at startup: On",
+                           b"MODPAGE: row 2: Choose modules (1/1)", b"extensions: 1 running, 0 failed", b"modules: 1 running, 0 failed"],
+                "sequence": [b"config: [modules] HELLO = off from the next start", b"config: [modules] enabled = off from the next start"],
+                "absent": [b"OMKIT.INI not saved", b"MODPAGE: no page"]},
+    # The next power-on of that card: no module, the page still there ("always"); Load at startup on again
+    "modpagenext": {"file": "good", "log": True, "sessions": ["modpage"], "ini_after": page_ini("1  ", "0  "),
+                    "cache_words": page_words,
+                    "keys": [("menu", 1500), ("left", 1500), ("down", 800), ("ok", 3000), ("menu", 1500)],
+                    "expect": [b"extensions: only those set to always loaded ([modules] enabled = off)", b"MODPAGE: row 0: Now: no module running",
+                               b"MODPAGE: row 1: Load at startup: Off", b"config: [modules] enabled = on from the next start"],
+                    "absent_run": [b"module HELLO", b"OMKIT.INI not saved"]},
+    # The page is never the one the camera remembers (settings 1909 and 1910, both from 1): the menu closed on it by MENU, a
+    # half-press and the playback leaves the Gear tab's last own page, 5; closed on another tab, that one. The camera keeps
+    # these settings, the page only with its card: "modpagegone" opens the menu without it, "modpagenone" without core too, as with no card
+    "modpagekept": {"file": "good", "log": True, "extensions": ["MODPAGE"], "ini": page_ini("on ", "on "), "cache_words": page_words,
+                    # after a half-press or the playback MENU goes back to where it was, on ours too: the firmware's own memory
+                    "place": [(["menu", "left"], None), (["menu"], (6, 5)),
+                              (["menu"], None), (["s1"], (6, 5)), (["menu"], None), (["play"], (6, 5)), (["s1"], (6, 5)),    # closed on ours: there again
+                              (["menu"], None), (["menu"], (6, 5)),
+                              (["menu", "right"], None), (["menu"], (7, 1)), (["menu"], None),      # closed on another tab, on another page: not on ours
+                              (["left", "left", "menu"], (6, 5)), (["menu"], None), (["menu"], (6, 5)),
+                              # its last own page has six rows, ours three, and Page Cursor Position (1906) keeps the row
+                              ({1906: 1}, None), (["menu"] + ["down"] * 5, None), (["right"], None), (["menu"], (6, 5)),
+                              (["menu"], None), (["menu"], (6, 5))],
+                    "expect": [b"extensions: 1 running, 0 failed"], "absent": [b"OMKIT.INI saved"]},
+    "modpagegone": {"file": "good", "log": True, "place": [({1909: 6, 1910: 5}, (6, 5)), (["menu"], (6, 5)), (["left", "right", "right", "menu"], (7, 1))]},
+    "modpagenone": {"file": None, "log": False, "place": [({1909: 6, 1910: 5}, (6, 5)), (["menu"], (6, 5)), (["left", "right", "right", "menu"], (7, 1))]},
     # events: the picture mode direct selection screen opens with OK, OK
     "modev": {"file": "good", "log": True, "screen": True, "modules": {"HELLO": "good"}, "dirs": ["OMKIT/HELLO"],
               "ini": ini("[core]", "log_level = debug", "[modules]", "HELLO = on", "[HELLO]", "hide = 0"),
@@ -3544,6 +3599,14 @@ def scenario(ctx, case: dict) -> dict:
                                       read("comma_end", 0x610C1808, 4), read("frame_end", 0x610C1830, 4)]
     if case.get("draw"):
         steps += draw_steps(ctx, case["draw"])
+    for n, (names, _) in enumerate(case.get("place", [])):      # keys, a picture, the tab and page remembered
+        if isinstance(names, dict):                             # settings instead of keys
+            steps += [{"token": f"SET:{i}={v}", "max": 400} for i, v in names.items()]
+        else:
+            steps += [x for k in names for x in press(k, 1200)] + [{"frame": f"place{n + 1}.png"}]
+        steps += [{"token": f"GET:{i}", "max": 400} for i in (1909, 1910)]
+    for n, (key, wait) in enumerate(case.get("keys", [])):      # keys, a picture after each
+        steps += press(key, wait) + [{"frame": f"key{n + 1:02d}_{key}.png"}]
     if case.get("filmcurve"):
         steps += film_curve(ctx, case["_dir"])
     if case.get("filmfilter"):
@@ -3626,6 +3689,11 @@ def check(ctx, case: dict, res: dict, reads: dict, log: str, card: Card, d: Path
         last = {int(m.group(1)): int(m.group(2)) for m in re.finditer(r'"get":\{"id":(\d+),"value":(-?\d+)\}', log)}
         res["cells_wrong"] = {i: last.get(i) for i, v in case["cells_expect"].items() if last.get(i) != v % (1 << 32)}
         res["ok"] = res["ok"] and not res["cells_wrong"]
+    if case.get("place"):                   # the tab and page remembered after each step's keys; None: as they may be
+        got = [int(m.group(2)) for m in re.finditer(r'"get":\{"id":(1909|1910),"value":(-?\d+)\}', log)]
+        res["place"] = list(zip(got[::2], got[1::2]))
+        res["ok"] = (res["ok"] and len(got) == 2 * len(case["place"]) and
+                     all(w is None or w == p for (_, w), p in zip(case["place"], res["place"])))
     if case.get("draw"):
         res["snapshots"] = draw_check(case["draw"], reads, log)
         res["ok"] = res["ok"] and not res["snapshots"]
@@ -3639,6 +3707,9 @@ def check(ctx, case: dict, res: dict, reads: dict, log: str, card: Card, d: Path
         run = (card.get("OMKIT/LOG", "CORE.LOG") or b"").rpartition(b"======== OMKit core ")[2]
         res["present"] += [e.decode() for e in case["absent_run"] if e in run]
         res["ok"] = res["ok"] and bool(run) and not res["present"]
+    if case.get("ini_after"):               # OMKIT.INI on the card after the session, every byte
+        res["ini_after"] = (card.get("OMKIT", "OMKIT.INI") or b"").decode("latin-1")
+        res["ok"] = res["ok"] and res["ini_after"].encode("latin-1") == case["ini_after"]
     if case.get("shooting"):                # the picture mode's sign: there while the modules load, there at the end
         res["sign"] = [lit(d / f"{f}.png", SIGN_BOX) for f in ("loading1", "loading2", "shooting")]
         res["ok"] = res["ok"] and all(res["sign"])

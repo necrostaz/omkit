@@ -95,6 +95,23 @@ static void test_cfg_template(void)
     CHECK(!strcmp(cfg_str("CORE", "LOG_LEVEL", "?"), "info"));
 }
 
+/* An OMKIT.INI that is on the card and does not open: the sample is not written over it, the defaults are used */
+static void test_cfg_noread(void)
+{
+    static const char ini[] = "[core]\r\nlog_level = debug\r\n";
+    long n = 0;
+    char *t;
+
+    write_file("OMKIT.INI", ini);
+    host_no_read = 1;
+    CHECK(cfg_load() == -1);               /* no file read and no sample written */
+    host_no_read = 0;
+    t = read_file("OMKIT.INI", &n);
+    CHECK(t && n == (long)sizeof(ini) - 1 && !strcmp(t, ini));
+    free(t);
+    CHECK(!strcmp(cfg_str("core", "log_level", "?"), "info"));
+}
+
 /* The same cfg module cannot be loaded twice, so parsing is checked in a second process: mode "cfg" */
 static void test_cfg_parse(void)
 {
@@ -1653,6 +1670,8 @@ int main(int argc, char **argv)
         test_kind();
     else if (argc > 2 && !strcmp(argv[2], "cfg"))
         test_cfg_parse();
+    else if (argc > 2 && !strcmp(argv[2], "noread"))
+        test_cfg_noread();
     else if (argc > 2 && !strcmp(argv[2], "mem"))
         test_mem();
     else if (argc > 2 && !strcmp(argv[2], "spare"))

@@ -27,7 +27,7 @@ enabled = on
 | Key | Type | Default | Effect |
 |---|---|---|---|
 | `enabled` | switch | `off` | the service; everything below needs it |
-| `card_writes` | switch | `on` | `off` - `core` writes nothing to the card: no log file, no store saved, no module file written; all of it stays in RAM. The stores are still read at power-on. The next power-on then does not know how the last one ended, and changes made in the camera's OMKit menus are not kept across a power-off |
+| `card_writes` | switch | `on` | `off` - `core` writes nothing to the card: no log file, no store saved, no module file written; all of it stays in RAM. The stores are still read at power-on. The next power-on then does not know how the last one ended, and changes made in the camera's OMKit menus are not kept across a power-off. One write is still made: a save of `OMKIT.INI` that an earlier power-on left unfinished is finished at the start, before this setting is read |
 | `write` | switch | `off` | `on` - the computer may write files of the `OMKIT` folder and new RAW files into `DCIM` (section 4), restart the camera and start or stop the test scenario (section 6) |
 | `ring_level` | text | `debug` | how much of the log the RAM ring keeps: `error`, `warn`, `info`, `debug`. The card's log keeps `[core] log_level` as before |
 | `tasks` | text | the card and recording tasks | firmware task names whose state each snapshot records, separated by commas, at most 11 (the `core` task is always added) |
