@@ -123,13 +123,14 @@ FILMLOOK = on
 
 | Key | Type | Default | Effect |
 |---|---|---|---|
-| `NAME` | switch | (none) | `NAME = on` loads the platform extension `OMKIT\EXT\NAME.OMX` (docs/extensions.md); `off` or no line - it is not loaded |
+| `NAME` | switch or `always` | (none) | `NAME = on` loads the platform extension `OMKIT\EXT\NAME.OMX` (docs/extensions.md); `always` - also with `[modules] enabled = off`; `off` or no line - it is not loaded |
 
 - The order of the lines is the load order. At most 4. Extensions load once, before the first module.
-- `[modules] enabled = off` turns the extensions off too.
+- `[modules] enabled = off` turns the extensions off too, except one with `NAME = always`.
 - An extension's name follows the module rules above and shares their name space: a config section `[NAME]` (with
   `memory`, section 8), a store, a folder `OMKIT\NAME`. A module of the same name is refused.
-- A value other than a switch value gets the warning `config: [extensions] NAME = value, expected on or off`.
+- A value other than a switch value or `always` gets the warning `config: [extensions] NAME = value, expected on, off or
+  always`.
 
 ## 5. `[grain]`
 

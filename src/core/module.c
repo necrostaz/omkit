@@ -809,7 +809,7 @@ static int ext_stopped(void)
     return 0;
 }
 
-/* [extensions]: NAME = on | off, line order is load order, OMKIT\EXT\NAME.OMX each (omk_ext.h). Once, from the first
+/* [extensions]: NAME = on | off | always, line order is load order, OMKIT\EXT\NAME.OMX each (omk_ext.h). Once, from the first
  * modules_load, before any module. Core's whole site list is noted first (hook_core_sites: the sites of the services
  * whose hooks go in later, at their owners' module_init, too), so an extension's claims see every site core holds or
  * will hold, and its services and events exist before the modules look for them.
@@ -841,11 +841,6 @@ static int extensions_load(void)
         drv_offers();                       /* the platform's events and core's services for it, before anyone looks */
         foreign_claims();
     }
-    if (!cfg_bool("modules", "enabled", 1)) {  /* OMKit's own switch: no extension either */
-        log_printf(OMK_LOG_INFO, "extensions: none loaded ([modules] enabled = off)");
-        done = 1;
-        return 1;
-    }
     for (i = next; i < cfg_count(); i++) {
         cfg_entry(i, &sec, &key, &val);
         if (!str_ieq(sec, "extensions"))
@@ -854,16 +849,18 @@ static int extensions_load(void)
             next = i;
             return ext_stopped();
         }
-        on = cfg_bool("extensions", key, -1);
+        on = cfg_ext_on(key);
         if (on < 0) {
             if (cfg_str("extensions", key, 0) == val)
-                log_printf(OMK_LOG_WARN, "config: [extensions] %s = %s, expected on or off", key, val);
+                log_printf(OMK_LOG_WARN, "config: [extensions] %s = %s, expected on, off or always", key, val);
             continue;
         }
         if (on)
             load_one(key, 1);
     }
     done = 1;
+    if (!cfg_bool("modules", "enabled", 1))     /* OMKit's own switch */
+        log_printf(OMK_LOG_INFO, "extensions: %s loaded ([modules] enabled = off)", nexts ? "only those set to always" : "none");
     if (!nexts)
         return 1;
     for (i = 0; i < nmods; i++)
@@ -883,7 +880,8 @@ int mod_runs(const char *name)
     return 0;
 }
 
-/* First the extensions (extensions_load), then [modules]: enabled = off disables everything; NAME = on | off, line order is load order, on a repeat the last value wins.
+/* First the extensions (extensions_load), then [modules]: enabled = off disables everything but the
+ * extensions set to always; NAME = on | off, line order is load order, on a repeat the last value wins.
  * 1 - done. 0 - a power-off or a sleep began between two modules: the rest is not read (a module takes up to seconds of
  * card reads and of its module_init, and the card-off gate waits for the core task one second at most); the caller
  * calls again when the camera runs, and the loading goes on from the next line. The modules already started are

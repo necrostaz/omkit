@@ -287,7 +287,7 @@ void prof_drop_module(omk_mod *m)
 /* 1 - OMKIT.INI lets the module or extension of this name load (module.c's own conditions) */
 static int owner_on(const char *name)
 {
-    return cfg_bool("modules", "enabled", 1) && (cfg_bool("modules", name, 0) || cfg_bool("extensions", name, 0));
+    return cfg_ext_on(name) > 0 || (cfg_bool("modules", "enabled", 1) && cfg_bool("modules", name, 0));
 }
 
 /* main.c, before the extensions and modules load: the last run's profile in force from here (see KEY_PROF) */

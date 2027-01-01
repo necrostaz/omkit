@@ -361,15 +361,16 @@ for what in recx1 recx2; do
 done
 
 # Platform extensions (tests/host/test_mod.c ext): HELLOX.OMX loaded before the modules, its firmware calls relocated,
-# claims and services, refusals; then the same with ext_init failing, with [modules] enabled = off, and with a power-off
-# while the first extension starts (the rest at the next run)
-for what in ext extfail extoff extpower; do
+# claims and services, refusals; then the same with ext_init failing, with [modules] enabled = off (then one set
+# to always), and with a power-off while the first extension starts (the rest at the next run)
+for what in ext extfail extoff extalways extpower; do
     mkdir "$tmp/mod_$what"
-    f=; o=; p=; name="loader: extension"
+    f=; o=; p=; a=; name="loader: extension"
     if [ "$what" = extfail ]; then f=1; name="loader: extension failing"; fi
     if [ "$what" = extoff ]; then o=1; name="loader: extensions off with [modules] enabled = off"; fi
+    if [ "$what" = extalways ]; then a=1; name="loader: an extension set to always, with [modules] enabled = off"; fi
     if [ "$what" = extpower ]; then p=1; name="loader: extensions, a power-off between two files"; fi
-    out=$(EXT_FAIL=$f EXT_OFF=$o EXT_POWER=$p "$BIN/test_mod" "$tmp/mod_$what" "$MODS/HELLO.OMM" ext "$MODS/HELLOX.OMX" 2>&1)
+    out=$(EXT_FAIL=$f EXT_OFF=$o EXT_ALWAYS=$a EXT_POWER=$p "$BIN/test_mod" "$tmp/mod_$what" "$MODS/HELLO.OMM" ext "$MODS/HELLOX.OMX" 2>&1)
     if [ "$out" = ok ]; then pass "$name"; else fail "$name"; echo "$out" | sed 's/^/        /'; fi
 done
 

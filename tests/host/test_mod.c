@@ -1047,6 +1047,19 @@ static void test_ext(const char *path)
         free(t);
         return;
     }
+    if (getenv("EXT_ALWAYS") && *getenv("EXT_ALWAYS")) {   /* ... but one set to always; the modules stay out */
+        write_ini("[extensions]\nHELLOX = Always\nOTHERP = on\n[modules]\nenabled = off\nHELLO = on\n");
+        CHECK(cfg_load() == 1);
+        CHECK(cfg_ext_on("HELLOX") == 1 && !cfg_ext_on("OTHERP") && cfg_ext_on("HELLO") == -1);
+        CHECK(modules_load() == 1);
+        CHECK(ext_inits == 1 && calls == 0 && extensions_count() == 1 && !mod_runs("HELLOX") && !mod_runs("HELLO"));
+        log_flush();
+        t = read_text("LOG/CORE.LOG");
+        CHECK(t && strstr(t, "extensions: only those set to always loaded ([modules] enabled = off)"));
+        CHECK(t && strstr(t, "modules: disabled in OMKIT.INI") && !strstr(t, "OTHERP"));
+        free(t);
+        return;
+    }
     if (getenv("EXT_POWER") && *getenv("EXT_POWER")) {   /* a power-off while HELLOX starts: the next extension and the
                                                modules are not read until the camera runs again, HELLOX is not started twice */
         u32 now = 1000;
@@ -1474,8 +1487,16 @@ static void test_prof(const char *mode)
         CHECK(cfg_load() == 1);
         prof_boot(st);
         CHECK(host_prof_installs == 0 && prof_get() == OMK_PROF_NONE);
+        write_ini("[modules]\nenabled = off\n[extensions]\nHELLO = on\n");
+        CHECK(cfg_load() == 1);
+        prof_boot(st);
+        CHECK(host_prof_installs == 0 && prof_get() == OMK_PROF_NONE);
         prof_service(5000);
         CHECK(host_prof_services == 0);
+        write_ini("[modules]\nenabled = off\n[extensions]\nHELLO = always\n");    /* an owner that loads all the same */
+        CHECK(cfg_load() == 1);
+        prof_boot(st);
+        CHECK(host_prof_installs == 1 && prof_get() == OMK_PROF_MONO(2));
     } else if (!strcmp(mode, "prof3") || !strcmp(mode, "prof5")) {
         CHECK(host_prof_installs == 0 && prof_get() == OMK_PROF_NONE);
     } else {

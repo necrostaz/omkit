@@ -301,6 +301,16 @@ int cfg_bool(const char *section, const char *key, int def)
     return def;
 }
 
+/* [extensions] NAME: on - with the modules (enabled); always - also without them */
+int cfg_ext_on(const char *name)
+{
+    int on = cfg_bool("extensions", name, -1);
+
+    if (on < 0)
+        return str_ieq(cfg_str("extensions", name, ""), "always") ? 1 : -1;
+    return on && cfg_bool("modules", "enabled", 1);
+}
+
 /* The sections only a debug build reads. A release build names their keys in one warning and reads none of them (the
  * debug build's keys of the other sections are simply not known to it: "[core] KEY unknown"); a debug build reads them,
  * so the answer there is 0 */

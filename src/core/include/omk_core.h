@@ -24,6 +24,7 @@ int cfg_load(void);                     /* 1 - read, 0 - did not exist, sample c
 const char *cfg_str(const char *section, const char *key, const char *def);
 int cfg_int(const char *section, const char *key, int def);
 int cfg_bool(const char *section, const char *key, int def);
+int cfg_ext_on(const char *name);       /* [extensions]: 1 - the extension loads, 0 - not, -1 - not named, or not on, off or always */
 /* The text the file was parsed in, in place: the table's words point into it, at the file's own offsets. len: the bytes
  * read (more than CFG_MAX: a longer file; 0: no file), crc: their CRC-32 */
 const char *cfg_raw(u32 *len, u32 *crc);
