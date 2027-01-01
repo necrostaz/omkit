@@ -65,13 +65,19 @@ FIRMWARE = WORK / "firmware" / FW_NAME                 # setup's copy of the off
 SAFE = WORK / "safe.bin"                                # the image engine's safe program, from the firmware file
 BUNDLE = WORK / "bundle" / "OMKIT"                      # the card's data as a release ships it (the tree's tools)
 MODULES = ("hello", "creatprf", "filmlook")
-EXTENSIONS = ("hellox", "drawx")
+EXTENSIONS = ("hellox", "drawx", "modpage")
 STRICT = os.environ.get("OMK_STRICT", "1") not in ("0", "off", "")
 
 # The image engine's safe program: 0x600 bytes of the firmware's data block (component 0x0106) at flash 0x44464400
 # (the block starts at 0x42d40020), CRC-32 0x6276987c. core reads it from the NAND; the emulator models no NAND but the
 # file system's area, so the tests put it into memory for core (cases.py, SAFE_DEBUG and SAFE_RELEASE)
 SAFE_KIND, SAFE_AT, SAFE_LEN, SAFE_CRC = 0x0106, 0x44464400 - 0x42D40020, 0x600, 0x6276987C
+
+# The firmware's data-cache write-back of a range (fw.ld f_dcache_wbinv), which core calls around each word it writes
+# outside the guarded range: it polls a register the emulator does not model (patch omkit-dcache-wbinv answers it
+# at its entry). Its one caller is the thunk drv_dcache_wbinv_fw, which keeps 4 bytes and calls with a frame of 32: the
+# address its own caller goes on at is 36 above the sp there
+DCACHE_WBINV = "0x60844232:36"
 
 # The firmware's places a healthy session never reaches (patch omkit-trip stops the session there): its restart on
 # request (0x60058ae0, and 0x60058af1 on the NMI path) and its NMI handler (0x60059bb1). OM_EMU_TRIP in the environment
@@ -587,6 +593,34 @@ def strict_report(log: str) -> dict | None:
     return out
 
 
+def wbinv_report(log: str, words: list[int] | None) -> dict:
+    """The calls of the firmware's data-cache write-back, which the emulator only answers: {"calls", "lines", "from"}, and
+    "wrong" against the firmware words the case's code is to change. Around each word one line of 16 bytes, before and
+    after: a line with none of the words, another length, a caller outside core's code or a word without its two calls"""
+    m = re.search(r"^\S+ dcache_wbinv (\[.*\])$", log, re.M)
+    calls = json.loads(m.group(1)) if m else None
+    if calls is None:
+        return {"calls": None, "wrong": ["no record of the calls from the session"]}
+    seen: dict[int, int] = {}
+    wrong = []
+    for c in calls:
+        a, back = int(c["addr"], 16), int(c["from"], 16)
+        seen[a] = seen.get(a, 0) + c["n"]
+        if c["len"] != 16 or a & 15 or not CORE_IMAGE[0] <= back < CORE_IMAGE[1] or GUARD[0] <= a < GUARD[1]:
+            wrong.append(f"{c['addr']} length {c['len']} from {c['from']} x {c['n']}")
+    out = {"calls": sum(seen.values()), "lines": len(seen), "from": sorted({c["from"] for c in calls})}
+    if words is not None:
+        need: dict[int, int] = {}
+        for w in words:
+            need[w & ~15] = need.get(w & ~15, 0) + 2
+        wrong += [f"{a:#010x}: none of the words to change" for a in seen if a not in need]
+        wrong += [f"{a:#010x}: {seen.get(a, 0)} calls, not {n} or whole times that" for a, n in need.items() if not seen.get(a) or seen[a] % n]
+        times = {seen[a] // n for a, n in need.items() if seen.get(a)}
+        if len(times) > 1:      # the claim is written whole each time: one line more often than the others is a word too many
+            wrong.append(f"the lines were not all written equally often: {sorted(times)} times")
+    return dict(out, wrong=wrong)
+
+
 def earlier(cases, case: dict) -> list[str]:
     """The cases whose sessions run first on a case's card (its "sessions", and theirs before them), in order: a case of
     several power-ons on one card runs them all itself, it takes no other case's card"""
@@ -616,7 +650,8 @@ def drive(ctx: Ctx, cases, case: dict, d: Path, steps: list | tuple = ()):
     (d / "scen.json").write_text(json.dumps(scen, indent=1), encoding="utf-8")
     env = {"OM_EMU_MODEL": MODEL, "OM_EMU_CARD": str(card_path),
            "OM_EMU_EXTRA_TASKS": (ctx.out / "tasks.txt").read_text(encoding="ascii").strip(),
-           "OM_EMU_TRIP": os.environ.get("OM_EMU_TRIP", TRIPS), "OM_STRICT": "1" if STRICT else ""}
+           "OM_EMU_TRIP": os.environ.get("OM_EMU_TRIP", TRIPS), "OM_STRICT": "1" if STRICT else "",
+           "OM_EMU_DCACHE_WBINV": DCACHE_WBINV}
     with emulator_lock(), open(d / "run.log", "wb") as f:
         try:
             return subprocess.run([NODE, str(HERE / "drive.mjs"), str(EMU), str(d / "scen.json")], cwd=EMU,
@@ -722,6 +757,10 @@ def report(cases, ctx: Ctx, name: str, rc) -> dict:
     elif STRICT:
         res["ok"] = False
         res["strict"] = "no strict report from the session"
+    calls = wbinv_report(log, case["cache_words"]() if case.get("cache_words") else None)
+    if case.get("cache_words") or calls["calls"]:
+        res["wbinv"] = calls
+        res["ok"] = res["ok"] and not calls["wrong"]
     if case.get("sequence") and text:   # these lines in this order
         at, res["out_of_order"] = 0, []
         for e in case["sequence"]:
