@@ -9,6 +9,7 @@
 #include "omk_log.h"
 #include "omk_mem.h"
 #include "omk_mod.h"
+#include "omk_modsw.h"
 #include "omk_power.h"
 #include "omk_prof.h"
 #include "omk_store.h"
@@ -819,6 +820,11 @@ static void test_fail(void)
     CHECK(cfg_load() == 1);
     CHECK(modules_load() == 1);
     CHECK(calls == 1 && modules_count() == 1 && module_at(0)->state == MOD_FAILED);
+    {                                       /* and its settings never shown */
+        const void *table;
+
+        CHECK(!svc_find(module_at(0), OMK_MODSW_SVC, 2, &table, 0) && !((const omk_modsw *)table)->settings(1));
+    }
     CHECK(host_draw_dropped == module_at(0));   /* core.draw calls none of its callbacks again */
     CHECK(host_still_dropped == module_at(0));  /* its values are out of the profiles' stills */
     CHECK(host_isp_stock == 1);             /* the ISP service released: stock tables asked for, refused (-2) ... */
@@ -1445,6 +1451,15 @@ static void test_power(void)
     t = read_text("LOG/CORE.LOG");
     CHECK(t && strstr(t, "module CRC: checksum mismatch") && strstr(t, "modules: 1 running, 0 failed"));
     CHECK(t && count(t, "module HELLO 1.0:") == 1);
+    {                                       /* the real file's res/settings.txt: no line in this OMKIT.INI */
+        const void *table;
+        omk_modsw_setting s;
+
+        CHECK(!svc_find(module_at(0), OMK_MODSW_SVC, OMK_MODSW_VERSION, &table, 0));
+        CHECK(((const omk_modsw *)table)->settings(1) == 1 && !((const omk_modsw *)table)->setting(1, 0, &s));
+        CHECK(!strcmp(s.key, "greet") && !strcmp(s.label, "Greet in log") && s.on && s.fixed == OMK_MODSW_NO_LINE);
+        CHECK(t && strstr(t, "write \"greet = on\" in [HELLO] of OMKIT.INI"));
+    }
     free(t);
 
     /* card_busy (API 19) answers 1 in a half-press too, as core's own writes wait: by what the core loop saw at its

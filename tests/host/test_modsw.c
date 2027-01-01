@@ -16,7 +16,7 @@ static u32 clock_ms = 5000;
 
 int svc_offer_core(const char *name, u32 version, const void *table, u32 size)
 {
-    CHECK(!strcmp(name, OMK_MODSW_SVC) && version == 1 && size == sizeof(omk_modsw));
+    CHECK(!strcmp(name, OMK_MODSW_SVC) && version == 2 && size == sizeof(omk_modsw));
     svc = table;
     return 0;
 }
@@ -26,6 +26,7 @@ int drv_card_mounted(void) { return mounted; }
 int power_card_ok(void) { return card_ok; }
 u32 omk_ms(void) { return clock_ms; }
 u32 drv_ticks(void) { return 0; }
+static int fail_at_many;
 int mod_runs(const char *name) { return !strcmp(name, "CREATPRF"); }
 
 static const char ini[] = "; mine\r\n[core]\r\nlog = on\r\n[modules]\r\nenabled = on\r\nhello = off\r\nCREATPRF = on\r\n"
@@ -42,6 +43,34 @@ static void open_svc(void)
 {
     CHECK(cfg_load() == 1);
     modsw_offer();
+}
+
+/* A module that runs, with this settings resource */
+static void runs(const char *name, const void *res, u32 size, u32 flags)
+{
+    static omk_mod m[MOD_MAX];
+    static omm_res dir[MOD_MAX];
+    static u32 n;
+
+    strcpy(m[n].name, name);
+    dir[n].type = OMK_RES_SETTINGS, dir[n].size = size, dir[n].flags = (u16)flags;
+    m[n].dir = &dir[n], m[n].res_count = 1;
+    m[n].res = (u8 *)res;
+    modsw_module(&m[n++]);
+}
+
+typedef struct {
+    u16 version, count;
+    omm_setting s[OMM_SETS];
+} set_res;
+#define SET(k, l, d) {OMM_SET_SWITCH, d, 0, 0, k, l}
+#define RES_SIZE(n) (4 + (n) * (u32)sizeof(omm_setting))
+
+static int set_on(u32 i, u32 j)
+{
+    omk_modsw_setting s;
+
+    return svc->setting(i, j, &s) ? -1 : s.on;
 }
 
 static int on(u32 i)
@@ -121,6 +150,127 @@ static void no_rows(void)
         waitpid(p, &st, 0);
         CHECK(!st);
     }
+}
+
+static const char sets_ini[] = "[modules]\r\nenabled = on\r\nHELLO = on\r\nCREATPRF = on\r\nLIVEND = off\r\n[hello]\r\nGreet = on\r\n"
+                               "odd = maybe\r\n[CREATPRF]\r\ngreet = off\r\n[HELLO]\r\ngreet = off \r\nb = yes\r\n";
+enum { S_HELLO = 1, S_CREATPRF, S_LIVEND };
+static const set_res two = {1, 5, {SET("greet", "Greet in log", 1), SET("b", "B", 0), {7, 1, 9, 0, "later", "A later kind"},
+                                   SET("odd", "Odd", 1), SET("none", "No line", 1)}};
+static const set_res one_set = {1, 1, {SET("greet", "Greet", 1)}};
+
+static void settings(void)
+{
+    omk_modsw_setting s;
+
+    put_ini(sets_ini);
+    open_svc();
+    CHECK(!svc->settings(S_HELLO) && !svc->settings(0) && svc->settings(4) == -1 && svc->setting(S_HELLO, 0, &s) == -1);
+    runs("HELLO", &two, RES_SIZE(5), 0);
+    runs("CREATPRF", &one_set, RES_SIZE(1), 0);
+    CHECK(svc->settings(S_HELLO) == 4 && svc->settings(S_CREATPRF) == 1 && !svc->settings(S_LIVEND) && !svc->settings(0) && news() == 5);
+    CHECK(!svc->setting(S_HELLO, 0, &s) && !strcmp(s.key, "greet") && !strcmp(s.label, "Greet in log") && !s.on && !s.start && !s.fixed);
+    CHECK(!svc->setting(S_HELLO, 1, &s) && !strcmp(s.key, "b") && s.on && !s.fixed);    /* the unknown kind is left out */
+    CHECK(!svc->setting(S_HELLO, 2, &s) && s.on && s.fixed == OMK_MODSW_ODD && svc->setting_set(S_HELLO, 2, 0) == -1);
+    CHECK(!svc->setting(S_HELLO, 3, &s) && s.on && s.fixed == OMK_MODSW_NO_LINE && svc->setting_set(S_HELLO, 3, 0) == -1);
+    CHECK(svc->setting(S_HELLO, 4, &s) == -1 && svc->setting_set(S_HELLO, 4, 1) == -1 && svc->setting_set(S_LIVEND, 0, 1) == -1);
+    CHECK(!pending() && !run(20000));
+    CHECK(!svc->setting_set(S_HELLO, 0, 1) && !svc->set(S_LIVEND, 1) && !svc->setting_set(S_CREATPRF, 0, 1) && pending());
+    CHECK(run(3000) && !pending() && sh->writes == 19);     /* one save, and the last line of a key is the one that counts */
+    CHECK(has("Greet = on\r\nodd = maybe\r\n[CREATPRF]\r\ngreet = 1  \r\n[HELLO]\r\ngreet = 1   \r\nb = yes") && has("LIVEND = 1  "));
+    svc->setting_set(S_HELLO, 1, 0);
+    modsw_save_now();
+    CHECK(!pending() && has("b = 0  ") && set_on(S_HELLO, 1) == 0);
+}
+
+/* A later kind with its own bytes after the rows: the rows this core knows are shown */
+static void settings_later(void)
+{
+    static const set_res r = {1, 2, {SET("greet", "Greet in log", 1), {2, 0, 3, 0, "mode", "Mode"}, {'l', 'o', 'w', 0, "mid", "high"}}};
+
+    put_ini(sets_ini);
+    open_svc();
+    runs("HELLO", &r, RES_SIZE(2) + 12, 0);
+    CHECK(svc->settings(S_HELLO) == 1 && !svc->setting_set(S_HELLO, 0, 1) && run(3000) && !pending());
+}
+
+static void settings_bad(void)
+{
+    static set_res r;
+    static const struct { u32 at; u8 v; } wrong[] = {
+        {0, 2}, {2, 0}, {2, 6}, {2, 9}, {3, 1}, {8, 0}, {9, 7}, {24, 0}, {25, 200}, {48, 'G'},
+    };
+    u32 i;
+
+    put_ini(sets_ini);
+    open_svc();
+    for (i = 0; i < sizeof(wrong) / sizeof(wrong[0]); i++) {
+        set_res *bad = malloc(sizeof(*bad));
+
+        *bad = two;
+        ((u8 *)bad)[wrong[i].at] = wrong[i].v;
+        if (wrong[i].at == 48)
+            strcpy(bad->s[1].key, "GREET");             /* two of one key */
+        runs("HELLO", bad, RES_SIZE(5), 0);
+        CHECK(!svc->settings(S_HELLO));
+    }
+    r = two;
+    memset(r.s[0].label, 'x', 20);                      /* without its end */
+    runs("HELLO", &r, RES_SIZE(5), 0);
+    runs("HELLO", &two, RES_SIZE(5) - 1, 0);
+    runs("HELLO", &two, 3, 0);
+    runs("HELLO", &two, RES_SIZE(5), OMM_RES_ONDEMAND);
+    CHECK(!svc->settings(S_HELLO) && !news() && !run(20000));
+}
+
+/* Everything full: 16 modules, 32 settings, all changed: more than one save takes. how: 0 - the service loop, 1 - the
+ * power-off, 2 - the loop with one card call failing */
+static int many_how;
+static void many(void)
+{
+    static char text[4000];
+    static set_res r = {1, 8, {{0}}};
+    u32 i, j, n = (u32)sprintf(text, "[modules]\nenabled = on\n");
+
+    for (i = 0; i < 16; i++)
+        n += (u32)sprintf(text + n, "M%02u = off\n", i);
+    for (i = 0; i < 5; i++) {
+        n += (u32)sprintf(text + n, "[M%02u]\n", i);
+        for (j = 0; j < 8; j++)
+            n += (u32)sprintf(text + n, "k%u = off\n", j);
+    }
+    for (j = 0; j < 8; j++)
+        r.s[j].kind = OMM_SET_SWITCH, sprintf(r.s[j].key, "k%u", j), strcpy(r.s[j].label, "L");
+    put_ini(text);
+    put("STORE\\OMKIT.SAV", "", 0)->len = 512 + 8192;
+    open_svc();
+    for (i = 0; i < 5; i++) {
+        char name[9];
+
+        sprintf(name, "M%02u", i);
+        runs(name, &r, RES_SIZE(8), 0);
+    }
+    CHECK(svc->settings(4) == 8 && !svc->settings(5) && svc->count() == 17);    /* 32, the rest not shown */
+    svc->set(0, 0);
+    for (i = 1; i < 17; i++) {
+        CHECK(!svc->set(i, 1));
+        for (j = 0; i < 5 && j < 8; j++)
+            CHECK(!svc->setting_set(i, j, 1));
+    }
+    sh->calls = 0, sh->fault_at = many_how == 2 ? fail_at_many : 0, sh->fault = F_FAIL;
+    if (many_how == 1)
+        modsw_save_now();
+    else
+        run(2000), sh->v[0] += sh->calls < fail_at_many, sh->fault_at = 0, run(60000);
+    CHECK(!pending() && !is_failed() && !block() && has("enabled = 0 "));
+    for (i = 0; i < 16; i++) {
+        sprintf(text, "M%02u = 1  ", i);
+        CHECK(has(text));
+    }
+    for (j = 0, i = 0; j < n; j++)
+        i += !strncmp((char *)find("OMKIT.INI")->data + j, " = 1  \n", 7);
+    CHECK(i == 16 + 32);
+    CHECK(many_how == 2 || sh->writes == 3 * (18 + ((int)n + 511) / 512));
 }
 
 /* No line `enabled`: on, and not to be set */
@@ -422,7 +572,11 @@ int main(void)
     if (sh == MAP_FAILED)
         return 2;
     ONE(rows), ONE(no_rows), ONE(fixed), ONE(timing), ONE(meanwhile), ONE(failing), ONE(card_away), ONE(blocked);
-    ONE(blocked_later), ONE(last);
+    ONE(blocked_later), ONE(last), ONE(settings), ONE(settings_later), ONE(settings_bad);
+    for (many_how = 0; many_how < 2; many_how++)
+        ONE(many);
+    for (fail_at_many = 1, sh->v[0] = 0; !sh->v[0] && fail_at_many < 400; fail_at_many++)
+        ONE(many);
 #ifdef OMK_DEBUG
     ONE(no_writes);
 #endif

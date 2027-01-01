@@ -22,11 +22,14 @@ import re
 import sys
 from pathlib import Path
 
+import mkmod
+
 CFG_C = Path(__file__).resolve().parent.parent / "src" / "core" / "cfg.c"
 CORE_H = CFG_C.parent / "include" / "omk_core.h"       # the limits
 MODULE_NAME = re.compile(r"^[A-Z0-9_]{1,8}$")    # core: 1-8 characters A-Z 0-9 _, an 8.3 file name, not CORE
 MAX_MODULES = 16                                 # core: at most 16 modules
 NOTE = "; ON: the bundled modules of this OMKit card (the example above is only a comment; without this file, core writes its sample, which loads none)"
+SET_NOTE = "; The settings of the bundled modules that the camera's menu changes: core changes a line, it adds none"
 _ESCAPES = {"\\\\": "\\", '\\"': '"', "\\'": "'", "\\r": "\r", "\\n": "\n", "\\t": "\t"}
 
 
@@ -107,6 +110,17 @@ def parse(text: str) -> tuple[list[tuple[str, str, str]], list[int]]:
     return entries, bad
 
 
+def settings(names: list[str], cfg_c: Path = CFG_C) -> list[tuple[str, str, str]]:
+    """(module, key, on|off) of every setting in the modules' res/settings.txt, as its default"""
+    out = []
+    for n in names:
+        f = cfg_c.parents[1] / "modules" / n.lower() / "res" / "settings.txt"
+        if f.is_file():
+            out += [(n, key, "on" if on else "off")
+                    for key, _, on in mkmod.parse_settings(f.read_text(encoding="ascii"), str(f))]
+    return out
+
+
 def make(words: list[str], cfg_c: Path = CFG_C) -> bytes:
     """The card's OMKIT.INI for the modules `words` (NAME or name:version)."""
     names = module_names(words)
@@ -133,7 +147,12 @@ def make(words: list[str], cfg_c: Path = CFG_C) -> bytes:
     if not keys:
         body.append("enabled = on")
     body += [NOTE] + [f"{n} = on" for n in names]
-    out = eol.join(lines[:start + 1] + body + lines[end:]) + eol
+    sets, tail = settings(names, cfg_c), []
+    for n in dict.fromkeys(n for n, _, _ in sets):
+        tail += [f"[{n}]"] + [f"{key} = {value}" for m, key, value in sets if m == n]
+    if tail:
+        tail = ["", SET_NOTE] + tail
+    out = eol.join(lines[:start + 1] + body + lines[end:] + tail) + eol
     check_text(out, names, cfg_c)
     return out.encode("ascii")
 
@@ -157,6 +176,9 @@ def check_text(text: str, names: list[str], cfg_c: Path = CFG_C) -> None:
     for n in names:
         if last.get(("modules", n.lower())) != "on":
             raise IniError(f"[modules] {n} is not on")
+    for n, key, value in settings(names, cfg_c):
+        if last.get((n.lower(), key.lower())) != value:
+            raise IniError(f"[{n}] {key} is not {value}")
 
 
 def main(argv: list[str]) -> int:

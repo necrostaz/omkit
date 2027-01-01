@@ -36,8 +36,8 @@ was:
 | `config: no OMKIT.INI, template written, defaults used` | there was none; the sample is now on the card |
 | `config: no OMKIT.INI and cannot write template, defaults used` | there was none and the card could not be written, or it is there, is not empty and does not open (it is not written over) |
 
-`core` can set the switches of `[modules]` itself, for the next start (the service `core.modules`, [sdk.md](sdk.md)
-4.14d). It writes `1` or `0` and spaces over the old word: the file keeps its length, its comments and everything else,
+`core` can set the switches of `[modules]`, and the settings modules list for the menu ([modules.md](modules.md) 1.3),
+itself, for the next start (the service `core.modules`, [sdk.md](sdk.md) 4.14d). It writes `1` or `0` and spaces over the old word: the file keeps its length, its comments and everything else,
 and is rewritten in place. The new text goes to a journal first, `OMKIT\STORE\OMKIT.SAV`. If the power goes during a
 save, the next start finishes it from the journal before reading the file (`config: a save of OMKIT.INI was cut short;
 finished from the journal`); if the journal was not complete yet, `OMKIT.INI` is still as it was. A file changed on a

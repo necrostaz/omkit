@@ -34,6 +34,8 @@ int ini_open(void);                         /* 1 - a save failed and may still t
 
 /* modsw.c, the service "core.modules" (omk_modsw.h) over it */
 void modsw_offer(void);                     /* before any extension or module loads */
+struct omk_mod;
+void modsw_module(const struct omk_mod *m); /* a module runs now: its settings (OMK_RES_SETTINGS) */
 void modsw_service(u32 now_ms);             /* the service loop, while core may write to the card */
 void modsw_save_now(void);                  /* beside store_save_all: the last save before the card goes */
 

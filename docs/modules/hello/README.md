@@ -26,7 +26,8 @@ Section `[HELLO]` in `OMKIT.INI`:
 
 | Key | Default | Effect |
 |---|---|---|
-| `greeting` | `hello` | the text of the first log line |
+| `greet` | `on` | `off` - no greeting in the log; also in the camera's menu (`res/settings.txt`, [../../modules.md](../../modules.md#13-settings-in-the-cameras-menu)) |
+| `greeting` | `hello` | the text of the greeting, the first log line |
 | `hide` | `-1` (none) | a picture mode number (the camera's interface numbering, [../../platform/om5m2/picture-modes.md](../../platform/om5m2/picture-modes.md#21-raw-value-and-mode-number)) that the filter handler reports as not allowed when the camera builds the picture mode list or steps the control panel cell over it |
 | `fail` | `off` | `on` - `module_init` returns 7 and `core` unloads the module |
 

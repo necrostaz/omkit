@@ -757,6 +757,8 @@ static void load_one(const char *key, int ext)
         return;
     }
     m->state = MOD_RUNNING;
+    if (!ext)
+        modsw_module(m);
 }
 
 /* The versions of the running modules, for the run's header in CORE.LOG (main.c, log_header): "modules: NAME 1.5, ...",

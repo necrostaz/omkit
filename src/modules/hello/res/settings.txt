@@ -1,0 +1,2 @@
+# HELLO's settings in the camera's menu: key = label, default. The value is in OMKIT.INI, [HELLO]
+greet = Greet in log, on

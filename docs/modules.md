@@ -29,6 +29,7 @@ The file format is in `src/core/include/omk_mod.h`; `tools/mkmod.py` makes it ([
 |---|---|---|---|
 | In memory | `res/<type>_<id>.<any>` | loaded with the module | `api->res(self, type, id, &size)` - a pointer, valid while the module runs |
 | On demand | `res/disk/<type>_<id>.<any>`, and `resources/modules/<name>/icons/` for modules in this tree | stays in the file on the card (its CRC is checked at load) | `api->res_read(self, type, id, offset, buf, len)` |
+| Settings for the menu | `res/settings.txt`: `key = label, default` lines (1.3) | a table in memory, for `core` | `api->cfg_bool(self, key, default)` |
 | Strings | `res/strings.txt`: `NAME = text` lines, `#` and `;` comments | a string table in memory; `res_strings.h` with `STR_NAME` ids is generated at build time | `api->str(self, STR_NAME)` |
 
 Types 1..32767 are the module's own; ids 0..65535 (decimal in the file name). Strings are English only, printable ASCII
@@ -40,6 +41,31 @@ Types 1..32767 are the module's own; ids 0..65535 (decimal in the file name). St
   (`file_open`, `file_list*`; API 19), so only modules that use files get one; the user puts the files there.
 - `[NAME]` in `OMKIT.INI` holds the module's settings (`api->cfg_*`). Two keys are read by `core` for every module:
   `memory = 512K` (the module's memory limit; none by default) and `event_<event> = off | priority` (per event handler).
+
+### 1.3. Settings in the camera's menu
+
+A module can have on/off settings that the user changes in the camera, on a page of MODPAGE ([extensions.md](extensions.md),
+OM-5 II): Gear tab, OMKit, Module settings, the module. The module lists them in `res/settings.txt`:
+
+```
+# key = label, default
+greet = Greet in log, on
+```
+
+and reads each as any other switch, with the same default: `api->cfg_bool(self, "greet", 1)`. It needs no other code and no
+newer API; an older `core` ignores the list. The value is in `OMKIT.INI`, so the computer and the camera always agree:
+
+```ini
+[HELLO]
+greet = on
+```
+
+- **The line has to be there.** `core` changes a word in the file and adds no line. Without one the row reads `add on PC`
+  and the log has the line to add. Tell your users to paste the section in; `make card` adds it for the bundled modules.
+- A change counts from the next start, like the switches of `[modules]`.
+- At most 8 settings a module and 32 on a card. A label has 1 to 14 characters, a key 1 to 15 of A-Z a-z 0-9 `_`; `memory` and
+  `event_...` are `core`'s. `mkmod.py` checks all this.
+- Only a module that runs has a page. Extensions have none.
 
 ## 2. Lifecycle
 

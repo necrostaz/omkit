@@ -30,6 +30,15 @@ class CardIni(unittest.TestCase):
         for name in cardini.module_names(mods):
             self.assertIn(("modules", name, "on"), entries)
 
+    def test_settings_of_the_modules(self):
+        """A module's res/settings.txt: its lines at their defaults, so that the camera's menu can change them"""
+        text = cardini.make(["hello"]).decode("ascii")
+        entries, bad = cardini.parse(text)
+        self.assertEqual(bad, [])
+        self.assertEqual(entries[-1], ("HELLO", "greet", "on"))
+        with self.assertRaises(cardini.IniError):
+            cardini.check_text(text.replace("greet = on", ""), ["HELLO"])
+
 
 if __name__ == "__main__":
     unittest.main()

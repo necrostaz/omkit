@@ -1,4 +1,5 @@
-/* The service "core.modules" (core, version 1): the switches of [modules] in OMKIT.INI, for a menu page. A change is for
+/* The service "core.modules" (core, version 2): the switches of [modules] in OMKIT.INI, and since version 2 the settings
+ * that the running modules name for a menu page (res/settings.txt, docs/modules.md). A change is for
  * the next start: nothing is loaded or unloaded in this run. Core saves it by itself, 1.5 s after the last change (at the
  * latest 12 s after the first), or at the power-off; there is nothing for the page to save or to discard.
  * The first save on a card makes the journal, and that is not done at a power-off: with the camera switched off before it,
@@ -13,13 +14,17 @@
  *   made in this run (state).
  * state(out): 0, *out: bits 0-7 OMK_MODSW_* below 256, the reason no save can be made (0 none; core puts the choices back
  *   to what the card has); OMK_MODSW_PENDING; OMK_MODSW_FAILED; bits 16-31 a count that goes up when core itself changed a
- *   row or these bits: the page on the screen is old then */
+ *   row or these bits: the page on the screen is old then
+ * settings(i): version 2. How many settings row i has, 0 or more; -1 no such row. Only a module that runs has any: they
+ *   are in its file, and come as the modules load, after the extensions.
+ * setting(i, j, out): 0, or -1 no such setting.
+ * setting_set(i, j, on): as set(), for the line of the setting in the module's own section */
 #ifndef OMK_MODSW_H
 #define OMK_MODSW_H
 #include "omk_types.h"
 
 #define OMK_MODSW_SVC "core.modules"
-#define OMK_MODSW_VERSION 1
+#define OMK_MODSW_VERSION 2
 
 /* Why no save can be made in this run. OMK_MODSW_CHANGED: the next start sorts it out; the others are to be put right on a
  * computer */
@@ -43,6 +48,16 @@ typedef struct {
     u8 runs;                                /* 1 - the module runs now */
 } omk_modsw_row;
 
+/* Why a setting cannot be changed in the camera: core changes a word in OMKIT.INI, it adds no line */
+enum { OMK_MODSW_SETTABLE, OMK_MODSW_NO_LINE, OMK_MODSW_ODD };   /* ODD: the word is neither on nor off */
+
+typedef struct {
+    char key[16], label[20];
+    u8 on, start;                           /* as in omk_modsw_row; without a line, or with an odd word, the default */
+    u8 fixed;                               /* OMK_MODSW_SETTABLE and so on */
+    u8 reserved;
+} omk_modsw_setting;
+
 /* A newer version adds functions at the end and changes none of these */
 typedef struct {
     u32 version, size;
@@ -51,6 +66,10 @@ typedef struct {
     int (*row)(u32 i, omk_modsw_row *out);
     int (*set)(u32 i, int on);
     int (*state)(u32 *out);
+    /* version 2 */
+    int (*settings)(u32 i);
+    int (*setting)(u32 i, u32 j, omk_modsw_setting *out);
+    int (*setting_set)(u32 i, u32 j, int on);
 } omk_modsw;
 
 #endif

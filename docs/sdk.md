@@ -438,13 +438,18 @@ then answers -4. A sample owner: `src/platform/om5m2/fw1100/ext/drawx/`.
 
 ### 4.14d. The module switches (`core.modules`)
 
-`core` offers the service `core.modules` (`omk_modsw.h`, version 1) for a menu page that turns the modules on and off:
+`core` offers the service `core.modules` (`omk_modsw.h`, version 2) for a menu page that turns the modules on and off:
 the switches of `[modules]` as rows, each with the choice for the next start and whether the module runs now. Row 0 is
 `enabled`. `set` only notes the choice; `core` writes it to `OMKIT.INI` by itself 1.5 s after the last change, or at the
 power-off, and tries again when the card did not take it. The first save on a card makes the journal and is not done at
 a power-off: with the camera switched off before it, that choice is lost. `state` says when no save can be made and why,
 and counts what `core` changed so that the page can be drawn again. Nothing is loaded or unloaded in the run. Any task
 on CPU 0; no call waits or touches the card. A newer version adds functions at the end.
+
+Version 2 adds the settings that the running modules list in `res/settings.txt` ([modules.md](modules.md) 1.3):
+`settings(i)` is how many row i has, `setting` gives one's label, its choice and why it cannot be changed if so
+(`OMK_MODSW_NO_LINE`, `OMK_MODSW_ODD`), `setting_set` chooses. They are saved as the switches are. They come as the modules
+load, after the extensions' `ext_init`, and `state` counts them.
 
 ### 4.15. Other
 

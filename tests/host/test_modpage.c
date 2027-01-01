@@ -38,7 +38,10 @@ static int s_why(const char **out) { if (!sw_why) return -1; *out = sw_why; retu
 static int s_row(u32 i, omk_modsw_row *o) { CHECK(!locks); if (i >= nsw) return -1; *o = sw[i]; return 0; }
 static int s_set(u32 i, int on) { if (i >= nsw || sw[i].fixed || refuse) return -1; sw[i].on = !!on; return 0; }
 static int s_state(u32 *out) { *out = sw_state; return 0; }
-static const omk_modsw service = {1, sizeof(omk_modsw), s_count, s_why, s_row, s_set, s_state};
+static int s_sets(u32 i) { return i < nsw ? 0 : -1; }
+static int s_get(u32 i, u32 j, omk_modsw_setting *out) { (void)i, (void)j, (void)out; return -1; }
+static int s_put(u32 i, u32 j, int on) { (void)i, (void)j, (void)on; return -1; }
+static const omk_modsw service = {2, sizeof(omk_modsw), s_count, s_why, s_row, s_set, s_state, s_sets, s_get, s_put};
 
 static struct { u32 at, stock, value; } claimed[80];
 static struct { u32 at, len; u8 stock[6]; void *to; } jumped[4];
@@ -65,7 +68,7 @@ static void f_log(omk_mod *m, int level, const char *fmt, ...)
 static int f_find(omk_mod *m, const char *name, u32 v, const void **t, u32 *size)
 {
     (void)m;
-    CHECK(!strcmp(name, "core.modules") && v == 1);
+    CHECK(!strcmp(name, "core.modules") && v == 2);
     *t = &service, *size = sizeof(service);
     return old_service ? -1 : 0;
 }
