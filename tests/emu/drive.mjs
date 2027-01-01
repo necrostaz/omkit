@@ -91,6 +91,7 @@ try {
   // into the firmware image, reads of a boot copy's source) and the patch audit, one JSON line each, for the checks
   const fin = await get('/api/status?after=-1');
   if (fin.strict) log('strict', JSON.stringify(fin.strict));
+  if (fin.dcache_wbinv) log('dcache_wbinv', JSON.stringify(fin.dcache_wbinv));
   if (fin.patch_audit) log('patch_audit', JSON.stringify(fin.patch_audit));
 } catch (e) {
   log('ERROR', e.message);

@@ -1,6 +1,7 @@
 /* core: startup in the loader task, config, log, store, service loop. */
 #include "omk_api.h"
 #include "omk_core.h"
+#include "omk_ini.h"
 #include "omk_ev.h"
 #include "omk_power.h"
 #include "omk_prof.h"
@@ -595,8 +596,10 @@ void core_main(void)
             deferred = 0;
         }
         dbg_where(DBG_W_STORE);
-        if (!busy)
+        if (!busy) {
             store_service(now);
+            modsw_service(now);
+        }
         dbg_where(DBG_W_MEM);
         mem_service(now);
 #ifdef OMK_DEBUG

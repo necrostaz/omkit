@@ -1,0 +1,53 @@
+# MODPAGE's claims (tools/mkmod.py, docs/extensions.md): the words of modpage_fw.h and modpage.c's plan()
+# The menu code's words that hold a table's address or its length
+word   0x60e1a230  0x6117c1b8
+word   0x60e1a270  0xb6c9fa1d
+word   0x60e1a274  0x0180d400
+word   0x60e1a2bc  0xc1b8d2fc
+word   0x60e1a2c0  0xf1726117
+word   0x60e1a308  0xb6cafa1e
+word   0x60e1a30c  0x0180d400
+word   0x60e1c7b8  0xb8d2fcea
+word   0x60e1c7bc  0x7a6117c1
+word   0x60e1c800  0x80d4b6b0
+word   0x60e1d594  0x6117c1b8
+word   0x60e1d5e0  0xb6c9fa1d
+word   0x60e1d5e4  0x0180d400
+word   0x60e1d680  0xc1b8d2fc
+word   0x60e1d684  0xf1726117
+word   0x60e1d6d0  0xd400b6c9
+word   0x60e1e604  0x6117c1b8
+word   0x60e1e650  0xb6c9fa1d
+word   0x60e1e654  0x0180d400
+word   0x60e29ca8  0x441cd1fc
+word   0x60e29cac  0x61f06119
+word   0x60e29cbc  0x72d471aa
+word   0x60e2a3b0  0x38ccd2fc
+word   0x60e2a3b4  0x62f06119
+word   0x60e2a40c  0x26aa1e89
+word   0x60e76bfc  0x74d0fce0
+word   0x60e76c00  0xf0611ddc
+word   0x60e76c10  0xd40caa1e
+word   0x60e76d0c  0x1deb70d0
+word   0x60e76d10  0xa360f061
+word   0x60e76d20  0x2400d40c
+# The Gear tab, the page records, the transitions, and the sub-list row ids' entries 125, 124 and 126
+word   0x611e478c  0x00050006
+word   0x611e4790  0x611e46da
+word   0x611e4794  0x611e4730
+word   0x611eb34c  0x002b0000
+word   0x611eb350  0x611eb09c
+word   0x6122feb8  0x6122afb4
+word   0x6122febc  0x0000008b
+word   0x61194408  0x61193b90
+word   0x6119440c  0x00000002
+word   0x611943fc  0x61193b8c
+word   0x61194400  0x00000002
+word   0x61194414  0x61193b94
+word   0x61194418  0x00000002
+# The closing menu's two reads of its page (modpage.s): mov (24,sp),a3; mov (36,sp),d1; add 88,a3 - movhu (a3),d0; mov (a2),a2; mov d0,a1
+jump   0x60e780e1  5f 18 59 24 23 58
+jump   0x60e780f6  f0 63 f0 0a f1 e1
+# The opening menu, by the settings: mov (12,sp),d0; mov 1,d1; sub d1,d0
+jump   0x60e77b06  58 0c 85 01 f1 04
+memory 40960

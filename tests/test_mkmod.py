@@ -143,6 +143,26 @@ class StringsTest(unittest.TestCase):
         self.assertIn("#define STR_B 1", mkmod.strings_header(names))
         self.assertIn("#define STR_COUNT 4", mkmod.strings_header(names))
 
+    def test_settings(self):
+        """res/settings.txt: omk_mod.h omm_setting; what core or the page could not take is refused here"""
+        blob = mkmod.compile_settings("# c\ngreet = Greet in log, on\n; c\nx_1=Fourteen chars,off\n")
+        self.assertEqual(blob, struct.pack("<HH", 1, 2) +
+                         b"\1\1\0\0" + b"greet".ljust(16, b"\0") + b"Greet in log".ljust(20, b"\0") +
+                         b"\1\0\0\0" + b"x_1".ljust(16, b"\0") + b"Fourteen chars".ljust(20, b"\0"))
+        many = "".join(f"k{i} = L, on\n" for i in range(8))
+        self.assertEqual(len(mkmod.parse_settings(many)), 8)
+        for bad in ("", "# none", many + "k8 = L, on", "a = L", "a = L, maybe", "a = , on", "a b = L, on", "= L, on",
+                    "a = Fifteen  chars!, on", "a = caf\xe9, on", "a = L, on\nA = M, on", "memory = L, on",
+                    "EVENT_s1_api = L, on", "abcdefghijklmnop = L, on", "a = L, M, on", "\u0430 = L, on"):
+            with self.assertRaises(mkmod.ModError, msg=bad):
+                mkmod.compile_settings(bad)
+
+    def test_settings_limits_are_cores(self):
+        head = (OMKIT / "src/core/include/omk_mod.h").read_text("utf-8")
+        for name, value in (("OMM_SETS", mkmod.MAX_SETTINGS), ("OMM_SET_LABEL", mkmod.MAX_LABEL), ("OMK_RES_SETTINGS", "0x8002")):
+            self.assertRegex(head, rf"#define {name} {value}\b")
+        self.assertEqual(mkmod.RES_SETTINGS, 0x8002)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,0 +1,86 @@
+From 088827645304ed6663e1ecaeb9aa99ba3df5f709 Mon Sep 17 00:00:00 2001
+From: omkit <omkit@localhost>
+Date: Sun, 27 Dec 2026 16:42:59 +0000
+Subject: [PATCH] OM_EMU_DCACHE_WBINV: answer the firmware's data-cache
+ write-back
+
+Code from the card that changes words of the firmware writes the line back and
+drops it with the firmware's own routine. That routine polls the CPU's bus
+buffer register, which the lab does not model, and the session stops.
+
+OM_EMU_DCACHE_WBINV=ADDR[:N] answers the routine at its entry. The lab has no
+caches, so there is nothing to do; with the data-cache model the model is
+flushed. The answer would hide a call with a wrong address or length, so the
+player's status lists every call: range, callers and count. Without the
+variable nothing changes. What caches do on a camera is not shown either way.
+---
+ emu/src/lab/player.mjs  |  2 ++
+ emu/src/lab/storage.mjs | 21 +++++++++++++++++++++
+ 2 files changed, 23 insertions(+)
+
+diff --git a/emu/src/lab/player.mjs b/emu/src/lab/player.mjs
+index 5c450da..3d58a84 100644
+--- a/emu/src/lab/player.mjs
++++ b/emu/src/lab/player.mjs
+@@ -50,6 +50,7 @@ import { recStandIns } from './rec.mjs';
+ import { AudioRing } from './audio.mjs';
+ import { patchLine } from '../fw/patch.mjs';
+ import { patchAudit } from './patchaudit.mjs';
++import { wbinvDoc } from './storage.mjs';
+ import { recordNvram, replayNvram, nvramRecord } from './nvramdoc.mjs';
+ import { CPU2_STAND_INS } from './cpu2.mjs';
+ import { CPU3_STAND_INS } from './cpu3.mjs';
+@@ -537,6 +538,7 @@ export class Player {
+       ...(this.live !== null ? { debug: this.live.status() } : {}),                                     // after a debug input only
+       ...(this.env.patch ? { patch: this.env.patch } : {}),                                              // a patch overlay only
+       ...(this.patch_audit ? { patch_audit: this.patch_audit_doc() } : {}),                              // likewise, once the lab is up
++      ...(wbinvDoc() ? { dcache_wbinv: wbinvDoc() } : {}),                                             // omkit: OM_EMU_DCACHE_WBINV only
+       ...(s?.lab?.sim?.strict ? { strict: s.lab.sim.strict.doc() } : {}),                                // --strict on only (src/lab/strict.mjs)
+       ...(this.cpu_faults_lenient ? { cpu_faults: cpuFaultsDoc() } : {}),                                  // --cpu-faults lenient only
+       ...(this.env.nvram && s?.lab?.store_log?.nvram ? { nvram: { loaded: [...s.lab.store_log.nvram.loaded], saves: s.lab.store_log.nvram.saves.length } } : {}) };   // S-NVRAM only: the stores restored, the saves
+diff --git a/emu/src/lab/storage.mjs b/emu/src/lab/storage.mjs
+index 7fc254b..08ae3cf 100644
+--- a/emu/src/lab/storage.mjs
++++ b/emu/src/lab/storage.mjs
+@@ -101,6 +101,7 @@ import { BOARD } from '../fw/board.mjs';
+ import { STORAGE_E143, STORAGE_LIB, CARD_DETECT_E143, CARD_SLOTS_E143, RECORDER_E143, MEDIA_LIB } from '../fw/facts-const.mjs';
+ import { hex8 as h8 } from '../util/hex.mjs';
+ import { TCB_ID } from './kernel.mjs';
++import { strictCacheFlush } from '../core/mem.mjs';
+ 
+ // omkit: OM_EMU_TRIP=ADDR:NAME,... - tripwires at run-time addresses of the firmware that a healthy session never
+ // reaches (its restart request, its NMI handler: the lab models no reset, so the firmware asking for one would
+@@ -108,6 +109,16 @@ import { TCB_ID } from './kernel.mjs';
+ // caller. Installed with the card's bring-up (every play session of a body with a card).
+ const TRIPS = (globalThis.process?.env?.OM_EMU_TRIP ?? '').split(',').filter(Boolean).map((t) => { const [a, name] = t.split(':'); return [Number(a) >>> 0, name ?? 'tripwire']; });
+ 
++// omkit: OM_EMU_DCACHE_WBINV=ADDR - the firmware's data-cache range routine that writes back and drops (d0 address, d1
++// length -> d0 0, -1 at the address 0), at its run-time address. It polls the CPU's bus buffer register (0x98100000),
++// which the lab does not model. The lab has no caches, so a load sees every store already: the routine is answered at
++// its entry; with the data-cache model (--strict cache) the model writes back and drops everything it holds. Every
++// call is kept, for the answer hides a wrong address or length: the range, the return address of the CALL, the one of the
++// function that made it where ADDR:N gives its distance N from the sp of the hook, and how often (the player's status).
++const [WBINV, WBINV_UP] = (globalThis.process?.env?.OM_EMU_DCACHE_WBINV || '0').split(':').map((x) => Number(x) >>> 0);
++const wbinvs = new Map();
++export const wbinvDoc = () => WBINV ? [...wbinvs.values()] : null;
++
+ class StorageError extends FirmwareError {}
+ // The card slots of a body with the second slot's facts (docs/hle-gaps/4.8.md 4.8.12, D): slot n is drive n, the SD host's
+ // port n (the drive-to-port map 0x508accba gives 0 and 1 themselves) and the file layer's letter 'C' + n (0x508a8149,
+@@ -271,6 +282,16 @@ export class Storage {
+         throw new FirmwareError(`OM_EMU_TRIP: the firmware reached ${name} (${h8(pc)}): task ${task}, d0 ${h8(r.d0)}, d1 ${h8(r.d1)}, called from ${where(r.mdr)}`);
+       }, 'omkit-trip');
+     }
++    if (WBINV) {                                      // omkit: OM_EMU_DCACHE_WBINV
++      if (lab.hooks.has(WBINV)) throw new StorageError(`OM_EMU_DCACHE_WBINV: ${h8(WBINV)} already has a lab hook`);
++      lab.hook_rt(WBINV, (h, r) => {
++        const c = { addr: h8(r.d0), len: r.d1 >>> 0, ret: h8(r.mdr), ...(WBINV_UP ? { from: h8(lab.sim.u32((r.sp + WBINV_UP) >>> 0)) } : {}) }, k = JSON.stringify(c);
++        if (!wbinvs.has(k)) wbinvs.set(k, { ...c, n: 0 });
++        wbinvs.get(k).n += 1;
++        strictCacheFlush();
++        h.finish(r, { d0: r.d0 >>> 0 ? 0 : 0xFFFFFFFF });
++      }, 'omkit-wbinv');
++    }
+     if (f.album_init !== null) lab.hook(f.album_init, (h, r) => { this.log.push(['albm', `drive ${r.d0 & 0xFF}: not started`]); h.finish(r, { d0: 0 }); }, 'S-ALBM');
+     lab.wrap(K_CFLUSH, (prev) => (h, r) => {
+       if (disasm(r.mdr) !== f.cflush) return prev(h, r);

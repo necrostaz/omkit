@@ -25,6 +25,16 @@
 /* An extension's claims resource (mkmod.py from res/claims.txt): every site and RAM region it may claim, and the memory
  * it needs, checked by core before its ext_init (module.c ext_declare). {u32 count, omx_claim[count]} */
 #define OMK_RES_CLAIMS 0x8001
+/* A module's settings for the menu page (res/settings.txt), id 0: {u16 version 1, u16 count}, count of these; a later
+ * kind may have more after them. Core takes them when the module runs (modsw.c) and leaves out a kind it does not know */
+#define OMK_RES_SETTINGS 0x8002
+#define OMM_SET_SWITCH 1                    /* kind: on or off */
+#define OMM_SETS 8                          /* settings of a module at most */
+typedef struct {
+    u8 kind, def, nvalues, reserved;        /* def: without a line in OMKIT.INI; nvalues, reserved: 0 */
+    char key[16], label[20];                /* zero-terminated: the key in [NAME]; at most OMM_SET_LABEL characters */
+} omm_setting;
+#define OMM_SET_LABEL 14
 #define OMX_CLAIM_MEMORY 4                  /* kind: addr = the bytes of arena memory it allocates at most (its image too) */
 typedef struct {
     u8 kind, len;                           /* HOOK_DECL_JUMP / WORD / REGION (omk_hook.h), OMX_CLAIM_MEMORY; stock bytes */
@@ -85,6 +95,7 @@ struct omk_mod {
     u32 load_ms, init_ms;                   /* a debug build's boot timing: open, read and check of the file; module_init */
 };
 
+int mod_runs(const char *name);              /* 1 - a module of that name runs */
 int modules_load(void);                     /* from [modules] in OMKIT.INI, in the core task; 0 - stopped by a power-off or
                                                a sleep: call again when the camera runs */
 u32 modules_count(void);

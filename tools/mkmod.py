@@ -24,6 +24,11 @@ type and id: for private builds with data that is not part of OMKit; the output 
 Type 1..32767, id 0..65535, decimal. Strings: res/strings.txt with "NAME = text", English only, printable ASCII
 (0x20-0x7E), comments # and ;. Ids follow line order, identical texts are stored once. The table is resource 0x8000/0.
 
+res/settings.txt names the on/off settings of a module for the camera's menu page: a line "key = label, default" each,
+default on or off, at most 8. The value is in OMKIT.INI, [NAME] key = on; the module reads it with cfg_bool as ever, with the
+same default. key: 1..15 of A-Z a-z 0-9 _, not memory or event_...; label: 1..14 printable ASCII characters, no comma
+(resource 0x8002/0, omk_mod.h omm_setting; docs/modules.md).
+
 An extension declares in res/claims.txt every site it will claim and every RAM region it will write, and the memory it
 needs (resource 0x8001/0, omk_mod.h omx_claim; core checks them before ext_init; docs/extensions.md). A line each:
     jump   ADDRESS  BYTES...     the stock bytes at the site, 5..8 (the jump's own and the context it displaces)
@@ -61,6 +66,8 @@ SHN_UNDEF, SHN_ABS = 0, 0xFFF1
 R_NONE, R_32, R_16, R_8, R_PCREL32, R_PCREL16, R_PCREL8, R_VTINHERIT, R_VTENTRY, R_24 = range(10)
 R_SYM_DIFF, R_ALIGN = 33, 34
 RES_STRINGS = 0x8000
+RES_SETTINGS = 0x8002                   # a module's settings for the menu page (omk_mod.h OMK_RES_SETTINGS)
+MAX_SETTINGS, MAX_LABEL = 8, 14         # omk_mod.h OMM_SETS, OMM_SET_LABEL
 RES_ONDEMAND = 1
 MAX_STRINGS_BYTES = 0x10000
 RELATIVE = {R_NONE, R_PCREL32, R_PCREL16, R_PCREL8, R_VTINHERIT, R_VTENTRY, R_ALIGN}
@@ -194,6 +201,37 @@ def compile_strings(text: str, source: str = "strings.txt") -> tuple[bytes, list
     if len(blob) > MAX_STRINGS_BYTES:
         raise ModError(f"{source}: strings take {len(blob)} bytes, the limit is {MAX_STRINGS_BYTES}")
     return blob, names
+
+
+def parse_settings(text: str, source: str = "settings.txt") -> list[tuple[str, str, bool]]:
+    """res/settings.txt as (key, label, default)"""
+    out: list[tuple[str, str, bool]] = []
+    for no, raw in enumerate(text.splitlines(), 1):
+        line = raw.strip()
+        if not line or line[0] in "#;":
+            continue
+        m = re.fullmatch(r"(\w+)\s*=\s*([^,]*?)\s*,\s*(on|off)", line, re.ASCII)
+        if not m:
+            raise ModError(f"{source}:{no}: expected key = label, on|off")
+        key, label = m.group(1), m.group(2)
+        if len(key) > 15:
+            raise ModError(f"{source}:{no}: {key}: at most 15 characters")
+        if key.lower() == "memory" or key.lower().startswith("event_"):
+            raise ModError(f"{source}:{no}: {key} is a key core reads itself")
+        if any(key.lower() == k.lower() for k, _, _ in out):
+            raise ModError(f"{source}:{no}: {key} is already defined")
+        if not 1 <= len(label) <= MAX_LABEL or any(not 0x20 <= ord(c) <= 0x7E for c in label):
+            raise ModError(f"{source}:{no}: a label is 1..{MAX_LABEL} printable ASCII characters, {label!r} has {len(label)}")
+        out.append((key, label, m.group(3) == "on"))
+    if not 1 <= len(out) <= MAX_SETTINGS:
+        raise ModError(f"{source}: {len(out)} settings, expected 1..{MAX_SETTINGS}")
+    return out
+
+
+def compile_settings(text: str, source: str = "settings.txt") -> bytes:
+    rows = parse_settings(text, source)
+    return struct.pack("<HH", 1, len(rows)) + b"".join(
+        struct.pack("<BBBB16s20s", 1, on, 0, 0, key.encode("ascii"), label.encode("ascii")) for key, label, on in rows)
 
 
 def strings_header(names: list[str]) -> str:
@@ -339,6 +377,12 @@ def build(elf_bytes: bytes, name: str, version: tuple[int, int], res_dir: Path |
     strings = res_dir / "strings.txt" if res_dir else None
     if strings and strings.is_file():
         add(RES_STRINGS, 0, compile_strings(strings.read_text(encoding="ascii", errors="replace"), str(strings))[0], False)
+
+    settings = res_dir / "settings.txt" if res_dir else None
+    if settings and settings.is_file():
+        if ext is not None:
+            raise ModError("res/settings.txt is for modules: an extension has no settings page")
+        add(RES_SETTINGS, 0, compile_settings(settings.read_text(encoding="ascii", errors="replace"), str(settings)), False)
 
     rel = b"".join(struct.pack("<I", o) for o in sorted(relocs))
     pcrel = b"".join(struct.pack("<I", o) for o in sorted(pcrels))

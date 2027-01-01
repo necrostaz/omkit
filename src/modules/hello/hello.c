@@ -1,7 +1,8 @@
 /* HELLO: OMKit test module. Exercises the loader and the API: relocations (tables of pointers to strings and functions,
  * switch with a jump table, data and bss), log, config [HELLO], memory, store, a file in its own folder, resources,
  * strings from res/strings.txt, on-demand resource res/disk/2_1.dat.
- * Settings: greeting = greeting text; fail = on - module_init returns an error (tests unloading). */
+ * Settings: greet = on - the greeting is logged, also in the camera's menu (res/settings.txt); greeting = its text;
+ * fail = on - module_init returns an error (tests unloading). */
 #include "omk_api.h"
 #include "res_strings.h"
 
@@ -168,7 +169,8 @@ int module_init(const omk_api *a, omk_mod *m)
         boots++;
         api->store_set(st, KEY_BOOTS, &boots, sizeof(boots), OMK_STORE_PERSIST);
     }
-    api->log(self, OMK_LOG_INFO, "%s, boot %u", api->cfg_str(self, "greeting", "hello"), boots);
+    if (api->cfg_bool(self, "greet", 1))    /* the same default as in res/settings.txt */
+        api->log(self, OMK_LOG_INFO, "%s, boot %u", api->cfg_str(self, "greeting", "hello"), boots);
     api->log(self, OMK_LOG_INFO, "words %s %s %s, last %s, ops %d %d, season %s, bss %u", words[0], words[1], words[2],
              *word_ptr, ops[0](counter, 2), ops[1](counter, 2), season(boots), (u32)line[0]);
 

@@ -9,6 +9,7 @@
 #include "omk_log.h"
 #include "omk_mem.h"
 #include "omk_mod.h"
+#include "omk_modsw.h"
 #include "omk_power.h"
 #include "omk_prof.h"
 #include "omk_store.h"
@@ -701,7 +702,7 @@ static void test_load(void)
         /* after the modules: a running provider is found by anyone, an offer is refused */
         const void *t = 0;
 
-        CHECK(svc_count() == 2 && svc_find(module_at(0), "hello.greet", 1, &t, 0) == 0 && !memcmp(t, svc_tab, sizeof(svc_tab)));
+        CHECK(svc_count() == 3 && svc_find(module_at(0), "hello.greet", 1, &t, 0) == 0 && !memcmp(t, svc_tab, sizeof(svc_tab)));
         CHECK(svc_offer(module_at(0), "hello.late", 1, svc_tab, sizeof(svc_tab)) == -3);
         log_flush();
         t = read_text("LOG/CORE.LOG");
@@ -819,6 +820,11 @@ static void test_fail(void)
     CHECK(cfg_load() == 1);
     CHECK(modules_load() == 1);
     CHECK(calls == 1 && modules_count() == 1 && module_at(0)->state == MOD_FAILED);
+    {                                       /* and its settings never shown */
+        const void *table;
+
+        CHECK(!svc_find(module_at(0), OMK_MODSW_SVC, 2, &table, 0) && !((const omk_modsw *)table)->settings(1));
+    }
     CHECK(host_draw_dropped == module_at(0));   /* core.draw calls none of its callbacks again */
     CHECK(host_still_dropped == module_at(0));  /* its values are out of the profiles' stills */
     CHECK(host_isp_stock == 1);             /* the ISP service released: stock tables asked for, refused (-2) ... */
@@ -835,7 +841,7 @@ static void test_fail(void)
     CHECK(t && strstr(t, "module HELLO: module_init returned 5, unloaded"));
     CHECK(t && strstr(t, "isp: HELLO failed to start, the service is free"));
     CHECK(t && strstr(t, "modules: 0 running, 1 failed"));
-    CHECK(t && strstr(t, "services: hello.greet withdrawn (HELLO)") && svc_count() == 1);   /* API 23 */
+    CHECK(t && strstr(t, "services: hello.greet withdrawn (HELLO)") && svc_count() == 2);   /* API 23 */
     CHECK(t && strstr(t, "services: hello.fn withdrawn (HELLO): 1 functions refuse from now on"));
     /* the kept copy: the function in the failed module's image now refuses */
     CHECK(kept_fn && ((int (*)(void))kept_fn[0])() == -3);
@@ -1044,6 +1050,19 @@ static void test_ext(const char *path)
         log_flush();
         t = read_text("LOG/CORE.LOG");
         CHECK(t && strstr(t, "extensions: none loaded ([modules] enabled = off)"));
+        free(t);
+        return;
+    }
+    if (getenv("EXT_ALWAYS") && *getenv("EXT_ALWAYS")) {   /* ... but one set to always; the modules stay out */
+        write_ini("[extensions]\nHELLOX = Always\nOTHERP = on\n[modules]\nenabled = off\nHELLO = on\n");
+        CHECK(cfg_load() == 1);
+        CHECK(cfg_ext_on("HELLOX") == 1 && !cfg_ext_on("OTHERP") && cfg_ext_on("HELLO") == -1);
+        CHECK(modules_load() == 1);
+        CHECK(ext_inits == 1 && calls == 0 && extensions_count() == 1 && !mod_runs("HELLOX") && !mod_runs("HELLO"));
+        log_flush();
+        t = read_text("LOG/CORE.LOG");
+        CHECK(t && strstr(t, "extensions: only those set to always loaded ([modules] enabled = off)"));
+        CHECK(t && strstr(t, "modules: disabled in OMKIT.INI") && !strstr(t, "OTHERP"));
         free(t);
         return;
     }
@@ -1432,6 +1451,15 @@ static void test_power(void)
     t = read_text("LOG/CORE.LOG");
     CHECK(t && strstr(t, "module CRC: checksum mismatch") && strstr(t, "modules: 1 running, 0 failed"));
     CHECK(t && count(t, "module HELLO 1.0:") == 1);
+    {                                       /* the real file's res/settings.txt: no line in this OMKIT.INI */
+        const void *table;
+        omk_modsw_setting s;
+
+        CHECK(!svc_find(module_at(0), OMK_MODSW_SVC, OMK_MODSW_VERSION, &table, 0));
+        CHECK(((const omk_modsw *)table)->settings(1) == 1 && !((const omk_modsw *)table)->setting(1, 0, &s));
+        CHECK(!strcmp(s.key, "greet") && !strcmp(s.label, "Greet in log") && s.on && s.fixed == OMK_MODSW_NO_LINE);
+        CHECK(t && strstr(t, "write \"greet = on\" in [HELLO] of OMKIT.INI"));
+    }
     free(t);
 
     /* card_busy (API 19) answers 1 in a half-press too, as core's own writes wait: by what the core loop saw at its
@@ -1474,8 +1502,16 @@ static void test_prof(const char *mode)
         CHECK(cfg_load() == 1);
         prof_boot(st);
         CHECK(host_prof_installs == 0 && prof_get() == OMK_PROF_NONE);
+        write_ini("[modules]\nenabled = off\n[extensions]\nHELLO = on\n");
+        CHECK(cfg_load() == 1);
+        prof_boot(st);
+        CHECK(host_prof_installs == 0 && prof_get() == OMK_PROF_NONE);
         prof_service(5000);
         CHECK(host_prof_services == 0);
+        write_ini("[modules]\nenabled = off\n[extensions]\nHELLO = always\n");    /* an owner that loads all the same */
+        CHECK(cfg_load() == 1);
+        prof_boot(st);
+        CHECK(host_prof_installs == 1 && prof_get() == OMK_PROF_MONO(2));
     } else if (!strcmp(mode, "prof3") || !strcmp(mode, "prof5")) {
         CHECK(host_prof_installs == 0 && prof_get() == OMK_PROF_NONE);
     } else {
