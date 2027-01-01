@@ -28,7 +28,7 @@ class CacheCalls(unittest.TestCase):
         return emu.wbinv_report(session(calls), WORDS)["wrong"]
 
     def test_words(self):
-        self.assertEqual((len(WORDS), len(set(WORDS))), (36, 36))
+        self.assertEqual((len(WORDS), len(set(WORDS))), (38, 38))
         self.assertTrue(all(w % 4 == 0 and not emu.GUARD[0] <= w < emu.GUARD[1] for w in WORDS))
 
     def test_kept(self):
@@ -48,6 +48,17 @@ class CacheCalls(unittest.TestCase):
         self.assertEqual(self.wrong(good()), [])
         twice = [dict(c, n=2 * c["n"]) for c in good()]     # the claim written again after the firmware unpacked it anew
         self.assertEqual(self.wrong(twice), [])
+
+    def test_later(self):
+        """The counts of the two lists, written once more as each opens"""
+        later = cases.page_counts()
+        self.assertEqual(len(set(later) - set(WORDS)), 2)
+        calls = good()
+        for w in later:
+            next(c for c in calls if int(c["addr"], 16) == w & ~15)["n"] += 2
+        self.assertEqual(emu.wbinv_report(session(calls), WORDS, later)["wrong"], [])
+        self.assertTrue(self.wrong(calls))
+        self.assertTrue(emu.wbinv_report(session(good()), WORDS, later)["wrong"])
 
     def test_spoiled(self):
         for what in ({"addr": "0x60e1a200"}, {"addr": "0x60e1a234"}, {"len": 32}, {"len": 0}, {"from": "0x60012344"}, {"n": 1}):

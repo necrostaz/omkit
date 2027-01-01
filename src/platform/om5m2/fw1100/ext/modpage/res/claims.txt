@@ -31,7 +31,7 @@ word   0x60e76c10  0xd40caa1e
 word   0x60e76d0c  0x1deb70d0
 word   0x60e76d10  0xa360f061
 word   0x60e76d20  0x2400d40c
-# The Gear tab, the page records, the transitions, and the sub-list row ids' entry 125
+# The Gear tab, the page records, the transitions, and the sub-list row ids' entries 125, 124 and 126
 word   0x611e478c  0x00050006
 word   0x611e4790  0x611e46da
 word   0x611e4794  0x611e4730
@@ -41,6 +41,10 @@ word   0x6122feb8  0x6122afb4
 word   0x6122febc  0x0000008b
 word   0x61194408  0x61193b90
 word   0x6119440c  0x00000002
+word   0x611943fc  0x61193b8c
+word   0x61194400  0x00000002
+word   0x61194414  0x61193b94
+word   0x61194418  0x00000002
 # The closing menu's two reads of its page (modpage.s): mov (24,sp),a3; mov (36,sp),d1; add 88,a3 - movhu (a3),d0; mov (a2),a2; mov d0,a1
 jump   0x60e780e1  5f 18 59 24 23 58
 jump   0x60e780f6  f0 63 f0 0a f1 e1

@@ -131,12 +131,35 @@ def page_words() -> list[int]:
     fw, c = ((d / n).read_text(encoding="utf-8") for n in ("modpage_fw.h", "modpage.c"))
     num = lambda text, name: int(re.search(rf"#define {name} (0x[0-9a-f]+|\d+)u?\b", text)[1], 0)
     code = [int(a, 16) for a in re.findall(r"\{(0x[0-9a-f]{8}), 0x[0-9a-f]{8}\}", fw.split("#define CODE_WORDS")[1])]
-    counts = [int(a, 16) for a in re.findall(r"\{(0x[0-9a-f]{8}), 2, \w+, \w+ \+ \d\}", c.split("readers[] = {")[1].split("};")[0])]
+    counts = [int(a, 16) for a in re.findall(r"\{(0x[0-9a-f]{8}), 2, \w+, \w+ \+ \w+\}", c.split("readers[] = {")[1].split("};")[0])]
     high = {a + 1 for a in counts if a & 3 == 3}
     code = [a for a in code if a not in high]
     tab, rec, trans = (num(c, n) for n in ("GEAR_TAB", "REC_DESC", "TRANS_DESC"))
-    entry = num(c, "SUB_LISTS") + 12 * num(fw, "LIST_ENTRY") + 4
-    return code + [tab, tab + 4, tab + 8, rec, rec + 4, trans + 4, trans + 8, entry, entry + 4]
+    entry, mods, sets = (num(c, "SUB_LISTS") + 12 * num(fw, n) + 4 for n in ("LIST_ENTRY", "MODS_ENTRY", "SETS_ENTRY"))
+    # mods + 4 and sets + 4, the counts of the two lists of the settings, keep their value until a list opens (page_counts)
+    return code + [tab, tab + 4, tab + 8, rec, rec + 4, trans + 4, trans + 8, entry, entry + 4, mods, sets]
+
+
+def page_counts() -> list[int]:
+    """The words MODPAGE writes when the lists of the settings open: with one module and one setting, each once"""
+    d = TREE / "src/platform/om5m2/fw1100/ext/modpage"
+    fw, c = ((d / n).read_text(encoding="utf-8") for n in ("modpage_fw.h", "modpage.c"))
+    num = lambda text, name: int(re.search(rf"#define {name} (0x[0-9a-f]+|\d+)u?\b", text)[1], 0)
+    return [num(c, "SUB_LISTS") + 12 * num(fw, n) + 8 for n in ("MODS_ENTRY", "SETS_ENTRY")]
+
+
+# From our page to the Gear tab's first one, its first row's list and out of it, and back to ours: 12 keys
+AROUND = [("left", 1000)] * 5 + [("ok", 1500), ("menu", 1500)] + [("right", 1000)] * 5
+
+
+def sets_ini(greet: str) -> bytes:
+    return page_ini("on ", "on ") + ini("[HELLO]", f"greet = {greet}")
+
+
+# Two more names in [modules], off and with no file: three rows in the list (the stock list has two, a count core would not
+# have to write), and no line for HELLO's setting
+LINE_INI = ini("[core]", "log_level = debug", "[modules]", "enabled = on ", "HELLO = on ", "AAA = off", "BBB = off",
+               "[extensions]", "MODPAGE = always")
 
 
 # The image engine's safe program (emu.py SAFE): where a case puts it before core starts - a debug build built with
@@ -288,7 +311,7 @@ CASES = {
                 "ini": page_ini("on ", "on "), "ini_after": page_ini("0  ", "0  "), "cache_words": page_words,
                 "keys": [("menu", 1500), ("left", 1500), ("down", 800), ("down", 800), ("ok", 1500), ("ok", 3000), ("menu", 1500),
                          ("up", 800), ("ok", 3000), ("menu", 1500)],
-                "expect": [b" of the Gear tab: 3 rows, 1 modules, ", b"MODPAGE: row 0: Now: HELLO not running", b"MODPAGE: row 1: Load at startup: On",
+                "expect": [b" of the Gear tab: 4 rows, 1 modules, ", b"MODPAGE: row 0: Now: HELLO not running", b"MODPAGE: row 1: Load at startup: On",
                            b"MODPAGE: row 2: Choose modules (1/1)", b"extensions: 1 running, 0 failed", b"modules: 1 running, 0 failed"],
                 "sequence": [b"config: [modules] HELLO = off from the next start", b"config: [modules] enabled = off from the next start"],
                 "absent": [b"OMKIT.INI not saved", b"MODPAGE: no page"]},
@@ -299,6 +322,30 @@ CASES = {
                     "expect": [b"extensions: only those set to always loaded ([modules] enabled = off)", b"MODPAGE: row 0: Now: no module running",
                                b"MODPAGE: row 1: Load at startup: Off", b"config: [modules] enabled = on from the next start"],
                     "absent_run": [b"module HELLO", b"OMKIT.INI not saved"]},
+    # The settings of a module: Module settings, HELLO, its one row switched off and saved. The Gear tab's own pages and a
+    # plain list of the first one (key 7: page 1, 8: the list) are opened before it and after it, and are the same
+    "modpagesets": {"file": "good", "log": True, "extensions": ["MODPAGE"], "modules": {"HELLO": "good"}, "dirs": ["OMKIT/HELLO"],
+                    "ini": sets_ini("on "), "ini_after": sets_ini("0  "), "cache_words": page_words, "cache_later": page_counts,
+                    "keys": [("menu", 1500), ("left", 1500)] + AROUND + [("down", 800)] * 3 + [("ok", 1500), ("ok", 1500), ("ok", 3000)] +
+                            [("menu", 1500)] * 2 + AROUND + [("right", 1000), ("menu", 1500)],
+                    "same": [(1, 35)] + [(n, n + 20) for n in range(3, 14)],
+                    "differ": [(7, 8), (14, 17), (17, 18), (18, 19), (19, 20), (18, 20)],
+                    "expect": [b"MODPAGE: row 3: Module settings: none", b"HELLO: hello, boot 1", b"modules: 1 running, 0 failed",
+                               b"config: chosen: HELLO greet = off", b"config: [HELLO] greet = off from the next start"],
+                    "absent": [b"OMKIT.INI not saved", b"the menu cannot change it"]},
+    "modpagesetsnext": {"file": "good", "log": True, "sessions": ["modpagesets"], "ini_after": sets_ini("0  "),
+                        "keys": [("menu", 1500), ("left", 1500), ("down", 800), ("down", 800), ("down", 800), ("ok", 1500), ("ok", 1500), ("menu", 1500),
+                                 ("menu", 1500), ("menu", 1500)],
+                        "expect": [b"modules: 1 running, 0 failed"], "absent_run": [b", boot 2", b"OMKIT.INI not saved"]},
+    # A list of three rows, and a setting without its line in OMKIT.INI: its row (key 9) says so, OK on it changes nothing
+    "modpageline": {"file": "good", "log": True, "extensions": ["MODPAGE"], "modules": {"HELLO": "good"}, "dirs": ["OMKIT/HELLO"],
+                    "ini": LINE_INI, "ini_after": LINE_INI, "cache_words": page_words, "cache_later": page_counts,
+                    "keys": [("menu", 1500), ("left", 1500), ("down", 800), ("down", 800), ("ok", 1500), ("menu", 1500), ("down", 800),
+                             ("ok", 1500), ("ok", 1500), ("ok", 3000)] + [("menu", 1500)] * 3,
+                    "same": [(4, 6), (7, 12), (8, 11), (9, 10)], "differ": [(4, 5), (5, 8), (7, 8), (8, 9)],
+                    "expect": [b"MODPAGE: row 2: Choose modules (1/3)", b"modules: 1 running, 0 failed",
+                               b"config: [HELLO] greet: the menu cannot change it"],
+                    "absent": [b"config: chosen", b"OMKIT.INI saved", b"OMKIT.INI not saved"]},
     # The page is never the one the camera remembers (settings 1909 and 1910, both from 1): the menu closed on it by MENU, a
     # half-press and the playback leaves the Gear tab's last own page, 5; closed on another tab, that one. The camera keeps
     # these settings, the page only with its card: "modpagegone" opens the menu without it, "modpagenone" without core too, as with no card
@@ -309,7 +356,7 @@ CASES = {
                               (["menu"], None), (["menu"], (6, 5)),
                               (["menu", "right"], None), (["menu"], (7, 1)), (["menu"], None),      # closed on another tab, on another page: not on ours
                               (["left", "left", "menu"], (6, 5)), (["menu"], None), (["menu"], (6, 5)),
-                              # its last own page has six rows, ours three, and Page Cursor Position (1906) keeps the row
+                              # its last own page has six rows, ours four, and Page Cursor Position (1906) keeps the row
                               ({1906: 1}, None), (["menu"] + ["down"] * 5, None), (["right"], None), (["menu"], (6, 5)),
                               (["menu"], None), (["menu"], (6, 5))],
                     "expect": [b"extensions: 1 running, 0 failed"], "absent": [b"OMKIT.INI saved"]},
@@ -3710,6 +3757,11 @@ def check(ctx, case: dict, res: dict, reads: dict, log: str, card: Card, d: Path
     if case.get("ini_after"):               # OMKIT.INI on the card after the session, every byte
         res["ini_after"] = (card.get("OMKIT", "OMKIT.INI") or b"").decode("latin-1")
         res["ok"] = res["ok"] and res["ini_after"].encode("latin-1") == case["ini_after"]
+    if case.get("same"):                    # pictures of two keys that must be the same, or differ
+        shot = lambda n: next(iter(d.glob(f"key{n:02d}_*.png"))).read_bytes()
+        bad = [p for p in case["same"] if shot(p[0]) != shot(p[1])] + [p for p in case["differ"] if shot(p[0]) == shot(p[1])]
+        res["pictures_wrong"] = bad
+        res["ok"] = res["ok"] and not bad
     if case.get("shooting"):                # the picture mode's sign: there while the modules load, there at the end
         res["sign"] = [lit(d / f"{f}.png", SIGN_BOX) for f in ("loading1", "loading2", "shooting")]
         res["ok"] = res["ok"] and all(res["sign"])

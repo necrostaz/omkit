@@ -14,12 +14,29 @@
 #define LIST_ID 0x1710u                     /* its rows, LIST_MAX from here */
 #define LIST_KEY 12u                        /* its key: the next after the stock ones */
 #define ARG_CHOOSE 0x3f1u                   /* the transition's argument that opens it */
+/* The modules with settings, and the settings of one: as the list above, each */
+#define MODS_SCREEN 0x182u
+#define MODS_ID 0x1720u                     /* LIST_MAX from here */
+#define MODS_KEY 13u
+#define ARG_MODS 0x3f2u
+#define SETS_SCREEN 0x183u
+#define SETS_ID 0x1730u                     /* SET_MAX from here */
+#define SETS_KEY 14u
+#define ARG_SETS 0x3f3u
 #define ARG_NONE 0x3f0u                     /* one no transition has: OK only calls our function */
-/* The list's row ids: an entry of the sub-lists' table no screen uses, taken over; its code and stock value */
+/* The lists' row ids: entries of the sub-lists' table whose codes no screen has, taken over; their codes and stock values */
 #define LIST_ENTRY 125u
 #define LIST_CODE 0x176u
 #define LIST_IDS_STOCK 0x61193b90u
 #define LIST_N_STOCK 2u
+#define MODS_ENTRY 124u
+#define MODS_CODE 0x175u
+#define MODS_IDS_STOCK 0x61193b8cu
+#define MODS_N_STOCK 2u
+#define SETS_ENTRY 126u
+#define SETS_CODE 0x177u
+#define SETS_IDS_STOCK 0x61193b94u
+#define SETS_N_STOCK 2u
 
 /* {screen, factory, row code, -> items, n, 0, 0, -> actions, n} */
 #define SCREENS 0x6117c1b8u

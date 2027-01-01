@@ -1,9 +1,9 @@
 # MODPAGE: the functions the firmware's OK calls, one per row, a call into the firmware, the page the closing menu keeps
 # and the one the opening menu goes to
 	.text
-	.global	_modpage_page_ok, _modpage_list_ok, _modpage_post, _modpage_kept, _modpage_keep, _modpage_opens
+	.global	_modpage_page_ok, _modpage_list_ok, _modpage_mods_ok, _modpage_sets_ok, _modpage_post, _modpage_kept, _modpage_keep, _modpage_opens
 
-# d0 = 0, "no screen to open", and every other register as it came
+# d0: what the firmware does then - 0 nothing more, 4 the row's transition (it opens a list). Every other register as it came
 	.irp	r,0,1,2,3,4
 page\r:	mov	\r,d0
 	bra	common
@@ -12,13 +12,22 @@ page\r:	mov	\r,d0
 list\k:	mov	16+\k,d0
 	bra	common
 	.endr
+	.irp	k,0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15
+mods\k:	mov	32+\k,d0
+	bra	common
+	.endr
+	.irp	k,0,1,2,3,4,5,6,7
+sets\k:	mov	48+\k,d0
+	bra	common
+	.endr
 common:
 	movm	[d2,d3,a2,a3,other],(sp)
 	add	-12,sp
 	call	_modpage_ok,[],0
+	mov	d0,(_modpage_then)		# the registers come back with the old d0
 	add	12,sp
 	movm	(sp),[d2,d3,a2,a3,other]
-	clr	d0
+	mov	(_modpage_then),d0
 	rets
 
 # d0 event, d1 data
@@ -93,3 +102,7 @@ _modpage_page_ok:
 	.long	page0,page1,page2,page3,page4
 _modpage_list_ok:
 	.long	list0,list1,list2,list3,list4,list5,list6,list7,list8,list9,list10,list11,list12,list13,list14,list15
+_modpage_mods_ok:
+	.long	mods0,mods1,mods2,mods3,mods4,mods5,mods6,mods7,mods8,mods9,mods10,mods11,mods12,mods13,mods14,mods15
+_modpage_sets_ok:
+	.long	sets0,sets1,sets2,sets3,sets4,sets5,sets6,sets7

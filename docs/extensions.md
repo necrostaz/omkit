@@ -195,10 +195,13 @@ again. It holds the one hook such an owner needs, the screen's keys, keeps the s
 up and lets a half-press through. The emulator's `draw...` cases run it ([emulator.md](emulator.md)).
 
 `src/platform/om5m2/fw1100/ext/modpage/` (MODPAGE) adds a page "OMKit" at the end of the menu's Gear tab: a line that
-says what runs or what is wrong, "Load at startup" (`[modules] enabled`) and "Choose modules", a list with a row per
-module of `[modules]`. OK switches a row for the next start and `core` saves it by itself (the service `core.modules`,
-[sdk.md](sdk.md) 4.14d). The firmware draws the page with its own code: MODPAGE copies nine menu tables, adds its entries
-and points the readers at the copies, 40 words in one claim.
+says what runs or what is wrong, "Load at startup" (`[modules] enabled`), "Choose modules", a list with a row per module of
+`[modules]`, and "Module settings", a list of the running modules that have settings ([modules.md](modules.md) 1.3) and
+from there a list of one module's. OK switches a row for the next start and `core` saves it by itself (the service
+`core.modules`, [sdk.md](sdk.md) 4.14d). The firmware draws the page with its own code: MODPAGE copies nine menu tables,
+adds its entries and points the readers at the copies, 44 words in one claim. The lengths of the two lists of the settings
+are known only when they open: the row's function sets them and then lets the firmware open the list, as the function of
+some stock rows decides whether theirs opens (from reading the firmware's code).
 
 The camera remembers the page its menu was closed on, also over a power-off, and opens it again without a valid page
 being there: stock 1.1 with such a page stored stopped in the emulator when MENU was pressed. So two jumps in the closing

@@ -33,8 +33,10 @@ static const char *block_text(const rows_in *in)
     return !b ? 0 : b < sizeof(blocks) / sizeof(blocks[0]) ? blocks[b] : "Can't save: check card";
 }
 
-void rows_read(const omk_modsw *svc, rows_in *in)
+void rows_read(const omk_modsw *svc, rows_in *in, u32 chosen)
 {
+    omk_modsw_setting s;
+    int k, sets;
     int c = svc->count();
     u32 i, n = c > 0 ? (u32)c : 0;
 
@@ -48,16 +50,39 @@ void rows_read(const omk_modsw *svc, rows_in *in)
         in->nlist = LIST_MAX;
     for (i = 0; n && i <= in->nlist; i++)
         svc->row(i, &in->row[i]);
+    in->nmods = in->nset = in->changed = 0;
+    in->chosen[0] = 0;
+    for (i = 1; n && i <= in->nlist; i++) {
+        sets = svc->settings(i);
+        if (sets <= 0)
+            continue;
+        in->mods[in->nmods++] = (u8)i;
+        if (i == chosen)
+            put_s(in->chosen, in->row[i].name);
+        for (k = 0; k < sets; k++) {
+            if (svc->setting(i, (u32)k, &s))
+                continue;
+            in->changed |= s.on != s.start;
+            if (i == chosen && in->nset < SET_MAX)
+                in->set[in->nset++] = s;
+        }
+    }
 }
 
 int rows_page_ok(const rows_in *in, u32 row)
 {
-    return !in->why && ((row == ROW_START && !in->row[0].fixed) || (row == ROW_CHOOSE && in->nlist));
+    return !in->why && ((row == ROW_START && !in->row[0].fixed) || (row == ROW_CHOOSE && in->nlist) ||
+                        (row == ROW_MODS && in->nmods));
 }
 
 int rows_list_ok(const rows_in *in, u32 i)
 {
     return !in->why && i < in->nlist && !in->row[1 + i].fixed;
+}
+
+int rows_set_ok(const rows_in *in, u32 i)
+{
+    return !in->why && i < in->nset && !in->set[i].fixed;
 }
 
 /* The service's reason word by word over the rows under the first */
@@ -92,6 +117,8 @@ static int differs(const rows_in *in)
 {
     u32 i;
 
+    if (in->changed)
+        return 1;
     for (i = 1; i <= in->nlist; i++)
         if ((in->row[0].on && in->row[i].on) != (in->row[0].start && in->row[i].start))
             return 1;
@@ -163,13 +190,25 @@ void rows_text(const rows_in *in, rows_out *out)
         else if (r->on && !in->row[0].on)
             put_s(p, ", startup off");
     }
-    if (!in->nlist) {
+    if (!in->nlist)
         put_s(out->page[ROW_CHOOSE], "Choose modules: none");
-        return;
+    else {
+        p = put_s(out->page[ROW_CHOOSE], "Choose modules (");
+        p = put_u(p, on);
+        p = put_s(p, "/");
+        p = put_u(p, in->nlist);
+        put_s(p, ")");
     }
-    p = put_s(out->page[ROW_CHOOSE], "Choose modules (");
-    p = put_u(p, on);
-    p = put_s(p, "/");
-    p = put_u(p, in->nlist);
-    put_s(p, ")");
+
+    put_s(out->page[ROW_MODS], in->nmods ? "Module settings" : "Module settings: none");
+    for (i = 0; i < in->nmods; i++)
+        put_s(out->mods[i], in->row[in->mods[i]].name);
+    put_s(out->title, in->chosen);
+    for (i = 0; i < in->nset; i++) {
+        const omk_modsw_setting *s = &in->set[i];
+
+        p = put_s(out->sets[i], s->label);
+        put_s(p, s->fixed == OMK_MODSW_NO_LINE ? ": add on PC" : s->fixed ? ": fix on PC" : block ? ": can't save" :
+                 s->on ? ": On" : ": Off");
+    }
 }

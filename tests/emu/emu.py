@@ -593,10 +593,11 @@ def strict_report(log: str) -> dict | None:
     return out
 
 
-def wbinv_report(log: str, words: list[int] | None) -> dict:
+def wbinv_report(log: str, words: list[int] | None, later: list[int] = []) -> dict:
     """The calls of the firmware's data-cache write-back, which the emulator only answers: {"calls", "lines", "from"}, and
     "wrong" against the firmware words the case's code is to change. Around each word one line of 16 bytes, before and
-    after: a line with none of the words, another length, a caller outside core's code or a word without its two calls"""
+    after: a line with none of the words, another length, a caller outside core's code or a word without its two calls.
+    later: words the case changes once more by themselves"""
     m = re.search(r"^\S+ dcache_wbinv (\[.*\])$", log, re.M)
     calls = json.loads(m.group(1)) if m else None
     if calls is None:
@@ -609,6 +610,8 @@ def wbinv_report(log: str, words: list[int] | None) -> dict:
         if c["len"] != 16 or a & 15 or not CORE_IMAGE[0] <= back < CORE_IMAGE[1] or GUARD[0] <= a < GUARD[1]:
             wrong.append(f"{c['addr']} length {c['len']} from {c['from']} x {c['n']}")
     out = {"calls": sum(seen.values()), "lines": len(seen), "from": sorted({c["from"] for c in calls})}
+    for w in later:
+        seen[w & ~15] = seen.get(w & ~15, 0) - 2
     if words is not None:
         need: dict[int, int] = {}
         for w in words:
@@ -757,7 +760,8 @@ def report(cases, ctx: Ctx, name: str, rc) -> dict:
     elif STRICT:
         res["ok"] = False
         res["strict"] = "no strict report from the session"
-    calls = wbinv_report(log, case["cache_words"]() if case.get("cache_words") else None)
+    calls = wbinv_report(log, case["cache_words"]() if case.get("cache_words") else None,
+                         case["cache_later"]() if case.get("cache_later") else [])
     if case.get("cache_words") or calls["calls"]:
         res["wbinv"] = calls
         res["ok"] = res["ok"] and not calls["wrong"]

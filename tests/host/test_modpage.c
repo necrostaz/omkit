@@ -29,6 +29,7 @@ static u32 old_line, old_value;             /* a word whose cache line is older 
 static menu_u32 menu_word(menu_u32 a) { return a == old_line ? old_value : r32(a); }
 
 /* The service, as modsw.c answers */
+static struct { int n; omk_modsw_setting s[SET_MAX + 1]; } st[1 + LIST_MAX];
 static omk_modsw_row sw[1 + LIST_MAX];
 static u32 nsw, sw_state;
 static const char *sw_why;
@@ -38,9 +39,16 @@ static int s_why(const char **out) { if (!sw_why) return -1; *out = sw_why; retu
 static int s_row(u32 i, omk_modsw_row *o) { CHECK(!locks); if (i >= nsw) return -1; *o = sw[i]; return 0; }
 static int s_set(u32 i, int on) { if (i >= nsw || sw[i].fixed || refuse) return -1; sw[i].on = !!on; return 0; }
 static int s_state(u32 *out) { *out = sw_state; return 0; }
-static int s_sets(u32 i) { return i < nsw ? 0 : -1; }
-static int s_get(u32 i, u32 j, omk_modsw_setting *out) { (void)i, (void)j, (void)out; return -1; }
-static int s_put(u32 i, u32 j, int on) { (void)i, (void)j, (void)on; return -1; }
+static int s_sets(u32 i) { CHECK(!locks && !sw_why); return i < nsw ? st[i].n : -1; }
+static int s_get(u32 i, u32 j, omk_modsw_setting *o) { if (i >= nsw || (int)j >= st[i].n) return -1; *o = st[i].s[j]; return 0; }
+static int s_put(u32 i, u32 j, int on)
+{
+    CHECK(i < nsw && (int)j < st[i].n && !st[i].s[j].fixed);
+    if (refuse)
+        return -1;
+    st[i].s[j].on = !!on;
+    return 0;
+}
 static const omk_modsw service = {2, sizeof(omk_modsw), s_count, s_why, s_row, s_set, s_state, s_sets, s_get, s_put};
 
 static struct { u32 at, stock, value; } claimed[80];
@@ -111,9 +119,14 @@ static int h_commit(int c)
     committed = 1;
     return 0;
 }
+static int no_set;
 static int h_set(int c, u32 a, u32 expect, u32 v)
 {
-    if (c != 3 || !committed || a < reg_at || a + 4 > reg_at + reg_len)
+    u32 i;
+
+    for (i = 0; i < nclaimed && claimed[i].at != a; i++)
+        ;
+    if (c != 3 || !committed || no_set || (i == nclaimed && (a < reg_at || a + 4 > reg_at + reg_len)))
         return -1;
     if (r32(a) != expect)
         return -2;
@@ -130,6 +143,10 @@ void modpage_post(u32 e, u32 d) { CHECK(e == 0x971d && !d && !locks); posts++; }
 const u32 modpage_page_ok[PAGE_MAX] = {PAGE_FN, PAGE_FN + 1, PAGE_FN + 2, PAGE_FN + 3, PAGE_FN + 4};
 const u32 modpage_list_ok[LIST_MAX] = {LIST_FN, LIST_FN + 1, LIST_FN + 2, LIST_FN + 3, LIST_FN + 4, LIST_FN + 5, LIST_FN + 6,
     LIST_FN + 7, LIST_FN + 8, LIST_FN + 9, LIST_FN + 10, LIST_FN + 11, LIST_FN + 12, LIST_FN + 13, LIST_FN + 14, LIST_FN + 15};
+#define MODS_FN 0x3000u
+#define SETS_FN 0x4000u
+#define FNS(f) f, f + 1, f + 2, f + 3, f + 4, f + 5, f + 6, f + 7
+const u32 modpage_mods_ok[LIST_MAX] = {FNS(MODS_FN), FNS(MODS_FN + 8)}, modpage_sets_ok[SET_MAX] = {FNS(SETS_FN)};
 static volatile u8 *gui;
 
 static int init(void)
@@ -146,7 +163,8 @@ static int init(void)
     committed = 0;
     said[0] = 0;
     tick_fn = 0;
-    ok_state = 0;
+    ok_state = chosen = renewals = 0;
+    memset(&text, 0, sizeof(text));
     memset(page_acts, 0, sizeof(page_acts)), memset(list_acts, 0, sizeof(list_acts));
     return ext_init(&a, (omk_mod *)&m, &e);
 }
@@ -155,7 +173,7 @@ static void sws(u32 n)                      /* n modules: M01 on and running, M0
 {
     u32 i;
 
-    memset(sw, 0, sizeof(sw));
+    memset(sw, 0, sizeof(sw)), memset(st, 0, sizeof(st));
     nsw = 1 + n;
     strcpy(sw[0].name, "ENABLED");
     sw[0].on = sw[0].start = 1;
@@ -165,6 +183,22 @@ static void sws(u32 n)                      /* n modules: M01 on and running, M0
     }
     sw_why = 0;
     sw_state = refuse = 0;
+}
+
+/* k settings of module i: L0 on, L1 off, ...; of 4 and more the last two cannot be changed */
+static void give(u32 i, int k)
+{
+    int j;
+
+    st[i].n = k;
+    for (j = 0; j < k; j++) {
+        omk_modsw_setting *s = &st[i].s[j];
+
+        snprintf(s->key, sizeof(s->key), "k%d", j);
+        snprintf(s->label, sizeof(s->label), "M%02u label   0%u", i % 100u, (u32)j % 10u);
+        s->on = s->start = !(j & 1);
+        s->fixed = k < 4 ? 0 : j == k - 1 ? OMK_MODSW_NO_LINE : j == k - 2 ? OMK_MODSW_ODD : 0;
+    }
 }
 
 /* A made-up firmware: noise, the words described, two screens to copy, the last four bytes of each table so that its CRC
@@ -234,6 +268,8 @@ static void make_up(void)
     for (i = 0; i < NSUB_LISTS; i++)
         w32(SUB_LISTS + 12 * i, 0x900 + i);
     w32(LIST_AT - 4, LIST_CODE);
+    w32(IDS_AT(MODS_ENTRY) - 4, MODS_CODE), w32(IDS_AT(MODS_ENTRY), MODS_IDS_STOCK), w32(IDS_AT(MODS_ENTRY) + 4, MODS_N_STOCK);
+    w32(IDS_AT(SETS_ENTRY) - 4, SETS_CODE), w32(IDS_AT(SETS_ENTRY), SETS_IDS_STOCK), w32(IDS_AT(SETS_ENTRY) + 4, SETS_N_STOCK);
 #ifdef LIST_REGION
     w32(LIST_AT, 0x60200000), w32(LIST_AT + 4, 2);
 #else
@@ -278,10 +314,43 @@ static u32 act_of(u32 s, u32 id)
     return a;
 }
 
+#define SAYS(t) (!strcmp(text.page[ROW_SAY], t))
+
+/* The key that the transition of an action opens by, or 0 */
+static u32 opens(u32 a)
+{
+    u32 t = row_of(r32(TRANS_DESC + 4), r32(TRANS_DESC + 8), 24, 0, ~0u, r32(a + 16));
+
+    if (t)
+        CHECK(r32(t + 4) == 0x3f && r32(t + 12) == 0x58 && r32(t + 8) == r32(t + 16) && !r32(t + 20));
+    return t ? r32(t + 8) : 0;
+}
+
+/* The list of a key: its screen, and its n rows against the texts and the functions */
+static u32 list_is(u32 key, u32 entry, const char *name, u32 n, u32 id, char (*t)[ROW_TEXT], u32 fn)
+{
+    u32 s, e, i, a, r = row_of(r32(0x60e76bff), u8at(0x60e76c12), 4, 0, 0xffff, key);
+
+    CHECK(r);
+    s = scr_of(r16(r + 2));
+    CHECK(s && !r32(s + 12) && !r32(s + 16) && r32(s + 4) == r32(scr_of(LIST_LIKE) + 4));
+    e = row_of(SUB_LISTS, NSUB_LISTS, 12, 0, ~0u, r32(s + 8));
+    CHECK(e == SUB_LISTS + 12 * entry && r32(e + 8) == n);
+    r = row_of(r32(0x60e76d0d), u8at(0x60e76d20), 20, 0, ~0u, key);
+    CHECK(r && r32(r + 4) == 5 && !strcmp(at(r32(r + 8)), name));
+    rows_are(r32(r + 16), n, id, t);
+    for (i = 0; i < n; i++) {
+        CHECK(r16(r32(e + 4) + 2 * i) == id + i);
+        a = act_of(s, id + i);
+        CHECK(a && r32(a + 8) == fn + i);
+    }
+    return s;
+}
+
 /* From the Gear tab to everything of ours, with the readers' own addresses and lengths */
 static void follow(void)
 {
-    u32 n = r16(GEAR_TAB + 2), id, s, r, i, e, key, a, t, reached = 0;
+    u32 n = r16(GEAR_TAB + 2), id, s, r, i, a, t, reached = 0;
     char want[ROW_TEXT];
 
     CHECK(r16(GEAR_TAB) == 6 && n == NGEAR + 1);
@@ -298,7 +367,7 @@ static void follow(void)
         static const u32 len[] = {0x60e1a273, 0x60e1a30b, 0x60e1d5e3, 0x60e1d6d1, 0x60e1e653, 0x60e1c801};
 
         CHECK(r32(ptr[i]) == PTR(screens));
-        CHECK((i == 5 ? u8at(len[i]) : r16(len[i])) == NSCREENS + 2);
+        CHECK((i == 5 ? u8at(len[i]) : r16(len[i])) == NSCREENS + 4);
     }
     s = scr_of(id);
     CHECK(s && r32(s + 8) == ROW_CODE && r32(s + 4) == r32(scr_of(PAGE_LIKE) + 4));
@@ -310,14 +379,16 @@ static void follow(void)
     CHECK(t && r32(t + 4) == ROW_BUILDER);
     for (i = 0; i < text.npage; i++) {      /* OK on each row */
         a = act_of(s, ROW_ID + i);
-        CHECK(!!a == rows_page_ok(&in, i));
+        CHECK(!!a == (i == ROW_MODS ? text.npage == PAGE_ROWS && !in.why && in.nlist : (u32)rows_page_ok(&in, i)));
         if (a && i == ROW_START)
             CHECK(r32(a + 8) == PAGE_FN + i && r32(a + 16) == ARG_NONE);
         if (a && i == ROW_CHOOSE) {
             CHECK(!r32(a + 8));
-            t = row_of(r32(TRANS_DESC + 4), r32(TRANS_DESC + 8), 24, 0, ~0u, r32(a + 16));
-            CHECK(t && r32(t + 4) == 0x3f && r32(t + 8) == r32(t + 16) && !r32(t + 20));
-            by[reached++] = r32(t + 8);
+            by[reached++] = opens(a);
+        }
+        if (a && i == ROW_MODS) {
+            CHECK(r32(a + 8) == PAGE_FN + i && opens(a) == MODS_KEY);
+            CHECK(modpage_ok(ROW_MODS) == (in.nmods ? OPEN : 0));
         }
     }
     CHECK(!row_of(r32(TRANS_DESC + 4), r32(TRANS_DESC + 8), 24, 0, ~0u, ARG_NONE));
@@ -327,23 +398,50 @@ static void follow(void)
     by[reached++] = r32(t + 8);
 #endif
     for (i = 0; i < reached; i++) {         /* the list, by every way to it */
-        key = by[i];
-        t = row_of(r32(0x60e76bff), u8at(0x60e76c12), 4, 0, 0xffff, key);
-        CHECK(t);
-        s = scr_of(r16(t + 2));
-        CHECK(s && !r32(s + 12) && !r32(s + 16) && r32(s + 4) == r32(scr_of(LIST_LIKE) + 4));
-        e = row_of(SUB_LISTS, NSUB_LISTS, 12, 0, ~0u, r32(s + 8));
-        CHECK(e == SUB_LISTS + 12 * LIST_ENTRY && r32(e + 8) == in.nlist);
-        t = row_of(r32(0x60e76d0d), u8at(0x60e76d20), 20, 0, ~0u, key);
-        CHECK(t && r32(t + 4) == 5 && !strcmp(at(r32(t + 8)), "Choose modules"));
-        rows_are(r32(t + 16), in.nlist, LIST_ID, text.list);
+        s = list_is(by[i], LIST_ENTRY, "Choose modules", in.nlist, LIST_ID, text.list, LIST_FN);
         for (n = 0; n < in.nlist; n++) {
-            CHECK(r16(r32(e + 4) + 2 * n) == LIST_ID + n);
-            a = act_of(s, LIST_ID + n);
-            CHECK(a && r32(a + 8) == LIST_FN + n && r32(a + 16) == ARG_NONE);
+            CHECK(r32(act_of(s, LIST_ID + n) + 16) == ARG_NONE);
             snprintf(want, sizeof(want), "%s: ", sw[1 + n].name);
             CHECK(!strncmp(text.list[n], want, strlen(want)));
         }
+    }
+}
+
+/* The modules with settings and the settings of each, as they are opened from the page */
+static void follow_sets(void)
+{
+    u32 s, q, i, j, k, m, was;
+
+    for (i = 1, m = 0; i < nsw; i++)
+        m += st[i].n > 0;
+    CHECK(in.nmods == m && !strcmp(text.page[ROW_MODS], m ? "Module settings" : "Module settings: none"));
+    CHECK(modpage_ok(ROW_MODS) == (m ? OPEN : 0));
+    if (!m)
+        return;
+    s = list_is(MODS_KEY, MODS_ENTRY, "Module settings", m, MODS_ID, text.mods, MODS_FN);
+    CHECK(!modpage_ok(32 + m) || m == LIST_MAX);
+    for (i = 1, k = 0; i < nsw; i++) {
+        if (st[i].n <= 0)
+            continue;
+        CHECK(!strcmp(text.mods[k], sw[i].name) && opens(act_of(s, MODS_ID + k)) == SETS_KEY);
+        CHECK(modpage_ok(32 + k) == OPEN);
+        k++;
+        q = list_is(SETS_KEY, SETS_ENTRY, sw[i].name, (u32)st[i].n, SETS_ID, text.sets, SETS_FN);
+        for (j = 0; j < (u32)st[i].n; j++) {
+            omk_modsw_setting *x = &st[i].s[j];
+
+            CHECK(r32(act_of(q, SETS_ID + j) + 16) == ARG_NONE);
+            CHECK(!strncmp(text.sets[j], x->label, strlen(x->label)) && strlen(text.sets[j]) <= ROW_FIT);
+            CHECK(!strcmp(text.sets[j] + strlen(x->label), x->fixed == OMK_MODSW_NO_LINE ? ": add on PC" : x->fixed ? ": fix on PC" :
+                          x->on ? ": On" : ": Off"));
+            was = x->on;
+            CHECK(!modpage_ok(48 + j) && x->on == (x->fixed ? was : !was));
+            if (!x->fixed)
+                CHECK(SAYS("Restart to apply") && !strcmp(text.sets[j] + strlen(x->label), x->on ? ": On" : ": Off"));
+            modpage_ok(48 + j);
+            CHECK(x->on == was);
+        }
+        modpage_ok(48 + j);                 /* no such row: nothing */
     }
 }
 
@@ -427,7 +525,6 @@ static int fits(void)
     }
     return 1;
 }
-#define SAYS(t) (!strcmp(text.page[ROW_SAY], t))
 
 static void texts(void)
 {
@@ -438,6 +535,7 @@ static void texts(void)
     u32 n, i, b, on;
 
     svc = &service;
+    chosen = 0;
     for (n = 0; n <= LIST_MAX; n++)
         for (b = 0; b <= OMK_MODSW_CHANGED + 1; b++)
             for (i = 0; i < 64; i++) {
@@ -480,6 +578,14 @@ static void texts(void)
     CHECK(!strcmp(text.page[1], "Load at startup: On (dflt)") && !rows_page_ok(&in, ROW_START));
 }
 
+/* The page is known to be in with the counts as the lists were last opened */
+static void reopen_ok(void)
+{
+    modpage_left = 1;
+    CHECK(modpage_reopen(NGEAR, 5) == NGEAR);
+    modpage_left = 0;
+}
+
 static void run(void)
 {
     u32 n, i;
@@ -500,7 +606,7 @@ static void run(void)
             CHECK(sw[1 + i].on != sw[1 + i].start && SAYS("Restart to apply"));
         }
         follow();
-        modpage_ok(ROW_SAY), modpage_ok(ROW_CHOOSE), modpage_ok(3), modpage_ok(4), modpage_ok(16 + n);
+        modpage_ok(ROW_SAY), modpage_ok(ROW_CHOOSE), modpage_ok(4), modpage_ok(5), modpage_ok(16 + n);
         if (n < LIST_MAX)
             modpage_ok(31);
         CHECK(sw[0].on && (!n || sw[n].on != sw[n].start));
@@ -513,8 +619,25 @@ static void run(void)
         sw_state = 0;
         tick_fn(0);
         CHECK(posts == 1 && !SAYS("Not saved: check card"));
+        for (i = 1; i <= n; i++)            /* the modules load after the page */
+            give(i, (int)(i * 3 % 9));
+        sw_state = 0;
+        tick_fn(0);
+        follow_sets();
+        follow();
+        reopen_ok();
         only_ours();
     }
+    sws(2), give(1, 1);                     /* the count does not go in: the list stays shut */
+    CHECK(!init() && in.nmods == 1);
+    no_set = 1;
+    CHECK(!modpage_ok(ROW_MODS) && !modpage_ok(32));
+    no_set = 0;
+    CHECK(modpage_ok(ROW_MODS) == OPEN && modpage_ok(32) == OPEN);
+    w32(IDS_AT(SETS_ENTRY) + 4, 7);         /* another count there than the page knows of */
+    CHECK(modpage_ok(32) == OPEN && r32(IDS_AT(SETS_ENTRY) + 4) == 1);
+    sw_state = OMK_MODSW_CHANGED, renew();
+    CHECK(!strcmp(text.sets[0], "M01 label   00: can't save") && strlen(text.sets[0]) <= ROW_FIT);
     sws(3);
     sw_why = "[modules] has too many names";
     CHECK(!init());
@@ -529,10 +652,10 @@ static void run(void)
 static void held(void)
 {
     sws(4);
-    CHECK(!init() && r32(LIST_AT) == PTR(list_ids) && r32(LIST_AT + 4) == 4);
+    CHECK(!init() && r32(LIST_AT) == PTR(list_ids[CHOOSE]) && r32(LIST_AT + 4) == 4);
     memcpy(at(LIST_AT), start + (LIST_AT - LO), 8);
     tick_fn(0);
-    CHECK(r32(LIST_AT) == PTR(list_ids) && r32(LIST_AT + 4) == 4);
+    CHECK(r32(LIST_AT) == PTR(list_ids[CHOOSE]) && r32(LIST_AT + 4) == 4);
     reg_len = 0;
     memcpy(at(LIST_AT), start + (LIST_AT - LO), 8);
     said[0] = 0;
@@ -570,7 +693,8 @@ static void reopen(void)
         w32(claimed[i].at, claimed[i].stock);
     CHECK(modpage_left == 1 && modpage_reopen(NGEAR, 5) == NGEAR - 1);
     for (i = 0; i < nclaimed; i++) {        /* core writes it again, one by one */
-        CHECK(modpage_reopen(NGEAR, 5) == NGEAR - 1);
+        if (claimed[i].stock != claimed[i].value)
+            CHECK(modpage_reopen(NGEAR, 5) == NGEAR - 1);
         w32(claimed[i].at, claimed[i].value);
     }
     CHECK(modpage_reopen(NGEAR, 5) == NGEAR);

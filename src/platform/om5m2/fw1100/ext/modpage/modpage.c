@@ -1,6 +1,7 @@
-/* MODPAGE: a page "OMKit" at the end of the menu's Gear tab, for the module switches of OMKIT.INI (core.modules). Three
- * rows: what there is to say, "Load at startup", and "Choose modules", which opens a list with a row per module. OK
- * switches a row for the next start; core saves it by itself.
+/* MODPAGE: a page "OMKit" at the end of the menu's Gear tab, for the module switches of OMKIT.INI (core.modules). Four
+ * rows: what there is to say, "Load at startup", "Choose modules", which opens a list with a row per module, and "Module
+ * settings", which opens a list of the modules that have some (res/settings.txt of a module) and from there a list of one
+ * module's. OK switches a row for the next start; core saves it by itself.
  *
  * The firmware draws the page and the list, moves through them and back and dispatches OK with its own code: both are
  * entries in its menu tables. Those are read-only data without room, so ext_init copies each one here, checked against
@@ -30,7 +31,9 @@
 #define SUB_LISTS 0x61193e28u               /* {u32 code, -> u16 ids, u32 count}, NSUB_LISTS: cannot grow, the readers
                                              * have its length in more places */
 #define NSUB_LISTS 127u
-#define LIST_AT (SUB_LISTS + 12 * LIST_ENTRY + 4)
+#define IDS_AT(entry) (SUB_LISTS + 12 * (entry) + 4)        /* -> ids; the count after it */
+#define LIST_AT IDS_AT(LIST_ENTRY)
+#define OPEN 4u                             /* what a row's function answers for its transition to be made */
 #define GUI_STATE 0xa234f838u               /* uncached: byte 0 group, byte 1 state */
 #define EVT_REFRESH 0x971du                 /* the open menu makes its rows anew and keeps the cursor */
 #define TICK_MS 500
@@ -40,6 +43,17 @@ static const omk_ext_api *x;
 static omk_mod *self;
 static const omk_modsw *svc;
 
+/* Our lists */
+enum { CHOOSE, MODS, SETS, LISTS };
+static const struct {
+    u32 screen, code, key, arg, entry, id;
+} lists[LISTS] = {
+    {LIST_SCREEN, LIST_CODE, LIST_KEY, ARG_CHOOSE, LIST_ENTRY, LIST_ID},
+    {MODS_SCREEN, MODS_CODE, MODS_KEY, ARG_MODS, MODS_ENTRY, MODS_ID},
+    {SETS_SCREEN, SETS_CODE, SETS_KEY, ARG_SETS, SETS_ENTRY, SETS_ID},
+};
+#define OUR_SCREENS (1 + LISTS)
+
 /* Where the readers hold a table's address (4 bytes) or its length, inside the code words */
 enum { TO_SCREENS = 1, TO_ROW_IDS, TO_BUILDERS, TO_LIST_SCREENS, TO_LIST_RECORDS };
 static const struct {
@@ -47,27 +61,27 @@ static const struct {
 } readers[] = {
     {0x60e1a230, 4, SCREENS, TO_SCREENS}, {0x60e1a2be, 4, SCREENS, TO_SCREENS}, {0x60e1c7bb, 4, SCREENS, TO_SCREENS},
     {0x60e1d594, 4, SCREENS, TO_SCREENS}, {0x60e1d682, 4, SCREENS, TO_SCREENS}, {0x60e1e604, 4, SCREENS, TO_SCREENS},
-    {0x60e1a273, 2, NSCREENS, NSCREENS + 2}, {0x60e1a30b, 2, NSCREENS, NSCREENS + 2},
-    {0x60e1d5e3, 2, NSCREENS, NSCREENS + 2}, {0x60e1d6d1, 2, NSCREENS, NSCREENS + 2},
-    {0x60e1e653, 2, NSCREENS, NSCREENS + 2}, {0x60e1c801, 1, NSCREENS, NSCREENS + 2},
+    {0x60e1a273, 2, NSCREENS, NSCREENS + OUR_SCREENS}, {0x60e1a30b, 2, NSCREENS, NSCREENS + OUR_SCREENS},
+    {0x60e1d5e3, 2, NSCREENS, NSCREENS + OUR_SCREENS}, {0x60e1d6d1, 2, NSCREENS, NSCREENS + OUR_SCREENS},
+    {0x60e1e653, 2, NSCREENS, NSCREENS + OUR_SCREENS}, {0x60e1c801, 1, NSCREENS, NSCREENS + OUR_SCREENS},
     {0x60e2a3b2, 4, ROW_IDS, TO_ROW_IDS}, {0x60e2a40f, 1, NROW_IDS, NROW_IDS + 1},
     {0x60e29caa, 4, BUILDERS, TO_BUILDERS}, {0x60e29cbd, 1, NBUILDERS, NBUILDERS + 1},
-    {0x60e76bff, 4, LIST_SCREENS, TO_LIST_SCREENS}, {0x60e76c12, 1, NLISTS, NLISTS + 1},
-    {0x60e76d0d, 4, LIST_RECORDS, TO_LIST_RECORDS}, {0x60e76d20, 1, NLISTS, NLISTS + 1},
+    {0x60e76bff, 4, LIST_SCREENS, TO_LIST_SCREENS}, {0x60e76c12, 1, NLISTS, NLISTS + LISTS},
+    {0x60e76d0d, 4, LIST_RECORDS, TO_LIST_RECORDS}, {0x60e76d20, 1, NLISTS, NLISTS + LISTS},
 };
 #define NREADERS (sizeof(readers) / sizeof(readers[0]))
 /* Lengths in one signed byte of an instruction */
-typedef char lengths_fit[NROW_IDS + 1 < 128 && NBUILDERS + 1 < 128 && NLISTS + 1 < 128 && NSCREENS + 2 < 256 ? 1 : -1];
+typedef char lengths_fit[NROW_IDS + 1 < 128 && NBUILDERS + 1 < 128 && NLISTS + LISTS < 128 && NSCREENS + OUR_SCREENS < 256 ? 1 : -1];
 
 static const u32 code_words[][2] = {CODE_WORDS};
 #define NCODE (sizeof(code_words) / sizeof(code_words[0]))
-#define NWORDS (NCODE + 9)
+#define NWORDS (NCODE + 13)
 static struct { u32 at, stock, value; } words[NWORDS];
 static u32 nwords;
 
 /* The tables' copies, ours at the end. Read by the firmware on CPU 0 */
-static u32 screens[9 * (NSCREENS + 2)], row_ids[2 * (NROW_IDS + 1)], builders[2 * (NBUILDERS + 1)];
-static u32 records[4 * (NRECORDS + 1)], trans[6 * (NTRANS + 1)], list_screens[NLISTS + 1], list_records[5 * (NLISTS + 1)];
+static u32 screens[9 * (NSCREENS + OUR_SCREENS)], row_ids[2 * (NROW_IDS + 1)], builders[2 * (NBUILDERS + 1)];
+static u32 records[4 * (NRECORDS + 1)], trans[6 * (NTRANS + LISTS)], list_screens[NLISTS + LISTS], list_records[5 * (NLISTS + LISTS)];
 static u16 gear_ids[NGEAR + 1], gear_rows[NGEAR + 1];
 
 /* What our entries point at */
@@ -77,21 +91,22 @@ typedef struct {
 typedef struct {
     u32 one, id, fn, type, arg, zero;       /* OK on a row: type 15, a transition by its argument */
 } action;
-static u16 page_ids[PAGE_MAX + 1], list_ids[LIST_MAX];
+static u16 page_ids[PAGE_MAX + 1], list_ids[LISTS][LIST_MAX];
 static u32 page_shown[2];                   /* {u16 0, u16 n, -> page_ids} */
-static u32 page_rows[PAGE_MAX][3], page_help[PAGE_MAX][3], list_rows[LIST_MAX][3], list_help[LIST_MAX][3];
-static row_list page_desc, list_desc;
-static action page_acts[PAGE_MAX], list_acts[LIST_MAX];
+static u32 page_rows[PAGE_MAX][3], page_help[PAGE_MAX][3], list_rows[LISTS][LIST_MAX][3], list_help[LISTS][LIST_MAX][3];
+static row_list page_desc, list_desc[LISTS];
+static action page_acts[PAGE_MAX], list_acts[LISTS][LIST_MAX];
 static u32 no_value[2];
-static const char title[] = "OMKit", list_title[] = "Choose modules", help[] = "For the next start";
+static const char title[] = "OMKit", choose_title[] = "Choose modules", mods_title[] = "Module settings", help[] = "For the next start";
 
 static rows_in in;
 static rows_out text, made;                 /* text: what the firmware reads */
 static u32 ok_state;                        /* the GUI's state at the last OK: the menu's */
-static volatile u32 renewals;
+static volatile u32 renewals, chosen;       /* chosen: the service's row of the module whose settings are shown */
 static int claim_no;
 
-extern const u32 modpage_page_ok[PAGE_MAX], modpage_list_ok[LIST_MAX];   /* modpage.s: addresses */
+extern const u32 modpage_page_ok[PAGE_MAX], modpage_list_ok[LIST_MAX], modpage_mods_ok[LIST_MAX], modpage_sets_ok[SET_MAX];
+                                            /* modpage.s: addresses */
 void modpage_post(u32 event, u32 data);
 void modpage_kept(void), modpage_keep(void), modpage_opens(void);    /* modpage.s: the jumps' targets */
 const u32 modpage_builtin = NGEAR;          /* the last page a camera without us has */
@@ -173,24 +188,30 @@ static int none(const u32 *t, u32 n, u32 w, u32 mask, u32 v)
 
 static int ids_free(void)
 {
-    u32 i, n = 0;
+    u32 i, k, n;
 
-    for (i = 0; i < NSUB_LISTS; i++)
-        n += word_at(SUB_LISTS + 12 * i) == LIST_CODE;
     for (i = 0; i < NGEAR; i++)
-        n += gear_ids[i] == PAGE;
-    return n == 1 && word_at(LIST_AT - 4) == LIST_CODE &&
-           none(screens, NSCREENS, 9, ~0u, PAGE) && none(screens, NSCREENS, 9, ~0u, LIST_SCREEN) &&
-           none(screens + 2, NSCREENS, 9, ~0u, ROW_CODE) &&
-#ifndef SHARED_TRANS                        /* else its old screen has it, which nothing opens any more */
-           none(screens + 2, NSCREENS, 9, ~0u, LIST_CODE) &&
-#endif
+        if (gear_ids[i] == PAGE)
+            return 0;
+    for (k = 0; k < LISTS; k++) {
+        u32 code = lists[k].code, key = lists[k].key, scr = lists[k].screen;
 
-           none(row_ids, NROW_IDS, 2, 0xffff, ROW_CODE) && none(row_ids, NROW_IDS, 2, 0xffff, LIST_CODE) &&
-           none(builders, NBUILDERS, 2, 0xffff, ROW_CODE) && none(builders, NBUILDERS, 2, 0xffff, LIST_CODE) &&
-           none(trans, NTRANS, 6, ~0u, ARG_CHOOSE) && none(trans, NTRANS, 6, ~0u, ARG_NONE) &&
-           none(list_screens, NLISTS, 1, 0xffff, LIST_KEY) && none(list_screens, NLISTS, 1, 0xffff0000, LIST_SCREEN << 16) &&
-           none(list_records, NLISTS, 5, ~0u, LIST_KEY) && none(records, NRECORDS, 4, ~0u, PAGE);
+        for (i = n = 0; i < NSUB_LISTS; i++)
+            n += word_at(SUB_LISTS + 12 * i) == code;
+        if (n != 1 || word_at(IDS_AT(lists[k].entry) - 4) != code || !none(screens, NSCREENS, 9, ~0u, scr) ||
+#ifdef SHARED_TRANS                         /* its old screen has the code, which nothing opens any more */
+            (k != CHOOSE && !none(screens + 2, NSCREENS, 9, ~0u, code)) ||
+#else
+            !none(screens + 2, NSCREENS, 9, ~0u, code) ||
+#endif
+            !none(row_ids, NROW_IDS, 2, 0xffff, code) || !none(builders, NBUILDERS, 2, 0xffff, code) ||
+            !none(trans, NTRANS, 6, ~0u, lists[k].arg) || !none(list_screens, NLISTS, 1, 0xffff, key) ||
+            !none(list_screens, NLISTS, 1, 0xffff0000, scr << 16) || !none(list_records, NLISTS, 5, ~0u, key))
+            return 0;
+    }
+    return none(screens, NSCREENS, 9, ~0u, PAGE) && none(screens + 2, NSCREENS, 9, ~0u, ROW_CODE) &&
+           none(row_ids, NROW_IDS, 2, 0xffff, ROW_CODE) && none(builders, NBUILDERS, 2, 0xffff, ROW_CODE) &&
+           none(trans, NTRANS, 6, ~0u, ARG_NONE) && none(records, NRECORDS, 4, ~0u, PAGE);
 }
 
 /* A new screen at to, as the one named like */
@@ -235,10 +256,42 @@ static void act(action *a, u32 id, u32 fn, u32 arg)
     a->arg = arg;
 }
 
+/* List k: its screen, the transition to it, its title and rows. The rows that a start can have, all of them: how many are
+ * there is in the descriptor and in the sub-lists' table */
+static int list(u32 k, char (*texts)[ROW_TEXT], u32 max, u32 n, const u32 *fn, const char *name)
+{
+    u32 i, na = 0, *t;
+
+    for (i = 0; i < max; i++) {
+        list_ids[k][i] = (u16)(lists[k].id + i);
+        row(list_rows[k], list_help[k], i, lists[k].id + i, texts[i]);
+        if (k != CHOOSE || rows_list_ok(&in, i))
+            act(&list_acts[k][na++], lists[k].id + i, fn[i], k == MODS ? ARG_SETS : ARG_NONE);
+    }
+    describe(&list_desc[k], n, list_rows[k], list_help[k]);
+    t = &screens[9 * (NSCREENS + 1 + k)];
+    if (screen(t, LIST_LIKE, lists[k].screen, lists[k].code, list_acts[k], na))
+        return -1;
+    t[3] = t[4] = 0;                        /* none of the copied list's items */
+    t = &trans[6 * (NTRANS + k)];
+    t[0] = lists[k].arg;
+    t[1] = 0x3f;
+    t[2] = t[4] = lists[k].key;
+    t[3] = 0x58;
+    list_screens[NLISTS + k] = lists[k].screen << 16 | lists[k].key;
+    t = &list_records[5 * (NLISTS + k)];
+    t[0] = lists[k].key;
+    t[1] = KIND_TEXT;
+    t[2] = PTR(name);
+    t[3] = list_records[3];
+    t[4] = PTR(&list_desc[k]);
+    return 0;
+}
+
 /* The copies with our entries, or nothing changed */
 static int build(void)
 {
-    u32 i, np = 0, nl = 0, *t;
+    u32 i, np = 0, *t;
 
     if (word_at(GEAR_TAB) != (NGEAR << 16 | 6) || word_at(REC_DESC) != NRECORDS << 16 || word_at(TRANS_DESC) != 15) {
         api->log(self, OMK_LOG_ERROR, "the Gear tab is not the one this page is for, nothing changed");
@@ -262,26 +315,21 @@ static int build(void)
     for (i = 0; i < text.npage; i++) {
         page_ids[i] = (u16)(ROW_ID + i);
         row(page_rows, page_help, i, ROW_ID + i, text.page[i]);
-        if (rows_page_ok(&in, i))
+        /* which modules have settings is known later, as they load: the row's function tells then */
+        if (rows_page_ok(&in, i) || (i == ROW_MODS && in.nlist))
             act(&page_acts[np++], ROW_ID + i, i == ROW_CHOOSE ? 0 : modpage_page_ok[i],
-                i == ROW_CHOOSE ? ARG_CHOOSE : ARG_NONE);
-    }
-    for (i = 0; i < in.nlist; i++) {
-        list_ids[i] = (u16)(LIST_ID + i);
-        row(list_rows, list_help, i, LIST_ID + i, text.list[i]);
-        if (rows_list_ok(&in, i))
-            act(&list_acts[nl++], LIST_ID + i, modpage_list_ok[i], ARG_NONE);
+                i == ROW_CHOOSE ? ARG_CHOOSE : i == ROW_MODS ? ARG_MODS : ARG_NONE);
     }
     describe(&page_desc, text.npage, page_rows, page_help);
-    describe(&list_desc, in.nlist, list_rows, list_help);
 
     t = &screens[9 * NSCREENS];
     if (screen(t, PAGE_LIKE, PAGE, ROW_CODE, page_acts, np) ||
-        screen(t + 9, LIST_LIKE, LIST_SCREEN, LIST_CODE, list_acts, nl)) {
+        list(CHOOSE, text.list, in.nlist, in.nlist, modpage_list_ok, choose_title) ||
+        list(MODS, text.mods, LIST_MAX, 0, modpage_mods_ok, mods_title) ||
+        list(SETS, text.sets, SET_MAX, 0, modpage_sets_ok, text.title)) {
         api->log(self, OMK_LOG_ERROR, "no screen to copy, nothing changed");
         return -1;
     }
-    t[9 + 3] = t[9 + 4] = 0;                /* none of the copied list's items */
     page_shown[0] = text.npage << 16;
     page_shown[1] = PTR(page_ids);
     row_ids[2 * NROW_IDS] = 1u << 16 | ROW_CODE;
@@ -306,19 +354,6 @@ static int build(void)
     }
     t[2] = t[4] = LIST_KEY;
 #endif
-    t = &trans[6 * NTRANS];
-    t[0] = ARG_CHOOSE;
-    t[1] = 0x3f;
-    t[2] = LIST_KEY;
-    t[3] = 0x58;
-    t[4] = LIST_KEY;
-    list_screens[NLISTS] = LIST_SCREEN << 16 | LIST_KEY;
-    t = &list_records[5 * NLISTS];
-    t[0] = LIST_KEY;
-    t[1] = KIND_TEXT;
-    t[2] = PTR(list_title);
-    t[3] = list_records[3];
-    t[4] = PTR(&list_desc);
     return 0;
 }
 
@@ -360,11 +395,15 @@ static int plan(void)
     word(REC_DESC, NRECORDS << 16, (NRECORDS + 1) << 16);
     word(REC_DESC + 4, RECORDS, PTR(records));
     word(TRANS_DESC + 4, TRANS, PTR(trans));
-    word(TRANS_DESC + 8, NTRANS, NTRANS + 1);
+    word(TRANS_DESC + 8, NTRANS, NTRANS + LISTS);
 #ifndef LIST_REGION
-    word(LIST_AT, LIST_IDS_STOCK, PTR(list_ids));
+    word(LIST_AT, LIST_IDS_STOCK, PTR(list_ids[CHOOSE]));
     word(LIST_AT + 4, LIST_N_STOCK, in.nlist);
 #endif
+    word(IDS_AT(MODS_ENTRY), MODS_IDS_STOCK, PTR(list_ids[MODS]));     /* the counts: open_list */
+    word(IDS_AT(MODS_ENTRY) + 4, MODS_N_STOCK, MODS_N_STOCK);
+    word(IDS_AT(SETS_ENTRY), SETS_IDS_STOCK, PTR(list_ids[SETS]));
+    word(IDS_AT(SETS_ENTRY) + 4, SETS_N_STOCK, SETS_N_STOCK);
     return 0;
 }
 
@@ -393,7 +432,7 @@ static int claim(void)
 static void hold_list(void)
 {
     static int told;
-    u32 want[2] = {PTR(list_ids), in.nlist}, i, is;
+    u32 want[2] = {PTR(list_ids[CHOOSE]), in.nlist}, i, is;
 
     for (i = 0; i < 2; i++) {
         is = word_at(LIST_AT + 4 * i);
@@ -451,7 +490,7 @@ static int renew(void)
 
     do {
         was = renewals;
-        rows_read(svc, &now);
+        rows_read(svc, &now, chosen);
         st = x->lock();
         news = -1;
         if (was == renewals) {
@@ -468,15 +507,54 @@ static int renew(void)
     return news;
 }
 
-/* OK, in the GUI's task: row r of the page, or 16 + r of the list. The firmware draws the rows again after it */
-void modpage_ok(u32 r)
+/* List k has n rows now: OPEN, or 0 - it has none, or the table does not take the count. The GUI's task, before the
+ * firmware opens the list */
+static u32 open_list(u32 k, u32 n)
 {
-    u32 i = r < 16 ? 0 : r - 15;
+    u32 w, at = IDS_AT(lists[k].entry) + 4, is = word_at(at);      /* as it is: core may have put an older one back */
+
+    for (w = 0; w < nwords && words[w].at != at; w++)
+        ;
+    if (!n || w == nwords || (is != n && x->word_set(claim_no, at, is, n)))
+        return 0;
+    words[w].value = n;
+    list_desc[k].n = n;
+    return OPEN;
+}
+
+u32 modpage_then;                           /* modpage.s: modpage_ok's answer */
+
+/* OK, in the GUI's task: row r of the page, 16 + r of the modules, 32 + r of those with settings, 48 + r of the settings.
+ * The firmware draws the rows again after it, or opens the row's list (OPEN) */
+u32 modpage_ok(u32 r)
+{
+    u32 i = r & 15, then = 0;
 
     ok_state = gui_state();
-    if (i ? rows_list_ok(&in, i - 1) : r == ROW_START && rows_page_ok(&in, r))
-        svc->set(i, !in.row[i].on);
+    switch (r >> 4) {
+    case 0:
+        if (i == ROW_START && rows_page_ok(&in, i))
+            svc->set(0, !in.row[0].on);
+        break;
+    case 1:
+        if (rows_list_ok(&in, i))
+            svc->set(1 + i, !in.row[1 + i].on);
+        break;
+    case 2:
+        if (i < in.nmods)
+            chosen = in.mods[i];
+        break;
+    case 3:
+        if (rows_set_ok(&in, i))
+            svc->setting_set(chosen, i, !in.set[i].on);
+        break;
+    }
     renew();
+    if (r == ROW_MODS)
+        then = open_list(MODS, in.nmods);
+    else if (r >> 4 == 2)
+        then = open_list(SETS, in.nset);
+    return then;
 }
 
 /* Core's task. What core changed by itself - a save that failed, a module that runs now - is drawn when the menu is up:
